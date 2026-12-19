@@ -1,15 +1,15 @@
 [
-  {"in": "fleet-overview.png", "out": "fleet-overview.png", "crop": [0, 0, 1440, 880]},
-  {"in": "fleet-servers.png", "out": "fleet-servers.png", "crop": [0, 0, 1440, 975]},
-  {"in": "fleet-network.png", "out": "fleet-network.png", "crop": [0, 0, 1440, 945]},
-  {"in": "shares-list.png", "out": "shares-list.png", "crop": [0, 0, 1440, 840]},
-  {"in": "share-placement.png", "out": "share-placement.png", "crop": [0, 0, 1440, 955]},
-  {"in": "delivery-publish.png", "out": "delivery-publish.png", "crop": [0, 0, 1440, 1640]},
-  {"in": "delivery-published.png", "out": "delivery-services.png", "crop": [224, 1380, 1440, 1690]},
-  {"in": "delivery-zones.png", "out": "delivery-zones.png", "crop": [0, 0, 1440, 1100]},
-  {"in": "delivery-zone-redundancy.png", "out": "zone-redundancy.png", "crop": [224, 1090, 1440, 1590]},
-  {"in": "route-test-tall.png", "out": "route-test.png", "crop": [224, 62, 1440, 1489]},
-  {"in": "route-test-fallback-tall.png", "out": "route-test-fallback.png", "crop": [224, 625, 1440, 1753]},
+  {"in": "fleet-overview.png", "out": "fleet-overview.png", "crop": [0, 0, 0, 0]},
+  {"in": "fleet-servers.png", "out": "fleet-servers.png", "crop": [0, 0, 0, 0]},
+  {"in": "fleet-network.png", "out": "fleet-network.png", "crop": [0, 0, 0, 0]},
+  {"in": "shares-list.png", "out": "shares-list.png", "crop": [0, 0, 0, 0]},
+  {"in": "share-placement.png", "out": "share-placement.png", "crop": [0, 0, 0, 0]},
+  {"in": "delivery-publish.png", "out": "delivery-publish.png", "crop": [0, 0, 0, 0]},
+  {"in": "delivery-services.png", "out": "delivery-services.png", "crop": [0, 0, 0, 0]},
+  {"in": "zones.png", "out": "delivery-zones.png", "crop": [0, 0, 0, 0]},
+  {"in": "zone-redundancy.png", "out": "zone-redundancy.png", "crop": [0, 0, 0, 0]},
+  {"in": "route-test-tall.png", "out": "route-test.png", "crop": [224, 62, 1440, 1548]},
+  {"in": "route-test-fallback-tall.png", "out": "route-test-fallback.png", "crop": [224, 62, 1440, 1652]},
   {"in": "mobile-servers.png", "out": "mobile-servers.png", "crop": [0, 0, 0, 0]},
-  {"in": "mobile-route-test.png", "out": "mobile-route-test.png", "crop": [0, 0, 0, 0]}
+  {"in": "mobile-route-test-tall.png", "out": "mobile-route-test.png", "crop": [0, 0, 390, 1576]}
 ]

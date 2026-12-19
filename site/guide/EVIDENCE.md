@@ -90,7 +90,7 @@ The console was driven in a headless browser (1280 × 720).
     - `/missing.txt` on the zone → `404`, `"message":"not found"`.
     - `Host: files.example.test` on the lookup → `404`, `"message":"no zone route for this host and path"`.
     - `Host: other.example.test` on the n1 edge → `404`, `"message":"no published service for this host"`.
-12. **Test a URL (console).** Zone lab.cdn.example.test, path `/hello.txt`, **Run test** → Result **Served**:
+12. **Test URL (console).** Zone lab.cdn.example.test, path `/hello.txt`, **Run test** → Result **Served**:
     "1 · Lookup HTTP 307", `307 → http://n2.cdn.example.test/hello.txt`, "Candidate edges (2): 2 eligible, 0 rejected
     or not consulted" (n1 "Eligible, not chosen"); "2 · Edge HTTP 200", 38 bytes, SHA-256 `413a50c5…7365743`
     (same as n1's file).

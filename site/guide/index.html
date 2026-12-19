@@ -189,11 +189,11 @@ curl -i -H 'Host: files.example.test' http://127.0.0.1:18423/hello.txt   # n2 ed
 <li>Go to <strong>Servers → Sites and groups</strong>. Create the site <code>lab</code>. In <strong>Inventory</strong>, select both servers, choose <strong>Move to site…</strong>, choose <strong>Review</strong>, pick <code>lab</code> and choose <strong>Move 2</strong>.</li>
 <li>Go to <strong>Delivery → Zones → Route a service through a zone</strong>. Set <em>Service</em> to <code>files-web</code> and <em>Site</em> to <code>lab</code>. Enter <em>Zone hostname</em> <code>lab.cdn.example.test</code> and <em>Edge domain</em> <code>cdn.example.test</code>. Add <code>n1</code> to <em>Lookup hosts</em>. Keep <em>Strategy</em> (a select) at Least utilization. Choose <strong>Create zone</strong>.</li>
 </ol>
-<div class="expect"><strong>Expected</strong>“Zone lab.cdn.example.test created.” The zone row warns <em>single point of failure</em> because it has one lookup host. Use two or more in production.</div>
+<div class="expect"><strong>Expected</strong>“Zone lab.cdn.example.test created.” The zone row warns <em>single point of failure</em> because it has one lookup server. Use two or more in production.</div>
 
 <h2 id="fetch">12. Fetch the file</h2>
 <h3>From the console</h3>
-<p>Go to <strong>Delivery → Test a URL</strong>, pick zone <code>lab.cdn.example.test</code>, set the path to <code>/hello.txt</code> and choose <strong>Run test</strong>. This sends one real request.</p>
+<p>Go to <strong>Zones → Test URL</strong>, pick zone <code>lab.cdn.example.test</code>, set the path to <code>/hello.txt</code> and choose <strong>Run test</strong>. This sends one real request.</p>
 <div class="expect"><strong>Expected</strong>Result <strong>Served</strong>. Lookup n1 answers HTTP 307 and redirects to one of the edges, for example <code>http://n2.cdn.example.test/hello.txt</code>; the candidate table lists both edges as eligible. The edge answers HTTP 200 with 38 bytes and the same SHA-256 as the file on n1.</div>
 <h3>As a client</h3>
 <pre><code>curl -i -H 'Host: lab.cdn.example.test' http://127.0.0.1:18412/hello.txt

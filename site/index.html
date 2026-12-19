@@ -138,8 +138,8 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <div class="eck-stage">
 <div class="eck-side">
 <ol class="eck-steps">
-<li><button type="button" class="eck-step"><i aria-hidden="true">1</i><strong>Overview</strong><span>Traffic, errors, cache and replication, as the agents report them.</span></button></li>
-<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Servers</strong><span>Every enrolled server with its approval, delivery and heartbeat state.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">1</i><strong>Overview</strong><span>Requests, egress, cache hits and latency, as the agents report them.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Servers</strong><span>Every enrolled server with its status, site, group, version and config revision.</span></button></li>
 <li><button type="button" class="eck-step"><i aria-hidden="true">3</i><strong>Site links</strong><span>Link health per direction, so a one-way failure shows up.</span></button></li>
 </ol>
 <div class="eck-guide"><h4>Guidance</h4><ul>
@@ -151,21 +151,21 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <div class="eck-views">
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / overview</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Overview screenshot, scrollable"><img src="screens/fleet-overview.png" width="1440" height="880" alt="Fleet overview with 291 of 300 nodes reporting. Charts show traffic, errors, latency, cache hits and replication. Nine nodes have missing data."></div>
-<figcaption class="eck-cap"><strong>Overview.</strong> Live fleet traffic, errors, cache and replication from the agents' own reports. Missing data is called out, not hidden.
-<ul class="eck-facts"><li>291 of 300 nodes reporting</li><li>9 with missing data</li></ul></figcaption>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Overview screenshot, scrollable"><img src="screens/fleet-overview.png" width="1440" height="880" alt="Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last hour the Performance card shows 1,110 requests per second, 1.60 Gbps egress, 84.21% cache hit and 11.6 ms mean latency, next to the busiest sites FRA, YYZ, SYD, LON and TYO. Totals below: 291 of 410 servers online, 4 shares, 45 degraded links and 0 pending updates."></div>
+<figcaption class="eck-cap"><strong>Overview.</strong> Live requests, egress, cache hits and latency from the agents' own reports, with the busiest sites and fleet totals. Missing data is called out, not hidden.
+<ul class="eck-facts"><li>291 of 410 servers online</li><li>9 of 300 not reporting</li><li>1,110 requests/s</li><li>84.21% cache hit</li><li>45 degraded links</li></ul></figcaption>
 </figure>
 <figure class="eck-shot">
-<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / servers / inventory</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Servers inventory screenshot, scrollable"><img src="screens/fleet-servers.png" width="1440" height="975" loading="lazy" alt="Servers inventory in the Eridian console showing 498 servers with state counts: 83 awaiting approval, 171 delivery held, 316 serving, 11 draining, 16 in maintenance and 198 never connected. Filters for site, group, share, membership, delivery, maintenance, connectivity, role, OS and version sit above a table listing each server's approval and serving state, online status with last heartbeat, site, groups, platform such as linux/amd64 or windows/amd64, version, share count and config sync."></div>
-<figcaption class="eck-cap"><strong>Servers.</strong> One table for the whole fleet, filterable by site, group, share, delivery state, connectivity, OS and version.
-<ul class="eck-facts"><li>498 servers</li><li>316 serving</li><li>171 delivery held</li><li>83 awaiting approval</li><li>16 in maintenance</li><li>11 draining</li></ul></figcaption>
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / servers</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Servers inventory screenshot, scrollable"><img src="screens/fleet-servers.png" width="1440" height="1000" loading="lazy" alt="Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, with its site, group, OS, version, config revision and share count, starting at ams-edge-004."></div>
+<figcaption class="eck-cap"><strong>Servers.</strong> One table for the whole fleet, filterable by site, group, status, version and share. Status badges show what each server is doing.
+<ul class="eck-facts"><li>498 of 498 servers</li><li>Page 1 of 10</li><li>Online</li><li>Awaiting approval</li><li>Maintenance</li><li>Delivery held</li></ul></figcaption>
 </figure>
 <figure class="eck-shot">
-<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / network</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Site link matrix screenshot, scrollable"><img src="screens/fleet-network.png" width="1440" height="945" loading="lazy" alt="Site link matrix showing a failure from NYC to FRA while the reverse link works. Two links are slow. The header shows 99+ alerts."></div>
-<figcaption class="eck-cap"><strong>Site links.</strong> Each row sends, each column receives. Here NYC to FRA fails while FRA to NYC still works. The sample fleet breaks that link on purpose.
-<ul class="eck-facts"><li>NYC &#8594; FRA failing</li><li>FRA &#8594; NYC working</li><li>2 links slow</li></ul></figcaption>
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / network / routes</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Site links map screenshot, scrollable"><img src="screens/fleet-network.png" width="1440" height="1000" loading="lazy" alt="Network page, Routes tab, with a world map of the fleet's sites and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy and NYC as healthy forward but failing in reverse, marked asymmetric. The header shows 99+ alerts."></div>
+<figcaption class="eck-cap"><strong>Site links.</strong> A world map of the sites with the links outbound from one of them, here FRA. The table shows both directions: FRA to NYC is healthy while NYC to FRA fails, so the link is marked asymmetric. The sample fleet breaks that link on purpose.
+<ul class="eck-facts"><li>Outbound from FRA</li><li>3 affected / 41 observed</li><li>FRA &#8594; NYC healthy</li><li>NYC &#8594; FRA failing</li><li>Marked asymmetric</li></ul></figcaption>
 </figure>
 <div class="eck-nav"><button type="button" class="eck-btn eck-prev">&#8592; Back</button><p class="eck-count" role="status"></p><button type="button" class="eck-btn eck-go eck-next">Next &#8594;</button></div>
 </div>
@@ -179,7 +179,7 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <div class="eck-side">
 <ol class="eck-steps">
 <li><button type="button" class="eck-step"><i aria-hidden="true">1</i><strong>Rehearse a failure</strong><span>Take a site's edges down for one test request and see where it lands.</span></button></li>
-<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Watch the repair</strong><span>Follow copies per site and repair progress for a share.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Watch the repair</strong><span>Follow copies per zone and repair progress for a share.</span></button></li>
 <li><button type="button" class="eck-step"><i aria-hidden="true">3</i><strong>Restore the controller</strong><span>Back up, verify and restore from the command line.</span></button></li>
 </ol>
 <div class="eck-guide"><h4>Guidance</h4><ul>
@@ -190,16 +190,16 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 </div>
 <div class="eck-views">
 <figure class="eck-shot">
-<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / delivery / test a URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Route test with failure scenario screenshot, scrollable"><img src="screens/route-test-fallback.png" width="1216" height="1128" loading="lazy" alt="Route test with failure scenario All local edges unavailable, applied to this request only. Result Served and Simulated: the lookup answered HTTP 307 to lax-edge-01.cdn.route.test in LAX, marked fallback site. Candidates: lax-edge-01 selected, sfo-edge-01 simulated failure with edge status probe expired, sfo-edge-02 rejected because delivery is held."></div>
-<figcaption class="eck-cap" data-src="api/v1/routing.go|fallback never chains to a third site"><strong>Failure rehearsal.</strong> The scenario &#8220;All local edges unavailable&#8221; applies to this one test request only. With every SFO edge out, the zone answers with a redirect to its fallback site, LAX.
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / zones / test URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Route test with failure scenario screenshot, scrollable"><img src="screens/route-test-fallback.png" width="1216" height="1590" loading="lazy" alt="URL tester with failure scenario All local edges unavailable, applied to this request only. Result Served, simulated: lax-edge-01 in fallback site LAX is selected, sfo-edge-01 is a simulated failure with an expired edge status probe and sfo-edge-02 is rejected because delivery is held on it. The lookup response is a 307 Temporary Redirect to lax-edge-01.cdn.route.test, marked Fallback."></div>
+<figcaption class="eck-cap" data-src="api/v1/routing.go|fallback never chains to a third site"><strong>Failure rehearsal.</strong> The scenario &#8220;All local edges unavailable&#8221; applies to this one test request only. With every SFO edge out, the zone answers with a redirect to its fallback, LAX.
 <ul class="eck-facts"><li>HTTP 307 &#8594; lax-edge-01</li><li>sfo-edge-01: simulated failure</li><li>sfo-edge-02: delivery held</li></ul></figcaption>
 </figure>
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / shares / media / placement</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Share placement screenshot, scrollable"><img src="screens/share-placement.png" width="1440" height="955" loading="lazy" alt="Two copies per site use 100 GiB compared with 880 GiB for full replication. Repair is 48% complete with 2,379 paths pending across 36 servers."></div>
-<figcaption class="eck-cap" data-src="api/v1/placement.go|rendezvous hashing of (node ID, path)"><strong>Repair progress.</strong> Placement shows how many copies each site keeps and how far repair has come. With a copy count, losing a server moves only the files it held.
-<ul class="eck-facts"><li>2 copies per site</li><li>100 GiB vs 880 GiB full</li><li>Repair 48% complete</li><li>2,379 paths pending</li></ul></figcaption>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Share placement screenshot, scrollable"><img src="screens/share-placement.png" width="1440" height="1000" loading="lazy" alt="Placement for share media: 2 copies per zone use 54 GiB compared with 475 GiB for full replication, 89% lower. 1,285 paths are in repair on 36 servers with 325 awaiting eviction, and a coverage table lists members, available servers and repairing paths for each zone."></div>
+<figcaption class="eck-cap" data-src="api/v1/placement.go|rendezvous hashing of (node ID, path)"><strong>Repair progress.</strong> Placement shows how many copies each zone keeps and how far repair has come. With a copy count, losing a server moves only the files it held.
+<ul class="eck-facts"><li>2 copies per zone</li><li>54 GiB vs 475 GiB full</li><li>89% lower</li><li>1,285 paths in repair on 36 servers</li><li>325 awaiting eviction</li></ul></figcaption>
 </figure>
 <figure class="eck-shot" data-eck-kind="backup">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">terminal / eridian backup</span><span class="eck-badge eck-sim">Illustrated example &#183; not a screenshot</span></div>
@@ -262,7 +262,7 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <button type="button" class="eck-chip" aria-pressed="true" data-eck-tool="eridian_fleet_list" data-eck-args="{&quot;connectivity&quot;:&quot;offline&quot;}">Which servers are offline?</button>
 <button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_fleet_list" data-eck-args="{&quot;membership&quot;:&quot;pending&quot;,&quot;limit&quot;:100}">Which servers wait for approval?</button>
 <button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_transfer_list" data-eck-args="{&quot;state&quot;:&quot;failing&quot;}">Which replication links are failing?</button>
-<button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_share_placement" data-eck-args="{&quot;share_id&quot;:&quot;share_media&quot;,&quot;proposed&quot;:{&quot;copies&quot;:2}}" data-eck-note="Plans only. Changes nothing.">What would two copies per site change?</button>
+<button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_share_placement" data-eck-args="{&quot;share_id&quot;:&quot;share_media&quot;,&quot;proposed&quot;:{&quot;copies&quot;:2}}" data-eck-note="Plans only. Changes nothing.">What would two copies per zone change?</button>
 <button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_zone_test" data-eck-args="{&quot;zone_id&quot;:&quot;zone_sfo_web&quot;,&quot;path&quot;:&quot;/img/logo.png&quot;}">Trace a request for /img/logo.png.</button>
 </div>
 <div class="eck-chat">
@@ -293,10 +293,10 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <figcaption class="eck-cap" data-src="internal/mcpdelivery/confirm.go|so a code cannot be"><strong>Approve.</strong> Every write tool works in two steps. The code is bound to the tool, the credential or grant, the exact arguments and the state it was computed from. It expires and works once.</figcaption>
 </figure>
 <figure class="eck-shot">
-<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / delivery / test a URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Route test screenshot, scrollable"><img src="screens/route-test.png" width="1216" height="1427" loading="lazy" alt="A request for /assets/app.css gets an HTTP 307 redirect to sfo-edge-01. Delivery is held on sfo-edge-02, so the lookup skips it."></div>
-<figcaption class="eck-cap" data-src="internal/routing/doc.go|answers zone requests with a 307"><strong>Route test.</strong> Assistants can run route tests too. This is the console's view of one: a real request through a lookup, with the decision and why the other edge was passed over.
-<ul class="eck-facts"><li>/assets/app.css</li><li>HTTP 307 &#8594; sfo-edge-01</li><li>sfo-edge-02 skipped: delivery held</li></ul></figcaption>
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / zones / test URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Route test screenshot, scrollable"><img src="screens/route-test.png" width="1216" height="1486" loading="lazy" alt="URL tester on the Zones page: a request for http://sfo.cdn.route.test/assets/app.css is served. sfo-lookup-01 answers in 1 ms; of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test."></div>
+<figcaption class="eck-cap" data-src="internal/routing/doc.go|answers zone requests with a 307"><strong>Route test.</strong> Assistants can run route tests too. This is the console's view of one: a real request through a lookup, with the decision and why the other edges were passed over.
+<ul class="eck-facts"><li>/assets/app.css</li><li>HTTP 307 &#8594; sfo-edge-01</li><li>sfo-edge-02 rejected: delivery held</li><li>lax-edge-01 not consulted</li></ul></figcaption>
 </figure>
 <div class="eck-nav"><button type="button" class="eck-btn eck-prev">&#8592; Back</button><p class="eck-count" role="status"></p><button type="button" class="eck-btn eck-go eck-next">Next &#8594;</button></div>
 </div>

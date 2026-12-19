@@ -22,23 +22,45 @@ directory; use distinct loopback hosts because browser cookies ignore ports):
 Fixture-only owners: `owner@fleet.test` / `fleet-fixture-password` and
 `owner@route.test` / `route-fixture-password`.
 
-Captures (desktop viewport 1440 wide, mobile 390×844):
+Captures are viewport screenshots (never full-page). The viewport height is
+chosen per shot so the sidebar is whole and no crop is needed; only the route
+tests are cropped to the content column.
 
-- Fleet console `http://127.0.0.5:7480`: `/` (after ~1 h of fixture
-  telemetry so the charts have history), `/servers#inventory`, `/shares`,
-  `/shares/<media>#placement`, `/network`.
-- Route console `http://127.0.0.6:7490`: `/delivery#services` (Create
-  service filled for a second service `docs`, then published),
-  `/zones#zones` (Check → Check every lookup `/docs/guide.txt`),
-  `/zones#test` (path `/assets/app.css`, scenario Normal, then All local
-  edges unavailable), mobile route test `/downloads/big.bin`. The old
-  `/delivery#zones` and `/delivery#test` routes redirect to these.
+Fleet console `http://127.0.0.5:7480`:
 
-Capture Zones at 1440×1100 scrolled to the bottom. For the redundancy check, use 1440×1640. Capture both desktop route tests at 1440×2160.
+- `fleet-overview.png`: `/overview` at 1440×880, range **1h**, after ~1 h of
+  fixture telemetry so the Performance chart has history.
+- `fleet-servers.png`: `/servers` at 1440×1000.
+- `mobile-servers.png`: `/servers` at 390×844.
+- `fleet-network.png`: `/network` (Routes tab, outbound from FRA) at 1440×1000.
+- `shares-list.png`: `/shares` at 1440×720.
+- `share-placement.png`: `/shares` → `media` → Placement tab at 1440×1000
+  (the tab scrolls the Placement section to the top).
 
-Save the raw PNGs as `.fixture/web2-raw/<name>.png`, then crop and optimize:
+Route console `http://127.0.0.6:7490`:
 
-    go run ./site/screens/_tools/shotprep -raw .fixture/web2-raw \
+- `delivery-publish.png`: `/delivery` at 1440×1000 → Create service: name
+  `docs`, description `Product documentation`, domain `docs.route.test` →
+  Continue → share `web-assets`, subfolder `docs` → Continue → target sites
+  `LAX` and `SFO` → Review and publish. Capture the review dialog, then
+  Publish.
+- `delivery-services.png`: `/delivery` at 1440×720, after publishing `docs`
+  and running the route tests below (so `www.route.test` reports traffic).
+- `zones.png` (→ `delivery-zones.png`): `/zones` at 1440×720.
+- `zone-redundancy.png`: `/zones` at 1440×800 → Check → path
+  `/docs/guide.txt` → Check every lookup.
+- `route-test-tall.png`: `/zones#test` at 1440×2000, request URL
+  `http://sfo.cdn.route.test/assets/app.css`, scenario Normal → Run test.
+- `route-test-fallback-tall.png`: the same with scenario All local edges
+  unavailable → Run simulated test.
+- `mobile-route-test-tall.png`: `/zones#test` at 390×2100, request URL
+  `http://sfo.cdn.route.test/downloads/big.bin`, scenario Normal → Run test.
+
+The old `/delivery#zones` and `/delivery#test` routes redirect to `/zones`.
+
+Save the raw PNGs as `.fixture/shots-raw/<name>.png`, then crop and optimize:
+
+    go run ./site/screens/_tools/shotprep -raw .fixture/shots-raw \
         -out site/screens -spec site/screens/_tools/shotprep/shots.json
     go test ./site/screens/_tools/shotprep/
 
@@ -48,12 +70,21 @@ prints the mean per-channel error of each output (all ≤ 0.3 of 255). The
 leading `_` keeps `_tools/` out of `./...` builds; it is not site content and
 should not be published.
 
+When the images change, update the sizes, alt text and captions in
+`manifest.json`, `index.html` (gallery) and `../index.html` (console tours);
+`go test ./site/` fails until they match.
+
 ## Privacy check
 
 Every image was inspected after capture. Visible data is fixture-generated
-only: `*.test` domains and emails, `127.0.0.x` loopback addresses, generated
-node/share/site IDs, fixture hostnames (`ams-edge-004`, `sfo-edge-01`),
-synthetic telemetry. No tokens, passwords, certificates, private keys, real
-hostnames, user names or home-directory paths appear (share member paths,
-which contain the local checkout path, are on the Members tab and were not
-captured). The console version reads `0.0.0-dev` (unreleased build).
+only: `*.test` domains and emails, `127.0.0.x` loopback addresses, fixture
+hostnames (`ams-edge-004`, `sfo-edge-01`), synthetic telemetry. No tokens,
+passwords, certificates, private keys, real hostnames, user names,
+home-directory paths or generated object IDs appear. Two places show the local
+checkout path and were kept out of frame: the Target readiness table on a
+service's detail page (`/delivery/<service>`, share folder column) on the route
+fixture, and any share member list there. The fleet fixture's member paths are
+synthetic (`/srv/eridian/...`). The controller version (`0.0.0-dev`,
+unreleased build) is on the Overview's Controller card, below the captured
+area; the `1.4.x` values in the Servers table are the fixture's synthetic
+agent versions.
