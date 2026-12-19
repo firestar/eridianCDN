@@ -1,0 +1,9 @@
+{
+  "schema": "meridian.cache_purge_request/v1",
+  "paths": [
+    "/v/a.mp4"
+  ],
+  "prefixes": [
+    "/v/thumbs/"
+  ]
+}

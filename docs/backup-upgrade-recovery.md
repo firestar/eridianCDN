@@ -1,0 +1,175 @@
+# Backup, upgrade and recovery
+
+Tools: `meridian backup create|verify|restore`, `meridian upgrade check`
+(package `internal/backup`). Everything is local files; nothing is uploaded.
+
+## What a backup holds
+
+`meridian backup create` writes one archive (`.mbak`, gzip tar, mode 0600):
+
+| Member | Content |
+| --- | --- |
+| `manifest.json` | `meridian.backup_manifest/v1`: kind, time, build, schema version, migration checksums, cluster CA pin, SHA-256 of every member |
+| `controller/meridian.db` | consistent copy of the controller database (`VACUUM INTO`, one read transaction; safe while the controller runs) |
+| `controller/ca/ca.crt` | cluster CA certificate |
+| `controller/ca/ca.key.enc` | cluster CA private key, AES-256-GCM, key from PBKDF2-SHA256 (600k iterations) of your passphrase, bound to the CA pin |
+
+**The CA key is the cluster identity.** Nodes pin it. Without it a
+replacement controller has a new CA and every node must enroll again. Keep the
+passphrase (at least 12 characters) apart from the archive. A lost passphrase
+cannot be recovered. `--no-keys` leaves the key out. You can restore such an
+archive only onto a controller that still has the same CA, for example an
+in-place rollback.
+
+Not in the backup: `/etc/meridian/meridian.json` (back it up separately),
+node-local state (identity keys, inventories and share content stay on the
+nodes), logs, and the first-boot token.
+
+Password hashes, session-token hashes and invitation-token hashes are in the
+database. No plaintext secrets are stored. Keep the archive private anyway.
+
+## Routine backup
+
+```
+# as root or the meridian user; the controller may keep running
+printf '%s\n' 'long backup passphrase' > /root/meridian-backup.pass; chmod 600 /root/meridian-backup.pass
+meridian backup create --out /var/backups/meridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
+    --passphrase-file /root/meridian-backup.pass
+meridian backup verify --in /var/backups/meridian-<time>.mbak --passphrase-file /root/meridian-backup.pass
+```
+
+The passphrase can also come from `$MERIDIAN_BACKUP_PASSPHRASE`. Do not put it
+on the command line. `create` never overwrites a file. It refuses a database
+that fails the integrity check, or one whose schema is newer than the binary.
+Schedule it with a systemd timer or cron, and copy the archives off the host.
+
+`verify` unpacks the archive into a temporary directory and checks:
+
+- member digests
+- SQLite integrity
+- the schema history against the manifest and against this build
+- the CA certificate pin
+- with the passphrase: that the CA key decrypts and matches the certificate
+
+Without the passphrase the key check reads "not verified". Exit code 0 means
+this build can restore the archive.
+
+## Upgrade
+
+1. `meridian upgrade check` (exit 0 = compatible, 1 = not). It reads only.
+   It shows:
+   - the database schema against the schema this build supports
+   - pending migrations
+   - integrity
+   - whether the controller is running
+   - the CA pin
+   - the node identity and index versions
+
+   Run it with the **new** binary before you restart onto it.
+2. Upgrade the package (`apt install ./meridian_<new>.deb`, `dnf install …`,
+   MSI major upgrade). Configuration and data are kept.
+3. On first start the controller writes a keyless `pre_upgrade` archive to
+   `<data_dir>/controller/backups/pre-upgrade-v<from>-to-v<to>-<time>.mbak`
+   and then migrates. It keeps the newest 3. If the archive cannot be written
+   (for example the disk is full), the migration does not run and the
+   controller does not start.
+
+### Failed migration
+
+Each migration runs in its own transaction. A failure leaves the database at
+the previous schema version and the controller exits with
+`controller database migration N (...) failed; schema left at version N-1`.
+The pre-upgrade archive is already on disk. To recover:
+
+1. Reinstall the previous package. It opens the untouched database.
+2. Or, if the database itself is suspect, restore the pre-upgrade archive:
+   `meridian backup restore --in <data_dir>/controller/backups/pre-upgrade-….mbak --force`
+   (no passphrase is needed; the CA in place is reused).
+
+### Rollback after a successful upgrade
+
+Older builds refuse a newer schema:
+`schema version N is newer than this build supports`. To roll back:
+
+1. Stop the service.
+2. Restore the pre-upgrade archive with `--force`.
+3. Install the older package.
+
+Changes made after the upgrade are lost.
+
+## Controller replacement (host lost)
+
+1. On the new host install the package, then stop the service
+   (`systemctl stop meridian`). Use the same `controller.node_listen` address,
+   or point the nodes' `controller_url` / DNS at the new host. Nodes verify
+   the CA and the name `meridian-controller`, not the hostname.
+2. `meridian backup verify --in <archive> --passphrase-file <file>`
+3. `meridian backup restore --in <archive> --passphrase-file <file> [--force]`
+4. `systemctl start meridian`
+
+`restore` refuses to run while a controller holds the database lock.
+Without `--force` it also refuses to replace existing state. It validates
+everything first, then:
+
+- stages the state into `<data_dir>/controller.restore-*`
+- moves any existing `<data_dir>/controller` to `controller.replaced-<time>`
+  (never deleted) and carries over pre-upgrade archives
+- installs the staged state with the data directory's owner, so files stay
+  `meridian`-owned when run as root
+- writes `restore.json` (`meridian.restore_record/v1`)
+- revokes every sign-in session from the backup, so users sign in again
+
+After a restore:
+
+- **Nodes enrolled before the backup** reconnect unchanged.
+- **Nodes that renewed or rotated their certificate after the backup** rejoin
+  automatically. The restored database lost that certificate, but it is valid,
+  issued by this CA, newer than any certificate on record for the node, and
+  the node is approved. The controller adopts it and audits `node.rejoined`.
+  This window lasts 31 days after the restore (`restore.json`). By then every
+  certificate issued before the restore has expired. An older post-backup
+  certificate cannot displace a newer one.
+- **Nodes enrolled after the backup** are unknown. Discard their identity and
+  enroll them again:
+  `meridian enroll --force --token-file <new invitation>`.
+  They then wait in held state for approval as usual.
+- **Changes after the backup are lost.** This covers approvals, revocations,
+  holds, sites and groups. Review the node list. Revoke again any node that
+  was revoked after the backup: its old approval came back with the restore.
+
+## Data-preserving uninstall
+
+| Platform | Remove | Data |
+| --- | --- | --- |
+| Debian/RPM | `apt remove` / `apt purge` / `dnf remove` | `/etc/meridian`, `/var/lib/meridian` and the `meridian` user are **kept** on remove and purge |
+| Windows MSI | uninstall | `%ProgramData%\Meridian` (config, identity, indexes, logs) kept unless `REMOVE_DATA=1` |
+
+Reinstalling resumes the same cluster identity, database and node identities.
+`meridian upgrade check` confirms that the retained state is usable by the
+installed build. To discard everything, take a backup first, then delete the
+directories by hand. `scripts/test-packages/container-test.sh` exercises remove,
+reinstall, upgrade check, backup, verify and restore (as root) on retained
+state.
+
+## Version compatibility
+
+| Item | Rule |
+| --- | --- |
+| Controller database | Forward-only migrations (`internal/store/migrate.go`), checksummed. A build opens any older schema (pending migrations applied after the pre-upgrade backup), refuses a newer one, and refuses edited history. Downgrade = restore a backup taken at the older schema |
+| Backup archive | `meridian.backup_manifest/v1`. Restorable by a build whose schema is ≥ the archive's with identical checksums for the shared migrations; newer migrations are applied on first start. A `v2` manifest is refused by v1 readers (`unsupported_schema`) |
+| Wire API | `api/v1`, additive only: mixed controller/node versions within v1 interoperate. Upgrade the controller first, then nodes |
+| Node identity | `<data_dir>/node/identity` format is stable across v1 builds |
+| Node inventory index | SQLite `user_version` (currently 1). It is a cache: a newer index is reported by `upgrade check`; delete `inventory.db` to rebuild by rescanning |
+
+Current controller schema history (`meridian upgrade check --json` lists the
+exact checksums):
+
+| Version | Name | Added by |
+| --- | --- | --- |
+| 1 | initial (resources, revisions, events, jobs) | store |
+| 2 | auth (bootstrap, credentials, sessions) | first boot |
+| 3 | enroll (invitations, keys, certificates) | node enrollment |
+| 4 | control (per-node snapshot and health) | cluster state |
+
+Each later feature adds the next version. A release lists its schema version
+in its notes.

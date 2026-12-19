@@ -1,0 +1,19 @@
+{
+  "schema": "meridian.cloud_account/v1",
+  "id": "cacct_0123456789abcdefghjkmnpqr0",
+  "revision": 3,
+  "provider": "aws",
+  "name": "Meridian Sandbox",
+  "credential_ref": "aws-sandbox",
+  "status": "connected",
+  "last_check": {
+    "checked_at": "2026-12-18T09:30:00Z",
+    "ok": true,
+    "provider_account": "123456789012"
+  },
+  "dependent_servers": 2,
+  "active_provisions": 1,
+  "created_by": "usr_0123456789abcdefghjkmnpqr0",
+  "created_at": "2026-12-18T09:30:00Z",
+  "updated_at": "2026-12-18T09:30:00Z"
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "meridian.zone_route/v1",
+  "id": "zone_14000000000000000000000014",
+  "service_id": "svc_10000000000000000000000010",
+  "site_id": "site_08000000000000000000000008",
+  "hostname": "sfo.cdn.mysite.com",
+  "edge_domain": "cdn.mysite.com",
+  "lookup_node_ids": [
+    "node_18000000000000000000000018",
+    "node_1c00000000000000000000001c"
+  ],
+  "strategy": "weighted_round_robin",
+  "fallback_site_id": "site_1g00000000000000000000001g",
+  "revision": 2
+}

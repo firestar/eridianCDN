@@ -1,0 +1,25 @@
+{
+  "schema": "meridian.node/v1",
+  "id": "node_04000000000000000000000004",
+  "name": "sfo-edge-01",
+  "hostname": "sfo-edge-01.example.internal",
+  "fingerprint": "sha256:abababababababababababababababababababababababababababababababab",
+  "platform": {
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "roles": [
+    "agent",
+    "edge"
+  ],
+  "site_id": "site_08000000000000000000000008",
+  "group_ids": [
+    "grp_0c00000000000000000000000c"
+  ],
+  "membership": "pending",
+  "delivery": "held",
+  "maintenance": false,
+  "version": "0.1.0",
+  "enrolled_at": "2026-12-18T10:30:00Z",
+  "revision": 1
+}

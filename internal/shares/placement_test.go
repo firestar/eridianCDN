@@ -1,0 +1,148 @@
+package shares
+
+import (
+	"encoding/json"
+	"testing"
+
+	apiv1 "meridian/api/v1"
+	"meridian/internal/store"
+)
+
+// liveReports adds LostReason to fakeReports (control.Service has both).
+type liveReports struct {
+	fakeReports
+	lost map[string]string // node -> reason
+}
+
+func (l liveReports) LostReason(node, _ string) string { return l.lost[node] }
+
+func (f *fixture) site(name string) apiv1.Site {
+	f.t.Helper()
+	s := apiv1.Site{Schema: apiv1.SchemaSite, ID: apiv1.NewID(apiv1.PrefixSite), Name: name, Revision: 1}
+	b, _ := json.Marshal(s)
+	if err := f.st.Update(f.ctx, func(tx *store.Tx) error {
+		_, err := tx.Create(apiv1.ResourceSite, s.ID, b, store.Change{Actor: f.actor, Summary: "test site"})
+		return err
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return s
+}
+
+// sited stores an approved linux node in site.
+func (f *fixture) sited(name, site string, m apiv1.MembershipState) apiv1.NodeIdentity {
+	f.t.Helper()
+	n := f.node(name, "linux", m)
+	err := f.st.Update(f.ctx, func(tx *store.Tx) error {
+		n.SiteID, n.Revision = site, 2
+		b, _ := json.Marshal(n)
+		_, err := tx.Update(apiv1.ResourceNode, n.ID, 1, b, store.Change{Actor: f.actor, Summary: "assign"})
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+func TestPlacementPolicyAndStatus(t *testing.T) {
+	f := newFixture(t)
+	live := liveReports{fakeReports: f.reports, lost: map[string]string{}}
+	f.svc = New(f.svc.src, Options{Reports: live})
+	sfo, nyc := f.site("sfo"), f.site("nyc")
+
+	// A placement naming a site that does not exist is refused.
+	pol := apiv1.DefaultSharePolicy()
+	pol.Placement = &apiv1.SharePlacement{Copies: 2, SiteIDs: []string{apiv1.NewID(apiv1.PrefixSite)}}
+	_, err := f.svc.CreateShare(f.ctx, f.actor, apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "web", Policy: &pol})
+	wantCode(t, err, apiv1.CodeFailedPrecondition)
+	if e := err.(*apiv1.Error); e.Field != "policy.placement.site_ids[0]" {
+		t.Fatalf("field %q", e.Field)
+	}
+	pol.Placement.Copies = 99
+	_, err = f.svc.CreateShare(f.ctx, f.actor, apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "web", Policy: &pol})
+	wantCode(t, err, apiv1.CodeInvalidArgument)
+
+	sh := f.share("web")
+	pol.Placement = &apiv1.SharePlacement{Copies: 2, SiteIDs: []string{sfo.ID}}
+	sh, err = f.svc.UpdateShare(f.ctx, f.actor, sh.ID, sh.Revision, apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "web", Policy: &pol})
+	if err != nil || sh.Policy.Placement.Copies != 2 {
+		t.Fatalf("update: %v %+v", err, sh.Policy)
+	}
+
+	a := f.sited("sfo-a", sfo.ID, apiv1.MembershipApproved)
+	b := f.sited("sfo-b", sfo.ID, apiv1.MembershipApproved)
+	c := f.sited("sfo-c", sfo.ID, apiv1.MembershipApproved)
+	n := f.sited("nyc-a", nyc.ID, apiv1.MembershipApproved)
+	p := f.sited("sfo-pending", sfo.ID, apiv1.MembershipPending)
+	for _, x := range []struct {
+		n    apiv1.NodeIdentity
+		role apiv1.ShareRole
+	}{{a, apiv1.ShareReadWrite}, {b, apiv1.ShareReceiveOnly}, {c, apiv1.ShareReceiveOnly}, {n, apiv1.ShareReceiveOnly}, {p, apiv1.ShareReceiveOnly}} {
+		if _, err := f.put(sh, x.n, x.role, "/srv/web", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reports[a.ID] = map[string]apiv1.ShareReport{sh.ID: {ShareID: sh.ID, MemberRevision: 1, State: apiv1.MemberActive, Files: 10, Bytes: 9000, FreeBytes: 1 << 40}}
+	f.reports[b.ID] = map[string]apiv1.ShareReport{sh.ID: {ShareID: sh.ID, MemberRevision: 1, State: apiv1.MemberActive, Bytes: 1000, FreeBytes: 100, Pending: 4}}
+	live.lost[c.ID] = apiv1.LostOffline
+
+	st, err := f.svc.Placement(f.ctx, sh.ID, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode != apiv1.PlacementHashed || st.LogicalBytes != 9000 || len(st.Zones) != 2 {
+		t.Fatalf("status %+v", st)
+	}
+	var z, other apiv1.PlacementZone
+	for _, x := range st.Zones {
+		if x.SiteID == sfo.ID {
+			z = x
+		} else {
+			other = x
+		}
+	}
+	// Pending node excluded; c offline: 2 available of 3 eligible.
+	if z.SiteName != "sfo" || z.Members != 3 || z.Eligible != 3 || z.Available != 2 || z.Lost != 1 || z.EffectiveCopies != 2 || z.Insufficient {
+		t.Fatalf("sfo zone %+v", z)
+	}
+	if other.Eligible != 0 || other.Copies != 0 || other.Insufficient || other.Nodes[0].Eligible {
+		t.Fatalf("filtered zone %+v", other)
+	}
+	byID := map[string]apiv1.PlacementNode{}
+	for _, x := range z.Nodes {
+		byID[x.NodeID] = x
+	}
+	if x := byID[b.ID]; x.ExpectedBytes != 9000 || !x.OverCapacity || x.Pending != 4 || x.ReportedAt == nil {
+		t.Fatalf("b %+v", x)
+	}
+	if x := byID[c.ID]; !x.Lost || x.LostReason != apiv1.LostOffline || x.ExpectedBytes != 0 || x.State != apiv1.MemberPending {
+		t.Fatalf("c %+v", x)
+	}
+	if !st.UnderReplicated || st.OverCapacityNodes != 1 || st.Pending != 4 {
+		t.Fatalf("summary %+v", st)
+	}
+
+	// Dry run: 3 copies are insufficient with c lost; the share is
+	// unchanged.
+	plan, err := f.svc.Placement(f.ctx, sh.ID, &apiv1.SharePlacement{Copies: 3}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.InsufficientZones != 2 || plan.Placement.Copies != 3 {
+		t.Fatalf("plan %+v", plan)
+	}
+	_, err = f.svc.Placement(f.ctx, sh.ID, &apiv1.SharePlacement{Copies: 1, GroupIDs: []string{apiv1.NewID(apiv1.PrefixGroup)}}, true)
+	wantCode(t, err, apiv1.CodeFailedPrecondition)
+	if got, _ := f.svc.GetShare(f.ctx, sh.ID); got.Policy.Placement.Copies != 2 || got.Revision != sh.Revision {
+		t.Fatalf("dry run changed the share: %+v", got)
+	}
+	// Full replication plan.
+	full, err := f.svc.Placement(f.ctx, sh.ID, nil, true)
+	if err != nil || full.Mode != apiv1.PlacementFull || full.FullBytes != 9000*4 {
+		t.Fatalf("full plan %v %+v", err, full)
+	}
+}

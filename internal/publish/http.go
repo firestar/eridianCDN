@@ -1,0 +1,232 @@
+package publish
+
+import (
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+
+	apiv1 "meridian/api/v1"
+	"meridian/internal/auth"
+	"meridian/internal/httpapi"
+)
+
+const maxBody = 256 << 10 // up to 2000 node IDs
+
+func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/json" {
+		return apiv1.NewError(apiv1.CodeInvalidArgument, "Content-Type must be application/json")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		return apiv1.NewError(apiv1.CodeInvalidArgument, "request body too large or unreadable")
+	}
+	return apiv1.Decode(body, want, v)
+}
+
+func ifMatch(r *http.Request) (uint64, error) {
+	v := r.Header.Get("If-Match")
+	if v == "" {
+		return 0, nil
+	}
+	return apiv1.ParseETag(v)
+}
+
+func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := f(w, r); err != nil {
+			httpapi.WriteError(w, err)
+		}
+	}
+}
+
+func writeDoc(w http.ResponseWriter, status int, rev uint64, v any) {
+	if rev > 0 {
+		w.Header().Set("ETag", apiv1.ETag(rev))
+	}
+	httpapi.WriteJSON(w, status, v)
+}
+
+func pageLimit(n int) int {
+	switch {
+	case n <= 0:
+		return 100
+	case n > 1000:
+		return 1000
+	}
+	return n
+}
+
+// Routes registers the service API on the controller's /api/ mux (behind
+// auth.Service.Protect; session + CSRF; service.read / service.edit).
+// Customer-scoped users (card 20) reach only services their customers own;
+// other services answer not_found and unowned services need infrastructure
+// scope.
+//
+//	GET    /api/v1/services                Page[meridian.service/v1] (after, limit)
+//	POST   /api/v1/services                meridian.service_request/v1 -> 201 meridian.service/v1
+//	GET    /api/v1/services/{id}           meridian.service/v1 + ETag
+//	PUT    /api/v1/services/{id}           If-Match + meridian.service_request/v1 -> meridian.service/v1
+//	DELETE /api/v1/services/{id}           If-Match -> 204 (unpublish)
+//	GET    /api/v1/services/{id}/targets   meridian.service_resolution/v1
+func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
+	actor := func(r *http.Request) apiv1.Actor {
+		p, _ := auth.PrincipalFrom(r.Context())
+		return p.Actor()
+	}
+	// owned runs f only when the caller's scope covers the {id} service's
+	// owner.
+	owned := func(perm auth.Permission, f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
+		return a.Require(perm, handler(func(w http.ResponseWriter, r *http.Request) error {
+			if !auth.ScopeFrom(r.Context()).All() {
+				id := r.PathValue("id")
+				sv, err := s.GetService(r.Context(), id)
+				if err != nil {
+					return err
+				}
+				if err := a.CheckCustomer(r, perm, sv.CustomerID, apiv1.ResourceService, id); err != nil {
+					return err
+				}
+			}
+			return f(w, r)
+		}))
+	}
+	read := func(f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
+		return owned(auth.PermServiceRead, f)
+	}
+	edit := func(f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
+		return owned(auth.PermServiceEdit, f)
+	}
+	// assignable checks the owner a request body asks for.
+	assignable := func(r *http.Request, customerID string) error {
+		if auth.ScopeFrom(r.Context()).Has(customerID) {
+			return nil
+		}
+		return apiv1.NewError(apiv1.CodePermissionDenied, "your access is limited to selected customers; set customer_id to one of them").
+			WithField("customer_id")
+	}
+	mux.Handle("GET /api/v1/services", a.Require(auth.PermServiceRead, handler(func(w http.ResponseWriter, r *http.Request) error {
+		q := r.URL.Query()
+		limit := 0
+		if v := q.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				return apiv1.NewError(apiv1.CodeInvalidArgument, "limit must be a positive integer").WithField("limit")
+			}
+			limit = n
+		}
+		var (
+			items []apiv1.Service
+			err   error
+		)
+		if sc := auth.ScopeFrom(r.Context()); sc.All() {
+			items, err = s.ListServices(r.Context(), q.Get("after"), limit)
+		} else {
+			items, err = s.listOwned(r, sc, q.Get("after"), pageLimit(limit))
+		}
+		if err != nil {
+			return err
+		}
+		p := apiv1.Page[apiv1.Service]{Items: items}
+		if p.Items == nil {
+			p.Items = []apiv1.Service{}
+		}
+		if n := len(items); n > 0 && n == pageLimit(limit) {
+			p.NextCursor = items[n-1].ID
+		}
+		httpapi.WriteJSON(w, http.StatusOK, p)
+		return nil
+	})))
+	mux.Handle("POST /api/v1/services", a.Require(auth.PermServiceEdit, handler(func(w http.ResponseWriter, r *http.Request) error {
+		var req apiv1.ServiceRequest
+		if err := readJSON(w, r, apiv1.SchemaServiceRequest, &req); err != nil {
+			return err
+		}
+		if err := assignable(r, req.CustomerID); err != nil {
+			return err
+		}
+		if err := s.scopedCredentials(a, r, &req, "", nil); err != nil {
+			return err
+		}
+		sv, err := s.CreateService(r.Context(), actor(r), req)
+		if err != nil {
+			return err
+		}
+		writeDoc(w, http.StatusCreated, sv.Revision, sv)
+		return nil
+	})))
+	mux.Handle("GET /api/v1/services/{id}", read(func(w http.ResponseWriter, r *http.Request) error {
+		sv, err := s.GetService(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeDoc(w, http.StatusOK, sv.Revision, sv)
+		return nil
+	}))
+	mux.Handle("PUT /api/v1/services/{id}", edit(func(w http.ResponseWriter, r *http.Request) error {
+		rev, err := ifMatch(r)
+		if err != nil {
+			return err
+		}
+		var req apiv1.ServiceRequest
+		if err := readJSON(w, r, apiv1.SchemaServiceRequest, &req); err != nil {
+			return err
+		}
+		if err := assignable(r, req.CustomerID); err != nil {
+			return err
+		}
+		if err := s.scopedCredentials(a, r, &req, r.PathValue("id"), nil); err != nil {
+			return err
+		}
+		sv, err := s.UpdateService(r.Context(), actor(r), r.PathValue("id"), rev, req)
+		if err != nil {
+			return err
+		}
+		writeDoc(w, http.StatusOK, sv.Revision, sv)
+		return nil
+	}))
+	mux.Handle("DELETE /api/v1/services/{id}", edit(func(w http.ResponseWriter, r *http.Request) error {
+		rev, err := ifMatch(r)
+		if err != nil {
+			return err
+		}
+		if err := s.DeleteService(r.Context(), actor(r), r.PathValue("id"), rev); err != nil {
+			return err
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}))
+	mux.Handle("GET /api/v1/services/{id}/targets", read(func(w http.ResponseWriter, r *http.Request) error {
+		res, err := s.ResolveService(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, res)
+		return nil
+	}))
+}
+
+// listOwned pages through services owned by the scope's customers after
+// the cursor.
+func (s *Service) listOwned(r *http.Request, sc auth.Scope, after string, limit int) ([]apiv1.Service, error) {
+	var out []apiv1.Service
+	for {
+		page, err := s.ListServices(r.Context(), after, 1000)
+		if err != nil {
+			return nil, err
+		}
+		for _, sv := range page {
+			if sc.Has(sv.CustomerID) {
+				if out = append(out, sv); len(out) == limit {
+					return out, nil
+				}
+			}
+		}
+		if len(page) < 1000 {
+			return out, nil
+		}
+		after = page[len(page)-1].ID
+	}
+}

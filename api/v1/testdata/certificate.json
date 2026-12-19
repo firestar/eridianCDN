@@ -1,0 +1,47 @@
+{
+  "schema": "meridian.certificate/v1",
+  "id": "crt_04000000000000000000000004",
+  "name": "cdn-managed",
+  "source": "managed",
+  "domains": [
+    "cdn.example.com",
+    "static.example.com"
+  ],
+  "customer_id": "cust_04000000000000000000000004",
+  "state": "active",
+  "current": {
+    "version": 2,
+    "fingerprint": "abababababababababababababababababababababababababababababababab",
+    "serial": "04d2",
+    "issuer": "Test ACME CA",
+    "dns_names": [
+      "cdn.example.com",
+      "static.example.com"
+    ],
+    "not_before": "2026-12-18T10:30:00Z",
+    "not_after": "2027-03-18T10:30:00Z",
+    "renew_after": "2027-02-16T10:30:00Z",
+    "installed_at": "2026-12-18T10:30:00Z"
+  },
+  "previous": {
+    "version": 1,
+    "fingerprint": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+    "serial": "04d1",
+    "issuer": "Test ACME CA",
+    "dns_names": [
+      "cdn.example.com",
+      "static.example.com"
+    ],
+    "not_before": "2026-09-29T10:30:00Z",
+    "not_after": "2026-12-28T10:30:00Z",
+    "installed_at": "2026-09-29T10:30:00Z"
+  },
+  "renewal": {
+    "last_attempt_at": "2026-12-18T10:30:00Z",
+    "last_success_at": "2026-12-18T10:30:00Z",
+    "next_attempt_at": "2026-12-18T11:30:00Z",
+    "failures": 1,
+    "last_error": "acme: authorization for cdn.example.com failed"
+  },
+  "revision": 4
+}

@@ -1,0 +1,632 @@
+// Rollouts (card 28 API, card 29 console): edit a service through a
+// draft, preview every validation problem and per-server change, release
+// it in stages with per-node apply acknowledgments, pause, advance or roll
+// back, and reconcile drift.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { can } from "../access";
+import type { ApiError } from "../api/client";
+import type { Session } from "../api/types";
+import { Combobox } from "../components/Combobox";
+import { Empty, Loading } from "../components/States";
+import { linkHandler, navigate } from "../router";
+import { ConfirmButton, nodePath, usePoll, when, type Labels } from "../servers/common";
+import { Field, InlineError, toApiError } from "../setup";
+import {
+  delivery,
+  rolloutActive,
+  targetStateText,
+  type DisconnectedPolicy,
+  type RolloutAction,
+  type RolloutStage,
+  type RolloutStrategy,
+  type ServiceDraft,
+  type ServiceDrift,
+  type ServicePreview,
+  type ServiceRollout,
+} from "./api";
+import type { DeliveryData } from "./DeliveryPage";
+import { ServiceForm, useEdges } from "./ServiceForm";
+import { rolloutsHref } from "./Services";
+import { fromRequest, toRequest } from "./serviceModel";
+import { MultiPick } from "./MultiPick";
+
+const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
+const stateText: Record<ServiceRollout["state"], string> = {
+  running: "Running",
+  paused: "Paused",
+  completed: "Completed",
+  rolled_back: "Rolled back",
+  superseded: "Superseded",
+};
+
+export function RolloutsView({ session, labels, data, draftId, serviceId }: { session: Session; labels: Labels; data: DeliveryData; draftId: string; serviceId: string }) {
+  const edit = can(session, "service.edit");
+  const [drafts, setDrafts] = useState<ServiceDraft[]>([]);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [nonce, setNonce] = useState(0);
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  useEffect(() => {
+    const ctl = new AbortController();
+    delivery.drafts(undefined, ctl.signal).then(
+      (d) => {
+        if (ctl.signal.aborted) return;
+        setDrafts(d.sort((a, b) => b.updated_at.localeCompare(a.updated_at)));
+        setError(null);
+        setLoaded(true);
+      },
+      (e: unknown) => {
+        if (ctl.signal.aborted) return;
+        setError(toApiError(e));
+        setLoaded(true);
+      },
+    );
+    return () => ctl.abort();
+  }, [nonce]);
+  const draft = drafts.find((d) => d.id === draftId);
+  const svcName = (id: string) => data.services.find((s) => s.id === id)?.name ?? "new service";
+  return (
+    <div className="stack wide">
+      <h2 id="area-rollouts" tabIndex={-1}>
+        Rollouts
+      </h2>
+      <p className="muted">
+        Every change to a published service is a draft: preview what it does to each server, then release it in stages. Servers not yet
+        released keep the previous revision; rollback restores it everywhere at once.
+      </p>
+      <InlineError error={error} />
+      <section className="panel stack wide" aria-labelledby="drafts-h">
+        <h3 id="drafts-h">
+          Drafts <span className="muted small">({drafts.length})</span>
+        </h3>
+        {!loaded ? <Loading label="Loading drafts" /> : null}
+        {loaded && drafts.length === 0 ? <Empty title="No drafts">Use Change… on a service to start one.</Empty> : null}
+        {drafts.length ? (
+          <ul className="service-list">
+            {drafts.map((d) => {
+              const href = rolloutsHref(d.id);
+              return (
+                <li key={d.id} className="service-row">
+                  <div className="service-main">
+                    <div>
+                      <strong>{d.spec.name || svcName(d.service_id)}</strong>{" "}
+                      <span className="muted small">
+                        {d.base_revision ? `based on revision ${d.base_revision}` : "new service"} · updated {when(d.updated_at)}
+                      </span>
+                    </div>
+                    <div className="actions">
+                      <a className={`button${d.id === draftId ? " primary" : ""}`} href={href} onClick={linkHandler(href)} aria-current={d.id === draftId ? "true" : undefined}>
+                        {d.id === draftId ? "Open" : "Open draft"}
+                      </a>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </section>
+      {draftId && loaded && !draft ? <Empty title="Draft not found">It was rolled out or discarded.</Empty> : null}
+      {draft ? (
+        <DraftPanel
+          key={draft.id}
+          draft={draft}
+          labels={labels}
+          data={data}
+          edit={!!edit}
+          onChanged={(d) => {
+            setDrafts((ds) => ds.map((x) => (x.id === d.id ? d : x)));
+          }}
+          onGone={(serviceId) => {
+            reload();
+            data.reload();
+            navigate(serviceId ? `/delivery?service=${encodeURIComponent(serviceId)}#rollouts` : "/delivery#rollouts");
+          }}
+        />
+      ) : null}
+      <ServiceRollouts labels={labels} data={data} edit={!!edit} focus={serviceId} />
+    </div>
+  );
+}
+
+function DraftPanel({
+  draft,
+  labels,
+  data,
+  edit,
+  onChanged,
+  onGone,
+}: {
+  draft: ServiceDraft;
+  labels: Labels;
+  data: DeliveryData;
+  edit: boolean;
+  onChanged: (d: ServiceDraft) => void;
+  onGone: (serviceId?: string) => void;
+}) {
+  const edges = useEdges();
+  const [d, setD] = useState(draft);
+  const [pv, setPv] = useState<ServicePreview | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Reset the form only when the draft is replaced or rebased, not on each save.
+  const initial = useMemo(() => fromRequest(d.spec), [d.id, d.base_revision]);
+  const loadPreview = useCallback(async (id: string) => {
+    try {
+      setPv(await delivery.preview(id));
+    } catch (e) {
+      setError(toApiError(e));
+    }
+  }, []);
+  useEffect(() => void loadPreview(d.id), [d.id, d.revision, loadPreview]);
+  const act = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (e) {
+      setError(toApiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const current = data.services.find((s) => s.id === d.service_id);
+  return (
+    <section className="panel stack wide" aria-labelledby="draft-h">
+      <h3 id="draft-h">
+        Draft · {d.spec.name || "new service"} <span className="muted small">draft revision {d.revision}</span>
+      </h3>
+      {edit ? (
+        <ServiceForm
+          idPrefix="draft"
+          labels={labels}
+          certificates={data.certificates}
+          edges={edges.nodes}
+          initial={initial}
+          submitLabel="Save draft"
+          busyLabel="Saving…"
+          onSubmit={async (f) => {
+            const nd = await delivery.updateDraft(d, toRequest(f));
+            setD(nd);
+            onChanged(nd);
+          }}
+          extraActions={
+            <ConfirmButton
+              label="Discard draft"
+              message="Discard this draft? The service is not changed."
+              disabled={busy}
+              onConfirm={() =>
+                act(async () => {
+                  await delivery.deleteDraft(d);
+                  onGone();
+                })
+              }
+            />
+          }
+        />
+      ) : null}
+      {pv ? <Preview pv={pv} labels={labels} /> : <Loading label="Validating draft" />}
+      {pv?.stale && current && edit ? (
+        <div className="notice">
+          The service changed since this draft (revision {pv.base_revision} → {pv.current_revision}).{" "}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              act(async () => {
+                const nd = await delivery.rebaseDraft(d, current.revision);
+                setD(nd);
+                onChanged(nd);
+              })
+            }
+          >
+            Rebase onto revision {current.revision}
+          </button>
+        </div>
+      ) : null}
+      {edit && pv ? (
+        <StrategyForm
+          disabled={busy || !pv.valid || !!pv.stale}
+          labels={labels}
+          targets={pv.targets.map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
+          onStart={(strategy) =>
+            act(async () => {
+              const ro = await delivery.startRollout(d, strategy);
+              onGone(ro.service_id);
+            })
+          }
+        />
+      ) : null}
+      <InlineError error={error ?? edges.error} />
+    </section>
+  );
+}
+
+const changeTone: Record<string, string> = { add: "good", remove: "bad", update: "warn", unchanged: "muted", none: "muted" };
+
+function Preview({ pv, labels }: { pv: ServicePreview; labels: Labels }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? pv.targets : pv.targets.slice(0, 50);
+  return (
+    <div className="stack" aria-live="polite">
+      <h4>
+        Preview{" "}
+        {pv.valid ? <span className="badge badge-good">valid</span> : <span className="badge badge-bad">{pv.problems.filter((p) => p.severity === "error").length} problem(s)</span>}
+      </h4>
+      <p className="small">
+        Changes: {pv.changes.length ? pv.changes.join(", ") : "none"} · {pv.summary.add} added · {pv.summary.update} updated · {pv.summary.remove} removed ·{" "}
+        {pv.summary.unchanged} unchanged · {pv.summary.serving_after} serving after
+      </p>
+      {pv.problems.length ? (
+        <ul className="checks">
+          {pv.problems.map((p, i) => (
+            <li key={i}>
+              <span className={`badge badge-${p.severity === "error" ? "bad" : "warn"}`}>{p.severity}</span> {p.field ? <code>{p.field}</code> : null} {p.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {pv.targets.length ? (
+        <div className="table-wrap">
+          <table className="table">
+            <caption className="muted small">
+              Servers selected before or after ({pv.targets.length}){shown.length < pv.targets.length ? `, first ${shown.length} shown` : ""}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Server</th>
+                <th scope="col">Site</th>
+                <th scope="col">Before</th>
+                <th scope="col">After</th>
+                <th scope="col">Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((t) => (
+                <tr key={t.node_id}>
+                  <td>
+                    <a href={nodePath(t.node_id)} onClick={linkHandler(nodePath(t.node_id))}>
+                      {t.name}
+                    </a>
+                  </td>
+                  <td>{labels.siteName(t.site_id)}</td>
+                  <td>{t.before ? (targetStateText[t.before] ?? t.before) : "—"}</td>
+                  <td>{t.after ? (targetStateText[t.after] ?? t.after) : "—"}</td>
+                  <td>
+                    <span className={`badge badge-${changeTone[t.change] ?? "muted"}`}>{t.change}</span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {pv.targets.length > 50 ? (
+        <button type="button" onClick={() => setAll(!all)}>
+          {all ? "Show first 50" : `Show all ${pv.targets.length}`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+interface StageRow {
+  key: number;
+  percent: string;
+  nodes: string[];
+}
+let stageKey = 0;
+
+/** Strategy form state -> RolloutStrategy (exported for tests). */
+export function strategyOf(stages: { percent: string; nodes: string[] }[], o: { manual: boolean; bake: string; timeout: string; maxFailed: string; disconnected: DisconnectedPolicy }): RolloutStrategy {
+  const n = (s: string) => (s.trim() ? Math.trunc(Number(s)) : 0);
+  const st: RolloutStage[] = stages.map((s) => ({ percent: n(s.percent), ...(s.nodes.length ? { node_ids: [...s.nodes] } : {}) }));
+  return {
+    stages: st,
+    ...(o.manual ? { manual: true } : {}),
+    ...(n(o.bake) ? { bake_seconds: n(o.bake) } : {}),
+    ...(n(o.timeout) ? { stage_timeout_seconds: n(o.timeout) } : {}),
+    ...(n(o.maxFailed) ? { max_failed_nodes: n(o.maxFailed) } : {}),
+    disconnected: o.disconnected,
+  };
+}
+
+function StrategyForm({
+  disabled,
+  targets,
+  onStart,
+}: {
+  disabled: boolean;
+  labels: Labels;
+  targets: { value: string; label: string; hint: string }[];
+  onStart: (s: RolloutStrategy) => void;
+}) {
+  const [stages, setStages] = useState<StageRow[]>([
+    { key: ++stageKey, percent: "10", nodes: [] },
+    { key: ++stageKey, percent: "50", nodes: [] },
+    { key: ++stageKey, percent: "100", nodes: [] },
+  ]);
+  const [manual, setManual] = useState(false);
+  const [bake, setBake] = useState("60");
+  const [timeout, setTimeoutS] = useState("");
+  const [maxFailed, setMaxFailed] = useState("0");
+  const [disconnected, setDisconnected] = useState<DisconnectedPolicy>("skip");
+  const setStage = (k: number, p: Partial<StageRow>) => setStages((s) => s.map((x) => (x.key === k ? { ...x, ...p } : x)));
+  return (
+    <form
+      className="stack"
+      aria-labelledby="strategy-h"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onStart(strategyOf(stages, { manual, bake, timeout, maxFailed, disconnected }));
+      }}
+    >
+      <h4 id="strategy-h">Staged rollout</h4>
+      <p className="muted small">
+        Stages release cumulatively: the first percent of servers (rounded up) plus servers named for the stage, which go first (canaries). The
+        last stage must be 100%.
+      </p>
+      <ol className="service-list">
+        {stages.map((s, i) => (
+          <li key={s.key} className="service-row">
+            <div className="form-grid">
+              <Field label={`Stage ${i + 1} percent`}>
+                {(p) => <input {...p} inputMode="numeric" value={s.percent} onChange={(e) => setStage(s.key, { percent: e.target.value })} />}
+              </Field>
+              <Field label={`Stage ${i + 1} canary servers`} hint="Optional; released first.">
+                {(p) => <MultiPick id={p.id} label={`stage ${i + 1} servers`} values={s.nodes} onChange={(v) => setStage(s.key, { nodes: v })} options={targets} />}
+              </Field>
+              <div className="form-actions">
+                <button type="button" disabled={stages.length <= 1} onClick={() => setStages(stages.filter((x) => x.key !== s.key))} aria-label={`Remove stage ${i + 1}`}>
+                  Remove stage
+                </button>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div>
+        <button type="button" disabled={stages.length >= 10} onClick={() => setStages([...stages, { key: ++stageKey, percent: "100", nodes: [] }])}>
+          Add stage
+        </button>
+      </div>
+      <div className="form-grid">
+        <Field label="Bake time (s)" hint="Wait after a stage completes before the next.">
+          {(p) => <input {...p} inputMode="numeric" value={bake} onChange={(e) => setBake(e.target.value)} />}
+        </Field>
+        <Field label="Stage timeout (s)" hint="Late servers count as failed. Empty: 900.">
+          {(p) => <input {...p} inputMode="numeric" value={timeout} placeholder="900" onChange={(e) => setTimeoutS(e.target.value)} />}
+        </Field>
+        <Field label="Tolerated failed servers" hint="More failures pause the rollout.">
+          {(p) => <input {...p} inputMode="numeric" value={maxFailed} onChange={(e) => setMaxFailed(e.target.value)} />}
+        </Field>
+        <Field label="Disconnected servers">
+          {(p) => (
+            <select {...p} value={disconnected} onChange={(e) => setDisconnected(e.target.value as DisconnectedPolicy)}>
+              <option value="skip">Skip (apply on reconnect)</option>
+              <option value="wait">Wait (hold the stage)</option>
+            </select>
+          )}
+        </Field>
+        <fieldset className="field">
+          <legend>Advance</legend>
+          <label className="check">
+            <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />
+            Manual: advance each stage by hand
+          </label>
+        </fieldset>
+        <div className="form-actions">
+          <button type="submit" className="primary" disabled={disabled}>
+            Start rollout
+          </button>
+          {disabled ? <span className="muted small">Fix the problems above (or rebase) first.</span> : null}
+        </div>
+      </div>
+    </form>
+  );
+}
+
+function ServiceRollouts({ labels, data, edit, focus }: { labels: Labels; data: DeliveryData; edit: boolean; focus: string }) {
+  const [svc, setSvc] = useState(focus);
+  useEffect(() => {
+    if (focus) setSvc(focus);
+  }, [focus]);
+  return (
+    <section className="panel stack wide" aria-labelledby="svc-rollout-h">
+      <h3 id="svc-rollout-h">Service rollout and drift</h3>
+      <Field label="Service">
+        {(p) => (
+          <Combobox
+            id={p.id}
+            value={svc}
+            onChange={setSvc}
+            placeholder="Search services…"
+            options={data.services.map((s) => ({ value: s.id, label: s.name, hint: `rev ${s.revision} · ${s.domains.join(", ")}` }))}
+          />
+        )}
+      </Field>
+      {svc ? <RolloutCard key={svc} serviceId={svc} data={data} edit={edit} /> : <p className="muted small">Choose a service to see its latest rollout.</p>}
+    </section>
+  );
+}
+
+function RolloutCard({ serviceId, data, edit }: { serviceId: string; data: DeliveryData; edit: boolean }) {
+  const [resent, setResent] = useState<number | null>(null);
+  const edges = useEdges();
+  const nodeName = (id: string) => edges.nodes.find((n) => n.node.id === id)?.node.name ?? id;
+  const [ro, setRo] = useState<ServiceRollout | null | undefined>(undefined);
+  const [drift, setDrift] = useState<ServiceDrift | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const [r, d] = await Promise.all([delivery.rollout(serviceId), delivery.drift(serviceId)]);
+      setRo(r);
+      setDrift(d);
+      setError(null);
+    } catch (e) {
+      setError(toApiError(e));
+    }
+  }, [serviceId]);
+  useEffect(() => void load(), [load]);
+  usePoll(() => void load(), 3000, rolloutActive(ro));
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await fn();
+      await load();
+      data.reload();
+    } catch (e) {
+      setError(toApiError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const name = (id: string) => data.services.find((s) => s.id === serviceId)?.name ?? id;
+  const doAction = (a: RolloutAction) => () => ro && act(() => delivery.rolloutAction(ro, a));
+  if (ro === undefined && !error) return <Loading label="Loading rollout" />;
+  const nodes = ro?.nodes ?? [];
+  return (
+    <div className="stack" aria-live="polite">
+      <InlineError error={error} />
+      {ro === null ? <p className="muted small">{name(serviceId)} has never been rolled out (it was published directly).</p> : null}
+      {ro ? (
+        <>
+          <div className="service-main">
+            <div>
+              <strong>
+                Revision {ro.from_revision || "new"} → {ro.to_revision}
+              </strong>{" "}
+              <span className={`badge badge-${stateTone[ro.state]}`}>{stateText[ro.state]}</span>
+              {ro.rollback_revision ? <span className="muted small"> · restored as revision {ro.rollback_revision}</span> : null}
+              <div className="muted small">
+                Stage {ro.stage + 1} of {ro.strategy.stages?.length ?? 1}
+                {ro.strategy.manual ? " · manual" : ` · bake ${ro.strategy.bake_seconds ?? 0}s`} · started {when(ro.created_at)}
+                {ro.message ? ` · ${ro.message}` : ""}
+              </div>
+              <div className="small">
+                {ro.progress.applied} applied · {ro.progress.applying} applying · {ro.progress.pending} pending · {ro.progress.failed} failed ·{" "}
+                {ro.progress.disconnected} disconnected · {ro.progress.skipped} skipped
+              </div>
+            </div>
+            {edit ? (
+              <div className="actions">
+                {rolloutActive(ro) ? (
+                  <button type="button" disabled={busy} onClick={doAction("advance")}>
+                    Advance stage
+                  </button>
+                ) : null}
+                {ro.state === "running" ? (
+                  <button type="button" disabled={busy} onClick={doAction("pause")}>
+                    Pause
+                  </button>
+                ) : null}
+                {ro.state === "paused" ? (
+                  <button type="button" disabled={busy} onClick={doAction("resume")}>
+                    Resume
+                  </button>
+                ) : null}
+                {ro.state !== "rolled_back" && ro.state !== "superseded" ? (
+                  <ConfirmButton
+                    label="Roll back"
+                    name={`Roll back ${name(serviceId)}`}
+                    message={ro.from_revision ? `Restore revision ${ro.from_revision} on every server at once?` : "Unpublish this new service on every server?"}
+                    disabled={busy}
+                    onConfirm={doAction("rollback")}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {nodes.length ? (
+            <div className="table-wrap">
+              <table className="table">
+                <caption className="muted small">
+                  Servers in the rollout ({nodes.length}){nodes.length > 200 ? ", first 200 shown" : ""}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Server</th>
+                    <th scope="col">Stage</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Expected</th>
+                    <th scope="col">Applied</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nodes.slice(0, 200).map((n) => (
+                    <tr key={n.node_id}>
+                      <td>
+                        <a href={nodePath(n.node_id)} onClick={linkHandler(nodePath(n.node_id))} className="mono small">
+                          {nodeName(n.node_id)}
+                        </a>
+                      </td>
+                      <td>{n.stage + 1}</td>
+                      <td>
+                        <span className={`badge badge-${n.status === "applied" ? "good" : n.status === "failed" ? "bad" : n.status === "pending" || n.status === "skipped" ? "muted" : "warn"}`}>
+                          {n.status ?? "—"}
+                        </span>
+                        {n.error ? <span className="muted small"> {n.error}</span> : null}
+                      </td>
+                      <td>{n.expected_revision || "withdrawn"}</td>
+                      <td>{n.applied_revision || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {drift ? (
+        <div className="stack">
+          <h4>
+            Drift <span className="muted small">{drift.in_sync} in sync · {drift.drifted} drifted</span>
+          </h4>
+          {drift.nodes.filter((n) => n.state !== "in_sync").length ? (
+            <ul className="checks">
+              {drift.nodes
+                .filter((n) => n.state !== "in_sync")
+                .slice(0, 50)
+                .map((n) => (
+                  <li key={n.node_id}>
+                    <span className={`badge badge-${n.state === "failed" ? "bad" : "warn"}`}>{n.state}</span>{" "}
+                    <a href={nodePath(n.node_id)} onClick={linkHandler(nodePath(n.node_id))} className="mono small">
+                      {nodeName(n.node_id)}
+                    </a>{" "}
+                    wants revision {n.desired_revision}, applied {n.applied_revision || "none"} · {n.connectivity}
+                    {n.error ? ` · ${n.error}` : ""}
+                  </li>
+                ))}
+            </ul>
+          ) : (
+            <p className="muted small">Every server applied what the controller wants.</p>
+          )}
+          {edit && drift.drifted > 0 ? (
+            <div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  act(async () => {
+                    const r = await delivery.reconcile(serviceId);
+                    setResent(r.redelivered?.length ?? 0);
+                  })
+                }
+              >
+                Re-send snapshots to drifted servers
+              </button>
+            </div>
+          ) : null}
+          {resent !== null ? (
+            <p className="form-ok" role="status">
+              Re-sent to {resent} server(s).
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}

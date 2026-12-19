@@ -1,0 +1,19 @@
+{
+  "schema": "meridian.config/v1",
+  "roles": ["agent", "lookup", "edge"],
+  "data_dir": "/var/lib/meridian",
+  "controller_url": "https://ctl.example.net:7404",
+  "shutdown_timeout": "30s",
+  "log": { "level": "info", "format": "text" },
+  "agent": {
+    "listen": "0.0.0.0:7401",
+    "advertise": "sfo1.cdn.example.net:7401"
+  },
+  "lookup": { "listen": "0.0.0.0:7402" },
+  "edge": {
+    "listen": "0.0.0.0:7403",
+    "tls_listen": "0.0.0.0:7443",
+    "public_https_port": 443,
+    "capacity_bytes_per_second": 125000000
+  }
+}

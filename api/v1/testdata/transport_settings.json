@@ -1,0 +1,13 @@
+{
+  "schema": "meridian.transport_settings/v1",
+  "revision": 3,
+  "concurrency": 8,
+  "poll_interval_seconds": 20,
+  "handshake_timeout_seconds": 15,
+  "response_timeout_seconds": 60,
+  "idle_timeout_seconds": 90,
+  "max_idle_per_peer": 4,
+  "note": "faster catch-up after FRA outage",
+  "updated_at": "2026-12-18T11:30:00Z",
+  "updated_by": "usr_04000000000000000000000004"
+}

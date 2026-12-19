@@ -1,0 +1,13 @@
+{
+  "schema": "meridian.revision/v1",
+  "kind": "share",
+  "resource_id": "share_0g00000000000000000000000g",
+  "number": 3,
+  "parent": 2,
+  "created_at": "2026-12-18T10:30:00Z",
+  "actor": {
+    "kind": "user",
+    "id": "usr_0m00000000000000000000000m"
+  },
+  "summary": "exclusions updated"
+}

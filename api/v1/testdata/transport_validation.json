@@ -1,0 +1,21 @@
+{
+  "schema": "meridian.transport_validation/v1",
+  "valid": true,
+  "errors": [],
+  "warnings": [
+    {
+      "field": "idle_timeout_seconds",
+      "message": "below the poll interval"
+    }
+  ],
+  "changes": [
+    {
+      "field": "concurrency",
+      "from": 4,
+      "to": 8
+    }
+  ],
+  "base_revision": 3,
+  "targets": 12,
+  "offline": 2
+}

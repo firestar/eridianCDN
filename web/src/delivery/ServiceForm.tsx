@@ -1,0 +1,408 @@
+// Service editor (card 29): origin selection (share folder or proxy
+// endpoints with health checks and cache policy), domains and listeners,
+// TLS options and placement targets. Used to publish a new service and to
+// edit drafts of existing ones (changes then go out as a staged rollout).
+
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import type { ApiError } from "../api/client";
+import type { FleetNode } from "../api/types";
+import { Combobox } from "../components/Combobox";
+import type { Labels } from "../servers/common";
+import { Field, fieldError, InlineError, toApiError } from "../setup";
+import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type EndpointKind } from "./api";
+import { MultiPick } from "./MultiPick";
+import { missing, newEndpoint, type EndpointRow, type ServiceFormState } from "./serviceModel";
+
+/** Edge-role servers for placement pickers (at most 1000). */
+export function useEdges(): { nodes: FleetNode[]; error: ApiError | null } {
+  const [state, setState] = useState<{ nodes: FleetNode[]; error: ApiError | null }>({ nodes: [], error: null });
+  useEffect(() => {
+    const ctl = new AbortController();
+    delivery.nodesWithRole("edge", undefined, ctl.signal).then(
+      (nodes) => !ctl.signal.aborted && setState({ nodes, error: null }),
+      (e: unknown) => !ctl.signal.aborted && setState({ nodes: [], error: toApiError(e) }),
+    );
+    return () => ctl.abort();
+  }, []);
+  return state;
+}
+
+/** Field errors arrive as "x" from services and "spec.x" from drafts. */
+function errFor(e: ApiError | null, f: string): string | undefined {
+  return fieldError(e, f) ?? fieldError(e, `spec.${f}`);
+}
+
+export function ServiceForm({
+  labels,
+  certificates,
+  edges,
+  initial,
+  submitLabel,
+  busyLabel,
+  onSubmit,
+  idPrefix,
+  extraActions,
+}: {
+  labels: Labels;
+  certificates: Certificate[];
+  edges: FleetNode[];
+  initial: ServiceFormState;
+  submitLabel: string;
+  busyLabel: string;
+  /** Resolves when saved; throws to show the error. */
+  onSubmit: (f: ServiceFormState) => Promise<void>;
+  idPrefix: string;
+  extraActions?: ReactNode;
+}) {
+  const [f, setF] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  useEffect(() => setF(initial), [initial]);
+  const up = (patch: Partial<ServiceFormState>) => setF((s) => ({ ...s, ...patch }));
+  const fe = (k: string) => errFor(error, k);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(f);
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const lacking = missing(f);
+  const https = f.listeners.includes("https");
+  const domains = splitList(f.domains);
+  const certOpts = [
+    { value: "", label: "Edge-local certificates", hint: "edge.certificates files on each edge" },
+    ...certificates.map((c) => {
+      const covers = domains.length > 0 && domains.every((d) => certCovers(c.current?.dns_names ?? c.domains, d));
+      return { value: c.id, label: c.name, hint: `${c.state}${covers ? " · covers all domains" : domains.length ? " · does not cover every domain" : ""} · ${c.domains.join(", ")}` };
+    }),
+  ];
+  const nodeOpts = edges.map((n) => ({ value: n.node.id, label: n.node.name, hint: `${labels.siteName(n.node.site_id)} · ${n.node.hostname}` }));
+  for (const id of [...f.nodes, ...f.excludes]) if (!nodeOpts.some((o) => o.value === id)) nodeOpts.push({ value: id, label: id, hint: "not an edge" });
+  const h = `${idPrefix}-form-h`;
+
+  return (
+    <form className="stack" onSubmit={submit} aria-labelledby={h}>
+      <h4 id={h} className="visually-hidden">
+        {submitLabel}
+      </h4>
+      <fieldset className="panel stack">
+        <legend>Service</legend>
+        <div className="form-grid">
+          <Field label="Service name" error={fe("name")}>
+            {(p) => <input {...p} value={f.name} maxLength={128} required onChange={(e) => up({ name: e.target.value })} />}
+          </Field>
+          <Field label="Description" error={fe("description")}>
+            {(p) => <input {...p} value={f.description} onChange={(e) => up({ description: e.target.value })} />}
+          </Field>
+          <Field label="Domains" hint="Comma-separated host names, e.g. cdn.example.com." error={fe("domains")}>
+            {(p) => <input {...p} value={f.domains} required spellCheck={false} onChange={(e) => up({ domains: e.target.value })} />}
+          </Field>
+          <Field label="Path prefix" hint="Starts and ends with /." error={fe("path_prefix")}>
+            {(p) => <input {...p} value={f.prefix} spellCheck={false} onChange={(e) => up({ prefix: e.target.value })} />}
+          </Field>
+          <Field label="Policy lifetime (s)" hint="Edges stop serving after this long without controller contact. Empty: 3600." error={fe("policy_ttl_seconds")}>
+            {(p) => <input {...p} inputMode="numeric" value={f.ttl} placeholder="3600" onChange={(e) => up({ ttl: e.target.value })} />}
+          </Field>
+          <fieldset className="field">
+            <legend>Listeners</legend>
+            {LISTENERS.map((l) => (
+              <label key={l.value} className="check">
+                <input
+                  type="checkbox"
+                  checked={f.listeners.includes(l.value)}
+                  onChange={(e) => up({ listeners: e.target.checked ? [...f.listeners, l.value] : f.listeners.filter((x) => x !== l.value) })}
+                />
+                {l.label}
+              </label>
+            ))}
+            {fe("listeners") ? <p className="field-error">{fe("listeners")}</p> : null}
+          </fieldset>
+        </div>
+      </fieldset>
+
+      <fieldset className="panel stack">
+        <legend>Origin</legend>
+        <div className="form-grid">
+          <Field label="Origin type" hint="A replicated share folder, or upstream servers and buckets fetched by the edges." error={fe("origin.kind")}>
+            {(p) => (
+              <select
+                {...p}
+                value={f.originKind}
+                onChange={(e) => {
+                  const k = e.target.value as ServiceFormState["originKind"];
+                  up({ originKind: k, ...(k === "proxy" && f.endpoints.length === 0 ? { endpoints: [newEndpoint()] } : {}) });
+                }}
+              >
+                <option value="share">Share folder</option>
+                <option value="proxy">Proxy (upstream or object storage)</option>
+              </select>
+            )}
+          </Field>
+          {f.originKind === "share" ? (
+            <>
+              <Field label="Share" hint="The replicated share whose folder is served." error={fe("origin.share_id")}>
+                {(p) => (
+                  <Combobox
+                    id={p.id}
+                    value={f.share}
+                    onChange={(v) => up({ share: v })}
+                    placeholder="Search shares…"
+                    options={labels.shares.map((s) => ({ value: s.id, label: s.name, hint: s.id }))}
+                    {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+                    {...(p["aria-invalid"] ? { invalid: true } : {})}
+                  />
+                )}
+              </Field>
+              <Field label="Subfolder" hint="Optional share-relative folder; nothing outside it is reachable." error={fe("origin.path")}>
+                {(p) => <input {...p} value={f.sub} placeholder="(whole share)" onChange={(e) => up({ sub: e.target.value })} />}
+              </Field>
+              <Field label="Index document" hint="Served for directory requests; empty: directories are 404." error={fe("index_document")}>
+                {(p) => <input {...p} value={f.index} spellCheck={false} onChange={(e) => up({ index: e.target.value })} />}
+              </Field>
+            </>
+          ) : null}
+        </div>
+        {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} /> : null}
+      </fieldset>
+
+      {https ? (
+        <fieldset className="panel stack">
+          <legend>TLS</legend>
+          <div className="form-grid">
+            <Field label="Certificate" hint="Must cover every domain. Manage certificates under Domains." error={fe("tls.certificate_id")}>
+              {(p) => (
+                <Combobox
+                  id={p.id}
+                  value={f.tlsCert}
+                  onChange={(v) => up({ tlsCert: v })}
+                  placeholder="Search certificates…"
+                  options={certOpts}
+                  {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+                />
+              )}
+            </Field>
+            <fieldset className="field">
+              <legend>HTTPS options</legend>
+              <label className="check">
+                <input type="checkbox" checked={f.tlsRedirect} disabled={!f.listeners.includes("http")} onChange={(e) => up({ tlsRedirect: e.target.checked })} />
+                Redirect HTTP to HTTPS (308){f.listeners.includes("http") ? "" : " · needs the HTTP listener"}
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={f.tlsH2} onChange={(e) => up({ tlsH2: e.target.checked })} />
+                HTTP/2
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={f.tlsH3} onChange={(e) => up({ tlsH3: e.target.checked })} />
+                HTTP/3 (edge.quic_listen, Alt-Svc)
+              </label>
+              {fe("tls") || fe("tls.redirect_http") ? <p className="field-error">{fe("tls") ?? fe("tls.redirect_http")}</p> : null}
+            </fieldset>
+          </div>
+        </fieldset>
+      ) : null}
+
+      <fieldset className="panel stack">
+        <legend>Placement</legend>
+        <p className="muted small">Edges in any chosen site or group, plus chosen servers, minus exclusions. Only edge-role servers serve.</p>
+        <div className="form-grid">
+          <Field label="Target sites" error={fe("targets.site_ids")}>
+            {(p) => (
+              <MultiPick id={p.id} label="sites" values={f.sites} onChange={(v) => up({ sites: v })} options={labels.sites.map((s) => ({ value: s.id, label: s.name, hint: s.id }))} />
+            )}
+          </Field>
+          <Field label="Target groups" error={fe("targets.group_ids")}>
+            {(p) => (
+              <MultiPick id={p.id} label="groups" values={f.groups} onChange={(v) => up({ groups: v })} options={labels.groups.map((g) => ({ value: g.id, label: g.name, hint: g.id }))} />
+            )}
+          </Field>
+          <Field label="Target servers" hint="Individual edges added to the selection." error={fe("targets.node_ids")}>
+            {(p) => <MultiPick id={p.id} label="servers" values={f.nodes} onChange={(v) => up({ nodes: v })} options={nodeOpts} />}
+          </Field>
+          <Field label="Excluded servers" hint="Never serve this service, even when selected." error={fe("targets.exclude_node_ids")}>
+            {(p) => <MultiPick id={p.id} label="excluded servers" values={f.excludes} onChange={(v) => up({ excludes: v })} options={nodeOpts} />}
+          </Field>
+        </div>
+      </fieldset>
+
+      <InlineError error={error} />
+      <div className="form-actions">
+        <button type="submit" className="primary" disabled={busy || lacking.length > 0}>
+          {busy ? busyLabel : submitLabel}
+        </button>
+        {extraActions}
+        {lacking.length ? <span className="muted small">Needs {lacking.join(", ")}.</span> : null}
+      </div>
+    </form>
+  );
+}
+
+function ProxyOrigin({ f, up, error }: { f: ServiceFormState; up: (p: Partial<ServiceFormState>) => void; error: ApiError | null }) {
+  const setRow = (key: number, patch: Partial<EndpointRow>) => up({ endpoints: f.endpoints.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
+  const move = (i: number, d: number) => {
+    const a = [...f.endpoints];
+    const [r] = a.splice(i, 1);
+    a.splice(i + d, 0, r!);
+    up({ endpoints: a });
+  };
+  const fe = (k: string) => errFor(error, k);
+  return (
+    <div className="stack">
+      <h4>Endpoints</h4>
+      <p className="muted small">Tried in order: the first healthy endpoint serves, later ones are fallbacks. Credentials stay in each edge's config (credential reference).</p>
+      {fe("origin.endpoints") ? <p className="field-error">{fe("origin.endpoints")}</p> : null}
+      <ol className="service-list">
+        {f.endpoints.map((r, i) => {
+          const pre = `origin.endpoints[${i}]`;
+          return (
+            <li key={r.key} className="service-row">
+              <div className="service-main">
+                <strong>
+                  {i + 1}. {r.name || "endpoint"} {i === 0 ? <span className="badge badge-good">primary</span> : <span className="badge badge-muted">fallback</span>}
+                </strong>
+                <div className="actions">
+                  <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move ${r.name || `endpoint ${i + 1}`} up`}>
+                    Up
+                  </button>
+                  <button type="button" disabled={i === f.endpoints.length - 1} onClick={() => move(i, 1)} aria-label={`Move ${r.name || `endpoint ${i + 1}`} down`}>
+                    Down
+                  </button>
+                  <button type="button" className="danger" onClick={() => up({ endpoints: f.endpoints.filter((x) => x.key !== r.key) })} aria-label={`Remove ${r.name || `endpoint ${i + 1}`}`}>
+                    Remove
+                  </button>
+                </div>
+              </div>
+              <div className="form-grid">
+                <Field label="Name" hint="Lowercase letters, digits, -." error={fe(`${pre}.name`)}>
+                  {(p) => <input {...p} value={r.name} spellCheck={false} onChange={(e) => setRow(r.key, { name: e.target.value })} />}
+                </Field>
+                <Field label="Type" error={fe(`${pre}.kind`)}>
+                  {(p) => (
+                    <select {...p} value={r.kind} onChange={(e) => setRow(r.key, { kind: e.target.value as EndpointKind })}>
+                      {ENDPOINT_KINDS.map((k) => (
+                        <option key={k.value} value={k.value}>
+                          {k.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </Field>
+                <Field
+                  label={r.kind === "object" ? "Storage endpoint URL" : "Base URL"}
+                  hint={r.kind === "object" ? "Without path, e.g. https://s3.eu-west-1.amazonaws.com" : "e.g. https://origin.example.com/assets"}
+                  error={fe(`${pre}.url`)}
+                >
+                  {(p) => <input {...p} value={r.url} spellCheck={false} onChange={(e) => setRow(r.key, { url: e.target.value })} />}
+                </Field>
+                {r.kind === "upstream" ? (
+                  <Field label="Host header" hint="Optional; default: the URL host." error={fe(`${pre}.host_header`)}>
+                    {(p) => <input {...p} value={r.hostHeader} spellCheck={false} onChange={(e) => setRow(r.key, { hostHeader: e.target.value })} />}
+                  </Field>
+                ) : (
+                  <>
+                    <Field label="Bucket" error={fe(`${pre}.bucket`)}>
+                      {(p) => <input {...p} value={r.bucket} spellCheck={false} onChange={(e) => setRow(r.key, { bucket: e.target.value })} />}
+                    </Field>
+                    <Field label="Region" hint="Empty: us-east-1." error={fe(`${pre}.region`)}>
+                      {(p) => <input {...p} value={r.region} spellCheck={false} onChange={(e) => setRow(r.key, { region: e.target.value })} />}
+                    </Field>
+                    <Field label="Key prefix" error={fe(`${pre}.key_prefix`)}>
+                      {(p) => <input {...p} value={r.keyPrefix} spellCheck={false} onChange={(e) => setRow(r.key, { keyPrefix: e.target.value })} />}
+                    </Field>
+                    <Field label="Credential reference" hint="Name in edge.origin_credentials; empty: public bucket." error={fe(`${pre}.credential_ref`)}>
+                      {(p) => <input {...p} value={r.credentialRef} spellCheck={false} onChange={(e) => setRow(r.key, { credentialRef: e.target.value })} />}
+                    </Field>
+                  </>
+                )}
+                <Field label="Timeout (s)" hint="Connect and response headers. Empty: 30." error={fe(`${pre}.timeout_seconds`)}>
+                  {(p) => <input {...p} inputMode="numeric" value={r.timeout} placeholder="30" onChange={(e) => setRow(r.key, { timeout: e.target.value })} />}
+                </Field>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      <div>
+        <button type="button" disabled={f.endpoints.length >= 8} onClick={() => up({ endpoints: [...f.endpoints, newEndpoint("upstream", f.endpoints.length + 1)] })}>
+          Add endpoint
+        </button>
+      </div>
+
+      <h4>Health check</h4>
+      <div className="form-grid">
+        <Field label="Probe path" hint="Relative, e.g. healthz. Empty: passive checks only." error={fe("origin.health_check.path")}>
+          {(p) => <input {...p} value={f.hcPath} spellCheck={false} onChange={(e) => up({ hcPath: e.target.value })} />}
+        </Field>
+        <Field label="Interval (s)" error={fe("origin.health_check.interval_seconds")}>
+          {(p) => <input {...p} inputMode="numeric" value={f.hcInterval} placeholder="10" onChange={(e) => up({ hcInterval: e.target.value })} />}
+        </Field>
+        <Field label="Probe timeout (s)" error={fe("origin.health_check.timeout_seconds")}>
+          {(p) => <input {...p} inputMode="numeric" value={f.hcTimeout} placeholder="5" onChange={(e) => up({ hcTimeout: e.target.value })} />}
+        </Field>
+        <Field label="Unhealthy after" hint="Consecutive failures." error={fe("origin.health_check.unhealthy_threshold")}>
+          {(p) => <input {...p} inputMode="numeric" value={f.hcUnhealthy} placeholder="3" onChange={(e) => up({ hcUnhealthy: e.target.value })} />}
+        </Field>
+        <Field label="Healthy after" hint="Consecutive successes." error={fe("origin.health_check.healthy_threshold")}>
+          {(p) => <input {...p} inputMode="numeric" value={f.hcHealthy} placeholder="2" onChange={(e) => up({ hcHealthy: e.target.value })} />}
+        </Field>
+      </div>
+
+      <h4>Edge cache</h4>
+      <label className="check">
+        <input type="checkbox" checked={f.cacheOn} onChange={(e) => up({ cacheOn: e.target.checked })} />
+        Cache responses on edges
+      </label>
+      {f.cacheOn ? (
+        <div className="form-grid">
+          <Field label="Default TTL (s)" hint="Without origin freshness headers; 0: not cached." error={fe("cache.default_ttl_seconds")}>
+            {(p) => <input {...p} inputMode="numeric" value={f.cacheDefaultTTL} onChange={(e) => up({ cacheDefaultTTL: e.target.value })} />}
+          </Field>
+          <Field label="Max TTL (s)" hint="Empty: 30 days." error={fe("cache.max_ttl_seconds")}>
+            {(p) => <input {...p} inputMode="numeric" value={f.cacheMaxTTL} onChange={(e) => up({ cacheMaxTTL: e.target.value })} />}
+          </Field>
+          <Field label="Stale while revalidate (s)" error={fe("cache.stale_while_revalidate_seconds")}>
+            {(p) => <input {...p} inputMode="numeric" value={f.cacheSWR} onChange={(e) => up({ cacheSWR: e.target.value })} />}
+          </Field>
+          <Field label="Stale if error (s)" error={fe("cache.stale_if_error_seconds")}>
+            {(p) => <input {...p} inputMode="numeric" value={f.cacheSIE} onChange={(e) => up({ cacheSIE: e.target.value })} />}
+          </Field>
+          <Field label="Query in cache key" error={fe("cache.query")}>
+            {(p) => (
+              <select {...p} value={f.cacheQuery} onChange={(e) => up({ cacheQuery: e.target.value as ServiceFormState["cacheQuery"] })}>
+                {CACHE_QUERY.map((q) => (
+                  <option key={q.value} value={q.value}>
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          {f.cacheQuery === "allowlist" ? (
+            <Field label="Query parameters" hint="Comma-separated." error={fe("cache.query_params")}>
+              {(p) => <input {...p} value={f.cacheParams} spellCheck={false} onChange={(e) => up({ cacheParams: e.target.value })} />}
+            </Field>
+          ) : null}
+          <Field label="Key headers" hint="e.g. Accept-Language. Credentials refused." error={fe("cache.key_headers")}>
+            {(p) => <input {...p} value={f.cacheHeaders} spellCheck={false} onChange={(e) => up({ cacheHeaders: e.target.value })} />}
+          </Field>
+          <Field label="Max object bytes" hint="Larger responses stream uncached. Empty: 1 GiB." error={fe("cache.max_object_bytes")}>
+            {(p) => <input {...p} inputMode="numeric" value={f.cacheMaxBytes} onChange={(e) => up({ cacheMaxBytes: e.target.value })} />}
+          </Field>
+          <fieldset className="field">
+            <legend>Origin freshness</legend>
+            <label className="check">
+              <input type="checkbox" checked={f.cacheOverride} onChange={(e) => up({ cacheOverride: e.target.checked })} />
+              Ignore origin max-age (no-store and private still honoured)
+            </label>
+          </fieldset>
+        </div>
+      ) : null}
+    </div>
+  );
+}

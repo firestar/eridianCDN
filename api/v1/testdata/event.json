@@ -1,0 +1,22 @@
+{
+  "schema": "meridian.event/v1",
+  "id": "evt_0r00000000000000000000000r",
+  "seq": 42,
+  "time": "2026-12-18T10:30:00Z",
+  "type": "node.enrolled",
+  "source": {
+    "role": "controller"
+  },
+  "actor": {
+    "kind": "user",
+    "id": "usr_0m00000000000000000000000m"
+  },
+  "subject": {
+    "kind": "node",
+    "id": "node_04000000000000000000000004"
+  },
+  "revision": 1,
+  "data": {
+    "delivery": "held"
+  }
+}

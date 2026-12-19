@@ -1,0 +1,16 @@
+{
+  "schema": "meridian.group_agent_settings/v1",
+  "group_id": "grp_04000000000000000000000004",
+  "name": "core",
+  "settings": {
+    "schema": "meridian.agent_settings/v1",
+    "revision": 1,
+    "transfer_cap_mib_per_second": 100,
+    "report_interval_seconds": 10,
+    "scan_interval_minutes": 60
+  },
+  "members": 12,
+  "inheriting": 10,
+  "overrides": 1,
+  "heartbeat_limit_seconds": 25
+}

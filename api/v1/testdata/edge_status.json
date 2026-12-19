@@ -1,0 +1,19 @@
+{
+  "schema": "meridian.edge_status/v1",
+  "node_id": "node_04000000000000000000000004",
+  "time": "2026-12-18T10:30:00Z",
+  "in_flight": 3,
+  "bytes_per_second": 52428800,
+  "capacity_bytes_per_second": 125000000,
+  "services": [
+    {
+      "service_id": "svc_10000000000000000000000010",
+      "serving": true
+    },
+    {
+      "service_id": "svc_1m00000000000000000000001m",
+      "serving": false,
+      "reason": "delivery is held on this node"
+    }
+  ]
+}

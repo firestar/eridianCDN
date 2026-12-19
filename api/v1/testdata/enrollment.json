@@ -1,0 +1,11 @@
+{
+  "schema": "meridian.enrollment/v1",
+  "node_id": "node_04000000000000000000000004",
+  "fingerprint": "sha256:abababababababababababababababababababababababababababababababab",
+  "membership": "approved",
+  "delivery": "held",
+  "ca": "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----\n",
+  "certificate": "-----BEGIN CERTIFICATE-----\nMIIC...\n-----END CERTIFICATE-----\n",
+  "not_after": "2027-01-17T10:30:00Z",
+  "renew_after": "2027-01-07T10:30:00Z"
+}

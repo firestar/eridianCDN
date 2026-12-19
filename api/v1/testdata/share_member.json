@@ -1,0 +1,16 @@
+{
+  "schema": "meridian.share_member/v1",
+  "share_id": "share_0g00000000000000000000000g",
+  "node_id": "node_04000000000000000000000004",
+  "role": "receive_only",
+  "path": "D:\\Sync\\web_assets",
+  "os": "windows",
+  "paused": false,
+  "revision": 2,
+  "status": {
+    "state": "rejected",
+    "message": "folder overlaps share share_x",
+    "reported_at": "2026-12-18T10:31:00Z",
+    "reported_revision": 2
+  }
+}

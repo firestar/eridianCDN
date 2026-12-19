@@ -1,0 +1,27 @@
+{
+  "schema": "meridian.fleet_action_result/v1",
+  "action": "decommission",
+  "succeeded": 1,
+  "failed": 1,
+  "items": [
+    {
+      "id": "node_04000000000000000000000004",
+      "ok": true,
+      "changed": true,
+      "revision": 4,
+      "detail": "removed 2 share memberships"
+    },
+    {
+      "id": "node_08000000000000000000000008",
+      "ok": false,
+      "changed": false,
+      "error": {
+        "code": "failed_precondition",
+        "message": "node delivery is active; drain and hold it before decommissioning",
+        "details": {
+          "delivery": "active"
+        }
+      }
+    }
+  ]
+}

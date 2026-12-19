@@ -1,0 +1,39 @@
+{
+  "schema": "meridian.link_health_page/v1",
+  "items": [
+    {
+      "from_node_id": "node_04000000000000000000000004",
+      "to_node_id": "node_08000000000000000000000008",
+      "from_site_id": "site_0c00000000000000000000000c",
+      "to_site_id": "site_0g00000000000000000000000g",
+      "state": "healthy",
+      "window_seconds": 900,
+      "requests": 90,
+      "failures": 0,
+      "bytes": 4194304,
+      "latency_ms": 11.5,
+      "last_sample_at": "2026-12-18T10:31:00Z"
+    },
+    {
+      "from_node_id": "node_08000000000000000000000008",
+      "to_node_id": "node_04000000000000000000000004",
+      "state": "failing",
+      "reason": "80 of 90 requests failed",
+      "window_seconds": 900,
+      "requests": 90,
+      "failures": 80,
+      "bytes": 0,
+      "latency_ms": 0,
+      "last_sample_at": "2026-12-18T10:31:00Z",
+      "last_error": "connection refused"
+    }
+  ],
+  "counts": {
+    "healthy": 1,
+    "degraded": 0,
+    "failing": 1,
+    "idle": 0,
+    "unknown": 0
+  },
+  "next_cursor": "bm9kZV9h"
+}

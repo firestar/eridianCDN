@@ -1,0 +1,36 @@
+{
+  "schema": "meridian.inventory/v1",
+  "node_id": "node_04000000000000000000000004",
+  "share_id": "share_0g00000000000000000000000g",
+  "generation": 7,
+  "full": true,
+  "scanned_at": "2026-12-18T10:30:00Z",
+  "entries": [
+    {
+      "path": "assets",
+      "kind": "dir",
+      "size": 0,
+      "mode": 493,
+      "mtime": "2026-12-18T10:30:00Z",
+      "seq": 1
+    },
+    {
+      "path": "assets/app.js",
+      "kind": "file",
+      "size": 1024,
+      "mode": 420,
+      "mtime": "2026-12-18T10:30:00Z",
+      "hash": "sha256:0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+      "seq": 2
+    },
+    {
+      "path": "latest.js",
+      "kind": "symlink",
+      "size": 0,
+      "mode": 511,
+      "mtime": "2026-12-18T10:30:00Z",
+      "target": "assets/app.js",
+      "seq": 3
+    }
+  ]
+}

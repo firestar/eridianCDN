@@ -1,0 +1,7 @@
+# Throwaway Fedora host with systemd as PID 1 for real rpm/dnf + unit tests.
+FROM fedora:41
+RUN dnf -y install --setopt=install_weak_deps=False systemd procps-ng util-linux shadow-utils diffutils curl && dnf clean all \
+ && systemctl mask systemd-logind.service getty.target console-getty.service systemd-firstboot.service \
+ && systemctl set-default multi-user.target
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/sbin/init"]

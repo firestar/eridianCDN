@@ -1,0 +1,62 @@
+{
+  "schema": "meridian.transport/v1",
+  "current": {
+    "schema": "meridian.transport_settings/v1",
+    "revision": 3,
+    "concurrency": 8,
+    "poll_interval_seconds": 20,
+    "handshake_timeout_seconds": 15,
+    "response_timeout_seconds": 60,
+    "idle_timeout_seconds": 90,
+    "max_idle_per_peer": 4,
+    "note": "faster catch-up after FRA outage",
+    "updated_at": "2026-12-18T11:30:00Z",
+    "updated_by": "usr_04000000000000000000000004"
+  },
+  "defaults": {
+    "schema": "meridian.transport_settings/v1",
+    "revision": 0,
+    "concurrency": 4,
+    "poll_interval_seconds": 10,
+    "handshake_timeout_seconds": 15,
+    "response_timeout_seconds": 60,
+    "idle_timeout_seconds": 90,
+    "max_idle_per_peer": 4
+  },
+  "history": [
+    {
+      "schema": "meridian.transport_settings/v1",
+      "revision": 0,
+      "concurrency": 4,
+      "poll_interval_seconds": 10,
+      "handshake_timeout_seconds": 15,
+      "response_timeout_seconds": 60,
+      "idle_timeout_seconds": 90,
+      "max_idle_per_peer": 4
+    }
+  ],
+  "counts": {
+    "applied": 1,
+    "pending": 0,
+    "offline": 1,
+    "failed": 0
+  },
+  "nodes": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "hostname": "sfo-edge-01",
+      "site_id": "site_04000000000000000000000004",
+      "conn": "online",
+      "state": "applied",
+      "applied_revision": 3,
+      "applied_known": true
+    },
+    {
+      "node_id": "node_08000000000000000000000008",
+      "conn": "offline",
+      "state": "offline",
+      "applied_revision": 2,
+      "applied_known": true
+    }
+  ]
+}

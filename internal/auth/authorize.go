@@ -1,0 +1,202 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"slices"
+
+	apiv1 "meridian/api/v1"
+)
+
+// Permission is an action checked before an API handler runs. Feature cards
+// add permissions here and grant them to roles.
+//
+// Effective permission = role grant ∧ active status ∧ scope. Users with
+// infrastructure scope hold their role's grants everywhere. Users with
+// customers scope hold only the customer-scopable grants (scopable), and
+// only for their customers and what those customers own; handlers check
+// that with CheckCustomer / Scope.
+type Permission string
+
+const (
+	PermAuditRead   Permission = "audit.read"   // read the event/audit log
+	PermTeamRead    Permission = "team.read"    // list team members and invitations
+	PermTeamManage  Permission = "team.manage"  // invite and manage users
+	PermClusterRead Permission = "cluster.read" // read cluster configuration and state
+	PermClusterEdit Permission = "cluster.edit" // change nodes, shares, sites, groups
+	// PermCustomerRead / PermCustomerEdit read and change customers, their
+	// quotas and suspension (card 19). Customer-scopable.
+	PermCustomerRead Permission = "customer.read"
+	PermCustomerEdit Permission = "customer.edit"
+	// PermCustomerManage creates and deletes customers and changes their
+	// domain/share ownership and quota.
+	PermCustomerManage Permission = "customer.manage"
+	// PermServiceRead / PermServiceEdit read and change published services
+	// (card 11). Customer-scopable: a customer-scoped user reaches only
+	// services its customers own.
+	PermServiceRead Permission = "service.read"
+	PermServiceEdit Permission = "service.edit"
+	// PermSetupManage runs the first-install wizard (card 14). No role is
+	// granted it, so only owners hold it.
+	PermSetupManage Permission = "setup.manage"
+)
+
+// AllPermissions lists every permission, for effective-permission reports.
+var AllPermissions = []Permission{
+	PermAuditRead, PermTeamRead, PermTeamManage, PermClusterRead, PermClusterEdit,
+	PermCustomerRead, PermCustomerEdit, PermCustomerManage, PermServiceRead, PermServiceEdit,
+	PermSetupManage,
+}
+
+// rolePermissions grants permissions to non-owner roles. Owners hold every
+// permission, including ones added later.
+var rolePermissions = map[apiv1.UserRole]map[Permission]bool{
+	apiv1.UserOperator: {
+		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
+		PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
+		PermServiceRead: true, PermServiceEdit: true,
+	},
+	apiv1.UserViewer: {
+		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true,
+		PermCustomerRead: true, PermServiceRead: true,
+	},
+}
+
+// scopable permissions survive a customers scope (limited to the scope).
+var scopable = map[Permission]bool{
+	PermCustomerRead: true, PermCustomerEdit: true, PermServiceRead: true, PermServiceEdit: true,
+}
+
+func roleGrants(u apiv1.User, p Permission) bool {
+	return u.Role == apiv1.UserOwner || rolePermissions[u.Role][p]
+}
+
+// Allowed reports whether u may perform p at all (for at least part of its
+// scope). Disabled users may do nothing.
+func Allowed(u apiv1.User, p Permission) bool {
+	if u.Status != apiv1.UserActive || !roleGrants(u, p) {
+		return false
+	}
+	return u.EffectiveScope() == apiv1.ScopeInfrastructure || scopable[p]
+}
+
+// AllowedCustomer reports whether u may perform p on customer id (or on
+// something it owns). id "" means unowned, which needs infrastructure
+// scope.
+func AllowedCustomer(u apiv1.User, p Permission, id string) bool {
+	return Allowed(u, p) && ScopeOf(u).Has(id)
+}
+
+// Scope is the set of customers a user's grants reach.
+type Scope struct {
+	all bool
+	ids []string // sorted
+}
+
+// ScopeOf returns u's customer reach.
+func ScopeOf(u apiv1.User) Scope {
+	if u.EffectiveScope() == apiv1.ScopeInfrastructure {
+		return Scope{all: true}
+	}
+	ids := slices.Clone(u.CustomerIDs)
+	slices.Sort(ids)
+	return Scope{ids: ids}
+}
+
+// All reports infrastructure scope: every customer and unowned resources.
+func (s Scope) All() bool { return s.all }
+
+// Has reports whether customer id is in scope ("" = unowned: only All).
+func (s Scope) Has(id string) bool {
+	if s.all {
+		return true
+	}
+	_, ok := slices.BinarySearch(s.ids, id)
+	return id != "" && ok
+}
+
+// CustomerIDs returns the scoped customer IDs in order (nil for All).
+func (s Scope) CustomerIDs() []string { return slices.Clone(s.ids) }
+
+// PermissionNames lists u's effective permissions (any scope), sorted as
+// AllPermissions.
+func PermissionNames(u apiv1.User) []string {
+	var out []string
+	for _, p := range AllPermissions {
+		if Allowed(u, p) {
+			out = append(out, string(p))
+		}
+	}
+	return out
+}
+
+// Effective reports u's effective permissions.
+func Effective(u apiv1.User) apiv1.EffectivePermissions {
+	scope := u.EffectiveScope()
+	e := apiv1.EffectivePermissions{
+		Schema: apiv1.SchemaEffectivePermissions, UserID: u.ID, Role: u.Role, Status: u.Status, Scope: scope,
+		Granted: []apiv1.PermissionGrant{}, Denied: []string{},
+	}
+	if scope == apiv1.ScopeCustomers {
+		e.CustomerIDs = ScopeOf(u).CustomerIDs()
+	}
+	for _, p := range AllPermissions {
+		if !Allowed(u, p) {
+			e.Denied = append(e.Denied, string(p))
+			continue
+		}
+		s := apiv1.UserScope("all")
+		if scope == apiv1.ScopeCustomers {
+			s = apiv1.ScopeCustomers
+		}
+		e.Granted = append(e.Granted, apiv1.PermissionGrant{Permission: string(p), Scope: s})
+	}
+	return e
+}
+
+// ScopeFrom returns the request principal's customer reach (empty when
+// there is no principal).
+func ScopeFrom(ctx context.Context) Scope {
+	p, ok := PrincipalFrom(ctx)
+	if !ok {
+		return Scope{}
+	}
+	return ScopeOf(p.User)
+}
+
+// CheckCustomer returns nil when the request's principal may perform perm
+// on customer id (or a resource it owns; "" = unowned). Otherwise it
+// audits access.denied and returns not_found for kind/resourceID, so a
+// scoped user cannot probe for resources outside its scope.
+func (s *Service) CheckCustomer(r *http.Request, perm Permission, id string, kind apiv1.ResourceKind, resourceID string) error {
+	p, ok := PrincipalFrom(r.Context())
+	if !ok {
+		return errNoSession
+	}
+	if AllowedCustomer(p.User, perm, id) {
+		return nil
+	}
+	s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
+		Client(r).data(map[string]any{"permission": string(perm), "method": r.Method, "path": truncate(r.URL.Path, 256),
+			"reason": "out_of_scope", "kind": string(kind), "resource_id": truncate(resourceID, 128)})))
+	return apiv1.Errorf(apiv1.CodeNotFound, "%s %s not found", kind, resourceID).
+		WithDetail("kind", string(kind)).WithDetail("resource_id", resourceID)
+}
+
+// RequireInfrastructure returns permission_denied unless the principal holds
+// perm with infrastructure scope (e.g. customer-scoped users changing a
+// customer's ownership).
+func (s *Service) RequireInfrastructure(r *http.Request, perm Permission, what string) error {
+	p, ok := PrincipalFrom(r.Context())
+	if !ok {
+		return errNoSession
+	}
+	if Allowed(p.User, perm) && ScopeOf(p.User).All() {
+		return nil
+	}
+	s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
+		Client(r).data(map[string]any{"permission": string(perm), "method": r.Method, "path": truncate(r.URL.Path, 256),
+			"reason": "needs_infrastructure_scope"})))
+	return apiv1.Errorf(apiv1.CodePermissionDenied, "%s needs %s with infrastructure scope", what, perm).
+		WithDetail("permission", string(perm))
+}

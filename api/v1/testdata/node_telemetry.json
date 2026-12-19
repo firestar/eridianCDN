@@ -1,0 +1,42 @@
+{
+  "schema": "meridian.node_telemetry/v1",
+  "node_id": "node_04000000000000000000000004",
+  "range": "1h",
+  "bucket_seconds": 300,
+  "last_sample_at": "2026-12-18T10:39:00Z",
+  "clock_offset_ms": 1250,
+  "clock_skewed": false,
+  "points": [
+    {
+      "at": "2026-12-18T10:30:00Z",
+      "requests": 120,
+      "bytes": 1048576,
+      "errors": 1,
+      "latency_ms": 4.2,
+      "cache_hits": 90,
+      "cache_misses": 10,
+      "cache_bypass": 2,
+      "replicated_files": 3,
+      "replicated_bytes": 3145728,
+      "replication_failures": 0,
+      "disk_used_ratio": 0.6,
+      "in_flight": 2
+    },
+    {
+      "at": "2026-12-18T10:35:00Z",
+      "missing": true,
+      "requests": 0,
+      "bytes": 0,
+      "errors": 0,
+      "latency_ms": 0,
+      "cache_hits": 0,
+      "cache_misses": 0,
+      "cache_bypass": 0,
+      "replicated_files": 0,
+      "replicated_bytes": 0,
+      "replication_failures": 0,
+      "disk_used_ratio": 0,
+      "in_flight": 0
+    }
+  ]
+}

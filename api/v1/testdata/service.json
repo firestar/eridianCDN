@@ -1,0 +1,36 @@
+{
+  "schema": "meridian.service/v1",
+  "id": "svc_0m00000000000000000000000m",
+  "name": "web_site",
+  "description": "public site",
+  "domains": [
+    "cdn.example.com",
+    "static.example.com"
+  ],
+  "path_prefix": "/assets/",
+  "listeners": [
+    "http",
+    "https"
+  ],
+  "origin": {
+    "share_id": "share_0g00000000000000000000000g",
+    "path": "public"
+  },
+  "targets": {
+    "site_ids": [
+      "site_08000000000000000000000008"
+    ],
+    "group_ids": [
+      "grp_0c00000000000000000000000c"
+    ],
+    "node_ids": [
+      "node_04000000000000000000000004"
+    ],
+    "exclude_node_ids": [
+      "node_0r00000000000000000000000r"
+    ]
+  },
+  "index_document": "index.html",
+  "policy_ttl_seconds": 900,
+  "revision": 2
+}

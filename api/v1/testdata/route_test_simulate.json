@@ -1,0 +1,11 @@
+{
+  "schema": "meridian.route_test_request/v1",
+  "path": "/share/test/logo.png",
+  "simulate": {
+    "scenario": "edge_offline",
+    "node_ids": [
+      "node_04000000000000000000000004"
+    ]
+  },
+  "trace_only": true
+}

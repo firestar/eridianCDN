@@ -1,0 +1,34 @@
+{
+  "schema": "meridian.alert_page/v1",
+  "items": [
+    {
+      "schema": "meridian.alert/v1",
+      "id": "alrt_04000000000000000000000004",
+      "key": "rule:arule_04000000000000000000000004:node_04000000000000000000000004\u003enode_08000000000000000000000008",
+      "source": "rule",
+      "rule_id": "arule_04000000000000000000000004",
+      "condition": "link_failing",
+      "severity": "critical",
+      "state": "resolved",
+      "subject": {
+        "kind": "node",
+        "id": "node_04000000000000000000000004"
+      },
+      "from_node_id": "node_04000000000000000000000004",
+      "to_node_id": "node_08000000000000000000000008",
+      "message": "90 of 100 requests failed",
+      "opened_at": "2026-12-18T11:30:00Z",
+      "last_seen_at": "2026-12-18T11:35:00Z",
+      "resolved_at": "2026-12-18T11:40:00Z",
+      "occurrences": 10,
+      "actions": 1,
+      "acknowledged_at": "2026-12-18T11:30:00Z",
+      "acknowledged_by": "usr_04000000000000000000000004"
+    }
+  ],
+  "counts": {
+    "open": 3,
+    "resolved": 1
+  },
+  "next_cursor": "1766059200000000000.alrt_04000000000000000000000004"
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "meridian.heartbeat/v1",
+  "node_id": "node_04000000000000000000000004",
+  "boot_id": "Zm9vYmFyYmF6cXV4",
+  "seq": 42,
+  "started_at": "2026-12-18T10:30:00Z",
+  "sent_at": "2026-12-18T11:30:00Z",
+  "version": "0.1.0",
+  "roles": [
+    "agent",
+    "edge"
+  ],
+  "applied_revision": 7,
+  "controller_boot": "Y29udHJvbGxlcmJvb3Q",
+  "status": "degraded",
+  "checks": [
+    {
+      "name": "inventory",
+      "status": "ok"
+    },
+    {
+      "name": "disk",
+      "status": "degraded",
+      "message": "92% full"
+    }
+  ],
+  "in_flight": 3,
+  "wait_seconds": 25,
+  "telemetry": {
+    "edge": {
+      "requests": 1200,
+      "bytes": 9437184,
+      "errors": 3,
+      "latency_us": 4800000
+    },
+    "cache": {
+      "hits": 900,
+      "misses": 100,
+      "stale": 5,
+      "revalidated": 7,
+      "bypass": 12,
+      "entries": 340,
+      "bytes": 67108864
+    },
+    "replication": {
+      "files": 42,
+      "bytes": 1073741824,
+      "failures": 2,
+      "corrupt_chunks": 1,
+      "active": 1
+    },
+    "disk": {
+      "free_bytes": 214748364800,
+      "total_bytes": 536870912000
+    },
+    "links": [
+      {
+        "peer_id": "node_08000000000000000000000008",
+        "requests": 610,
+        "failures": 4,
+        "answered": 607,
+        "bytes": 1073741824,
+        "latency_us": 7284000,
+        "last_error": "peer node_x unreachable: connection refused"
+      }
+    ]
+  }
+}

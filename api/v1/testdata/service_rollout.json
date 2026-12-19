@@ -1,0 +1,133 @@
+{
+  "schema": "meridian.service_rollout/v1",
+  "id": "rol_14000000000000000000000014",
+  "service_id": "svc_10000000000000000000000010",
+  "draft_id": "sdr_0w00000000000000000000000w",
+  "from_revision": 2,
+  "to_revision": 3,
+  "previous": {
+    "schema": "meridian.service/v1",
+    "id": "svc_10000000000000000000000010",
+    "name": "media",
+    "domains": [
+      "media.example.com"
+    ],
+    "path_prefix": "/v/",
+    "listeners": [
+      "https"
+    ],
+    "origin": {
+      "kind": "proxy",
+      "endpoints": [
+        {
+          "name": "primary",
+          "kind": "upstream",
+          "url": "https://origin.example.com/media",
+          "host_header": "origin.example.com",
+          "timeout_seconds": 30
+        },
+        {
+          "name": "archive",
+          "kind": "object",
+          "url": "https://s3.eu-west-1.amazonaws.com",
+          "bucket": "media-archive",
+          "region": "eu-west-1",
+          "key_prefix": "v1",
+          "credential_ref": "archive-ro",
+          "timeout_seconds": 30
+        }
+      ],
+      "health_check": {
+        "path": "healthz",
+        "interval_seconds": 10,
+        "timeout_seconds": 5,
+        "unhealthy_threshold": 3,
+        "healthy_threshold": 2
+      }
+    },
+    "targets": {
+      "site_ids": [
+        "site_08000000000000000000000008"
+      ]
+    },
+    "policy_ttl_seconds": 600,
+    "cache": {
+      "default_ttl_seconds": 300,
+      "max_ttl_seconds": 2592000,
+      "stale_while_revalidate_seconds": 60,
+      "stale_if_error_seconds": 3600,
+      "query": "allowlist",
+      "query_params": [
+        "w",
+        "h"
+      ],
+      "key_headers": [
+        "Accept-Language"
+      ],
+      "max_object_bytes": 1073741824
+    },
+    "revision": 2
+  },
+  "strategy": {
+    "stages": [
+      {
+        "percent": 0,
+        "node_ids": [
+          "node_04000000000000000000000004"
+        ]
+      },
+      {
+        "percent": 50
+      },
+      {
+        "percent": 100
+      }
+    ],
+    "bake_seconds": 60,
+    "stage_timeout_seconds": 600,
+    "max_failed_nodes": 1,
+    "disconnected": "skip"
+  },
+  "state": "running",
+  "stage": 1,
+  "message": "stage 2 of 3 released",
+  "nodes": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "stage": 0,
+      "status": "applied",
+      "expected_revision": 3,
+      "applied_revision": 3
+    },
+    {
+      "node_id": "node_08000000000000000000000008",
+      "stage": 1,
+      "status": "disconnected",
+      "expected_revision": 3,
+      "applied_revision": 2
+    },
+    {
+      "node_id": "node_0c00000000000000000000000c",
+      "stage": 2,
+      "status": "pending",
+      "expected_revision": 2,
+      "applied_revision": 2
+    }
+  ],
+  "progress": {
+    "pending": 1,
+    "applying": 0,
+    "applied": 1,
+    "failed": 0,
+    "disconnected": 1,
+    "skipped": 0
+  },
+  "created_by": {
+    "kind": "user",
+    "id": "usr_04000000000000000000000004"
+  },
+  "created_at": "2026-12-18T10:30:00Z",
+  "stage_started_at": "2026-12-18T10:31:00Z",
+  "stage_complete_at": "2026-12-18T10:31:30Z",
+  "revision": 4
+}

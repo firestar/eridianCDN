@@ -1,0 +1,29 @@
+{
+  "schema": "meridian.heartbeat/v1",
+  "node_id": "node_04000000000000000000000004",
+  "boot_id": "Zm9vYmFyYmF6cXV4",
+  "seq": 42,
+  "started_at": "2026-12-18T10:30:00Z",
+  "sent_at": "2026-12-18T11:30:00Z",
+  "version": "0.1.0",
+  "roles": [
+    "agent",
+    "edge"
+  ],
+  "applied_revision": 7,
+  "controller_boot": "Y29udHJvbGxlcmJvb3Q",
+  "status": "degraded",
+  "checks": [
+    {
+      "name": "inventory",
+      "status": "ok"
+    },
+    {
+      "name": "disk",
+      "status": "degraded",
+      "message": "92% full"
+    }
+  ],
+  "in_flight": 3,
+  "wait_seconds": 25
+}

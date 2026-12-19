@@ -1,0 +1,27 @@
+{
+  "schema": "meridian.automation_rule_request/v1",
+  "name": "Drain senders on failing links",
+  "enabled": true,
+  "mode": "enforce",
+  "condition": "link_failing",
+  "action": "drain",
+  "target": "from",
+  "scope": {
+    "site_ids": [
+      "site_04000000000000000000000004"
+    ],
+    "links": [
+      {
+        "from_node_id": "node_04000000000000000000000004",
+        "to_node_id": "node_08000000000000000000000008"
+      }
+    ]
+  },
+  "consecutive": 2,
+  "recovery": 2,
+  "cooldown_seconds": 300,
+  "budget": 3,
+  "max_actions_per_hour": 10,
+  "require_approval": true,
+  "delivery": "email"
+}

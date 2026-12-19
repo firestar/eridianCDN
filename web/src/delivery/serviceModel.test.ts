@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { certCovers, SCENARIOS, type ServiceRequest } from "./api";
+import { strategyOf } from "./Rollouts";
+import { requestPath, utilization } from "./RouteTest";
+import { emptyForm, fromRequest, missing, newEndpoint, originSummary, serviceHref, servicesOfShare, toRequest } from "./serviceModel";
+import { subjectHref } from "../ops/model";
+
+const proxy: ServiceRequest = {
+  name: "media",
+  domains: ["media.example.com"],
+  path_prefix: "/v/",
+  listeners: ["http", "https"],
+  origin: {
+    kind: "proxy",
+    endpoints: [
+      { name: "primary", kind: "upstream", url: "https://origin.example.com/media", host_header: "origin.example.com", timeout_seconds: 30 },
+      { name: "archive", kind: "object", url: "https://s3.eu-west-1.amazonaws.com", bucket: "media-archive", region: "eu-west-1", key_prefix: "v1", credential_ref: "archive-ro" },
+    ],
+    health_check: { path: "healthz", interval_seconds: 10, unhealthy_threshold: 3 },
+  },
+  targets: { site_ids: ["site_a"], node_ids: ["node_b"], exclude_node_ids: ["node_c"] },
+  policy_ttl_seconds: 600,
+  cache: { default_ttl_seconds: 300, max_ttl_seconds: 86400, query: "allowlist", query_params: ["w", "h"], key_headers: ["Accept-Language"], max_object_bytes: 1024, stale_if_error_seconds: 60 },
+  tls: { certificate_id: "crt_x", redirect_http: true, http2: true, http3: true },
+  customer_id: "cust_1",
+};
+
+describe("service form model", () => {
+  it("round-trips a proxy service with cache, TLS and placement", () => {
+    expect(toRequest(fromRequest(proxy))).toEqual(proxy);
+  });
+
+  it("round-trips a share service and drops proxy-only fields", () => {
+    const share: ServiceRequest = {
+      name: "site",
+      domains: ["cdn.example.com"],
+      path_prefix: "/",
+      listeners: ["http"],
+      origin: { share_id: "shr_1", path: "public" },
+      targets: { group_ids: ["grp_1"] },
+      index_document: "index.html",
+    };
+    expect(toRequest(fromRequest(share))).toEqual(share);
+    const f = fromRequest(share);
+    f.cacheOn = true; // ignored for share origins
+    f.tlsH2 = true; // ignored without https
+    expect(toRequest(f)).toEqual(share);
+  });
+
+  it("normalizes input and omits defaults", () => {
+    const f = emptyForm();
+    Object.assign(f, { name: " a ", domains: "a.example.com, b.example.com", share: "shr_1", sub: "/x/y/", sites: ["site_1"], prefix: "" });
+    const r = toRequest(f);
+    expect(r).toEqual({
+      name: "a",
+      domains: ["a.example.com", "b.example.com"],
+      path_prefix: "/",
+      listeners: ["http"],
+      origin: { share_id: "shr_1", path: "x/y" },
+      targets: { site_ids: ["site_1"] },
+      index_document: "index.html",
+    });
+  });
+
+  it("redirect needs both listeners", () => {
+    const f = fromRequest(proxy);
+    f.listeners = ["https"];
+    expect(toRequest(f).tls).toEqual({ certificate_id: "crt_x", http2: true, http3: true });
+  });
+
+  it("lists what blocks submitting", () => {
+    expect(missing(emptyForm())).toEqual(["a name", "a domain", "a share", "a target"]);
+    const f = fromRequest(proxy);
+    expect(missing(f)).toEqual([]);
+    f.endpoints = [...f.endpoints, newEndpoint("upstream", 3)];
+    expect(missing(f)).toEqual(["an endpoint name and URL"]);
+  });
+
+  it("summarizes origins", () => {
+    expect(originSummary(proxy, (id) => id)).toBe("Proxy · primary (https://origin.example.com/media) → archive (bucket media-archive)");
+    expect(originSummary({ origin: { share_id: "shr_1", path: "p" } }, () => "Media")).toBe("Share Media / p");
+  });
+});
+
+describe("rollout strategy", () => {
+  it("builds stages with canaries and omits defaults", () => {
+    expect(
+      strategyOf(
+        [
+          { percent: "0", nodes: ["node_a"] },
+          { percent: "50", nodes: [] },
+          { percent: "100", nodes: [] },
+        ],
+        { manual: false, bake: "60", timeout: "", maxFailed: "0", disconnected: "skip" },
+      ),
+    ).toEqual({ stages: [{ percent: 0, node_ids: ["node_a"] }, { percent: 50 }, { percent: 100 }], bake_seconds: 60, disconnected: "skip" });
+    expect(strategyOf([{ percent: "100", nodes: [] }], { manual: true, bake: "", timeout: "120", maxFailed: "2", disconnected: "wait" })).toEqual({
+      stages: [{ percent: 100 }],
+      manual: true,
+      stage_timeout_seconds: 120,
+      max_failed_nodes: 2,
+      disconnected: "wait",
+    });
+  });
+});
+
+describe("route test helpers", () => {
+  it("matches certificate names like api/v1 CertificateCovers", () => {
+    expect(certCovers(["*.example.com"], "a.example.com")).toBe(true);
+    expect(certCovers(["*.example.com"], "example.com")).toBe(false);
+    expect(certCovers(["*.example.com"], "a.b.example.com")).toBe(false);
+    expect(certCovers(["CDN.example.com."], "cdn.example.com")).toBe(true);
+  });
+
+  it("encodes listing paths for requests", () => {
+    expect(requestPath("/share/a b/ü.jpg")).toBe("/share/a%20b/%C3%BC.jpg");
+    expect(requestPath("/share/dir/")).toBe("/share/dir/");
+  });
+
+  it("computes utilization", () => {
+    expect(utilization({ bytes_per_second: 50, capacity_bytes_per_second: 200 })).toBe(25);
+    expect(utilization({ bytes_per_second: 500, capacity_bytes_per_second: 200 })).toBe(100);
+    expect(utilization({})).toBeNull();
+  });
+
+  it("offers every simulation scenario of api/v1", () => {
+    expect(SCENARIOS.map((s) => s.value)).toEqual(["", "edge_offline", "edge_stale", "site_unavailable", "lookup_offline"]);
+  });
+
+  it("deep-links services and finds the services publishing a share", () => {
+    expect(serviceHref("svc 1")).toBe("/delivery?service=svc%201#services");
+    expect(serviceHref("svc_1", "zones")).toBe("/delivery?service=svc_1#zones");
+    expect(subjectHref({ kind: "service", id: "svc_1" })).toBe("/delivery?service=svc_1#services");
+    const list = [
+      { name: "web", origin: { share_id: "sh_a" } },
+      { name: "assets", origin: { kind: "share" as const, share_id: "sh_a" } },
+      { name: "other", origin: { share_id: "sh_b" } },
+      { name: "proxy", origin: { kind: "proxy" as const, share_id: "sh_a" } },
+    ];
+    expect(servicesOfShare(list, "sh_a").map((s) => s.name)).toEqual(["assets", "web"]);
+    expect(servicesOfShare(list, "sh_none")).toEqual([]);
+  });
+});

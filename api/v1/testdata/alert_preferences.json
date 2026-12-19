@@ -1,0 +1,6 @@
+{
+  "schema": "meridian.alert_preferences/v1",
+  "email": true,
+  "min_severity": "critical",
+  "updated_at": "2026-12-18T11:30:00Z"
+}

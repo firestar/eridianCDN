@@ -1,0 +1,286 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	apiv1 "meridian/api/v1"
+	"meridian/internal/httpapi"
+)
+
+// Cookie names. The __Host- prefix makes browsers refuse the cookie unless
+// it is Secure, host-only and Path=/, so a sibling subdomain or a plain-HTTP
+// attacker cannot plant it.
+const (
+	CookieName       = "meridian_session"
+	SecureCookieName = "__Host-meridian_session"
+)
+
+const maxBody = 64 << 10
+
+// publicRoutes need no session. Everything else under /api/ does, so unknown
+// API paths answer 401 to anonymous callers rather than revealing routes.
+var publicRoutes = map[string]bool{
+	"GET /api/v1/version":                  true,
+	"HEAD /api/v1/version":                 true,
+	"GET /api/v1/setup":                    true,
+	"HEAD /api/v1/setup":                   true,
+	"POST /api/v1/setup/owner":             true,
+	"POST /api/v1/session":                 true,
+	"POST /api/v1/team/invitations/lookup": true,
+	"POST /api/v1/team/invitations/accept": true,
+}
+
+type ctxKey struct{}
+
+// PrincipalFrom returns the authenticated caller stored by Protect.
+func PrincipalFrom(ctx context.Context) (*Principal, bool) {
+	p, ok := ctx.Value(ctxKey{}).(*Principal)
+	return p, ok
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// Client returns audit details for r. Only the TCP peer address is used;
+// forwarding headers are not trusted.
+func Client(r *http.Request) ClientInfo {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return ClientInfo{IP: host, UserAgent: r.UserAgent()}
+}
+
+func (s *Service) secure(r *http.Request) bool { return r.TLS != nil || s.opts.SecureCookies }
+
+func (s *Service) cookieName(r *http.Request) string {
+	if s.secure(r) {
+		return SecureCookieName
+	}
+	return CookieName
+}
+
+func (s *Service) sessionToken(r *http.Request) string {
+	c, err := r.Cookie(s.cookieName(r))
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func (s *Service) setCookie(w http.ResponseWriter, r *http.Request, token string, exp time.Time) {
+	c := &http.Cookie{
+		Name: s.cookieName(r), Value: token, Path: "/", HttpOnly: true, Secure: s.secure(r),
+		SameSite: http.SameSiteStrictMode,
+	}
+	if token == "" {
+		c.MaxAge = -1
+	} else {
+		c.Expires = exp
+		c.MaxAge = int(time.Until(exp).Seconds())
+		if c.MaxAge <= 0 {
+			c.MaxAge = 1
+		}
+	}
+	http.SetCookie(w, c)
+}
+
+// sameOrigin rejects state-changing requests sent by other sites. Browsers
+// always send Origin on cross-origin POST/PUT/PATCH/DELETE; non-browser
+// clients without Origin or Sec-Fetch-Site pass (they hold no cookies a
+// third party could ride).
+func (s *Service) sameOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site == "cross-site" || site == "same-site" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if strings.EqualFold(origin, scheme+"://"+r.Host) {
+		return true
+	}
+	for _, o := range s.opts.TrustedOrigins {
+		if strings.EqualFold(origin, strings.TrimSuffix(o, "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	errCrossSite = apiv1.NewError(apiv1.CodePermissionDenied, "cross-site request refused")
+	errCSRF      = apiv1.NewError(apiv1.CodePermissionDenied, "missing or invalid "+apiv1.CSRFHeader+" header")
+)
+
+// Protect wraps the API mux: it refuses cross-site state changes, requires
+// a valid session for every non-public route and a matching CSRF token for
+// every state-changing authenticated request, and stores the Principal in
+// the request context.
+func (s *Service) Protect(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		unsafe := !safeMethod(r.Method)
+		if unsafe && !s.sameOrigin(r) {
+			writeError(w, errCrossSite)
+			return
+		}
+		if publicRoutes[r.Method+" "+r.URL.Path] {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p, err := s.Authenticate(r.Context(), s.sessionToken(r))
+		if err != nil {
+			if apiv1.CodeOf(err) == apiv1.CodeUnauthenticated && s.sessionToken(r) != "" {
+				s.setCookie(w, r, "", time.Time{}) // drop a dead cookie
+			}
+			writeError(w, err)
+			return
+		}
+		if unsafe && !validCSRF(p.token, r.Header.Get(apiv1.CSRFHeader)) {
+			writeError(w, errCSRF)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
+	})
+}
+
+// Require runs h only for principals holding perm. Denials are audited.
+// It must sit behind Protect.
+func (s *Service) Require(perm Permission, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, errNoSession)
+			return
+		}
+		if !Allowed(p.User, perm) {
+			s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
+				Client(r).data(map[string]any{"permission": string(perm), "method": r.Method, "path": truncate(r.URL.Path, 256)})))
+			msg := apiv1.Errorf(apiv1.CodePermissionDenied, "your role does not allow %s", perm)
+			if p.User.Status == apiv1.UserActive && roleGrants(p.User, perm) {
+				msg = apiv1.Errorf(apiv1.CodePermissionDenied, "%s needs infrastructure scope; your access is limited to selected customers", perm)
+			}
+			writeError(w, msg.WithDetail("permission", string(perm)))
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	if apiv1.CodeOf(err) == apiv1.CodeResourceExhausted {
+		var e *apiv1.Error
+		if errors.As(err, &e) && e.Details["retry_after_seconds"] != "" {
+			w.Header().Set("Retry-After", e.Details["retry_after_seconds"])
+		}
+	}
+	if apiv1.CodeOf(err) == apiv1.CodeUnauthenticated {
+		w.Header().Set("WWW-Authenticate", `Cookie realm="meridian"`)
+	}
+	httpapi.WriteError(w, err)
+}
+
+// readJSON decodes a bounded JSON request body as the v1 document want.
+func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/json" {
+		return apiv1.NewError(apiv1.CodeInvalidArgument, "Content-Type must be application/json")
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		return apiv1.NewError(apiv1.CodeInvalidArgument, "request body too large or unreadable")
+	}
+	return apiv1.Decode(body, want, v)
+}
+
+// Routes registers the setup and session endpoints on the API mux:
+//
+//	GET    /api/v1/setup        meridian.setup_status/v1 (public)
+//	POST   /api/v1/setup/owner  meridian.owner_setup/v1 -> 201 meridian.session/v1 + cookie (public, single use)
+//	POST   /api/v1/session      meridian.login/v1 -> 201 meridian.session/v1 + cookie (public)
+//	GET    /api/v1/session      meridian.session/v1 for the caller
+//	DELETE /api/v1/session      revoke the caller's session, clear cookie (CSRF)
+func (s *Service) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/setup", func(w http.ResponseWriter, r *http.Request) {
+		done, err := s.Bootstrapped(r.Context())
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, apiv1.SetupStatus{Schema: apiv1.SchemaSetupStatus, Bootstrapped: done})
+	})
+	mux.HandleFunc("POST /api/v1/setup/owner", func(w http.ResponseWriter, r *http.Request) {
+		var req apiv1.OwnerSetup
+		if err := readJSON(w, r, apiv1.SchemaOwnerSetup, &req); err != nil {
+			writeError(w, err)
+			return
+		}
+		sess, token, err := s.Setup(r.Context(), req, Client(r))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		s.setCookie(w, r, token, sess.ExpiresAt)
+		httpapi.WriteJSON(w, http.StatusCreated, sess)
+	})
+	mux.HandleFunc("POST /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
+		var req apiv1.Login
+		if err := readJSON(w, r, apiv1.SchemaLogin, &req); err != nil {
+			writeError(w, err)
+			return
+		}
+		sess, token, err := s.Login(r.Context(), req, Client(r))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		s.setCookie(w, r, token, sess.ExpiresAt)
+		httpapi.WriteJSON(w, http.StatusCreated, sess)
+	})
+	mux.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, errNoSession)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, p.Session)
+	})
+	mux.HandleFunc("DELETE /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFrom(r.Context())
+		if !ok {
+			writeError(w, errNoSession)
+			return
+		}
+		if err := s.Logout(r.Context(), p, Client(r)); err != nil {
+			writeError(w, err)
+			return
+		}
+		s.setCookie(w, r, "", time.Time{})
+		w.WriteHeader(http.StatusNoContent)
+	})
+	s.teamRoutes(mux)
+}
+
+// OriginOf returns the scheme://host[:port] origin of a URL, or "" when raw
+// is empty or not absolute.
+func OriginOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}

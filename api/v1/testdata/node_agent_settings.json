@@ -1,0 +1,43 @@
+{
+  "schema": "meridian.node_agent_settings/v1",
+  "node_id": "node_04000000000000000000000004",
+  "override": {
+    "schema": "meridian.agent_settings/v1",
+    "revision": 2,
+    "transfer_cap_mib_per_second": 40,
+    "scan_interval_minutes": 30,
+    "defaults_group_id": "grp_04000000000000000000000004",
+    "updated_at": "2026-12-18T11:30:00Z",
+    "updated_by": "usr_04000000000000000000000004"
+  },
+  "groups": [
+    {
+      "group_id": "grp_04000000000000000000000004",
+      "name": "core",
+      "settings": {
+        "schema": "meridian.agent_settings/v1",
+        "revision": 1,
+        "transfer_cap_mib_per_second": 100,
+        "report_interval_seconds": 10,
+        "scan_interval_minutes": 60
+      }
+    },
+    {
+      "group_id": "grp_08000000000000000000000008",
+      "name": "edge"
+    }
+  ],
+  "defaults_group_id": "grp_04000000000000000000000004",
+  "effective": {
+    "transfer_cap_mib_per_second": 40,
+    "report_interval_seconds": 10,
+    "scan_interval_minutes": 30
+  },
+  "sources": {
+    "transfer_cap_mib_per_second": "node",
+    "report_interval_seconds": "group",
+    "scan_interval_minutes": "node"
+  },
+  "state": "applied",
+  "heartbeat_limit_seconds": 25
+}

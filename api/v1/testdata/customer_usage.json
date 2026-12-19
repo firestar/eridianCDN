@@ -1,0 +1,17 @@
+{
+  "schema": "meridian.customer_usage/v1",
+  "customer_id": "cust_0w00000000000000000000000w",
+  "period": "2026-12",
+  "start": "2026-12-01T00:00:00Z",
+  "end": "2027-01-01T00:00:00Z",
+  "requests": 2000001,
+  "bytes": 9000000,
+  "exceeded_at": "2026-12-14T08:30:00Z",
+  "services": [
+    {
+      "service_id": "svc_0m00000000000000000000000m",
+      "requests": 2000001,
+      "bytes": 9000000
+    }
+  ]
+}

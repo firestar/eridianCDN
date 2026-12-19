@@ -1,0 +1,8 @@
+# Throwaway Debian host with systemd as PID 1 for real apt/dpkg + unit tests.
+FROM debian:trixie
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv procps curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && systemctl mask systemd-logind.service getty.target console-getty.service systemd-firstboot.service \
+ && systemctl set-default multi-user.target
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

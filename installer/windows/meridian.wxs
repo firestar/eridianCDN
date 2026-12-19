@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Meridian node installer (agent, lookup, edge) for Windows x64. WiX v4.
+
+  Build:  installer\windows\build-msi.ps1 -Exe dist\meridian-<ver>-windows-amd64.exe -Version 1.2.3
+  Interactive: double-click; the "Node setup" page asks for roles, controller URL and invitation token.
+  Unattended:
+    msiexec /i Meridian-Node.msi /qn /l*v install.log ^
+      ROLES=agent,edge CONTROLLER_URL=https://ctl.example.internal:7404 ^
+      ENROLL_TOKEN_FILE=C:\temp\invite.txt
+  Optional: INSTALLFOLDER, DATADIR, AGENT_LISTEN, LOOKUP_LISTEN, EDGE_LISTEN, SERVICE_ACCOUNT, START_SERVICE=0.
+  ENROLL_TOKEN (hidden from the log) works too but prefer ENROLL_TOKEN_FILE: command lines are visible to admins.
+  Repair keeps the configuration and identity. Uninstall removes the service and program files and keeps
+  A failed fresh install (e.g. enrollment error) also removes the meridian.json it created, so a retry with
+  corrected CONTROLLER_URL/ROLES writes them; configuration that existed before the install is never removed.
+  %ProgramData%\Meridian (configuration, node identity, indexes, logs) unless REMOVE_DATA=1.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Meridian Node" Manufacturer="Meridian" Version="$(var.Version)"
+           UpgradeCode="6f1c4f0e-7a53-4c5e-9f3b-2f5e7a1d9b10" Scope="perMachine" InstallerVersion="500"
+           Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Meridian Node is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Launch Condition="Installed OR VersionNT64" Message="Meridian Node requires 64-bit Windows." />
+
+    <!-- Public properties. Secure="yes" passes them from the client to the elevated server side.
+         Hidden="yes" adds ENROLL_TOKEN to MsiHiddenProperties so verbose logs show it as asterisks. -->
+    <Property Id="ROLES" Value="agent" Secure="yes" />
+    <Property Id="CONTROLLER_URL" Secure="yes" />
+    <Property Id="ENROLL_TOKEN" Hidden="yes" Secure="yes" />
+    <Property Id="ENROLL_TOKEN_FILE" Secure="yes" />
+    <Property Id="AGENT_LISTEN" Secure="yes" />
+    <Property Id="LOOKUP_LISTEN" Secure="yes" />
+    <Property Id="EDGE_LISTEN" Secure="yes" />
+    <Property Id="SERVICE_ACCOUNT" Secure="yes" />
+    <Property Id="START_SERVICE" Value="1" Secure="yes" />
+    <Property Id="REMOVE_DATA" Value="0" Secure="yes" />
+    <Property Id="DATADIR" Secure="yes" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <!-- Node setup dialog: the agent role is pre-checked. -->
+    <Property Id="ROLE_AGENT" Value="agent," />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Meridian" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATADIR" Name="Meridian" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Meridian Node" Level="1">
+      <ComponentGroupRef Id="Binaries" />
+    </Feature>
+
+    <ComponentGroup Id="Binaries" Directory="INSTALLFOLDER">
+      <Component Id="MeridianExe" Guid="*">
+        <File Id="meridian_exe" Source="$(var.Exe)" Name="meridian.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <!-- Deferred actions run meridian.exe from the installed file. The Target of a deferred EXE custom
+         action is formatted when the script is generated, so properties are written directly into
+         ExeCommand (CustomActionData is not expanded there). HideTarget keeps the token-bearing
+         command line out of the verbose log. -->
+    <!-- Rollback of a failed install removes meridian.json only when this install created it
+         (configure writes meridian.json.install-created); pre-existing/preserved config is kept.
+         Commit drops the marker after a successful install. -->
+    <CustomAction Id="MrdConfigureRollback" FileRef="meridian_exe" Execute="rollback" Impersonate="no" Return="ignore"
+                  ExeCommand="configure --config &quot;[DATADIR]meridian.json&quot; --rollback-created" />
+    <CustomAction Id="MrdConfigureCommit" FileRef="meridian_exe" Execute="commit" Impersonate="no" Return="ignore"
+                  ExeCommand="configure --config &quot;[DATADIR]meridian.json&quot; --commit-created" />
+    <CustomAction Id="MrdConfigure" FileRef="meridian_exe" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="configure --config &quot;[DATADIR]meridian.json&quot; --data-dir &quot;[DATADIR].&quot; --roles &quot;[ROLES]&quot; --controller-url &quot;[CONTROLLER_URL]&quot; --agent-listen &quot;[AGENT_LISTEN]&quot; --lookup-listen &quot;[LOOKUP_LISTEN]&quot; --edge-listen &quot;[EDGE_LISTEN]&quot;" />
+    <CustomAction Id="MrdServiceRollback" FileRef="meridian_exe" Execute="rollback" Impersonate="no" Return="ignore"
+                  ExeCommand="service uninstall" />
+    <CustomAction Id="MrdService" FileRef="meridian_exe" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="service install --config &quot;[DATADIR]meridian.json&quot; --account &quot;[SERVICE_ACCOUNT]&quot;" />
+    <CustomAction Id="MrdEnrollFile" FileRef="meridian_exe" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="enroll --config &quot;[DATADIR]meridian.json&quot; --token-file &quot;[ENROLL_TOKEN_FILE]&quot;" />
+    <CustomAction Id="MrdEnrollToken" FileRef="meridian_exe" Execute="deferred" Impersonate="no" Return="check" HideTarget="yes"
+                  ExeCommand="enroll --config &quot;[DATADIR]meridian.json&quot; --token &quot;[ENROLL_TOKEN]&quot;" />
+    <CustomAction Id="MrdStart" FileRef="meridian_exe" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="service start --config &quot;[DATADIR]meridian.json&quot;" />
+    <CustomAction Id="MrdUninstall" FileRef="meridian_exe" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="service uninstall" />
+    <!-- Optional data removal on uninstall (REMOVE_DATA=1). -->
+    <CustomAction Id="MrdPurge" Directory="TARGETDIR" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /c rmdir /s /q &quot;[DATADIR].&quot;" />
+
+    <!-- Stop and remove the service before files are removed or replaced (upgrade, uninstall).
+         The rollback action removes a service registered by a failed install. -->
+    <InstallExecuteSequence>
+      <Custom Action="MrdUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="MrdPurge" After="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND REMOVE_DATA=&quot;1&quot;" />
+      <Custom Action="MrdConfigureRollback" After="InstallFiles" Condition="NOT REMOVE" />
+      <Custom Action="MrdConfigure" After="MrdConfigureRollback" Condition="NOT REMOVE" />
+      <Custom Action="MrdConfigureCommit" After="MrdConfigure" Condition="NOT REMOVE" />
+      <Custom Action="MrdServiceRollback" After="MrdConfigureCommit" Condition="NOT REMOVE AND NOT Installed" />
+      <Custom Action="MrdService" After="MrdServiceRollback" Condition="NOT REMOVE" />
+      <!-- Enrollment only on a fresh install: repair/upgrade keep the existing node identity. -->
+      <Custom Action="MrdEnrollFile" After="MrdService" Condition="NOT Installed AND NOT REMOVE AND ENROLL_TOKEN_FILE" />
+      <Custom Action="MrdEnrollToken" After="MrdEnrollFile" Condition="NOT Installed AND NOT REMOVE AND ENROLL_TOKEN AND NOT ENROLL_TOKEN_FILE" />
+      <Custom Action="MrdStart" After="MrdEnrollToken" Condition="NOT REMOVE AND START_SERVICE=&quot;1&quot;" />
+    </InstallExecuteSequence>
+
+    <!-- UI: install-directory wizard plus a node setup page. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Dialog Id="NodeSetupDlg" Width="370" Height="270" Title="Meridian Node setup">
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="340" Height="15" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Title}Node setup" />
+        <Control Id="RolesLabel" Type="Text" X="20" Y="40" Width="330" Height="12" Text="Roles to run on this server:" />
+        <Control Id="RoleAgent" Type="CheckBox" X="30" Y="55" Width="300" Height="17" Property="ROLE_AGENT" CheckBoxValue="agent," Text="Agent: replicate shares" />
+        <Control Id="RoleLookup" Type="CheckBox" X="30" Y="73" Width="300" Height="17" Property="ROLE_LOOKUP" CheckBoxValue="lookup," Text="Lookup: answer zone requests" />
+        <Control Id="RoleEdge" Type="CheckBox" X="30" Y="91" Width="300" Height="17" Property="ROLE_EDGE" CheckBoxValue="edge," Text="Edge: serve published content" />
+        <Control Id="UrlLabel" Type="Text" X="20" Y="118" Width="330" Height="12" Text="Controller node address (https://host:port):" />
+        <Control Id="Url" Type="Edit" X="20" Y="131" Width="330" Height="16" Property="CONTROLLER_URL" />
+        <Control Id="TokLabel" Type="Text" X="20" Y="158" Width="330" Height="12" Text="Invitation token (optional; enroll later with 'meridian enroll'):" />
+        <Control Id="Tok" Type="Edit" X="20" Y="171" Width="330" Height="16" Property="ENROLL_TOKEN" Password="yes" />
+        <Control Id="Note" Type="Text" X="20" Y="198" Width="330" Height="24" Text="New nodes stay held until an operator approves them in the console." />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)" />
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <!-- ROLES is rebuilt from the check boxes on Next (UI sequence actions ran before this dialog). -->
+          <Publish Property="ROLES" Value="[ROLE_AGENT][ROLE_LOOKUP][ROLE_EDGE]" Order="1" />
+          <Publish Event="SpawnDialog" Value="NodeSetupErrDlg" Order="2" Condition="NOT (ROLE_AGENT OR ROLE_LOOKUP OR ROLE_EDGE) OR NOT CONTROLLER_URL" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="(ROLE_AGENT OR ROLE_LOOKUP OR ROLE_EDGE) AND CONTROLLER_URL" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+      <Dialog Id="NodeSetupErrDlg" Width="260" Height="85" Title="Meridian Node setup">
+        <Control Id="Msg" Type="Text" X="20" Y="15" Width="220" Height="30" Text="Choose at least one role and enter the controller address." />
+        <Control Id="Ok" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+      </Dialog>
+      <!-- No license page: WixUI_InstallDir's stock EULA is placeholder text. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" />
+
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="NodeSetupDlg" Order="5" Condition="NOT Installed AND WIXUI_DONTVALIDATEPATH" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="NodeSetupDlg" Order="6" Condition="NOT Installed AND NOT WIXUI_DONTVALIDATEPATH AND WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
+      <Publish Dialog="NodeSetupDlg" Control="Back" Event="NewDialog" Value="InstallDirDlg" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="NodeSetupDlg" Order="3" Condition="NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

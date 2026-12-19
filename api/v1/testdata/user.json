@@ -1,0 +1,9 @@
+{
+  "schema": "meridian.user/v1",
+  "id": "usr_0m00000000000000000000000m",
+  "email": "owner@example.com",
+  "display_name": "Ops Owner",
+  "role": "owner",
+  "status": "active",
+  "created_at": "2026-12-18T10:30:00Z"
+}

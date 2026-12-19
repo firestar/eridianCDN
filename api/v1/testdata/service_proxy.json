@@ -1,0 +1,63 @@
+{
+  "schema": "meridian.service/v1",
+  "id": "svc_10000000000000000000000010",
+  "name": "media",
+  "domains": [
+    "media.example.com"
+  ],
+  "path_prefix": "/v/",
+  "listeners": [
+    "https"
+  ],
+  "origin": {
+    "kind": "proxy",
+    "endpoints": [
+      {
+        "name": "primary",
+        "kind": "upstream",
+        "url": "https://origin.example.com/media",
+        "host_header": "origin.example.com",
+        "timeout_seconds": 30
+      },
+      {
+        "name": "archive",
+        "kind": "object",
+        "url": "https://s3.eu-west-1.amazonaws.com",
+        "bucket": "media-archive",
+        "region": "eu-west-1",
+        "key_prefix": "v1",
+        "credential_ref": "archive-ro",
+        "timeout_seconds": 30
+      }
+    ],
+    "health_check": {
+      "path": "healthz",
+      "interval_seconds": 10,
+      "timeout_seconds": 5,
+      "unhealthy_threshold": 3,
+      "healthy_threshold": 2
+    }
+  },
+  "targets": {
+    "site_ids": [
+      "site_08000000000000000000000008"
+    ]
+  },
+  "policy_ttl_seconds": 600,
+  "cache": {
+    "default_ttl_seconds": 300,
+    "max_ttl_seconds": 2592000,
+    "stale_while_revalidate_seconds": 60,
+    "stale_if_error_seconds": 3600,
+    "query": "allowlist",
+    "query_params": [
+      "w",
+      "h"
+    ],
+    "key_headers": [
+      "Accept-Language"
+    ],
+    "max_object_bytes": 1073741824
+  },
+  "revision": 3
+}

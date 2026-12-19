@@ -1,0 +1,8 @@
+{
+  "schema": "meridian.certificate_request/v1",
+  "name": "cdn-managed",
+  "source": "managed",
+  "domains": [
+    "cdn.example.com"
+  ]
+}

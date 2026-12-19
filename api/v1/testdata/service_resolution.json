@@ -1,0 +1,21 @@
+{
+  "schema": "meridian.service_resolution/v1",
+  "service_id": "svc_0m00000000000000000000000m",
+  "revision": 2,
+  "targets": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "name": "fra-edge-01",
+      "state": "serving",
+      "delivered": true,
+      "path": "/srv/web"
+    },
+    {
+      "node_id": "node_0r00000000000000000000000r",
+      "name": "fra-edge-02",
+      "state": "excluded",
+      "delivered": false
+    }
+  ],
+  "serving": 1
+}

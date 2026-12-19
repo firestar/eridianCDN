@@ -1,0 +1,15 @@
+{
+  "schema": "meridian.rollout_request/v1",
+  "strategy": {
+    "stages": [
+      {
+        "percent": 10
+      },
+      {
+        "percent": 100
+      }
+    ],
+    "manual": true,
+    "disconnected": "wait"
+  }
+}

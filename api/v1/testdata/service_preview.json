@@ -1,0 +1,39 @@
+{
+  "schema": "meridian.service_preview/v1",
+  "draft_id": "sdr_0w00000000000000000000000w",
+  "service_id": "svc_10000000000000000000000010",
+  "base_revision": 2,
+  "current_revision": 2,
+  "valid": false,
+  "problems": [
+    {
+      "severity": "error",
+      "code": "already_exists",
+      "field": "domains[0]",
+      "message": "http://media.example.com/ is already bound by service svc_x",
+      "details": {
+        "service_id": "svc_x"
+      }
+    }
+  ],
+  "changes": [
+    "domains"
+  ],
+  "targets": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "name": "sfo-edge-01",
+      "site_id": "site_08000000000000000000000008",
+      "before": "serving",
+      "after": "serving",
+      "change": "update"
+    }
+  ],
+  "summary": {
+    "add": 0,
+    "remove": 0,
+    "update": 1,
+    "unchanged": 0,
+    "serving_after": 1
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "schema": "meridian.service_draft_request/v1",
+  "service_id": "svc_10000000000000000000000010",
+  "spec": {
+    "schema": "meridian.service_request/v1",
+    "name": "media",
+    "domains": [
+      "media.example.com"
+    ],
+    "listeners": [
+      "http"
+    ],
+    "origin": {
+      "share_id": "share_0g00000000000000000000000g"
+    },
+    "targets": {
+      "site_ids": [
+        "site_08000000000000000000000008"
+      ]
+    }
+  }
+}

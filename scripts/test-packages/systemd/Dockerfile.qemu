@@ -1,0 +1,4 @@
+# amd64 helper with real rpm/dpkg tools and qemu-user (no binfmt) for arm64 package checks.
+FROM debian:trixie
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends qemu-user-static rpm file curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*

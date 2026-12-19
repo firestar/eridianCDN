@@ -1,0 +1,709 @@
+// Delivery API (cards 11, 13, 17, 26-29): published services, origins,
+// certificates, drafts and rollouts, zone routes and route tests. Wire
+// types mirror api/v1/service.go, origin.go, certificate.go, rollout.go,
+// routing.go and routetest.go.
+
+import { api } from "../api/client";
+import type { FleetNode, FleetPage, Page } from "../api/types";
+
+export const DeliverySchemas = {
+  service: "meridian.service/v1",
+  serviceRequest: "meridian.service_request/v1",
+  serviceResolution: "meridian.service_resolution/v1",
+  zone: "meridian.zone_route/v1",
+  zoneRequest: "meridian.zone_route_request/v1",
+  routeTestRequest: "meridian.route_test_request/v1",
+  routeTest: "meridian.route_test/v1",
+  routeFiles: "meridian.route_files/v1",
+  draft: "meridian.service_draft/v1",
+  draftRequest: "meridian.service_draft_request/v1",
+  preview: "meridian.service_preview/v1",
+  rollout: "meridian.service_rollout/v1",
+  rolloutRequest: "meridian.rollout_request/v1",
+  drift: "meridian.service_drift/v1",
+  purgeRequest: "meridian.cache_purge_request/v1",
+  purge: "meridian.cache_purge/v1",
+  serviceCache: "meridian.service_cache/v1",
+  certificate: "meridian.certificate/v1",
+  certificateRequest: "meridian.certificate_request/v1",
+} as const;
+
+export type ListenerKind = "http" | "https";
+export const LISTENERS: { value: ListenerKind; label: string }[] = [
+  { value: "http", label: "HTTP (edge.listen)" },
+  { value: "https", label: "HTTPS (edge.tls_listen)" },
+];
+
+export interface ServiceTargets {
+  site_ids?: string[];
+  group_ids?: string[];
+  node_ids?: string[];
+  exclude_node_ids?: string[];
+}
+
+export type OriginKind = "share" | "proxy";
+export type EndpointKind = "upstream" | "object";
+export const ENDPOINT_KINDS: { value: EndpointKind; label: string }[] = [
+  { value: "upstream", label: "HTTP(S) upstream" },
+  { value: "object", label: "S3-compatible bucket" },
+];
+
+export interface OriginEndpoint {
+  name: string;
+  kind: EndpointKind;
+  url: string;
+  host_header?: string;
+  bucket?: string;
+  region?: string;
+  key_prefix?: string;
+  credential_ref?: string;
+  timeout_seconds?: number;
+}
+
+export interface OriginHealthCheck {
+  path?: string;
+  interval_seconds?: number;
+  timeout_seconds?: number;
+  unhealthy_threshold?: number;
+  healthy_threshold?: number;
+}
+
+export interface ServiceOrigin {
+  kind?: OriginKind;
+  share_id?: string;
+  path?: string;
+  endpoints?: OriginEndpoint[];
+  health_check?: OriginHealthCheck;
+}
+
+export type CacheQuery = "all" | "ignore" | "allowlist";
+export const CACHE_QUERY: { value: CacheQuery; label: string }[] = [
+  { value: "all", label: "Every query parameter" },
+  { value: "ignore", label: "Ignore the query" },
+  { value: "allowlist", label: "Only listed parameters" },
+];
+
+export interface CachePolicy {
+  default_ttl_seconds: number;
+  max_ttl_seconds: number;
+  override_origin?: boolean;
+  stale_while_revalidate_seconds?: number;
+  stale_if_error_seconds?: number;
+  query: CacheQuery;
+  query_params?: string[];
+  key_headers?: string[];
+  max_object_bytes: number;
+}
+
+export interface ServiceTLS {
+  certificate_id?: string;
+  redirect_http?: boolean;
+  http2?: boolean;
+  http3?: boolean;
+}
+
+export interface DeliveryService {
+  schema: string;
+  id: string;
+  name: string;
+  description?: string;
+  domains: string[];
+  path_prefix: string;
+  listeners: ListenerKind[];
+  origin: ServiceOrigin;
+  targets: ServiceTargets;
+  index_document?: string;
+  policy_ttl_seconds: number;
+  customer_id?: string;
+  cache?: CachePolicy;
+  tls?: ServiceTLS;
+  revision: number;
+}
+
+export interface ServiceRequest {
+  name: string;
+  description?: string;
+  domains: string[];
+  path_prefix?: string;
+  listeners: ListenerKind[];
+  origin: ServiceOrigin;
+  targets: ServiceTargets;
+  index_document?: string;
+  policy_ttl_seconds?: number;
+  customer_id?: string;
+  cache?: CachePolicy;
+  tls?: ServiceTLS;
+}
+
+/** The request that recreates s (for drafts of an existing service). */
+export function requestOf(s: DeliveryService): ServiceRequest {
+  const { schema: _s, id: _i, revision: _r, ...rest } = s;
+  return rest;
+}
+
+export type TargetState =
+  | "serving"
+  | "excluded"
+  | "not_edge"
+  | "not_approved"
+  | "no_member"
+  | "held"
+  | "draining"
+  | "maintenance"
+  | "folder_unavailable";
+
+export const targetStateText: Record<TargetState, string> = {
+  serving: "Serving",
+  excluded: "Excluded",
+  not_edge: "No edge role",
+  not_approved: "Not approved",
+  no_member: "Not a share member",
+  held: "Delivery held",
+  draining: "Draining",
+  maintenance: "Maintenance",
+  folder_unavailable: "Share folder unavailable",
+};
+
+export interface ServiceResolution {
+  schema: string;
+  service_id: string;
+  revision: number;
+  targets: { node_id: string; name: string; state: TargetState; delivered: boolean; path?: string }[];
+  serving: number;
+  suspended?: string;
+}
+
+export type RoutingStrategy = "least_utilization" | "least_connections" | "weighted_round_robin" | "consistent_hash";
+export const STRATEGIES: { value: RoutingStrategy; label: string }[] = [
+  { value: "least_utilization", label: "Least utilization" },
+  { value: "least_connections", label: "Least connections" },
+  { value: "weighted_round_robin", label: "Weighted round robin" },
+  { value: "consistent_hash", label: "Consistent hash" },
+];
+
+export interface ZoneRoute {
+  schema: string;
+  id: string;
+  service_id: string;
+  site_id: string;
+  hostname: string;
+  edge_domain: string;
+  lookup_node_ids: string[];
+  strategy: RoutingStrategy;
+  fallback_site_id?: string;
+  revision: number;
+}
+
+export type ZoneRequest = Omit<ZoneRoute, "schema" | "id" | "revision">;
+
+export type RejectReason =
+  | "held"
+  | "draining"
+  | "maintenance"
+  | "index_unknown"
+  | "index_expired"
+  | "file_not_held"
+  | "health_unknown"
+  | "health_expired"
+  | "probe_failed"
+  | "not_serving"
+  | "loop"
+  | "fallback_not_needed";
+
+export const rejectText: Record<RejectReason, string> = {
+  held: "Delivery held on this edge",
+  draining: "Edge is draining",
+  maintenance: "Edge is in maintenance",
+  index_unknown: "Lookup has no replica index of this edge yet",
+  index_expired: "Replica index of this edge expired",
+  file_not_held: "Edge does not hold the file",
+  health_unknown: "Edge status never probed",
+  health_expired: "Edge status probe expired",
+  probe_failed: "Latest edge status probe failed",
+  not_serving: "Edge does not serve this service",
+  loop: "Edge host is a zone hostname (loop)",
+  fallback_not_needed: "Fallback site not needed",
+};
+
+export interface RouteCandidate {
+  node_id: string;
+  site_id: string;
+  host: string;
+  fallback?: boolean;
+  state: string;
+  holds_file: boolean;
+  index_age_ms: number;
+  health_age_ms: number;
+  eligible: boolean;
+  selected?: boolean;
+  reason?: RejectReason;
+  detail?: string;
+  in_flight?: number;
+  bytes_per_second?: number;
+  capacity_bytes_per_second?: number;
+  /** The reason comes from the test's failure simulation. */
+  simulated?: boolean;
+}
+
+export interface RouteTrace {
+  schema: string;
+  lookup_node_id: string;
+  time: string;
+  host: string;
+  path: string;
+  snapshot_revision: number;
+  route_id?: string;
+  route_revision?: number;
+  service_id?: string;
+  share_id?: string;
+  strategy?: RoutingStrategy;
+  key?: string;
+  status: number;
+  message?: string;
+  location?: string;
+  selected_node_id?: string;
+  fallback?: boolean;
+  candidates: RouteCandidate[];
+  simulated?: boolean;
+}
+
+export interface RouteTestHop {
+  node_id?: string;
+  name?: string;
+  address?: string;
+  url: string;
+  status?: number;
+  error?: string;
+  elapsed_ms: number;
+  headers?: Record<string, string>;
+  body_bytes: number;
+  truncated?: boolean;
+  sha256?: string;
+  preview?: string;
+}
+
+export type RouteTestOutcome = "served" | "rejected" | "edge_failed" | "lookup_unreachable";
+
+export type SimScenario = "edge_offline" | "edge_stale" | "site_unavailable" | "lookup_offline";
+export const SCENARIOS: { value: SimScenario | ""; label: string; hint: string }[] = [
+  { value: "", label: "Normal", hint: "The real decision, nothing simulated." },
+  { value: "edge_offline", label: "Best edge offline", hint: "The edge the lookup would pick answers no status probes." },
+  { value: "edge_stale", label: "Best edge index stale", hint: "The lookup's replica index of that edge has expired." },
+  { value: "site_unavailable", label: "All local edges unavailable", hint: "Every edge of the zone's site is offline; the fallback site answers." },
+  { value: "lookup_offline", label: "Lookup host down", hint: "The lookup that would answer is down; another lookup of the zone is asked." },
+];
+
+export interface RouteSimulation {
+  scenario: SimScenario;
+  node_ids?: string[];
+}
+
+export interface RouteTest {
+  schema: string;
+  zone_id: string;
+  service_id: string;
+  method: string;
+  url: string;
+  tested_at: string;
+  outcome: RouteTestOutcome;
+  lookup: RouteTestHop;
+  trace?: RouteTrace;
+  edge?: RouteTestHop;
+  simulation?: RouteSimulation;
+  baseline_node_id?: string;
+  skipped_lookups?: string[];
+}
+
+export interface RouteTestOptions {
+  method?: "GET" | "HEAD";
+  lookupNodeId?: string;
+  simulate?: RouteSimulation;
+  traceOnly?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface RouteFile {
+  path: string;
+  dir?: boolean;
+  edges: number;
+}
+
+export interface RouteFiles {
+  schema: string;
+  zone_id: string;
+  lookup_node_id: string;
+  dir: string;
+  entries: RouteFile[];
+  truncated?: boolean;
+}
+
+// ---- drafts, previews, rollouts (card 28) ----
+
+export interface Actor {
+  kind: string;
+  id?: string;
+}
+
+export interface ServiceDraft {
+  schema: string;
+  id: string;
+  service_id: string;
+  base_revision: number;
+  spec: ServiceRequest & { schema: string };
+  created_by: Actor;
+  created_at: string;
+  updated_at: string;
+  revision: number;
+}
+
+export interface ValidationProblem {
+  severity: "error" | "warning";
+  code: string;
+  field?: string;
+  message: string;
+  details?: Record<string, string>;
+}
+
+export type PreviewChange = "add" | "remove" | "update" | "unchanged" | "none";
+
+export interface ServicePreview {
+  schema: string;
+  draft_id: string;
+  service_id: string;
+  base_revision: number;
+  current_revision: number;
+  stale?: boolean;
+  valid: boolean;
+  problems: ValidationProblem[];
+  changes: string[];
+  targets: { node_id: string; name: string; site_id?: string; before?: TargetState; after?: TargetState; change: PreviewChange }[];
+  summary: { add: number; remove: number; update: number; unchanged: number; serving_after: number };
+}
+
+export interface RolloutStage {
+  percent: number;
+  node_ids?: string[];
+}
+
+export type DisconnectedPolicy = "skip" | "wait";
+
+export interface RolloutStrategy {
+  stages?: RolloutStage[];
+  manual?: boolean;
+  bake_seconds?: number;
+  stage_timeout_seconds?: number;
+  max_failed_nodes?: number;
+  disconnected?: DisconnectedPolicy;
+}
+
+export type RolloutState = "running" | "paused" | "completed" | "rolled_back" | "superseded";
+export type RolloutNodeStatus = "pending" | "applying" | "applied" | "failed" | "disconnected" | "skipped";
+export type RolloutAction = "advance" | "pause" | "resume" | "rollback";
+
+export interface ServiceRollout {
+  schema: string;
+  id: string;
+  service_id: string;
+  draft_id?: string;
+  from_revision: number;
+  to_revision: number;
+  previous?: DeliveryService;
+  rollback_revision?: number;
+  strategy: RolloutStrategy;
+  state: RolloutState;
+  stage: number;
+  message?: string;
+  nodes: { node_id: string; stage: number; status?: RolloutNodeStatus; expected_revision: number; applied_revision: number; error?: string }[];
+  progress: Record<RolloutNodeStatus, number>;
+  created_by: Actor;
+  created_at: string;
+  stage_started_at: string;
+  stage_complete_at?: string;
+  finished_at?: string;
+  revision: number;
+}
+
+export function rolloutActive(r: ServiceRollout | null | undefined): boolean {
+  return !!r && (r.state === "running" || r.state === "paused");
+}
+
+export type DriftState = "in_sync" | "pending" | "drifted" | "failed" | "disconnected";
+
+export interface ServiceDrift {
+  schema: string;
+  service_id: string;
+  revision: number;
+  nodes: { node_id: string; state: DriftState; desired_revision: number; applied_revision: number; connectivity: string; error?: string; since: string }[];
+  in_sync: number;
+  drifted: number;
+  redelivered?: string[];
+}
+
+// ---- purges (card 26) ----
+
+export interface CachePurgeRequest {
+  paths?: string[];
+  prefixes?: string[];
+  all?: boolean;
+}
+
+export interface CachePurge extends CachePurgeRequest {
+  schema: string;
+  service_id: string;
+  seq: number;
+  created_at: string;
+  actor: Actor;
+}
+
+export interface ServiceCache {
+  schema: string;
+  service_id: string;
+  seq: number;
+  floor: number;
+  purges: CachePurge[];
+  revision: number;
+}
+
+// ---- certificates (card 27) ----
+
+export type CertificateSource = "managed" | "imported";
+export type CertificateState = "pending" | "active" | "failed" | "expired";
+
+export interface CertificateVersion {
+  version: number;
+  fingerprint: string;
+  serial: string;
+  issuer: string;
+  dns_names: string[];
+  not_before: string;
+  not_after: string;
+  renew_after?: string;
+  installed_at: string;
+}
+
+export interface Certificate {
+  schema: string;
+  id: string;
+  name: string;
+  source: CertificateSource;
+  domains: string[];
+  customer_id?: string;
+  state: CertificateState;
+  current?: CertificateVersion;
+  previous?: CertificateVersion;
+  renewal?: { last_attempt_at?: string; last_success_at?: string; next_attempt_at?: string; failures?: number; last_error?: string; requested?: boolean };
+  revision: number;
+}
+
+export interface CertificateRequest {
+  name: string;
+  source: CertificateSource;
+  domains?: string[];
+  customer_id?: string;
+  certificate_pem?: string;
+  private_key_pem?: string;
+}
+
+/** Mirrors api/v1 CertificateCovers: exact names or one-label wildcards. */
+export function certCovers(names: string[], host: string): boolean {
+  host = host.toLowerCase();
+  return names.some((n) => {
+    n = n.toLowerCase().replace(/\.$/, "");
+    if (n === host) return true;
+    if (n.startsWith("*.")) {
+      const i = host.indexOf(".");
+      return i > 0 && host.slice(i + 1) === n.slice(2);
+    }
+    return false;
+  });
+}
+
+async function all<T>(path: string, signal?: AbortSignal, query: Record<string, string> = {}): Promise<T[]> {
+  const out: T[] = [];
+  let after: string | undefined;
+  do {
+    const p = await api.get<Page<T>>(path, { query: { ...query, limit: 1000, after }, ...(signal ? { signal } : {}) });
+    out.push(...p.items);
+    after = p.next_cursor || undefined;
+  } while (after && out.length < 5000);
+  return out;
+}
+
+const enc = encodeURIComponent;
+const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
+
+export const delivery = {
+  services: (signal?: AbortSignal) => all<DeliveryService>("/api/v1/services", signal),
+  async createService(req: ServiceRequest): Promise<DeliveryService> {
+    return (
+      await api.request<DeliveryService>("POST", "/api/v1/services", {
+        body: { schema: DeliverySchemas.serviceRequest, ...req },
+        schema: DeliverySchemas.service,
+      })
+    ).data;
+  },
+  async deleteService(id: string, revision: number): Promise<void> {
+    await api.request("DELETE", `/api/v1/services/${enc(id)}`, { ifMatch: revision });
+  },
+  resolution: (id: string, signal?: AbortSignal) =>
+    api.get<ServiceResolution>(`/api/v1/services/${enc(id)}/targets`, { schema: DeliverySchemas.serviceResolution, ...sig(signal) }),
+
+  // Drafts and rollouts: every change to a published service goes through
+  // a draft, its preview and a staged rollout.
+  drafts: (serviceId?: string, signal?: AbortSignal) =>
+    all<ServiceDraft>("/api/v1/drafts", signal, serviceId ? { service_id: serviceId } : {}),
+  async createDraft(serviceId: string | undefined, spec?: ServiceRequest): Promise<ServiceDraft> {
+    return (
+      await api.request<ServiceDraft>("POST", "/api/v1/drafts", {
+        body: {
+          schema: DeliverySchemas.draftRequest,
+          ...(serviceId ? { service_id: serviceId } : {}),
+          ...(spec ? { spec: { schema: DeliverySchemas.serviceRequest, ...spec } } : {}),
+        },
+        schema: DeliverySchemas.draft,
+      })
+    ).data;
+  },
+  async updateDraft(d: ServiceDraft, spec: ServiceRequest): Promise<ServiceDraft> {
+    return (
+      await api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
+        body: { schema: DeliverySchemas.draftRequest, spec: { schema: DeliverySchemas.serviceRequest, ...spec } },
+        ifMatch: d.revision,
+        schema: DeliverySchemas.draft,
+      })
+    ).data;
+  },
+  async rebaseDraft(d: ServiceDraft, currentRevision: number): Promise<ServiceDraft> {
+    return (
+      await api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
+        body: { schema: DeliverySchemas.draftRequest, base_revision: currentRevision, spec: d.spec },
+        ifMatch: d.revision,
+        schema: DeliverySchemas.draft,
+      })
+    ).data;
+  },
+  async deleteDraft(d: ServiceDraft): Promise<void> {
+    await api.request("DELETE", `/api/v1/drafts/${enc(d.id)}`, { ifMatch: d.revision });
+  },
+  preview: (id: string, signal?: AbortSignal) => api.get<ServicePreview>(`/api/v1/drafts/${enc(id)}/preview`, { schema: DeliverySchemas.preview, ...sig(signal) }),
+  async startRollout(d: ServiceDraft, strategy: RolloutStrategy): Promise<ServiceRollout> {
+    return (
+      await api.request<ServiceRollout>("POST", `/api/v1/drafts/${enc(d.id)}/rollout`, {
+        body: { schema: DeliverySchemas.rolloutRequest, strategy },
+        ifMatch: d.revision,
+        schema: DeliverySchemas.rollout,
+      })
+    ).data;
+  },
+  /** The service's latest rollout, null when it never had one. */
+  async rollout(serviceId: string, signal?: AbortSignal): Promise<ServiceRollout | null> {
+    const r = await api.request<ServiceRollout>("GET", `/api/v1/services/${enc(serviceId)}/rollout`, { acceptStatus: [404], ...sig(signal) });
+    return r.status === 404 ? null : r.data;
+  },
+  async rolloutAction(r: ServiceRollout, action: RolloutAction): Promise<ServiceRollout> {
+    return (
+      await api.request<ServiceRollout>("POST", `/api/v1/services/${enc(r.service_id)}/rollout/${action}`, {
+        ifMatch: r.revision,
+        schema: DeliverySchemas.rollout,
+      })
+    ).data;
+  },
+  drift: (serviceId: string, signal?: AbortSignal) =>
+    api.get<ServiceDrift>(`/api/v1/services/${enc(serviceId)}/drift`, { schema: DeliverySchemas.drift, ...sig(signal) }),
+  async reconcile(serviceId: string): Promise<ServiceDrift> {
+    return (await api.request<ServiceDrift>("POST", `/api/v1/services/${enc(serviceId)}/drift/reconcile`, { schema: DeliverySchemas.drift })).data;
+  },
+
+  purges: (serviceId: string, signal?: AbortSignal) =>
+    api.get<ServiceCache>(`/api/v1/services/${enc(serviceId)}/purges`, { schema: DeliverySchemas.serviceCache, ...sig(signal) }),
+  async purge(serviceId: string, req: CachePurgeRequest): Promise<CachePurge> {
+    return (
+      await api.request<CachePurge>("POST", `/api/v1/services/${enc(serviceId)}/purges`, {
+        body: { schema: DeliverySchemas.purgeRequest, ...req },
+        schema: DeliverySchemas.purge,
+      })
+    ).data;
+  },
+
+  certificates: (signal?: AbortSignal) => all<Certificate>("/api/v1/certificates", signal),
+  async createCertificate(req: CertificateRequest): Promise<Certificate> {
+    return (
+      await api.request<Certificate>("POST", "/api/v1/certificates", {
+        body: { schema: DeliverySchemas.certificateRequest, ...req },
+        schema: DeliverySchemas.certificate,
+      })
+    ).data;
+  },
+  async updateCertificate(c: Certificate, req: CertificateRequest): Promise<Certificate> {
+    return (
+      await api.request<Certificate>("PUT", `/api/v1/certificates/${enc(c.id)}`, {
+        body: { schema: DeliverySchemas.certificateRequest, ...req },
+        ifMatch: c.revision,
+        schema: DeliverySchemas.certificate,
+      })
+    ).data;
+  },
+  async deleteCertificate(c: Certificate): Promise<void> {
+    await api.request("DELETE", `/api/v1/certificates/${enc(c.id)}`, { ifMatch: c.revision });
+  },
+  async renewCertificate(c: Certificate): Promise<Certificate> {
+    return (await api.request<Certificate>("POST", `/api/v1/certificates/${enc(c.id)}/renew`, { schema: DeliverySchemas.certificate })).data;
+  },
+  async rollbackCertificate(c: Certificate): Promise<Certificate> {
+    return (
+      await api.request<Certificate>("POST", `/api/v1/certificates/${enc(c.id)}/rollback`, { ifMatch: c.revision, schema: DeliverySchemas.certificate })
+    ).data;
+  },
+
+  zones: (signal?: AbortSignal) => all<ZoneRoute>("/api/v1/zones", signal),
+  async createZone(req: ZoneRequest): Promise<ZoneRoute> {
+    return (
+      await api.request<ZoneRoute>("POST", "/api/v1/zones", { body: { schema: DeliverySchemas.zoneRequest, ...req }, schema: DeliverySchemas.zone })
+    ).data;
+  },
+  async updateZone(id: string, revision: number, req: ZoneRequest): Promise<ZoneRoute> {
+    return (
+      await api.request<ZoneRoute>("PUT", `/api/v1/zones/${enc(id)}`, {
+        body: { schema: DeliverySchemas.zoneRequest, ...req },
+        ifMatch: revision,
+        schema: DeliverySchemas.zone,
+      })
+    ).data;
+  },
+  async deleteZone(id: string, revision: number): Promise<void> {
+    await api.request("DELETE", `/api/v1/zones/${enc(id)}`, { ifMatch: revision });
+  },
+  async testRoute(id: string, path: string, opts: RouteTestOptions = {}): Promise<RouteTest> {
+    return (
+      await api.request<RouteTest>("POST", `/api/v1/zones/${enc(id)}/test`, {
+        body: {
+          schema: DeliverySchemas.routeTestRequest,
+          path,
+          method: opts.method ?? "GET",
+          ...(opts.lookupNodeId ? { lookup_node_id: opts.lookupNodeId } : {}),
+          ...(opts.simulate ? { simulate: opts.simulate } : {}),
+          ...(opts.traceOnly ? { trace_only: true } : {}),
+        },
+        schema: DeliverySchemas.routeTest,
+        timeoutMs: 30_000,
+        ...sig(opts.signal),
+      })
+    ).data;
+  },
+  /** Entries directly below dir (a request path ending in /), from a lookup's replica index. */
+  files: (id: string, dir: string, signal?: AbortSignal) =>
+    api.get<RouteFiles>(`/api/v1/zones/${enc(id)}/files`, { query: { dir }, schema: DeliverySchemas.routeFiles, timeoutMs: 20_000, ...sig(signal) }),
+
+  /** Nodes with role (optionally in site), name-sorted, at most 1000. */
+  async nodesWithRole(role: "edge" | "lookup", site?: string, signal?: AbortSignal): Promise<FleetNode[]> {
+    const p: FleetPage = await api.fleet({ role, ...(site ? { site } : {}) }, undefined, 1000, signal);
+    return p.items;
+  },
+};
+/** "a.example, b.example" -> ["a.example", "b.example"]. */
+export function splitList(s: string): string[] {
+  return s
+    .split(/[\s,]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}

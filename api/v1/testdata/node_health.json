@@ -1,0 +1,30 @@
+{
+  "schema": "meridian.node_health/v1",
+  "node_id": "node_04000000000000000000000004",
+  "name": "sfo-edge-01",
+  "membership": "approved",
+  "delivery": "draining",
+  "maintenance": false,
+  "site_id": "site_08000000000000000000000008",
+  "group_ids": [
+    "grp_0c00000000000000000000000c"
+  ],
+  "connectivity": "online",
+  "status": "ok",
+  "checks": [
+    {
+      "name": "inventory",
+      "status": "ok"
+    }
+  ],
+  "last_heartbeat_at": "2026-12-18T11:30:00Z",
+  "boot_id": "Zm9vYmFyYmF6cXV4",
+  "agent_started_at": "2026-12-18T10:30:00Z",
+  "version": "0.1.0",
+  "desired_revision": 8,
+  "applied_revision": 8,
+  "in_sync": true,
+  "in_flight": 0,
+  "drained": true,
+  "eligible": false
+}

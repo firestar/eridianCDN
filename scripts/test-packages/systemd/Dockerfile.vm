@@ -1,0 +1,7 @@
+# amd64 helper that boots a full arm64 guest with qemu-system-aarch64 (TCG).
+# The guest runs a real aarch64 kernel + systemd, so seccomp, MDWE and
+# SystemCallArchitectures=native are enforced exactly as on arm64 hardware.
+FROM debian:trixie
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    qemu-system-arm qemu-efi-aarch64 qemu-utils ipxe-qemu genisoimage ca-certificates \
+ && rm -rf /var/lib/apt/lists/*

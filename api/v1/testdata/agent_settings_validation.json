@@ -1,0 +1,20 @@
+{
+  "schema": "meridian.agent_settings_validation/v1",
+  "valid": true,
+  "errors": [],
+  "warnings": [
+    {
+      "field": "report_interval_seconds",
+      "message": "above the controller heartbeat (25 s)"
+    }
+  ],
+  "changes": [
+    {
+      "field": "transfer_cap_mib_per_second",
+      "from": "100",
+      "to": "40"
+    }
+  ],
+  "base_revision": 1,
+  "affected": 9
+}

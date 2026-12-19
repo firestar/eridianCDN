@@ -1,0 +1,20 @@
+{
+  "schema": "meridian.service_drift/v1",
+  "service_id": "svc_10000000000000000000000010",
+  "revision": 3,
+  "nodes": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "state": "drifted",
+      "desired_revision": 3,
+      "applied_revision": 2,
+      "connectivity": "online",
+      "since": "2026-12-18T10:30:00Z"
+    }
+  ],
+  "in_sync": 0,
+  "drifted": 1,
+  "redelivered": [
+    "node_04000000000000000000000004"
+  ]
+}

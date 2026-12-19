@@ -1,0 +1,10 @@
+{
+  "schema": "meridian.restore_record/v1",
+  "restored_at": "2026-12-02T00:00:00Z",
+  "backup_created_at": "2026-12-01T12:00:00Z",
+  "backup_kind": "full",
+  "backup_meridian_version": "1.0.0",
+  "schema_version": 2,
+  "cluster_ca": "sha256:abababababababababababababababababababababababababababababababab",
+  "replaced_dir": "/var/lib/meridian/controller.replaced-20261202T000000Z"
+}

@@ -1,0 +1,307 @@
+// Command routefixture starts an isolated cluster for browser testing the
+// Delivery console (card 17): a controller and five node processes, all
+// `meridian run` with real enrollment, control streams, replication,
+// lookups and edges on 127.0.0.1:
+//
+//	SFO  sfo-edge-01  agent+edge  share source (read_write), delivery released
+//	SFO  sfo-edge-02  agent+edge  replica (receive_only), delivery HELD
+//	LAX  lax-edge-01  agent+edge  replica (receive_only), delivery released
+//	SFO  sfo-lookup-01, sfo-lookup-02  lookup only
+//
+// The share "web-assets" holds a small site. Nothing is published: the
+// console is used to publish the share, create a zone with lookup hosts
+// and test URLs (-publish does both through the API instead). Nothing
+// leaves 127.0.0.1.
+//
+//	go run ./tools/routefixture -dir .fixture/route
+//
+// It prints the console URL and owner credentials, then runs until killed.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	apiv1 "meridian/api/v1"
+	"meridian/internal/auth"
+	"meridian/internal/cli"
+)
+
+var (
+	dir      = flag.String("dir", ".fixture/route", "fixture directory (wiped first)")
+	host     = flag.String("host", "127.0.0.1", "listen host for every listener")
+	base     = flag.Int("port", 7490, "first port; the fixture uses 16 consecutive ports")
+	email    = flag.String("email", "owner@route.test", "owner email")
+	password = flag.String("password", "route-fixture-password", "owner password (fixture only)")
+	publish  = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
+)
+
+type node struct {
+	name, site string
+	roles      []string
+	shareRole  apiv1.ShareRole // "" = no share membership
+	release    bool
+	cfg, data  string
+	id, fp     string
+}
+
+func main() {
+	flag.Parse()
+	log.SetFlags(log.Ltime)
+	abs, err := filepath.Abs(*dir)
+	must(err)
+	must(os.RemoveAll(abs))
+	must(os.MkdirAll(abs, 0o700))
+	port := *base
+	next := func() string {
+		port++
+		return fmt.Sprintf("%s:%d", *host, port-1)
+	}
+	apiAddr, nodeAddr := next(), next()
+
+	ctlCfg := filepath.Join(abs, "controller.json")
+	writeJSON(ctlCfg, map[string]any{
+		"schema": "meridian.config/v1", "roles": []string{"controller"}, "data_dir": filepath.Join(abs, "controller"),
+		"log":        map[string]string{"level": "warn"},
+		"controller": map[string]any{"listen": apiAddr, "node_listen": nodeAddr, "public_url": "http://" + apiAddr},
+	})
+	nodes := []*node{
+		{name: "sfo-edge-01", site: "SFO", roles: []string{"agent", "edge"}, shareRole: apiv1.ShareReadWrite, release: true},
+		{name: "sfo-edge-02", site: "SFO", roles: []string{"agent", "edge"}, shareRole: apiv1.ShareReceiveOnly},
+		{name: "lax-edge-01", site: "LAX", roles: []string{"agent", "edge"}, shareRole: apiv1.ShareReceiveOnly, release: true},
+		{name: "sfo-lookup-01", site: "SFO", roles: []string{"lookup"}},
+		{name: "sfo-lookup-02", site: "SFO", roles: []string{"lookup"}},
+	}
+	listens := map[string]string{}
+	for _, n := range nodes {
+		n.data = filepath.Join(abs, n.name)
+		cfg := map[string]any{"schema": "meridian.config/v1", "roles": n.roles, "data_dir": n.data,
+			"log": map[string]string{"level": "warn"}, "controller_url": "https://" + nodeAddr, "shutdown_timeout": "5s"}
+		if n.shareRole != "" {
+			cfg["agent"] = map[string]any{"listen": next(), "scan_interval": "10s"}
+			listens[n.name] = next()
+			cfg["edge"] = map[string]any{"listen": listens[n.name]}
+		} else {
+			listens[n.name] = next()
+			cfg["lookup"] = map[string]any{"listen": listens[n.name]}
+		}
+		n.cfg = filepath.Join(abs, n.name+".json")
+		writeJSON(n.cfg, cfg)
+	}
+
+	// The site the share source serves.
+	src := filepath.Join(abs, "sfo-edge-01-share")
+	files := map[string]string{
+		"index.html":         "<!doctype html><title>Meridian fixture</title><h1>Hello from the edge</h1>\n",
+		"assets/app.css":     "body { font-family: sans-serif; }\n",
+		"assets/logo.svg":    `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4"/></svg>` + "\n",
+		"downloads/big.bin":  strings.Repeat("meridian fixture payload\n", 100_000), // ~2.4 MiB: the route test reads 1 MiB
+		"docs/index.html":    "<h1>Docs</h1>\n",
+		"docs/guide.txt":     "Route tests show the lookup's decision and the edge's answer.\n",
+		"releases/v1/readme": "v1\n",
+	}
+	old := time.Now().Add(-time.Minute)
+	for p, body := range files {
+		f := filepath.Join(src, filepath.FromSlash(p))
+		must(os.MkdirAll(filepath.Dir(f), 0o755))
+		must(os.WriteFile(f, []byte(body), 0o644))
+		must(os.Chtimes(f, old, old))
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var wg sync.WaitGroup
+	runProc := func(name, cfg string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			logf, err := os.Create(filepath.Join(abs, name+".log"))
+			must(err)
+			defer logf.Close()
+			if code := (&cli.App{Stdout: logf, Stderr: logf}).Run(ctx, []string{"run", "--config", cfg}); code != 0 && ctx.Err() == nil {
+				log.Printf("%s exited %d (see %s.log)", name, code, name)
+			}
+		}()
+	}
+	runProc("controller", ctlCfg)
+
+	apiURL := "http://" + apiAddr
+	waitHealthy(apiURL)
+	c := newClient(apiURL)
+	token, err := os.ReadFile(filepath.Join(abs, "controller", "controller", auth.TokenFileName))
+	must(err)
+	var sess apiv1.Session
+	c.mustDo("POST", "/api/v1/setup/owner", apiv1.OwnerSetup{Schema: apiv1.SchemaOwnerSetup, BootstrapToken: strings.TrimSpace(string(token)),
+		Email: *email, DisplayName: "Route Owner", Password: *password}, &sess)
+	c.csrf = sess.CSRFToken
+	finishSetup(c)
+
+	sites := map[string]apiv1.Site{}
+	for _, s := range []string{"SFO", "LAX"} {
+		var site apiv1.Site
+		c.mustDo("POST", "/api/v1/sites", apiv1.SiteRequest{Schema: apiv1.SchemaSiteRequest, Name: s, Description: "PoP " + s}, &site)
+		sites[s] = site
+	}
+	idRe, fpRe := regexp.MustCompile(`node_[0-9a-z]{26}`), regexp.MustCompile(`sha256:[0-9a-f]{64}`)
+	for _, n := range nodes {
+		var inv apiv1.Invitation
+		c.mustDo("POST", "/api/v1/invitations", apiv1.InvitationRequest{Schema: apiv1.SchemaInvitationRequest, Label: n.name}, &inv)
+		var out bytes.Buffer
+		if code := (&cli.App{Stdout: &out, Stderr: &out}).Run(ctx, []string{"enroll", "--config", n.cfg, "--token", inv.Token, "--hostname", n.name}); code != 0 {
+			log.Fatalf("enroll %s: %d %s", n.name, code, out.String())
+		}
+		n.id, n.fp = idRe.FindString(out.String()), fpRe.FindString(out.String())
+		var ni apiv1.NodeIdentity
+		c.mustDo("GET", "/api/v1/nodes/"+n.id, nil, &ni)
+		must(c.do("POST", "/api/v1/nodes/"+n.id+"/approve", apiv1.NodeApproval{Schema: apiv1.SchemaNodeApproval, Fingerprint: n.fp}, &ni,
+			map[string]string{"If-Match": apiv1.ETag(ni.Revision)}))
+		must(c.do("POST", "/api/v1/nodes/"+n.id+"/assignment", apiv1.NodeAssignment{Schema: apiv1.SchemaNodeAssignment,
+			SiteID: sites[n.site].ID, GroupIDs: []string{}}, &ni, map[string]string{"If-Match": apiv1.ETag(ni.Revision)}))
+		if n.release {
+			must(c.do("POST", "/api/v1/nodes/"+n.id+"/delivery", apiv1.NodeDelivery{Schema: apiv1.SchemaNodeDelivery, Delivery: apiv1.DeliveryActive,
+				Reason: "fixture"}, &ni, map[string]string{"If-Match": apiv1.ETag(ni.Revision)}))
+		}
+		runProc(n.name, n.cfg)
+	}
+
+	var sh apiv1.Share
+	c.mustDo("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "web-assets",
+		Description: "Static site replicated to every edge"}, &sh)
+	for _, n := range nodes {
+		if n.shareRole == "" {
+			continue
+		}
+		path := src
+		if n.shareRole != apiv1.ShareReadWrite {
+			path = filepath.Join(abs, n.name+"-share")
+		}
+		c.mustDo("PUT", "/api/v1/shares/"+sh.ID+"/members/"+n.id, apiv1.ShareMemberRequest{Schema: apiv1.SchemaShareMemberRequest,
+			Role: n.shareRole, Path: path}, nil)
+	}
+	// A second share that is replicated but never published.
+	var other apiv1.Share
+	c.mustDo("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "backups"}, &other)
+
+	if *publish {
+		var sv apiv1.Service
+		c.mustDo("POST", "/api/v1/services", apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: "web", Domains: []string{"www.route.test"},
+			Listeners: []apiv1.ListenerKind{apiv1.ListenerHTTP}, Origin: apiv1.ServiceOrigin{ShareID: sh.ID},
+			Targets: apiv1.ServiceTargets{SiteIDs: []string{sites["SFO"].ID, sites["LAX"].ID}}, IndexDocument: "index.html"}, &sv)
+		var z apiv1.ZoneRoute
+		c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: sites["SFO"].ID,
+			Hostname: "sfo.cdn.route.test", EdgeDomain: "cdn.route.test", LookupNodeIDs: []string{nodes[3].id, nodes[4].id},
+			FallbackSiteID: sites["LAX"].ID}, &z)
+		log.Printf("published service %s and zone %s", sv.ID, z.ID)
+	}
+
+	fmt.Printf("\nRoute fixture ready.\n  console:  %s/delivery\n  owner:    %s / %s\n", apiURL, *email, *password)
+	for _, n := range nodes {
+		fmt.Printf("  %-14s %-5s %-12s %s  %s\n", n.name, n.site, strings.Join(n.roles, "+"), listens[n.name], n.id)
+	}
+	fmt.Printf("  share web-assets: source %s (replicas fill in within ~30s)\n  logs: %s/*.log\n", src, abs)
+	<-ctx.Done()
+	wg.Wait()
+}
+
+func writeJSON(path string, v any) {
+	b, _ := json.MarshalIndent(v, "", "  ")
+	must(os.WriteFile(path, b, 0o600))
+}
+
+func finishSetup(c *client) {
+	var w apiv1.SetupWizard
+	c.mustDo("GET", "/api/v1/setup/wizard", nil, &w)
+	ifMatch := func() map[string]string {
+		if w.Revision == 0 {
+			return nil
+		}
+		return map[string]string{"If-Match": apiv1.ETag(w.Revision)}
+	}
+	if err := c.do("PUT", "/api/v1/setup/cluster", apiv1.ClusterRequest{Schema: apiv1.SchemaClusterRequest, Name: "Route fixture"}, &w, ifMatch()); err != nil {
+		log.Printf("name cluster: %v", err)
+		return
+	}
+	if err := c.do("POST", "/api/v1/setup/complete", apiv1.SetupComplete{Schema: apiv1.SchemaSetupComplete, SkipServers: true}, &w, ifMatch()); err != nil {
+		log.Printf("complete setup: %v", err)
+	}
+}
+
+type client struct {
+	base string
+	hc   *http.Client
+	csrf string
+}
+
+func newClient(base string) *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{base: base, hc: &http.Client{Jar: jar, Timeout: time.Minute}}
+}
+
+func (c *client) do(method, path string, body, out any, hdr map[string]string) error {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, c.base+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.csrf != "" {
+		req.Header.Set(apiv1.CSRFHeader, c.csrf)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := c.hc.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode >= 300 {
+		return fmt.Errorf("%s %s: %d %s", method, path, res.StatusCode, b)
+	}
+	if out != nil && len(b) > 0 {
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+func (c *client) mustDo(method, path string, body, out any) {
+	must(c.do(method, path, body, out, nil))
+}
+
+func waitHealthy(base string) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		res, err := http.Get(base + "/healthz")
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode == 200 {
+				return
+			}
+		}
+	}
+	log.Fatal("controller did not become healthy")
+}
+
+func must(err error) {
+	if err != nil {
+		log.Fatal(err)
+	}
+}

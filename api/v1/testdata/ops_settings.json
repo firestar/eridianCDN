@@ -1,0 +1,17 @@
+{
+  "schema": "meridian.ops_settings/v1",
+  "revision": 3,
+  "automation_paused": false,
+  "heartbeat": {
+    "enabled": true,
+    "overdue_seconds": 90,
+    "delivery": "email",
+    "include_maintenance": false
+  },
+  "max_actions_per_hour": 30,
+  "max_emails_per_hour": 100,
+  "approval_ttl_seconds": 3600,
+  "updated_at": "2026-12-18T11:30:00Z",
+  "updated_by": "usr_04000000000000000000000004",
+  "email_configured": true
+}

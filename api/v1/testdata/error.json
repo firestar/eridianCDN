@@ -1,0 +1,11 @@
+{
+  "schema": "meridian.error/v1",
+  "error": {
+    "code": "revision_mismatch",
+    "message": "share changed",
+    "field": "revision",
+    "details": {
+      "current": "4"
+    }
+  }
+}

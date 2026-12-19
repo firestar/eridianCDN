@@ -1,0 +1,23 @@
+{
+  "schema": "meridian.notification_inbox/v1",
+  "items": [
+    {
+      "schema": "meridian.notification/v1",
+      "id": "ntf_04000000000000000000000004",
+      "kind": "alert_opened",
+      "severity": "warning",
+      "title": "Heartbeat overdue: sfo-edge-01",
+      "body": "no heartbeat for 1m30s",
+      "alert_id": "alrt_04000000000000000000000004",
+      "subject": {
+        "kind": "node",
+        "id": "node_04000000000000000000000004"
+      },
+      "email": "sent",
+      "read": false,
+      "created_at": "2026-12-18T11:30:00Z"
+    }
+  ],
+  "unread": 1,
+  "next_cursor": "41"
+}

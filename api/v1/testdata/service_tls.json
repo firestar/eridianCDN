@@ -1,0 +1,29 @@
+{
+  "schema": "meridian.service/v1",
+  "id": "svc_14000000000000000000000014",
+  "name": "site",
+  "domains": [
+    "cdn.example.com"
+  ],
+  "path_prefix": "/",
+  "listeners": [
+    "http",
+    "https"
+  ],
+  "origin": {
+    "share_id": "share_04000000000000000000000004"
+  },
+  "targets": {
+    "site_ids": [
+      "site_08000000000000000000000008"
+    ]
+  },
+  "policy_ttl_seconds": 3600,
+  "tls": {
+    "certificate_id": "crt_04000000000000000000000004",
+    "redirect_http": true,
+    "http2": true,
+    "http3": true
+  },
+  "revision": 2
+}

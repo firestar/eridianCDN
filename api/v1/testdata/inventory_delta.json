@@ -1,0 +1,19 @@
+{
+  "schema": "meridian.inventory/v1",
+  "node_id": "node_04000000000000000000000004",
+  "share_id": "share_0g00000000000000000000000g",
+  "generation": 8,
+  "full": false,
+  "base_generation": 7,
+  "scanned_at": "2026-12-18T10:31:00Z",
+  "entries": [
+    {
+      "path": "latest.js",
+      "kind": "symlink",
+      "size": 0,
+      "mode": 0,
+      "deleted": true,
+      "seq": 4
+    }
+  ]
+}

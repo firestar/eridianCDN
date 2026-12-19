@@ -1,0 +1,372 @@
+package routing
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"time"
+
+	apiv1 "meridian/api/v1"
+	"meridian/internal/auth"
+	"meridian/internal/store"
+)
+
+// Options configure the controller-side Service.
+type Options struct {
+	Logger *slog.Logger
+	// Changed is called after every committed write so snapshots are
+	// rebuilt at once (control.Service.Notify).
+	Changed func()
+	// TraceSigner returns the cluster CA (enroll.Service.CA) route tests
+	// sign trace tokens with (card 17); nil disables route tests.
+	TraceSigner func() (crypto.Signer, error)
+	// Transport carries route test requests (nil: a direct transport).
+	Transport http.RoundTripper
+	Now       func() time.Time
+}
+
+// Service manages zone routes (resource "zone") on the controller. It
+// never answers zone requests: lookup nodes do (Lookup).
+type Service struct {
+	src  auth.StoreSource
+	opts Options
+}
+
+// New returns a Service over src.
+func New(src auth.StoreSource, opts Options) *Service {
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
+	}
+	return &Service{src: src, opts: opts}
+}
+
+func (s *Service) store() (*store.Store, error) {
+	select {
+	case <-s.src.Ready():
+	default:
+		return nil, apiv1.NewError(apiv1.CodeUnavailable, "controller is starting")
+	}
+	st := s.src.Store()
+	if st == nil {
+		return nil, apiv1.NewError(apiv1.CodeUnavailable, "controller is starting")
+	}
+	return st, nil
+}
+func (s *Service) now() time.Time {
+	if s.opts.Now != nil {
+		return s.opts.Now()
+	}
+	return time.Now()
+}
+
+func (s *Service) changed() {
+	if s.opts.Changed != nil {
+		s.opts.Changed()
+	}
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func decodeRoute(res store.Resource) (apiv1.ZoneRoute, error) {
+	var z apiv1.ZoneRoute
+	if err := json.Unmarshal(res.Data, &z); err != nil {
+		return z, apiv1.Wrap(apiv1.CodeInternal, err, "decode zone route")
+	}
+	z.Revision = res.Revision
+	return z, nil
+}
+
+func loadRoute(r *store.ReadTx, id string) (apiv1.ZoneRoute, error) {
+	res, err := r.Get(apiv1.ResourceZone, id)
+	if err != nil {
+		return apiv1.ZoneRoute{}, err
+	}
+	return decodeRoute(res)
+}
+
+func listAll(r *store.ReadTx, kind apiv1.ResourceKind, fn func(store.Resource) error) error {
+	after := ""
+	for {
+		page, err := r.List(kind, after, 1000)
+		if err != nil {
+			return err
+		}
+		for _, res := range page {
+			if err := fn(res); err != nil {
+				return err
+			}
+		}
+		if len(page) < 1000 {
+			return nil
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+func validID(id, prefix, field string) error {
+	if err := apiv1.ValidateID(id, prefix); err != nil {
+		return err.(*apiv1.Error).WithField(field)
+	}
+	return nil
+}
+
+func loadService(r *store.ReadTx, id, field string) (apiv1.Service, error) {
+	res, err := r.Get(apiv1.ResourceService, id)
+	if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+		return apiv1.Service{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "service %s does not exist", id).WithField(field)
+	}
+	if err != nil {
+		return apiv1.Service{}, err
+	}
+	var sv apiv1.Service
+	if err := json.Unmarshal(res.Data, &sv); err != nil {
+		return sv, apiv1.Wrap(apiv1.CodeInternal, err, "decode service")
+	}
+	sv.Revision = res.Revision
+	return sv, nil
+}
+
+// check verifies references and conflicts of z inside a write
+// transaction: the service and sites exist; every lookup node exists, has
+// the lookup role, is in the route's site and is not revoked or
+// decommissioned; one route per (service, site); a hostname routes one
+// path prefix only once.
+func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
+	sv, err := loadService(r, z.ServiceID, "service_id")
+	if err != nil {
+		return err
+	}
+	for _, f := range []struct{ id, field string }{{z.SiteID, "site_id"}, {z.FallbackSiteID, "fallback_site_id"}} {
+		if f.id == "" {
+			continue
+		}
+		if _, err := r.Get(apiv1.ResourceSite, f.id); err != nil {
+			if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+				return apiv1.Errorf(apiv1.CodeFailedPrecondition, "site %s does not exist", f.id).WithField(f.field)
+			}
+			return err
+		}
+	}
+	for i, id := range z.LookupNodeIDs {
+		field := fmt.Sprintf("lookup_node_ids[%d]", i)
+		res, err := r.Get(apiv1.ResourceNode, id)
+		if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s does not exist", id).WithField(field)
+		}
+		if err != nil {
+			return err
+		}
+		var n apiv1.NodeIdentity
+		if err := json.Unmarshal(res.Data, &n); err != nil {
+			return apiv1.Wrap(apiv1.CodeInternal, err, "decode node")
+		}
+		switch {
+		case !slices.Contains(n.Roles, apiv1.RoleLookup):
+			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s does not run the lookup role", id).WithField(field)
+		case n.SiteID != z.SiteID:
+			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "lookup node %s is not in site %s", id, z.SiteID).WithField(field)
+		case n.Membership == apiv1.MembershipRevoked || n.Membership == apiv1.MembershipDecommissioned:
+			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s is %s", id, n.Membership).WithField(field)
+		}
+	}
+	prefixes := map[string]string{} // service ID -> path prefix
+	return listAll(r, apiv1.ResourceZone, func(res store.Resource) error {
+		o, err := decodeRoute(res)
+		if err != nil || o.ID == z.ID {
+			return err
+		}
+		if o.ServiceID == z.ServiceID && o.SiteID == z.SiteID {
+			return apiv1.Errorf(apiv1.CodeAlreadyExists, "service %s already has a route in site %s (%s)", z.ServiceID, z.SiteID, o.ID).
+				WithField("site_id").WithDetail("zone_id", o.ID)
+		}
+		if o.Hostname != z.Hostname {
+			return nil
+		}
+		p, ok := prefixes[o.ServiceID]
+		if !ok {
+			osv, err := loadService(r, o.ServiceID, "hostname")
+			if apiv1.CodeOf(err) == apiv1.CodeFailedPrecondition {
+				return nil // dangling route: its service was unpublished
+			}
+			if err != nil {
+				return err
+			}
+			p, prefixes[o.ServiceID] = osv.PathPrefix, osv.PathPrefix
+		}
+		if p == sv.PathPrefix {
+			return apiv1.Errorf(apiv1.CodeAlreadyExists, "%s%s is already routed by %s", z.Hostname, sv.PathPrefix, o.ID).
+				WithField("hostname").WithDetail("zone_id", o.ID)
+		}
+		return nil
+	})
+}
+
+func eventData(z apiv1.ZoneRoute) json.RawMessage {
+	return mustJSON(map[string]any{"service_id": z.ServiceID, "site_id": z.SiteID, "hostname": z.Hostname,
+		"lookup_node_ids": z.LookupNodeIDs, "strategy": z.Strategy, "fallback_site_id": z.FallbackSiteID})
+}
+
+// CreateRoute adds a zone route.
+func (s *Service) CreateRoute(ctx context.Context, actor apiv1.Actor, req apiv1.ZoneRouteRequest) (apiv1.ZoneRoute, error) {
+	st, err := s.store()
+	if err != nil {
+		return apiv1.ZoneRoute{}, err
+	}
+	z := req.Route(apiv1.NewID(apiv1.PrefixZone), 1)
+	if err := z.Validate(); err != nil {
+		return apiv1.ZoneRoute{}, err
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		if err := check(&tx.ReadTx, &z); err != nil {
+			return err
+		}
+		_, err := tx.Create(apiv1.ResourceZone, z.ID, mustJSON(z), store.Change{Actor: actor, Summary: "zone route created",
+			EventData: eventData(z)})
+		return err
+	})
+	if err == nil {
+		s.changed()
+	}
+	return z, err
+}
+
+// GetRoute returns zone route id.
+func (s *Service) GetRoute(ctx context.Context, id string) (z apiv1.ZoneRoute, err error) {
+	if err := validID(id, apiv1.PrefixZone, "id"); err != nil {
+		return z, err
+	}
+	st, err := s.store()
+	if err != nil {
+		return z, err
+	}
+	err = st.View(ctx, func(r *store.ReadTx) error {
+		z, err = loadRoute(r, id)
+		return err
+	})
+	return z, err
+}
+
+// ListRoutes pages zone routes by ID; serviceID, when set, filters.
+func (s *Service) ListRoutes(ctx context.Context, after string, limit int, serviceID string) ([]apiv1.ZoneRoute, error) {
+	st, err := s.store()
+	if err != nil {
+		return nil, err
+	}
+	limit = pageLimit(limit)
+	var out []apiv1.ZoneRoute
+	err = st.View(ctx, func(r *store.ReadTx) error {
+		for len(out) < limit {
+			page, err := r.List(apiv1.ResourceZone, after, limit)
+			if err != nil {
+				return err
+			}
+			for _, res := range page {
+				after = res.ID
+				z, err := decodeRoute(res)
+				if err != nil {
+					return err
+				}
+				if serviceID == "" || z.ServiceID == serviceID {
+					out = append(out, z)
+					if len(out) == limit {
+						return nil
+					}
+				}
+			}
+			if len(page) < limit {
+				return nil
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// UpdateRoute replaces zone route id at revision expected. An identical
+// request makes no new revision.
+func (s *Service) UpdateRoute(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.ZoneRouteRequest) (apiv1.ZoneRoute, error) {
+	if err := validID(id, apiv1.PrefixZone, "id"); err != nil {
+		return apiv1.ZoneRoute{}, err
+	}
+	st, err := s.store()
+	if err != nil {
+		return apiv1.ZoneRoute{}, err
+	}
+	var z apiv1.ZoneRoute
+	changed := false
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		cur, err := loadRoute(&tx.ReadTx, id)
+		if err != nil {
+			return err
+		}
+		if err := apiv1.CheckRevision(apiv1.ResourceZone, id, expected, cur.Revision); err != nil {
+			return err
+		}
+		z = req.Route(id, cur.Revision)
+		if bytes.Equal(mustJSON(z), mustJSON(cur)) {
+			z = cur
+			return nil
+		}
+		z.Revision = expected + 1
+		if err := z.Validate(); err != nil {
+			return err
+		}
+		if err := check(&tx.ReadTx, &z); err != nil {
+			return err
+		}
+		changed = true
+		_, err = tx.Update(apiv1.ResourceZone, id, expected, mustJSON(z), store.Change{Actor: actor, Summary: "zone route updated",
+			EventData: eventData(z)})
+		return err
+	})
+	if err == nil && changed {
+		s.changed()
+	}
+	return z, err
+}
+
+// DeleteRoute removes zone route id; its lookups stop answering the
+// hostname with their next snapshot.
+func (s *Service) DeleteRoute(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {
+	if err := validID(id, apiv1.PrefixZone, "id"); err != nil {
+		return err
+	}
+	st, err := s.store()
+	if err != nil {
+		return err
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		cur, err := loadRoute(&tx.ReadTx, id)
+		if err != nil {
+			return err
+		}
+		if err := apiv1.CheckRevision(apiv1.ResourceZone, id, expected, cur.Revision); err != nil {
+			return err
+		}
+		_, err = tx.Delete(apiv1.ResourceZone, id, expected, store.Change{Actor: actor, Summary: "zone route deleted",
+			EventData: eventData(cur)})
+		return err
+	})
+	if err == nil {
+		s.changed()
+	}
+	return err
+}
+
+func pageLimit(n int) int {
+	switch {
+	case n <= 0:
+		return 100
+	case n > 1000:
+		return 1000
+	}
+	return n
+}

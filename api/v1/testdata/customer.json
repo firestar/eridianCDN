@@ -1,0 +1,21 @@
+{
+  "schema": "meridian.customer/v1",
+  "id": "cust_0w00000000000000000000000w",
+  "name": "My Site",
+  "email": "ops@mysite.com",
+  "domains": [
+    "mysite.com",
+    "mysite-cdn.net"
+  ],
+  "share_ids": [
+    "share_0g00000000000000000000000g"
+  ],
+  "quota": {
+    "requests": 2000000,
+    "bytes": 250000000000,
+    "action": "suspend"
+  },
+  "suspended": true,
+  "suspend_reason": "invoice overdue",
+  "revision": 3
+}

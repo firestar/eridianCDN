@@ -1,0 +1,52 @@
+name: ci
+
+# Verification only. No release, publish or deploy steps.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: true
+      - name: Check (fmt, vet, race tests, frontend types)
+        run: sh scripts/check.sh
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Reproducibility (build twice, compare hashes)
+        run: sh scripts/repro-check.sh
+      - name: Build linux/amd64, linux/arm64, windows/amd64
+        run: sh scripts/build.sh dist/out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meridian-build
+          path: |
+            dist/out/meridian-*
+            dist/out/SHA256SUMS
+          retention-days: 7

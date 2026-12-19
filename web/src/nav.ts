@@ -1,0 +1,177 @@
+// Console sections, matching the navigation in previews/meridian-zones.html.
+// Search indexes sections and their areas; feature views register here.
+
+export interface Area {
+  id: string;
+  title: string;
+  keywords?: string[];
+}
+
+export interface Section {
+  id: string;
+  title: string;
+  path: string;
+  summary: string;
+  /** SVG path data, 24×24 viewBox, stroked. */
+  icon: string;
+  areas: Area[];
+  keywords?: string[];
+  /** Rendered in the rail footer instead of the main list. */
+  footer?: boolean;
+}
+
+export const sections: Section[] = [
+  {
+    id: "overview",
+    title: "Overview",
+    path: "/overview",
+    summary: "Fleet health, traffic and replication at a glance.",
+    icon: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    areas: [
+      { id: "controller", title: "Controller status", keywords: ["version", "build", "health"] },
+      { id: "fleet", title: "Fleet activity", keywords: ["charts", "traffic", "requests", "bandwidth", "cache", "latency", "telemetry"] },
+      { id: "sites", title: "Site summaries", keywords: ["sites", "utilization", "replication"] },
+      { id: "activity", title: "Recent activity", keywords: ["audit", "events", "history"] },
+    ],
+    keywords: ["dashboard", "home"],
+  },
+  {
+    id: "delivery",
+    title: "Delivery",
+    path: "/delivery",
+    summary: "Published services, zones, origins, domains and rollouts. Publication is separate from replication.",
+    icon: "M3 4h18v13H3zM3 9h18M8 21h8M12 17v4",
+    areas: [
+      { id: "services", title: "Services", keywords: ["cdn", "publish"] },
+      { id: "zones", title: "Zones", keywords: ["lookup", "routing", "fallback"] },
+      { id: "test", title: "Test a URL", keywords: ["trace", "redirect", "route test", "debug"] },
+      { id: "origins", title: "Origins", keywords: ["proxy", "object storage", "cache"] },
+      { id: "domains", title: "Domains and certificates", keywords: ["tls", "acme", "dns", "https"] },
+      { id: "rollouts", title: "Rollouts", keywords: ["revision", "rollback"] },
+    ],
+    keywords: ["cdn"],
+  },
+  {
+    id: "provisioning",
+    title: "Provisioning",
+    path: "/provisioning",
+    summary: "Cloud capacity requests, cost review and provisioning jobs.",
+    icon: "M6 18a4 4 0 1 1 0-8 6 6 0 0 1 12-1 4.5 4.5 0 0 1 0 9M12 21V11m-4 4 4-4 4 4",
+    areas: [
+      { id: "requests", title: "Provisioning requests", keywords: ["aws", "azure", "gcp", "cloud"] },
+      { id: "jobs", title: "Provisioning jobs" },
+    ],
+  },
+  {
+    id: "servers",
+    title: "Servers",
+    path: "/servers",
+    summary: "Enrolled nodes, sites and groups, enrollment, hold, drain and maintenance.",
+    icon: "M3 3h18v7H3zM3 14h18v7H3zM6 6h3M6 17h3",
+    areas: [
+      { id: "inventory", title: "Server inventory", keywords: ["nodes", "hosts", "fleet"] },
+      { id: "enrollment", title: "Enrollment", keywords: ["invite", "agent", "join", "approve"] },
+      { id: "sites", title: "Sites and groups" },
+    ],
+    keywords: ["nodes", "agents"],
+  },
+  {
+    id: "shares",
+    title: "Shares",
+    path: "/shares",
+    summary: "Replicated shares, per-node paths, placement and restore.",
+    icon: "M2 5h8l2 3h10v12H2z",
+    areas: [
+      { id: "list", title: "Share list", keywords: ["folders", "sync", "replication"] },
+      { id: "create", title: "Create share", keywords: ["new share", "add share"] },
+      { id: "placement", title: "Placement and repair", keywords: ["replicas", "copies"] },
+      { id: "conflicts", title: "Conflicts and restore", keywords: ["versions", "retention"] },
+    ],
+  },
+  {
+    id: "network",
+    title: "Network",
+    path: "/network",
+    summary: "Directional link health between nodes and sites.",
+    icon: "M12 2l10 17H2zM12 8v5M7 16h10",
+    areas: [
+      { id: "sites", title: "Site links", keywords: ["matrix", "outbound", "inbound", "asymmetric"] },
+      { id: "links", title: "Links", keywords: ["latency", "bandwidth", "peers", "direction", "outage"] },
+    ],
+  },
+  {
+    id: "protocols",
+    title: "Protocols",
+    path: "/protocols",
+    summary: "Transport settings, validated changes and rollback.",
+    icon: "M3 6h18M3 12h18M3 18h18M8 3v6M16 9v6M9 15v6",
+    areas: [{ id: "transport", title: "Transport settings", keywords: ["timeout", "concurrency", "poll", "rollback", "peer", "tls"] }],
+  },
+  {
+    id: "operations",
+    title: "Operations",
+    path: "/operations",
+    summary: "Job timelines, failures, cancellation and audit history.",
+    icon: "M2 12h5l3-9 4 18 3-9h5",
+    areas: [
+      { id: "jobs", title: "Jobs", keywords: ["timeline", "failure", "retry", "cancel", "background"] },
+      { id: "audit", title: "Audit log", keywords: ["events", "history", "who changed"] },
+    ],
+  },
+  {
+    id: "automation",
+    title: "Automation",
+    path: "/automation",
+    summary: "Scoped triggers, dry runs, approvals and rate controls.",
+    icon: "M14 2L4 14h7l-1 8 10-13h-7z",
+    areas: [
+      { id: "rules", title: "Automation rules", keywords: ["trigger", "dry run", "maintenance", "drain", "cooldown", "budget"] },
+      { id: "approvals", title: "Approvals", keywords: ["approve", "reject", "pending"] },
+      { id: "settings", title: "Alert and automation settings", keywords: ["pause", "heartbeat", "rate limit", "smtp", "email"] },
+    ],
+  },
+  {
+    id: "accounts",
+    title: "Accounts",
+    path: "/accounts",
+    summary: "CDN customers, team members and cloud provider accounts.",
+    icon: "M4 5l8-3 8 3v7q0 6-8 10-8-4-8-10zM9 12l2 2 5-5",
+    areas: [
+      { id: "customers", title: "Customers", keywords: ["quota", "tenants"] },
+      { id: "team", title: "Team members", keywords: ["users", "roles", "invite"] },
+      { id: "cloud", title: "Cloud accounts", keywords: ["aws", "azure", "gcp"] },
+    ],
+  },
+  {
+    id: "alerts",
+    title: "Alerts",
+    path: "/alerts",
+    summary: "Notifications, thresholds and delivery preferences.",
+    icon: "M6 17H3l2-3V9a7 7 0 0114 0v5l2 3H6M10 20a2 2 0 004 0",
+    areas: [
+      { id: "inbox", title: "Notification inbox", keywords: ["unread", "notifications"] },
+      { id: "alerts", title: "Alerts", keywords: ["open", "acknowledge", "resolved", "heartbeat"] },
+      { id: "preferences", title: "Alert preferences", keywords: ["email", "severity", "opt in"] },
+    ],
+  },
+  {
+    id: "me",
+    title: "My account",
+    path: "/me",
+    summary: "Profile, password, MFA, sessions and your access history.",
+    icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+    areas: [
+      { id: "profile", title: "Profile", keywords: ["name", "email"] },
+      { id: "permissions", title: "Your access", keywords: ["role", "scope", "permissions"] },
+      { id: "password", title: "Password" },
+      { id: "mfa", title: "Multi-factor authentication", keywords: ["totp", "2fa", "recovery codes"] },
+      { id: "sessions", title: "Sessions", keywords: ["sign out", "logout"] },
+      { id: "activity", title: "Access history", keywords: ["sign-ins", "audit"] },
+    ],
+    footer: true,
+  },
+];
+
+export function sectionForPath(path: string): Section | undefined {
+  return sections.find((s) => path === s.path || path.startsWith(s.path + "/"));
+}

@@ -1,0 +1,15 @@
+{
+  "schema": "meridian.cluster/v1",
+  "id": "main",
+  "name": "Meridian West",
+  "created_at": "2026-12-18T10:30:00Z",
+  "setup": {
+    "mode": "single_host",
+    "invitation_id": "inv_0c00000000000000000000000c",
+    "node_id": "node_04000000000000000000000004",
+    "share_id": "share_0g00000000000000000000000g",
+    "completed_at": "2026-12-18T11:30:00Z",
+    "completed_by": "usr_0m00000000000000000000000m"
+  },
+  "revision": 5
+}

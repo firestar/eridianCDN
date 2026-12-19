@@ -1,0 +1,12 @@
+{
+  "schema": "meridian.fleet_action/v1",
+  "action": "approve",
+  "nodes": [
+    {
+      "id": "node_04000000000000000000000004",
+      "revision": 3,
+      "fingerprint": "sha256:abababababababababababababababababababababababababababababababab"
+    }
+  ],
+  "reason": "rack 7 commissioned"
+}
