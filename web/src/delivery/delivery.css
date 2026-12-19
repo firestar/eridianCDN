@@ -1,0 +1,264 @@
+/* Delivery and Zones pages. Tokens and shared classes come from styles.css
+   and web/src/ui; only layouts specific to these pages live here. */
+
+/* ---- service list ---- */
+.dl-svc {
+  display: grid;
+  gap: 3px;
+  min-width: 150px;
+  font-weight: var(--fw-normal);
+}
+.dl-svc-link {
+  font-weight: var(--fw-semi);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.dl-svc-link:hover {
+  text-decoration: underline;
+}
+.dl-svc small,
+.dl-zone small {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-normal);
+}
+.dl-transport,
+.dl-lookups {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dl-strong {
+  font-weight: var(--fw-semi);
+  white-space: nowrap;
+}
+.actions.dl-row-actions {
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.dl-zone {
+  display: grid;
+  gap: 2px;
+  white-space: nowrap;
+}
+.table .dl-nowrap {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+/* Screen-reader-only header text that stays in flow: an absolutely positioned
+   one inside a scrolled table widens the page at phone width. */
+.dl-sr {
+  display: inline-block;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* ---- two equal cards (detail page) ---- */
+.dl-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+  align-items: start;
+}
+
+/* ---- label left, bold value right ---- */
+.dl-facts {
+  margin: 0;
+}
+.dl-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.dl-facts > div:first-child {
+  padding-top: 2px;
+}
+.dl-facts > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 2px;
+}
+.dl-facts dt {
+  flex: none;
+  max-width: 45%;
+  color: var(--muted);
+}
+.dl-facts dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: var(--fw-semi);
+  color: var(--text-strong);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.dl-facts dd.mono {
+  font-size: var(--fs-control);
+}
+.dl-facts dd.tone-good {
+  color: var(--good);
+}
+.dl-facts dd.tone-warn {
+  color: var(--warn);
+}
+.dl-facts dd.tone-bad {
+  color: var(--bad);
+}
+
+/* ---- toolbars ---- */
+.dl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 18px 12px;
+}
+.dl-toolbar input[type="search"] {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+.dl-more {
+  margin: 0;
+  padding: 10px 18px 14px;
+}
+.dl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+.dl-bar .field {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.dl-bar .field label {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+.dl-bar .field .combo {
+  min-width: min(320px, 70vw);
+}
+.dl-bar > a {
+  font-size: var(--fs-control);
+}
+.dl-warn {
+  margin: 12px 0 0;
+}
+.dl-lede {
+  margin-top: 0;
+}
+
+/* ---- publish dialog ---- */
+.dl-publish {
+  min-height: 320px;
+}
+.dl-publish > .muted.small {
+  margin: 0;
+}
+
+/* ---- URL tester ---- */
+.dl-test-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: var(--sp-2) var(--sp-3);
+  align-items: start;
+}
+.dl-test-row .field {
+  margin: 0;
+  min-width: 0;
+}
+/* Sits on the control row: label line + gap above it. */
+.dl-test-run {
+  margin-top: 23px;
+  white-space: nowrap;
+}
+.dl-more-options > summary {
+  width: max-content;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-control);
+}
+.dl-more-options[open] > summary {
+  margin-bottom: 10px;
+}
+.dl-live {
+  margin: 0;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.dl-live-note,
+.dl-counts {
+  margin: 0;
+  padding: 0 18px 10px;
+}
+.dl-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.dl-response {
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: var(--fs-control);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dl-steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+}
+.route-result .cand-table tr.selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (max-width: 900px) {
+  .dl-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dl-test-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dl-test-run {
+    margin-top: 0;
+    justify-self: start;
+  }
+}
+@media (max-width: 680px) {
+  .dl-facts > div {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .dl-facts dt {
+    max-width: none;
+  }
+  .dl-facts dd {
+    text-align: left;
+  }
+  .actions.dl-row-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .dl-bar .field {
+    flex: 1 1 100%;
+  }
+  .dl-bar .field .combo {
+    flex: 1;
+    min-width: 0;
+  }
+}

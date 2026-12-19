@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.transport_rollback/v1",
+  "schema": "eridian.transport_rollback/v1",
   "revision": 2,
   "note": "undo r3"
 }

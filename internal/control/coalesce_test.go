@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestConcurrentWritesPublishTheirEffect (card 40): writers share snapshot

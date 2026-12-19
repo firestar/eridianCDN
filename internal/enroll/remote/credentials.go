@@ -5,8 +5,8 @@ import (
 	"os"
 	"runtime"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
 )
 
 // maxSecretFile bounds credential files.
@@ -14,7 +14,7 @@ const maxSecretFile = 64 << 10
 
 // readSecret reads a credential file. On Unix the file must not be
 // readable or writable by group or others: a world-readable key would let
-// any local user impersonate Meridian on the targets.
+// any local user impersonate Eridian on the targets.
 func readSecret(path string) ([]byte, error) {
 	fi, err := os.Stat(path)
 	if err != nil {

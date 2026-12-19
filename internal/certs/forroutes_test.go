@@ -3,7 +3,7 @@ package certs
 import (
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestForRoutes (card 13b): a lookup's routes add their certificates to

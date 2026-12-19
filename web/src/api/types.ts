@@ -3,64 +3,68 @@
 // document. Keep names and JSON keys identical to api/v1.
 
 export const Schemas = {
-  node: "meridian.node/v1",
-  inventory: "meridian.inventory/v1",
-  revision: "meridian.revision/v1",
-  event: "meridian.event/v1",
-  error: "meridian.error/v1",
-  version: "meridian.version/v1",
-  health: "meridian.health/v1",
-  user: "meridian.user/v1",
-  session: "meridian.session/v1",
-  setupStatus: "meridian.setup_status/v1",
-  ownerSetup: "meridian.owner_setup/v1",
-  login: "meridian.login/v1",
-  invitation: "meridian.invitation/v1",
-  nodeApproval: "meridian.node_approval/v1",
-  share: "meridian.share/v1",
-  shareMember: "meridian.share_member/v1",
-  cluster: "meridian.cluster/v1",
-  clusterRequest: "meridian.cluster_request/v1",
-  setupWizard: "meridian.setup_wizard/v1",
-  setupJoinRequest: "meridian.setup_join_request/v1",
-  setupJoin: "meridian.setup_join/v1",
-  setupShareRequest: "meridian.setup_share_request/v1",
-  setupComplete: "meridian.setup_complete/v1",
-  site: "meridian.site/v1",
-  group: "meridian.group/v1",
-  siteRequest: "meridian.site_request/v1",
-  groupRequest: "meridian.group_request/v1",
-  invitationRequest: "meridian.invitation_request/v1",
-  nodeAssignment: "meridian.node_assignment/v1",
-  nodeMaintenance: "meridian.node_maintenance/v1",
-  nodeDelivery: "meridian.node_delivery/v1",
-  nodeHealth: "meridian.node_health/v1",
-  remoteEnrollment: "meridian.remote_enrollment/v1",
-  remoteEnrollmentRequest: "meridian.remote_enrollment_request/v1",
-  fleetPage: "meridian.fleet_page/v1",
-  fleetNode: "meridian.fleet_node/v1",
-  fleetAction: "meridian.fleet_action/v1",
-  fleetActionResult: "meridian.fleet_action_result/v1",
-  nodeServicePlacement: "meridian.node_service_placement/v1",
-  teamInvitation: "meridian.team_invitation/v1",
-  teamInvitationToken: "meridian.team_invitation_token/v1",
-  teamInvitationAccept: "meridian.team_invitation_accept/v1",
-  teamInvitationRequest: "meridian.team_invitation_request/v1",
-  userUpdate: "meridian.user_update/v1",
-  profileUpdate: "meridian.profile_update/v1",
-  passwordChange: "meridian.password_change/v1",
-  mfaChallenge: "meridian.mfa_challenge/v1",
-  mfaSetup: "meridian.mfa_setup/v1",
-  mfaCode: "meridian.mfa_code/v1",
-  mfaStatus: "meridian.mfa_status/v1",
-  recoveryCodes: "meridian.recovery_codes/v1",
-  sessionRevocation: "meridian.session_revocation/v1",
-  effectivePermissions: "meridian.effective_permissions/v1",
-  customer: "meridian.customer/v1",
-  customerRequest: "meridian.customer_request/v1",
-  customerSuspension: "meridian.customer_suspension/v1",
-  customerUsage: "meridian.customer_usage/v1",
-  service: "meridian.service/v1",
+  node: "eridian.node/v1",
+  inventory: "eridian.inventory/v1",
+  revision: "eridian.revision/v1",
+  event: "eridian.event/v1",
+  error: "eridian.error/v1",
+  version: "eridian.version/v1",
+  health: "eridian.health/v1",
+  user: "eridian.user/v1",
+  session: "eridian.session/v1",
+  setupStatus: "eridian.setup_status/v1",
+  ownerSetup: "eridian.owner_setup/v1",
+  login: "eridian.login/v1",
+  invitation: "eridian.invitation/v1",
+  nodeApproval: "eridian.node_approval/v1",
+  share: "eridian.share/v1",
+  shareMember: "eridian.share_member/v1",
+  cluster: "eridian.cluster/v1",
+  clusterRequest: "eridian.cluster_request/v1",
+  setupWizard: "eridian.setup_wizard/v1",
+  setupJoinRequest: "eridian.setup_join_request/v1",
+  setupJoin: "eridian.setup_join/v1",
+  setupShareRequest: "eridian.setup_share_request/v1",
+  setupComplete: "eridian.setup_complete/v1",
+  site: "eridian.site/v1",
+  group: "eridian.group/v1",
+  siteRequest: "eridian.site_request/v1",
+  groupRequest: "eridian.group_request/v1",
+  invitationRequest: "eridian.invitation_request/v1",
+  nodeAssignment: "eridian.node_assignment/v1",
+  nodeMaintenance: "eridian.node_maintenance/v1",
+  nodeDelivery: "eridian.node_delivery/v1",
+  nodeHealth: "eridian.node_health/v1",
+  remoteEnrollment: "eridian.remote_enrollment/v1",
+  remoteEnrollmentRequest: "eridian.remote_enrollment_request/v1",
+  fleetPage: "eridian.fleet_page/v1",
+  fleetNode: "eridian.fleet_node/v1",
+  fleetAction: "eridian.fleet_action/v1",
+  fleetActionResult: "eridian.fleet_action_result/v1",
+  nodeServicePlacement: "eridian.node_service_placement/v1",
+  teamInvitation: "eridian.team_invitation/v1",
+  teamInvitationToken: "eridian.team_invitation_token/v1",
+  teamInvitationAccept: "eridian.team_invitation_accept/v1",
+  teamInvitationRequest: "eridian.team_invitation_request/v1",
+  userUpdate: "eridian.user_update/v1",
+  profileUpdate: "eridian.profile_update/v1",
+  passwordChange: "eridian.password_change/v1",
+  mfaChallenge: "eridian.mfa_challenge/v1",
+  mfaSetup: "eridian.mfa_setup/v1",
+  mfaCode: "eridian.mfa_code/v1",
+  mfaStatus: "eridian.mfa_status/v1",
+  recoveryCodes: "eridian.recovery_codes/v1",
+  sessionRevocation: "eridian.session_revocation/v1",
+  apiCredential: "eridian.api_credential/v1",
+  apiCredentialRequest: "eridian.api_credential_request/v1",
+  apiCredentialRotate: "eridian.api_credential_rotate/v1",
+  apiCredentialSecret: "eridian.api_credential_secret/v1",
+  effectivePermissions: "eridian.effective_permissions/v1",
+  customer: "eridian.customer/v1",
+  customerRequest: "eridian.customer_request/v1",
+  customerSuspension: "eridian.customer_suspension/v1",
+  customerUsage: "eridian.customer_usage/v1",
+  service: "eridian.service/v1",
 } as const;
 
 export type SchemaId = (typeof Schemas)[keyof typeof Schemas];
@@ -129,6 +133,8 @@ export interface Page<T> {
 
 export type MembershipState = "pending" | "approved" | "revoked" | "decommissioned";
 export type DeliveryState = "held" | "active" | "draining";
+/** api/v1 EnrollmentDirection: incoming = server enrolled with an invitation, outgoing = remote target, cloud = cloud provision. */
+export type EnrollmentDirection = "incoming" | "outgoing" | "cloud";
 
 export interface NodeIdentity {
   schema: string;
@@ -148,6 +154,8 @@ export interface NodeIdentity {
   revision: number;
   /** Client-facing listener addresses from heartbeats (card 17). */
   listeners?: { kind: "lookup_http" | "edge_http" | "edge_https"; address: string }[];
+  /** How the node joined (v25 console); absent for nodes enrolled before it was recorded. */
+  enrollment_direction?: EnrollmentDirection;
 }
 
 /** Mirrors NodeIdentity.Serving() in api/v1/node.go. */
@@ -185,7 +193,7 @@ export interface Revision {
   summary?: string;
 }
 
-export interface MeridianEvent {
+export interface EridianEvent {
   schema: string;
   id: string;
   seq: number;
@@ -231,6 +239,8 @@ export interface User {
   scope?: UserScope;
   customer_ids?: string[];
   mfa_enabled?: boolean;
+  /** Last authenticated request (RFC3339; v25 console), at most a minute stale; absent: none recorded. */
+  last_active?: string;
 }
 
 export interface Session {
@@ -373,6 +383,13 @@ export interface Site {
   id: string;
   name: string;
   description?: string;
+  /** Location (v25 console map): the operator's override, else the built-in table for IATA-style codes. Absent: unknown. */
+  city?: string;
+  latitude?: number;
+  longitude?: number;
+  location_source?: "override" | "builtin";
+  /** Responses only: distinct shares with a member on a stale or offline node of the site; absent when 0. */
+  shares_affected?: number;
   revision: number;
 }
 export type Group = Site;
@@ -409,6 +426,9 @@ export interface NodeHealth {
   in_flight: number;
   drained: boolean;
   eligible: boolean;
+  /** Host gauges (0-1) of the last heartbeat that carried them (v25 console); absent: not reported. */
+  cpu_ratio?: number;
+  mem_ratio?: number;
 }
 
 export interface FleetNode {
@@ -628,6 +648,32 @@ export interface MFAStatus {
   recovery_codes_remaining: number;
 }
 
+/** API credential (card MCP1, docs/api-credentials.md). Never the secret. */
+export interface APICredential {
+  schema: string;
+  id: string;
+  user_id: string;
+  name: string;
+  permissions: string[];
+  effective_permissions: string[];
+  hint: string;
+  state: "active" | "expired" | "revoked";
+  created_at: string;
+  expires_at: string;
+  rotated_at?: string;
+  last_used_at?: string;
+  last_used_ip?: string;
+  revoked_at?: string;
+  revoke_reason?: string;
+}
+
+/** Create/rotate reply: the only time the secret is returned. */
+export interface APICredentialSecret {
+  schema: string;
+  credential: APICredential;
+  token: string;
+}
+
 export interface MFASetup {
   schema: string;
   secret: string;
@@ -706,4 +752,77 @@ export interface Service {
   origin: { kind?: string; share_id?: string; path?: string };
   policy_ttl_seconds: number;
   revision: number;
+}
+// ---- console data (v25; docs/console-data-contract.md, api/v1/console_data.go) ----
+// Every field is optional on the wire: older controllers and nodes omit it.
+
+/** GET /api/v1/services `rates[id]`, /services/{id}/targets `rate`, /telemetry/services items. */
+export interface ServiceRateDoc {
+  service_id: string;
+  rps: number;
+  /** Response bytes per second. */
+  egress_bps: number;
+  window_seconds: number;
+}
+
+/** GET /api/v1/services page: rates of listed services that reported usage. */
+export interface ServicePageDoc<S = Service> extends Page<S> {
+  rates?: Record<string, ServiceRateDoc>;
+}
+
+/** GET /api/v1/shares page: per-share stats and fleet-wide open conflicts. */
+export interface SharePageDoc extends Page<Share> {
+  /** stalled_members: active members with pending work and nothing received for over 5 min; absent: unknown. */
+  stats?: Record<string, { transfer_bps?: number; conflicts: number; stalled_members?: number }>;
+  conflicts?: number;
+  shares_with_conflicts?: number;
+  /** Fleet-wide stalled members over every share; absent: unknown. */
+  stalled_transfers?: number;
+}
+
+/** GET /api/v1/telemetry/shares (eridian.share_rates/v1). */
+export interface ShareRatesDoc {
+  schema: string;
+  window_seconds: number;
+  items: { share_id: string; transfer_bps: number; window_seconds: number }[];
+}
+
+/** GET /api/v1/telemetry/services (eridian.service_rates/v1). */
+export interface ServiceRatesDoc {
+  schema: string;
+  window_seconds: number;
+  items: ServiceRateDoc[];
+}
+
+/** GET /api/v1/telemetry/events items (eridian.cdn_event_page/v1), newest first. */
+export interface CDNEventDoc {
+  id: string;
+  at: string;
+  site_id: string;
+  kind: "latency.open" | "latency.escalate" | "latency.recover";
+  severity: "warning" | "critical" | "info";
+  latency_ms: number;
+  latency_p95_ms?: number;
+  threshold_ms: number;
+  requests: number;
+}
+
+export interface CDNEventPageDoc {
+  schema: string;
+  items: CDNEventDoc[];
+  next_cursor?: string;
+}
+
+/** POST /api/v1/config/retry-reachable body (optional; empty: every node). */
+export interface ConfigRetryRequestDoc {
+  schema: "eridian.config_retry_request/v1";
+  node_ids?: string[];
+}
+
+/** POST /api/v1/config/retry-reachable answer (eridian.config_retry_result/v1). */
+export interface ConfigRetryResultDoc {
+  schema: string;
+  revision: number;
+  retried: string[];
+  skipped: { node_id: string; reason: "offline" | "stale" | "unknown" | "in_sync" }[];
 }

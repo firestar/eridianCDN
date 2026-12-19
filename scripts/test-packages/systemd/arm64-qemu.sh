@@ -12,17 +12,17 @@ q=qemu-aarch64-static
 rpm -qp --qf '%{ARCH} %{VERSION}\n' "$rpmf" | grep -q '^aarch64 ' || fail "rpm arch"
 rpm -K --nosignature "$rpmf" >/dev/null || fail "rpm digest check"
 rpm -i --ignorearch --nodeps --noscripts --root /tmp/rpmroot --dbpath /var/lib/rpm "$rpmf" 2>/tmp/rpmi.err || { cat /tmp/rpmi.err; fail "rpm -i aarch64"; }
-rpm --root /tmp/rpmroot -V --nodeps meridian || fail "rpm -V"
+rpm --root /tmp/rpmroot -V --nodeps eridian || fail "rpm -V"
 ok "real rpm installs + verifies aarch64 package (ignorearch, chroot db)"
 [ "$(dpkg-deb -f "$debf" Architecture)" = arm64 ] || fail "deb arch"
 dpkg-deb -x "$debf" /tmp/debroot || fail "dpkg-deb -x"
 ok "dpkg-deb unpacks arm64 package"
 
 for root in /tmp/rpmroot /tmp/debroot; do
-	b=$root/usr/bin/meridian
+	b=$root/usr/bin/eridian
 	file -b "$b" | grep -q 'ARM aarch64' || fail "$b not aarch64: $(file -b "$b")"
 	v=$($q "$b" version 2>&1 | head -n1) || fail "exec $b"
-	rm -rf /var/lib/meridian
+	rm -rf /var/lib/eridian
 	$q "$b" config example --role controller >/tmp/c.json || fail "config example"
 	$q "$b" config validate --config /tmp/c.json >/dev/null || fail "config validate"
 	$q "$b" run --config /tmp/c.json >/tmp/run.log 2>&1 &

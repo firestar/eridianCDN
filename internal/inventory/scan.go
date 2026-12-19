@@ -8,15 +8,34 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
-// PartialPrefix marks in-progress files written by Meridian itself (the
+// PartialPrefix marks in-progress files written by Eridian itself (the
 // transfer package writes "<PartialPrefix><name>" then renames into place).
-// Such names are never inventoried and never reported as issues.
-const PartialPrefix = ".meridian-partial-"
+// Such names are never inventoried and never reported as issues; see
+// IsInternalName for the names that are hidden from inventory and from
+// published content.
+const PartialPrefix = ".eridian-partial-"
+
+// internalPrefix starts every internal entry name, compared
+// case-insensitively.
+const internalPrefix = ".eridian"
+
+// IsInternalName reports whether a path segment belongs to Eridian's own
+// state (partial transfers, staging, retained versions, markers) and must
+// never be inventoried, replicated or served.
+func IsInternalName(seg string) bool {
+	return strings.HasPrefix(strings.ToLower(seg), internalPrefix)
+}
+
+// isPartialName reports in-progress transfer names.
+func isPartialName(name string) bool {
+	return strings.HasPrefix(name, PartialPrefix)
+}
 
 // Defaults for Options.
 const (
@@ -230,7 +249,7 @@ func (s *Scanner) scanDir(ctx context.Context, d string, full bool, b *Batch, st
 	groups := map[string][]string{}
 	for _, de := range ents {
 		name := de.Name()
-		if len(name) >= len(PartialPrefix) && name[:len(PartialPrefix)] == PartialPrefix {
+		if isPartialName(name) {
 			continue
 		}
 		rel := joinRel(d, name)

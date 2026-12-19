@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
 )
 
 // WriteJSON writes v as a JSON response with the given status.

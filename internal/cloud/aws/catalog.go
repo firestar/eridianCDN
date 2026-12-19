@@ -13,18 +13,18 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Image owners and name patterns of the public images offered (latest of
 // each family per region), plus the account's own AMIs tagged
-// meridian-image (for example images with Meridian preinstalled).
+// eridian-image (for example images with Eridian preinstalled).
 const (
 	ownerCanonical = "099720109477"
 	ownerAmazon    = "amazon"
 	// ImageTag marks an account's own AMIs to offer.
-	ImageTag = "meridian-image"
+	ImageTag = "eridian-image"
 )
 
 var imageFamilies = []struct {

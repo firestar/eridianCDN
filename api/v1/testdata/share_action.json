@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.share_action/v1",
+  "schema": "eridian.share_action/v1",
   "share_id": "share_0g00000000000000000000000g",
   "node_id": "node_04000000000000000000000004",
   "action": {

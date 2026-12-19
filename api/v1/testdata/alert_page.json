@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.alert_page/v1",
+  "schema": "eridian.alert_page/v1",
   "items": [
     {
-      "schema": "meridian.alert/v1",
+      "schema": "eridian.alert/v1",
       "id": "alrt_04000000000000000000000004",
       "key": "rule:arule_04000000000000000000000004:node_04000000000000000000000004\u003enode_08000000000000000000000008",
       "source": "rule",

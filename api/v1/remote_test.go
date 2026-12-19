@@ -13,7 +13,7 @@ func sampleRemoteEnrollment() *RemoteEnrollment {
 		State: RemoteAwaitingApproval, Step: "agent enrolled; approve the node with its fingerprint",
 		Attempts: 2, MaxAttempts: 3, JobID: fixedID(PrefixJob, 4),
 		HostKey:      "SHA256:" + strings.Repeat("A", 43),
-		Package:      &RemotePackage{Name: "meridian_1.0.0_amd64.deb", SHA256: "sha256:" + strings.Repeat("12", 32), Signer: "sha256:" + strings.Repeat("34", 32)},
+		Package:      &RemotePackage{Name: "eridian_1.0.0_amd64.deb", SHA256: "sha256:" + strings.Repeat("12", 32), Signer: "sha256:" + strings.Repeat("34", 32)},
 		InvitationID: fixedID(PrefixInvite, 8), NodeID: fixedID(PrefixNode, 1), Fingerprint: "sha256:" + strings.Repeat("ab", 32),
 		Cleanup: "done", CreatedBy: fixedID(PrefixUser, 5), CreatedAt: t0, UpdatedAt: t0.Add(2 * time.Minute),
 	}
@@ -23,7 +23,7 @@ func sampleRemoteTarget() *RemoteTarget {
 	return &RemoteTarget{
 		Schema: SchemaRemoteTarget, Name: "win-01", Transport: RemoteWinRM, Address: "10.0.8.1:5986",
 		HostKey: "sha256:" + strings.Repeat("cd", 32), Credential: "win-admin",
-		Platform: &Platform{OS: "windows", Arch: "amd64"}, Package: "Meridian-Node-1.0.0-x64.msi", Roles: []Role{RoleAgent, RoleEdge},
+		Platform: &Platform{OS: "windows", Arch: "amd64"}, Package: "Eridian-Node-1.0.0-x64.msi", Roles: []Role{RoleAgent, RoleEdge},
 	}
 }
 

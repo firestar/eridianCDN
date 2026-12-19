@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.edge_status/v1",
+  "schema": "eridian.edge_status/v1",
   "node_id": "node_04000000000000000000000004",
   "time": "2026-12-18T10:30:00Z",
   "in_flight": 3,

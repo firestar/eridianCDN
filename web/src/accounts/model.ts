@@ -7,7 +7,7 @@ import type {
   CustomerQuota,
   CustomerRequest,
   EffectivePermissions,
-  MeridianEvent,
+  EridianEvent,
   Permission,
   Service,
   UserRole,
@@ -238,6 +238,23 @@ export function scopeText(scope: UserScope | undefined, ids: string[] | undefine
   return ids?.length ? ids.map(customerName).join(", ") : "No customers";
 }
 
+/**
+ * When the member last made an authenticated request (console-data-contract
+ * §6). Undefined on controllers that do not report it, or before the member
+ * has been active since the upgrade.
+ */
+export function lastActiveOf(u: object): string | undefined {
+  const v = (u as { last_active?: unknown }).last_active;
+  return typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined;
+}
+
+/** Tone of a usage meter: over the limit is bad, the last fifth is a warning. */
+export function usageTone(used: number, limit: number): "bad" | "warn" | "accent" {
+  if (limit <= 0) return "accent";
+  const r = used / limit;
+  return r > 1 ? "bad" : r >= 0.8 ? "warn" : "accent";
+}
+
 /** Grants gained and lost between two effective-permission reports. */
 export function permissionDiff(cur: EffectivePermissions | null, next: EffectivePermissions): { gained: string[]; lost: string[] } {
   const key = (g: { permission: string; scope: string }) => `${g.permission}@${g.scope}`;
@@ -278,6 +295,12 @@ const eventText: Record<string, string> = {
   "customer.resumed": "Delivery resumed",
   "customer.quota_exceeded": "Quota exceeded",
   "customer.quota_cleared": "Quota back within limits",
+  "api_credential.created": "API credential created",
+  "api_credential.rotated": "API credential rotated",
+  "api_credential.revoked": "API credential revoked",
+  "mcp.grant_created": "MCP client connected",
+  "mcp.grant_revoked": "MCP client disconnected",
+  "mcp.authorization_denied": "MCP client authorization denied",
 };
 
 function str(v: unknown): string {
@@ -285,7 +308,7 @@ function str(v: unknown): string {
 }
 
 /** One-line description of an access-history event. */
-export function describeEvent(ev: MeridianEvent): { title: string; detail: string } {
+export function describeEvent(ev: EridianEvent): { title: string; detail: string } {
   const d = (ev.data ?? {}) as Record<string, unknown>;
   let title = eventText[ev.type] ?? ev.type;
   const bits: string[] = [];
@@ -294,6 +317,16 @@ export function describeEvent(ev: MeridianEvent): { title: string; detail: strin
     else if (d.reason === "needs_infrastructure_scope") bits.push("needs infrastructure scope");
     if (d.permission) bits.push(`needs ${str(d.permission)}`);
     if (d.method || d.path) bits.push(`${str(d.method)} ${str(d.path)}`.trim());
+    if (d.via === "api_credential") bits.push(`with API credential ${str(d.via_id)}`);
+    else if (d.via === "mcp_grant") bits.push(`through MCP client authorization ${str(d.via_id)}`);
+  } else if (ev.type.startsWith("mcp.")) {
+    if (d.client_name) bits.push(`“${str(d.client_name)}”`);
+    if (Array.isArray(d.scopes)) bits.push(d.scopes.map(str).join(", "));
+    if (d.reason) bits.push(str(d.reason).replace(/_/g, " "));
+  } else if (ev.type.startsWith("api_credential.")) {
+    if (d.name) bits.push(`“${str(d.name)}”`);
+    if (Array.isArray(d.permissions)) bits.push(d.permissions.map(str).join(", "));
+    if (d.reason) bits.push(str(d.reason).replace(/_/g, " "));
   } else if (ev.type === "user.updated") {
     const mfa = str(d.mfa);
     if (mfa === "enabled") title = "MFA enabled";

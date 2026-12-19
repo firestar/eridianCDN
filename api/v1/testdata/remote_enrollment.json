@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.remote_enrollment/v1",
+  "schema": "eridian.remote_enrollment/v1",
   "id": "renr_0c00000000000000000000000c",
   "revision": 9,
   "target": "sfo-07",
@@ -13,7 +13,7 @@
   "job_id": "job_0g00000000000000000000000g",
   "host_key": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   "package": {
-    "name": "meridian_1.0.0_amd64.deb",
+    "name": "eridian_1.0.0_amd64.deb",
     "sha256": "sha256:1212121212121212121212121212121212121212121212121212121212121212",
     "signer": "sha256:3434343434343434343434343434343434343434343434343434343434343434"
   },

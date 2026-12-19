@@ -3,3 +3,6 @@
 *.test
 *.out
 /web/node_modules/
+/.release-keys/
+/.fixture/
+/graphify-out/

@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // clock is real time plus an adjustable offset.
@@ -561,7 +561,7 @@ func TestRejectedSnapshotAndBadRequests(t *testing.T) {
 		res.Body.Close()
 		return res.StatusCode
 	}
-	if code := post(`{"schema":"meridian.heartbeat/v1","node_id":"` + n.ID + `"}`); code != http.StatusBadRequest {
+	if code := post(`{"schema":"eridian.heartbeat/v1","node_id":"` + n.ID + `"}`); code != http.StatusBadRequest {
 		t.Fatalf("incomplete heartbeat: %d", code)
 	}
 	hb, _ := json.Marshal(heartbeat(n, "boot-dddddddd", 1, 0))

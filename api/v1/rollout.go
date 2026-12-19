@@ -7,12 +7,12 @@ import (
 
 // Service revisions and staged rollout (card 28).
 //
-// A draft (meridian.service_draft/v1, resource "service_draft") is a
+// A draft (eridian.service_draft/v1, resource "service_draft") is a
 // proposed spec for a new or existing service. Drafts are stored as typed,
-// even when not yet valid; the preview (meridian.service_preview/v1) lists
+// even when not yet valid; the preview (eridian.service_preview/v1) lists
 // every validation problem and how each node's placement would change.
 //
-// A rollout (meridian.service_rollout/v1, resource "service_rollout", ID =
+// A rollout (eridian.service_rollout/v1, resource "service_rollout", ID =
 // service ID, holding the service's latest rollout) activates a valid draft:
 // the service resource takes the new spec at once, but each node in the
 // rollout keeps receiving the previous spec until its stage is released.
@@ -30,12 +30,12 @@ const (
 	ResourceServiceDraft   ResourceKind = "service_draft"
 	ResourceServiceRollout ResourceKind = "service_rollout"
 
-	SchemaServiceDraft        = "meridian.service_draft/v1"
-	SchemaServiceDraftRequest = "meridian.service_draft_request/v1"
-	SchemaServicePreview      = "meridian.service_preview/v1"
-	SchemaServiceRollout      = "meridian.service_rollout/v1"
-	SchemaRolloutRequest      = "meridian.rollout_request/v1"
-	SchemaServiceDrift        = "meridian.service_drift/v1"
+	SchemaServiceDraft        = "eridian.service_draft/v1"
+	SchemaServiceDraftRequest = "eridian.service_draft_request/v1"
+	SchemaServicePreview      = "eridian.service_preview/v1"
+	SchemaServiceRollout      = "eridian.service_rollout/v1"
+	SchemaRolloutRequest      = "eridian.rollout_request/v1"
+	SchemaServiceDrift        = "eridian.service_drift/v1"
 
 	MaxRolloutStages      = 10
 	MaxRolloutNodes       = 5000
@@ -174,7 +174,7 @@ type PreviewSummary struct {
 }
 
 // ServicePreview validates a draft and previews its targets
-// (meridian.service_preview/v1).
+// (eridian.service_preview/v1).
 type ServicePreview struct {
 	Schema          string `json:"schema"`
 	DraftID         string `json:"draft_id"`
@@ -286,7 +286,7 @@ func (s *RolloutStrategy) Validate() error {
 	return nil
 }
 
-// RolloutRequest activates a draft (meridian.rollout_request/v1).
+// RolloutRequest activates a draft (eridian.rollout_request/v1).
 type RolloutRequest struct {
 	Schema   string          `json:"schema"`
 	Strategy RolloutStrategy `json:"strategy"`
@@ -353,7 +353,7 @@ type RolloutProgress struct {
 	Skipped      int `json:"skipped"`
 }
 
-// ServiceRollout is a service's latest rollout (meridian.service_rollout/v1).
+// ServiceRollout is a service's latest rollout (eridian.service_rollout/v1).
 type ServiceRollout struct {
 	Schema    string `json:"schema"`
 	ID        string `json:"id"` // rol_...
@@ -456,7 +456,7 @@ type NodeDrift struct {
 }
 
 // ServiceDrift lists the nodes that should have, or still have, a service
-// (meridian.service_drift/v1). Redelivered lists nodes a reconcile request
+// (eridian.service_drift/v1). Redelivered lists nodes a reconcile request
 // re-sent their snapshot to.
 type ServiceDrift struct {
 	Schema      string      `json:"schema"`

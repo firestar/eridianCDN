@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestFirstBootSurvivesRestart runs a real controller twice over one data
@@ -23,8 +23,8 @@ import (
 func TestFirstBootSurvivesRestart(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	addr := freePort(t)
-	p := filepath.Join(t.TempDir(), "meridian.json")
-	os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,
+	p := filepath.Join(t.TempDir(), "eridian.json")
+	os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller":{"listen":%q}}`, dataDir, addr)), 0o600)
 	tokenFile := filepath.Join(dataDir, "controller", "bootstrap-token")
 	base := "http://" + addr
@@ -80,7 +80,7 @@ func TestFirstBootSurvivesRestart(t *testing.T) {
 	}
 	var cookie *http.Cookie
 	for _, c := range res.Cookies() {
-		if c.Name == "meridian_session" {
+		if c.Name == "eridian_session" {
 			cookie = c
 		}
 	}

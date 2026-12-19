@@ -8,7 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // newToken returns 256 random bits, base64url without padding. Used for
@@ -38,7 +38,7 @@ func sameHash(a, b string) bool {
 // anyone who cannot read the HttpOnly cookie.
 func csrfToken(sessionToken string) string {
 	m := hmac.New(sha256.New, []byte(sessionToken))
-	m.Write([]byte("meridian.csrf.v1"))
+	m.Write([]byte("eridian.csrf.v1"))
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 

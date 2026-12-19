@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"slices"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // reasonCredentialNotBound marks a refused origin credential_ref (card 26b).

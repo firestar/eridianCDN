@@ -1,115 +1,500 @@
 // Services: publish a share folder or proxy origin on edges (cards 11,
-// 26, 27). Replication alone never publishes; this form is the explicit
-// step. Changes to a published service go through a draft and a staged
-// rollout (Rollouts tab).
+// 26, 27). Replication alone never publishes; "Create service" is the
+// explicit step. The list comes first; one service opens as a detail page
+// (?service=…) with transport, origin, placement, target readiness, staged
+// rollout, trace and purge. Changes to a published service go through a
+// draft and a staged rollout (Rollouts tab).
 
-import { useEffect, useRef, useState } from "react";
-import { can } from "../access";
+import { useEffect, useMemo, useState, type Ref } from "react";
+import { can, sectionAllowed } from "../access";
 import type { ApiError } from "../api/client";
-import type { FleetNode, Session } from "../api/types";
+import type { Session } from "../api/types";
 import { Empty, Loading } from "../components/States";
 import { linkHandler, navigate } from "../router";
-import { ConfirmButton, type Labels } from "../servers/common";
+import { ConfirmButton, nodePath, usePoll, type Labels } from "../servers/common";
 import { InlineError, toApiError } from "../setup";
-import { delivery, targetStateText, type Certificate, type DeliveryService, type ServiceResolution } from "./api";
+import { Card, DataTable, Dialog, Kpi, KpiBand, PageHeader, ReviewDialog, Segmented, StatusBadge, Stepper, useToast, type Column, type ReviewChange } from "../ui";
+import { delivery, splitList, targetStateText, type Certificate, type DeliveryService, type ServiceRate, type ServiceResolution } from "./api";
 import type { DeliveryData } from "./DeliveryPage";
-import { ServiceForm, useEdges } from "./ServiceForm";
-import { emptyForm, originSummary, serviceHref, toRequest } from "./serviceModel";
+import { Purges } from "./Origins";
+import { Facts, formatRate, formatRps } from "./parts";
+import { RolloutCard } from "./Rollouts";
+import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, type SectionProps } from "./ServiceForm";
+import {
+  DELIVERY,
+  emptyForm,
+  listenerText,
+  missing,
+  originSummary,
+  rolloutsHref,
+  serviceHref,
+  serviceStatus,
+  toRequest,
+  ttlText,
+  ZONES,
+  zoneTestHref,
+  type ServiceFormState,
+} from "./serviceModel";
 
-export const rolloutsHref = (draftId: string) => `/delivery?draft=${encodeURIComponent(draftId)}#rollouts`;
+/** Where each service is served (one request per service, four at a time). Failures leave the entry absent. */
+export function useResolutions(ids: readonly string[], nonce: unknown = 0): Record<string, ServiceResolution> {
+  const [map, setMap] = useState<Record<string, ServiceResolution>>({});
+  const key = ids.join(",");
+  useEffect(() => {
+    const ctl = new AbortController();
+    const list = key ? key.split(",") : [];
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length && !ctl.signal.aborted) {
+        const id = list[next++]!;
+        try {
+          const r = await delivery.resolution(id, ctl.signal);
+          if (!ctl.signal.aborted) setMap((m) => ({ ...m, [id]: r }));
+        } catch {
+          // The row shows "—"; opening the service reports the error.
+        }
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(4, list.length) }, worker));
+    return () => ctl.abort();
+  }, [key, nonce]);
+  return map;
+}
+
+const serviceUrl = (s: Pick<DeliveryService, "domains" | "path_prefix">) => `${s.domains[0] ?? ""}${s.path_prefix}`;
+
+function certName(s: DeliveryService, certs: Certificate[]): string {
+  const id = s.tls?.certificate_id;
+  return id ? (certs.find((c) => c.id === id)?.name ?? "Managed certificate") : "Edge-local certificate";
+}
+
+function Transport({ s }: { s: DeliveryService }) {
+  const https = s.listeners.includes("https");
+  return (
+    <span className="dl-transport">
+      <span>{listenerText(s)}</span>
+      {https ? <StatusBadge tone="muted">TLS</StatusBadge> : null}
+      {https && s.tls?.http2 ? <StatusBadge tone="muted">H2</StatusBadge> : null}
+      {https && s.tls?.http3 ? <StatusBadge tone="muted">H3</StatusBadge> : null}
+    </span>
+  );
+}
 
 export function ServicesView({ session, labels, data, focusId = "" }: { session: Session; labels: Labels; data: DeliveryData; focusId?: string }) {
-  const edit = can(session, "service.edit");
-  const edges = useEdges();
+  const edit = !!can(session, "service.edit");
+  const readsZones = !!can(session, "cluster.read");
+  const [creating, setCreating] = useState(false);
+  const [purging, setPurging] = useState<DeliveryService | null>(null);
+  const [tick, setTick] = useState(0);
+  // Rates cover the last minutes: refresh them and the ready counts while the list is open.
+  usePoll(() => {
+    data.reload();
+    setTick((n) => n + 1);
+  }, 30_000);
+  // One targets request per service: only the first 200 are resolved in the list (the rest show "—" until opened).
+  const res = useResolutions(
+    data.services.slice(0, 200).map((s) => s.id),
+    tick,
+  );
+  const rateOf = (s: DeliveryService): ServiceRate | undefined => data.rates[s.id] ?? res[s.id]?.rate;
+  const hasRates = data.services.some((s) => rateOf(s));
+
+  const columns: Column<DeliveryService>[] = [
+    {
+      id: "service",
+      header: "Service",
+      rowHeader: true,
+      cell: (s) => {
+        const to = serviceHref(s.id);
+        return (
+          <div className="dl-svc">
+            <a className="dl-svc-link" href={to} onClick={linkHandler(to)}>
+              {serviceUrl(s)}
+            </a>
+            <small>
+              {s.name} · r{s.revision} · {s.origin.kind === "proxy" ? "Proxy" : "Share"}
+              {s.domains.length > 1 ? ` · +${s.domains.length - 1} domain${s.domains.length === 2 ? "" : "s"}` : ""}
+            </small>
+          </div>
+        );
+      },
+    },
+    { id: "transport", header: "Listener", optional: true, cell: (s) => <Transport s={s} /> },
+    {
+      id: "ready",
+      header: "Ready edges",
+      cell: (s) => {
+        const r = res[s.id];
+        if (!r) return <span className="muted">—</span>;
+        return <span className={r.serving < r.targets.length || r.serving === 0 ? "tone-warn dl-strong" : "tone-good dl-strong"}>{`${r.serving}/${r.targets.length}`}</span>;
+      },
+    },
+    ...(hasRates
+      ? ([
+          {
+            id: "rps",
+            header: "RPS",
+            num: true,
+            cell: (s) => {
+              const r = rateOf(s);
+              return r ? <b>{formatRps(r.rps)}</b> : <span className="muted">—</span>;
+            },
+          },
+          {
+            id: "egress",
+            header: "Egress",
+            num: true,
+            optional: true,
+            cell: (s) => {
+              const r = rateOf(s);
+              return r ? formatRate(r.egress_bps) : <span className="muted">—</span>;
+            },
+          },
+        ] satisfies Column<DeliveryService>[])
+      : []),
+    {
+      id: "cache",
+      header: "Cache TTL",
+      optional: true,
+      cell: (s) => (s.cache ? ttlText(s.cache.default_ttl_seconds) : <span className="muted">{s.origin.kind === "proxy" ? "Not cached" : "—"}</span>),
+    },
+    {
+      id: "status",
+      header: "Status",
+      cell: (s) => {
+        const st = serviceStatus(res[s.id]);
+        return <StatusBadge tone={st.tone}>{st.text}</StatusBadge>;
+      },
+    },
+    {
+      id: "actions",
+      header: <span className="dl-sr">Actions</span>,
+      cell: (s) => {
+        const zone = readsZones ? data.zones.find((z) => z.service_id === s.id) : undefined;
+        const trace = zone ? zoneTestHref(zone.id) : "";
+        return (
+          <div className="actions dl-row-actions">
+            {trace ? (
+              <a className="button small-btn" href={trace} onClick={linkHandler(trace)} aria-label={`Trace a request to ${s.name}`}>
+                Trace
+              </a>
+            ) : null}
+            {edit && s.origin.kind === "proxy" ? (
+              <button type="button" className="small-btn" onClick={() => setPurging(s)} aria-label={`Purge cache of ${s.name}`}>
+                Purge
+              </button>
+            ) : null}
+          </div>
+        );
+      },
+    },
+  ];
+
+  const zonesHref = `${ZONES}#zones`;
   return (
     <div className="stack wide">
-      <h2 id="area-services" tabIndex={-1}>
-        Services
-      </h2>
-      <p className="muted">
-        A service publishes a share folder or proxy origin under domains and a path prefix on the edges it targets. Share services are
-        served only by edges holding a membership of the share; every target must be released for delivery.
-      </p>
-      {edit ? <PublishForm labels={labels} certificates={data.certificates} edges={edges.nodes} onDone={data.reload} /> : null}
-      <InlineError error={edges.error} />
-      <section className="panel stack wide" aria-labelledby="services-list-h">
-        <h3 id="services-list-h">
-          Published services <span className="muted small">({data.services.length})</span>
-        </h3>
-        {!data.loaded ? <Loading label="Loading services" /> : null}
-        {data.loaded && data.services.length === 0 ? <Empty title="Nothing is published yet">Publish a share or origin above to serve it from edges.</Empty> : null}
-        {data.services.length ? (
-          <ul className="service-list">
-            {data.services.map((s) => {
-              const zones = data.zones.filter((z) => z.service_id === s.id);
-              return (
-                <ServiceRow
-                  key={s.id}
-                  s={s}
-                  labels={labels}
-                  edit={!!edit}
-                  zones={zones.length}
-                  testZone={zones[0]?.id ?? ""}
-                  focused={s.id === focusId}
-                  certificates={data.certificates}
-                  onChanged={data.reload}
-                />
-              );
-            })}
-          </ul>
-        ) : null}
-      </section>
+      {focusId && data.loaded && !data.services.some((s) => s.id === focusId) ? (
+        <Empty title="Service not found">It was unpublished or you do not have access to it.</Empty>
+      ) : null}
+      <Card
+        title="CDN services"
+        titleId="area-services"
+        meta={data.loaded ? data.services.length : undefined}
+        flush
+        actions={
+          <>
+            {readsZones ? (
+              <a className="button" href={zonesHref} onClick={linkHandler(zonesHref)}>
+                Zone routing
+              </a>
+            ) : null}
+            {sectionAllowed(session, "provisioning") ? (
+              <a className="button" href="/provisioning" onClick={linkHandler("/provisioning")}>
+                Add capacity
+              </a>
+            ) : null}
+            {edit ? (
+              <button type="button" className="primary" onClick={() => setCreating(true)}>
+                + Create service
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        {!data.loaded ? (
+          <div className="ui-card-body">
+            <Loading label="Loading services" />
+          </div>
+        ) : (
+          <DataTable
+            caption="Published services"
+            rows={data.services}
+            rowKey={(s) => s.id}
+            columns={columns}
+            empty={
+              <div className="ui-card-body">
+                <Empty
+                  title="Nothing is published yet"
+                  action={
+                    edit ? (
+                      <button type="button" className="primary" onClick={() => setCreating(true)}>
+                        Create service
+                      </button>
+                    ) : undefined
+                  }
+                >
+                  A service publishes a share folder or proxy origin under your domains on the edges it targets. Replication alone never serves files.
+                </Empty>
+              </div>
+            }
+          />
+        )}
+      </Card>
+      {edit ? <PublishDialog open={creating} onClose={() => setCreating(false)} labels={labels} certificates={data.certificates} onDone={data.reload} /> : null}
+      <PurgeDialog service={purging} edit={edit} onClose={() => setPurging(null)} />
     </div>
   );
 }
 
-function tlsSummary(s: DeliveryService, certs: Certificate[]): string {
-  if (!s.listeners.includes("https")) return "";
-  const t = s.tls;
-  const cert = t?.certificate_id ? (certs.find((c) => c.id === t.certificate_id)?.name ?? t.certificate_id) : "edge-local certificate";
-  return [cert, t?.redirect_http ? "HTTP→HTTPS" : "", t?.http2 ? "h2" : "", t?.http3 ? "h3" : ""].filter(Boolean).join(" · ");
+function PurgeDialog({ service, edit, onClose }: { service: DeliveryService | null; edit: boolean; onClose: () => void }) {
+  return (
+    <Dialog
+      open={!!service}
+      title={service ? `Purge cache · ${service.name}` : "Purge cache"}
+      onClose={onClose}
+      size="lg"
+      footer={
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+      }
+    >
+      {service ? <Purges key={service.id} s={service} edit={edit} /> : null}
+    </Dialog>
+  );
 }
 
-function ServiceRow({
-  s,
-  labels,
-  edit,
-  zones,
-  testZone,
-  focused,
-  certificates,
-  onChanged,
-}: {
-  s: DeliveryService;
-  labels: Labels;
-  edit: boolean;
-  zones: number;
-  testZone: string;
-  focused: boolean;
-  certificates: Certificate[];
-  onChanged: () => void;
-}) {
-  // Deep links (?service=…) from servers, shares and audit land on this row.
-  const row = useRef<HTMLLIElement>(null);
-  useEffect(() => {
-    if (!focused || !row.current) return;
-    row.current.scrollIntoView?.({ block: "center" });
-    row.current.focus({ preventScroll: true });
-  }, [focused]);
-  const [res, setRes] = useState<ServiceResolution | null>(null);
-  const [open, setOpen] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+// ---- publish: stepped dialog, then review ----
+
+const steps = [
+  { id: "route", label: "Route & transport" },
+  { id: "origin", label: "Origin & cache" },
+  { id: "placement", label: "Placement" },
+] as const;
+type StepId = (typeof steps)[number]["id"];
+
+/** What a step still needs before moving on (the server validates the rest). */
+function stepMissing(step: StepId, f: ServiceFormState): string[] {
+  const all = missing(f);
+  const of: Record<StepId, string[]> = {
+    route: ["a name", "a domain", "a listener"],
+    origin: ["a share", "an endpoint name and URL"],
+    placement: ["a target"],
+  };
+  return all.filter((m) => of[step].includes(m));
+}
+
+/** The step that owns a server field error. */
+function stepOfField(field: string | undefined): StepId | null {
+  if (!field) return null;
+  const f = field.replace(/^spec\./, "");
+  if (f.startsWith("targets")) return "placement";
+  if (f.startsWith("origin") || f.startsWith("cache") || f === "index_document") return "origin";
+  return "route";
+}
+
+function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: boolean; onClose: () => void; labels: Labels; certificates: Certificate[]; onDone: () => void }) {
+  const toast = useToast();
+  const edges = useEdges();
+  const [f, setF] = useState(emptyForm);
+  const [step, setStep] = useState<StepId>("route");
+  const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
-  const toggle = async () => {
-    if (open) return setOpen(false);
-    setOpen(true);
+  const [error, setError] = useState<ApiError | null>(null);
+  const up = (patch: Partial<ServiceFormState>) => setF((s) => ({ ...s, ...patch }));
+  const at = steps.findIndex((s) => s.id === step);
+  const lacking = stepMissing(step, f);
+  const sp: SectionProps = { f, up, error, labels, certificates, edges: edges.nodes };
+
+  const reset = () => {
+    setF(emptyForm());
+    setStep("route");
+    setReview(false);
     setError(null);
-    try {
-      setRes(await delivery.resolution(s.id));
-    } catch (e) {
-      setError(toApiError(e));
+  };
+  const close = () => {
+    if (busy) return;
+    setReview(false);
+    onClose();
+  };
+  const fail = (e: unknown) => {
+    const err = toApiError(e);
+    setError(err);
+    const s = stepOfField(err.field);
+    if (s) {
+      // A field error belongs on its step, next to the field.
+      setStep(s);
+      setReview(false);
     }
   };
+  const publish = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const s = await delivery.createService(toRequest(f));
+      toast({ tone: "good", title: `Published ${s.name}`, detail: "Add a zone route to send lookup traffic to it." });
+      reset();
+      onClose();
+      onDone();
+      navigate(serviceHref(s.id));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  // Staged publish: the same settings as a draft, released in stages from Rollouts.
+  const stage = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const d = await delivery.createDraft(undefined, toRequest(f));
+      reset();
+      onClose();
+      navigate(rolloutsHref(d.id));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const req = toRequest(f);
+  const targets = [
+    ...f.sites.map((id) => `site ${labels.siteName(id)}`),
+    ...f.groups.map((id) => `group ${labels.groupName(id)}`),
+    ...(f.nodes.length ? [`${f.nodes.length} server${f.nodes.length === 1 ? "" : "s"}`] : []),
+    ...(f.excludes.length ? [`minus ${f.excludes.length} excluded`] : []),
+  ];
+  const https = f.listeners.includes("https");
+  const changes: ReviewChange[] = [
+    { label: "Service", after: f.name.trim() },
+    { label: "URL", after: <span className="mono">{splitList(f.domains).map((d) => `${d}${req.path_prefix ?? "/"}`).join(", ")}</span> },
+    { label: "Listener", after: `${listenerText(req)}${https && f.tlsH2 ? " · HTTP/2" : ""}${https && f.tlsH3 ? " · HTTP/3" : ""}` },
+    ...(https ? [{ label: "TLS certificate", after: f.tlsCert ? (certificates.find((c) => c.id === f.tlsCert)?.name ?? "Managed certificate") : "Edge-local certificate" }] : []),
+    { label: "Origin", after: originSummary(req, labels.shareName) },
+    ...(f.originKind === "proxy" ? [{ label: "Edge cache", after: req.cache ? `TTL ${ttlText(req.cache.default_ttl_seconds)}` : "Not cached" }] : []),
+    { label: "Placement", after: targets.join(", ") || "none" },
+  ];
+
+  return (
+    <>
+      <Dialog
+        open={open && !review}
+        title="Publish a service"
+        onClose={close}
+        size="lg"
+        dismissible={!busy}
+        footer={
+          <>
+            <button type="button" onClick={close} disabled={busy}>
+              Cancel
+            </button>
+            {at > 0 ? (
+              <button type="button" onClick={() => setStep(steps[at - 1]!.id)} disabled={busy}>
+                Back
+              </button>
+            ) : null}
+            {at < steps.length - 1 ? (
+              <button type="button" className="primary" disabled={lacking.length > 0} onClick={() => setStep(steps[at + 1]!.id)}>
+                Continue
+              </button>
+            ) : (
+              <>
+                <button type="button" disabled={busy || missing(f).length > 0} onClick={() => void stage()}>
+                  Save as draft for a staged rollout
+                </button>
+                <button type="button" className="primary" disabled={busy || missing(f).length > 0} onClick={() => setReview(true)}>
+                  Review and publish
+                </button>
+              </>
+            )}
+          </>
+        }
+      >
+        <div className="stack wide dl-publish">
+          <Stepper steps={steps} current={step} onStep={(id) => setStep(id as StepId)} label="Publish steps" />
+          <p className="muted small">
+            Step {at + 1} of {steps.length} · Unpublished until you confirm
+          </p>
+          {step === "route" ? (
+            <>
+              <ServiceBasics {...sp} />
+              <ServiceTlsFields {...sp} />
+            </>
+          ) : null}
+          {step === "origin" ? <ServiceOriginFields {...sp} /> : null}
+          {step === "placement" ? <ServicePlacementFields {...sp} /> : null}
+          <InlineError error={error ?? edges.error} />
+          {lacking.length ? <p className="muted small">Needs {lacking.join(", ")}.</p> : null}
+        </div>
+      </Dialog>
+      <ReviewDialog
+        open={open && review}
+        title={`Publish ${f.name.trim() || "service"}`}
+        changes={changes}
+        impact="Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup traffic to it."
+        confirmLabel="Publish"
+        busy={busy}
+        error={error?.message}
+        onConfirm={() => void publish()}
+        onClose={() => {
+          if (!busy) setReview(false);
+        }}
+        size="lg"
+      />
+    </>
+  );
+}
+
+// ---- detail ----
+
+type TargetFilter = "all" | "serving" | "blocked";
+
+export function ServiceDetail({
+  s,
+  session,
+  labels,
+  data,
+  headingRef,
+}: {
+  s: DeliveryService;
+  session: Session;
+  labels: Labels;
+  data: DeliveryData;
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
+  const edit = !!can(session, "service.edit");
+  const readsZones = !!can(session, "cluster.read");
+  const toast = useToast();
+  const [res, setRes] = useState<ServiceResolution | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const load = () =>
+    delivery.resolution(s.id).then(
+      (r) => {
+        setRes(r);
+        setError(null);
+      },
+      (e: unknown) => setError(toApiError(e)),
+    );
+  useEffect(() => {
+    setRes(null);
+    void load();
+  }, [s.id, s.revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  usePoll(() => void load(), 15_000);
+
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
@@ -124,7 +509,9 @@ function ServiceRow({
   const del = () =>
     run(async () => {
       await delivery.deleteService(s.id, s.revision);
-      onChanged();
+      toast({ tone: "good", title: `Unpublished ${s.name}` });
+      data.reload();
+      navigate(`${DELIVERY}#services`);
     });
   // Edits go through a draft (preview, staged rollout, rollback).
   const change = () =>
@@ -133,123 +520,246 @@ function ServiceRow({
       const d = existing ?? (await delivery.createDraft(s.id));
       navigate(rolloutsHref(d.id));
     });
-  const targets = [
-    ...(s.targets.site_ids ?? []).map((id) => `site ${labels.siteName(id)}`),
-    ...(s.targets.group_ids ?? []).map((id) => `group ${labels.groupName(id)}`),
-    ...((s.targets.node_ids ?? []).length ? [`${s.targets.node_ids!.length} servers`] : []),
-    ...((s.targets.exclude_node_ids ?? []).length ? [`minus ${s.targets.exclude_node_ids!.length} excluded`] : []),
-  ];
-  const tls = tlsSummary(s, certificates);
+
+  const zones = readsZones ? data.zones.filter((z) => z.service_id === s.id) : [];
+  const trace = zones[0] ? zoneTestHref(zones[0].id) : "";
   const zonesHref = serviceHref(s.id, "zones");
-  const testHref = testZone ? `/delivery?zone=${encodeURIComponent(testZone)}#test` : "";
+  const rate = data.rates[s.id] ?? res?.rate;
+  const st = serviceStatus(res ?? undefined);
+  const https = s.listeners.includes("https");
+  const o = s.origin;
+  const hc = o.health_check;
+  const c = s.cache;
+  const names = (ids: string[] | undefined, name: (id: string) => string) => (ids?.length ? ids.map(name).join(", ") : "None");
+
   return (
-    <li className={`service-row${focused ? " focused" : ""}`} id={`service-${s.id}`} ref={row} tabIndex={focused ? -1 : undefined} aria-current={focused ? "true" : undefined}>
-      <div className="service-main">
-        <div>
-          <strong>{s.name}</strong> <span className="muted small">rev {s.revision}</span>
-          <div className="mono small">
-            {s.domains.join(", ")}
-            {s.path_prefix}
-          </div>
-          <div className="muted small">
-            {originSummary(s, labels.shareName)} · {s.listeners.map((l) => l.toUpperCase()).join(" + ")} · targets {targets.join(", ") || "none"}
-            {s.index_document ? ` · index ${s.index_document}` : ""}
-            {s.cache ? ` · cached (TTL ${s.cache.default_ttl_seconds}s)` : ""}
-          </div>
-          {tls ? <div className="muted small">TLS {tls}</div> : null}
-        </div>
-        <div className="actions">
-          <a className="button" href={zonesHref} onClick={linkHandler(zonesHref)} aria-label={`Zones of ${s.name}`}>
-            Zones ({zones})
-          </a>
-          {testHref ? (
-            <a className="button" href={testHref} onClick={linkHandler(testHref)} aria-label={`Test a URL of ${s.name}`}>
-              Test a URL
-            </a>
-          ) : null}
-          <button type="button" aria-expanded={open} onClick={toggle} aria-label={`Where ${s.name} is served`}>
-            {open ? "Hide targets" : "Targets"}
-          </button>
-          {edit ? (
-            <>
-              <button type="button" disabled={busy} onClick={change} aria-label={`Change ${s.name} through a rollout`}>
-                Change…
+    <>
+      <PageHeader
+        ref={headingRef}
+        title={serviceUrl(s)}
+        summary={
+          <>
+            {s.name} · r{s.revision}
+            {s.description ? ` · ${s.description}` : ""}
+          </>
+        }
+        back={{ to: `${DELIVERY}#services`, label: "All services" }}
+        actions={
+          <>
+            {trace ? (
+              <a className="button" href={trace} onClick={linkHandler(trace)}>
+                Trace request
+              </a>
+            ) : null}
+            {edit && o.kind === "proxy" ? (
+              <button type="button" onClick={() => setPurging(true)}>
+                Purge cache
               </button>
-              <ConfirmButton label="Unpublish" name={`Unpublish ${s.name}`} message={`Stop serving ${s.name}? Shares keep replicating.`} disabled={busy} onConfirm={del} />
-            </>
-          ) : null}
-        </div>
-      </div>
-      <InlineError error={error} />
-      {open && !res && !error ? <Loading label="Resolving targets" /> : null}
-      {open && res ? <ResolutionTable s={s} res={res} /> : null}
-    </li>
-  );
-}
-
-function ResolutionTable({ s, res }: { s: DeliveryService; res: ServiceResolution }) {
-  return (
-    <div className="table-wrap">
-      <table className="table">
-        <caption className="muted small">
-          {res.serving} of {res.targets.length} selected servers serve {s.name}
-          {res.suspended ? ` · customer suspended (${res.suspended})` : ""}
-        </caption>
-        <thead>
-          <tr>
-            <th scope="col">Server</th>
-            <th scope="col">State</th>
-            <th scope="col">Delivered</th>
-            <th scope="col">Share folder</th>
-          </tr>
-        </thead>
-        <tbody>
-          {res.targets.map((t) => (
-            <tr key={t.node_id}>
-              <td>{t.name}</td>
-              <td>
-                <span className={`badge badge-${t.state === "serving" ? "good" : t.state === "excluded" ? "muted" : "warn"}`}>{targetStateText[t.state] ?? t.state}</span>
-              </td>
-              <td>{t.delivered ? "Yes" : "No"}</td>
-              <td className="mono small">{t.path ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function PublishForm({ labels, certificates, edges, onDone }: { labels: Labels; certificates: Certificate[]; edges: FleetNode[]; onDone: () => void }) {
-  const [done, setDone] = useState("");
-  const [initial, setInitial] = useState(emptyForm);
-  return (
-    <section className="panel stack" aria-labelledby="publish-h">
-      <h3 id="publish-h">Publish a service</h3>
-      <ServiceForm
-        idPrefix="publish"
-        labels={labels}
-        certificates={certificates}
-        edges={edges}
-        initial={initial}
-        submitLabel="Publish"
-        busyLabel="Publishing…"
-        onSubmit={async (f) => {
-          setDone("");
-          const s = await delivery.createService(toRequest(f));
-          setDone(`Published ${s.name}. Add a zone to route it through lookups.`);
-          setInitial(emptyForm());
-          onDone();
-        }}
+            ) : null}
+            {edit ? (
+              <>
+                <ConfirmButton label="Unpublish" name={`Unpublish ${s.name}`} message={`Stop serving ${s.name}? Shares keep replicating.`} disabled={busy} onConfirm={del} />
+                <button type="button" className="primary" disabled={busy} onClick={change} aria-label={`Edit ${s.name} through a rollout`}>
+                  Edit service
+                </button>
+              </>
+            ) : null}
+          </>
+        }
       />
-      {done ? (
-        <p className="form-ok" role="status">
-          {done}{" "}
-          <a href="/delivery#zones" onClick={linkHandler("/delivery#zones")}>
-            Add a zone
-          </a>
-        </p>
-      ) : null}
-    </section>
+      <div className="stack wide">
+        <InlineError error={error} />
+        <KpiBand label={`${s.name} at a glance`}>
+          <Kpi label="Status" value={st.text} tone={st.tone} sub={res?.suspended ? `Customer suspended (${res.suspended})` : `Revision ${s.revision}`} />
+          <Kpi
+            label="Ready edges"
+            value={res ? `${res.serving} / ${res.targets.length}` : "—"}
+            tone={res && res.serving < res.targets.length ? "warn" : undefined}
+            sub={res ? `${res.targets.length - res.serving} not serving` : "Resolving targets"}
+          />
+          <Kpi label="Requests" value={rate ? `${formatRps(rate.rps)} RPS` : "—"} sub={rate ? `Last ${Math.round(rate.window_seconds / 60)} min` : "No usage reported"} />
+          <Kpi label="Egress" value={rate ? formatRate(rate.egress_bps) : "—"} sub={rate ? `Last ${Math.round(rate.window_seconds / 60)} min` : "No usage reported"} />
+        </KpiBand>
+
+        <div className="dl-grid">
+          <Card title="Route & transport" level={3}>
+            <Facts
+              rows={[
+                { label: "Domains", value: s.domains.join(", "), mono: true },
+                { label: "Path prefix", value: s.path_prefix, mono: true },
+                { label: "Listener", value: listenerText(s) },
+                https && { label: "TLS certificate", value: certName(s, data.certificates) },
+                https && { label: "HTTP/2", value: s.tls?.http2 ? "On" : "Off" },
+                https && { label: "HTTP/3", value: s.tls?.http3 ? "On" : "Off" },
+                { label: "Policy lifetime", value: ttlText(s.policy_ttl_seconds) },
+              ]}
+            />
+          </Card>
+          <Card title="Origin & cache" level={3}>
+            <Facts
+              rows={
+                o.kind === "proxy"
+                  ? [
+                      { label: "Origin", value: "Proxy" },
+                      ...(o.endpoints ?? []).map((e, i) => ({
+                        label: i === 0 ? `Primary · ${e.name}` : `Fallback ${i} · ${e.name}`,
+                        value: e.kind === "object" ? `bucket ${e.bucket ?? ""}` : e.url,
+                        mono: true,
+                      })),
+                      { label: "Health check", value: hc?.path ? `GET ${hc.path} every ${hc.interval_seconds ?? 10} s` : "Passive" },
+                      { label: "Cache TTL", value: c ? `${ttlText(c.default_ttl_seconds)}${c.max_ttl_seconds ? ` (max ${ttlText(c.max_ttl_seconds)})` : ""}` : "Not cached" },
+                      c && { label: "Cache key", value: `query ${c.query}${c.key_headers?.length ? ` · ${c.key_headers.join(", ")}` : ""}` },
+                    ]
+                  : [
+                      { label: "Origin", value: "Share folder" },
+                      { label: "Share", value: o.share_id ? labels.shareName(o.share_id) : "—" },
+                      { label: "Subfolder", value: o.path || "Whole share", mono: !!o.path },
+                      { label: "Index document", value: s.index_document || "None (directories are 404)", mono: !!s.index_document },
+                    ]
+              }
+            />
+          </Card>
+        </div>
+
+        <Card title="Placement" level={3} meta="Match any chosen site, group or server. Exclusions always win.">
+          <Facts
+            rows={[
+              { label: "Sites", value: names(s.targets.site_ids, (id) => labels.siteName(id)) },
+              { label: "Groups", value: names(s.targets.group_ids, labels.groupName) },
+              { label: "Include servers", value: s.targets.node_ids?.length ? `${s.targets.node_ids.length} server${s.targets.node_ids.length === 1 ? "" : "s"}` : "None" },
+              { label: "Exclude servers", value: s.targets.exclude_node_ids?.length ? `${s.targets.exclude_node_ids.length} server${s.targets.exclude_node_ids.length === 1 ? "" : "s"}` : "None" },
+            ]}
+          />
+        </Card>
+
+        <Readiness s={s} res={res} failed={!!error && !res} />
+
+        <Card title="Staged rollout" level={3} actions={<RolloutsLink id={s.id} />}>
+          <RolloutCard key={`${s.id}-${s.revision}`} serviceId={s.id} data={data} edit={edit} />
+        </Card>
+
+        {readsZones ? (
+          <Card
+            title="Zone routes"
+            level={3}
+            meta={zones.length}
+            actions={
+              <a className="button small-btn" href={zonesHref} onClick={linkHandler(zonesHref)}>
+                Zone routing
+              </a>
+            }
+          >
+            {zones.length ? (
+              <Facts
+                rows={zones.map((z) => ({
+                  label: labels.siteName(z.site_id),
+                  value: (
+                    <a href={zoneTestHref(z.id)} onClick={linkHandler(zoneTestHref(z.id))}>
+                      {z.hostname}
+                    </a>
+                  ),
+                  mono: true,
+                }))}
+              />
+            ) : (
+              <p className="muted">No zone routes this service yet. Lookup hosts answer a zone hostname and redirect to its ready edges.</p>
+            )}
+          </Card>
+        ) : null}
+      </div>
+      <PurgeDialog service={purging ? s : null} edit={edit} onClose={() => setPurging(false)} />
+    </>
+  );
+}
+
+function RolloutsLink({ id }: { id: string }) {
+  const to = `/delivery?service=${encodeURIComponent(id)}#rollouts`;
+  return (
+    <a className="button small-btn" href={to} onClick={linkHandler(to)}>
+      Drafts and rollouts
+    </a>
+  );
+}
+
+const filterOptions = [
+  { value: "all", label: "All" },
+  { value: "serving", label: "Serving" },
+  { value: "blocked", label: "Blocked" },
+] as const;
+
+function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolution | null; failed: boolean }) {
+  const [filter, setFilter] = useState<TargetFilter>("all");
+  const [q, setQ] = useState("");
+  const rows = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return (res?.targets ?? [])
+      .filter((t) => filter === "all" || (filter === "serving") === (t.state === "serving"))
+      .filter((t) => !needle || t.name.toLowerCase().includes(needle) || (targetStateText[t.state] ?? t.state).toLowerCase().includes(needle))
+      .sort((a, b) => Number(a.state === "serving") - Number(b.state === "serving") || a.name.localeCompare(b.name));
+  }, [res, filter, q]);
+  const total = res?.targets.length ?? 0;
+  const blocked = total - (res?.serving ?? 0);
+  const shown = rows.slice(0, 200);
+  return (
+    <Card
+      title="Target readiness"
+      level={3}
+      meta={res ? `${total} server${total === 1 ? "" : "s"}` : undefined}
+      flush
+      actions={
+        res ? (
+          <>
+            <b className="tone-good">{res.serving} serving</b>
+            <b className={blocked ? "tone-warn" : "tone-muted"}>{blocked} blocked</b>
+          </>
+        ) : undefined
+      }
+    >
+      {!res ? (
+        <div className="ui-card-body">{failed ? <p className="muted">Targets could not be resolved.</p> : <Loading label="Resolving targets" />}</div>
+      ) : total === 0 ? (
+        <div className="ui-card-body">
+          <p className="tone-warn">No servers match the placement.</p>
+        </div>
+      ) : (
+        <>
+          <div className="dl-toolbar">
+            <input type="search" value={q} placeholder="Find server or reason" aria-label={`Find a target of ${s.name}`} onChange={(e) => setQ(e.target.value)} />
+            <Segmented label="Show targets" options={filterOptions} value={filter} onChange={setFilter} />
+          </div>
+          <DataTable
+            caption={`Servers selected for ${s.name}`}
+            compact
+            rows={shown}
+            rowKey={(t) => t.node_id}
+            empty={
+              <div className="ui-card-body">
+                <p className="muted">No matching servers.</p>
+              </div>
+            }
+            columns={[
+              {
+                id: "server",
+                header: "Server",
+                rowHeader: true,
+                cell: (t) => (
+                  <a href={nodePath(t.node_id)} onClick={linkHandler(nodePath(t.node_id))}>
+                    {t.name}
+                  </a>
+                ),
+              },
+              {
+                id: "state",
+                header: "Readiness",
+                cell: (t) => <StatusBadge tone={t.state === "serving" ? "good" : t.state === "excluded" ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>,
+              },
+              { id: "delivered", header: "Delivered", optional: true, cell: (t) => (t.delivered ? "Yes" : "No") },
+              { id: "path", header: s.origin.kind === "proxy" ? "Origin" : "Share folder", optional: true, cell: (t) => <span className="mono small">{t.path ?? "—"}</span> },
+            ]}
+          />
+          {rows.length > shown.length ? <p className="muted small dl-more">{rows.length - shown.length} more · refine the search.</p> : null}
+        </>
+      )}
+    </Card>
   );
 }

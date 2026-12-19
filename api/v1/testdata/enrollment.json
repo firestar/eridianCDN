@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.enrollment/v1",
+  "schema": "eridian.enrollment/v1",
   "node_id": "node_04000000000000000000000004",
   "fingerprint": "sha256:abababababababababababababababababababababababababababababababab",
   "membership": "approved",

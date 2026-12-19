@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
-	"meridian/internal/publish"
-	"meridian/internal/transfer"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
+	"eridian/internal/publish"
+	"eridian/internal/transfer"
 )
 
 // ---- fixtures ----
@@ -366,7 +366,7 @@ func TestLookupRedirects(t *testing.T) {
 		"http://sfo-edge-01.cdn.mysite.com/share/test/image-01.jpg", // an edge host is no zone: no loop
 		"http://sfo.cdn.mysite.com/other/image-01.jpg",
 		"http://sfo.cdn.mysite.com/share/test/missing.jpg",
-		"http://sfo.cdn.mysite.com/share/test/.meridian-partial-x",
+		"http://sfo.cdn.mysite.com/share/test/.eridian-partial-x",
 		"http://sfo.cdn.mysite.com/share/test/cache.tmp",
 	} {
 		if rec := w.get("GET", u); rec.Code != http.StatusNotFound {

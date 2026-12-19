@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.route_test/v1",
+  "schema": "eridian.route_test/v1",
   "zone_id": "zone_14000000000000000000000014",
   "service_id": "svc_10000000000000000000000010",
   "method": "GET",
@@ -19,7 +19,7 @@
     "body_bytes": 0
   },
   "trace": {
-    "schema": "meridian.route_trace/v1",
+    "schema": "eridian.route_trace/v1",
     "lookup_node_id": "node_18000000000000000000000018",
     "time": "2026-12-18T10:30:00Z",
     "host": "sfo.cdn.mysite.com",

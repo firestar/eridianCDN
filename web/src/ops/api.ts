@@ -4,23 +4,25 @@
 // alert preferences belong to the signed-in user.
 
 import { api } from "../api/client";
-import type { MeridianEvent, Page } from "../api/types";
+import type { EridianEvent, Page } from "../api/types";
 
 export const OpsSchemas = {
-  job: "meridian.job/v1",
-  jobPage: "meridian.job_page/v1",
-  rule: "meridian.automation_rule/v1",
-  ruleRequest: "meridian.automation_rule_request/v1",
-  dryRun: "meridian.automation_dry_run/v1",
-  approval: "meridian.automation_approval/v1",
-  approvalDecision: "meridian.approval_decision/v1",
-  settings: "meridian.ops_settings/v1",
-  alert: "meridian.alert/v1",
-  alertPage: "meridian.alert_page/v1",
-  inbox: "meridian.notification_inbox/v1",
-  notificationRead: "meridian.notification_read/v1",
-  preferences: "meridian.alert_preferences/v1",
-  nodeActionList: "meridian.node_action_list/v1",
+  job: "eridian.job/v1",
+  jobPage: "eridian.job_page/v1",
+  rule: "eridian.automation_rule/v1",
+  ruleRequest: "eridian.automation_rule_request/v1",
+  dryRun: "eridian.automation_dry_run/v1",
+  approval: "eridian.automation_approval/v1",
+  approvalDecision: "eridian.approval_decision/v1",
+  settings: "eridian.ops_settings/v1",
+  alert: "eridian.alert/v1",
+  alertPage: "eridian.alert_page/v1",
+  inbox: "eridian.notification_inbox/v1",
+  notificationRead: "eridian.notification_read/v1",
+  preferences: "eridian.alert_preferences/v1",
+  nodeActionList: "eridian.node_action_list/v1",
+  configRetryRequest: "eridian.config_retry_request/v1",
+  configRetryResult: "eridian.config_retry_result/v1",
 } as const;
 
 /** api/v1 Subject: the resource an event, job or alert is about. */
@@ -50,7 +52,7 @@ export interface Job {
   created_at: string;
   updated_at: string;
   /** GET /api/v1/jobs/{id} only, oldest first. */
-  timeline?: MeridianEvent[];
+  timeline?: EridianEvent[];
 }
 
 export type JobCounts = Record<JobState, number>;
@@ -295,6 +297,16 @@ export interface AlertPreferences {
 
 // ---- audit ----
 
+// ---- pending configuration (docs/console-data-contract.md §8) ----
+
+export interface ConfigRetryResult {
+  schema: string;
+  /** Snapshot revision targeted. */
+  revision: number;
+  /** Online servers not in sync, woken to fetch now. */
+  retried: string[];
+  skipped: { node_id: string; reason: "offline" | "stale" | "unknown" | "in_sync" }[];
+}
 export interface AuditQuery {
   type?: string;
   subject_kind?: string;
@@ -322,9 +334,16 @@ export const ops = {
   retryJob: (id: string) => post<Job>(`/api/v1/jobs/${enc(id)}/retry`, OpsSchemas.job),
   cancelJob: (id: string) => post<Job>(`/api/v1/jobs/${enc(id)}/cancel`, OpsSchemas.job),
 
+  /** Wakes online servers that are behind the desired configuration (cluster.edit). */
+  retryReachable: (nodeIds?: string[]) =>
+    post<ConfigRetryResult>("/api/v1/config/retry-reachable", OpsSchemas.configRetryResult, {
+      schema: OpsSchemas.configRetryRequest,
+      ...(nodeIds?.length ? { node_ids: nodeIds } : {}),
+    }),
+
   // audit (GET /api/v1/events, audit.read), newest first
   audit: (q: AuditQuery, before?: string, signal?: AbortSignal) =>
-    api.get<Page<MeridianEvent>>("/api/v1/events", {
+    api.get<Page<EridianEvent>>("/api/v1/events", {
       query: {
         order: "desc",
         limit: PAGE,

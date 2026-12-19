@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 // maxActionBody fits MaxFleetAction targets with fingerprints.
@@ -50,10 +50,10 @@ func ParseQuery(r *http.Request) (apiv1.FleetQuery, error) {
 // Routes registers the fleet API on the controller's /api/ mux (behind
 // auth.Service.Protect; session + CSRF):
 //
-//	GET  /api/v1/fleet                     meridian.fleet_page/v1 (after, limit, q, site, group, share,
+//	GET  /api/v1/fleet                     eridian.fleet_page/v1 (after, limit, q, site, group, share,
 //	                                       membership, delivery, maintenance, connectivity, role, version, os)
-//	POST /api/v1/fleet/actions             meridian.fleet_action/v1 -> meridian.fleet_action_result/v1
-//	POST /api/v1/nodes/{id}/decommission   If-Match -> meridian.node/v1 (delivery must be held)
+//	POST /api/v1/fleet/actions             eridian.fleet_action/v1 -> eridian.fleet_action_result/v1
+//	POST /api/v1/nodes/{id}/decommission   If-Match -> eridian.node/v1 (delivery must be held)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -120,7 +120,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		}
 		s.ctl.Notify()
 		if detail != "" {
-			w.Header().Set("Meridian-Detail", detail)
+			w.Header().Set("Eridian-Detail", detail)
 		}
 		w.Header().Set("ETag", apiv1.ETag(n.Revision))
 		httpapi.WriteJSON(w, http.StatusOK, n)

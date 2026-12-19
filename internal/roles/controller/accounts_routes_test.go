@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/tenancy"
 )
 
 // TestAccountsViewAPI covers the endpoints the Accounts and My account

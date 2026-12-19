@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cloud"
-	"meridian/internal/cloud/fake"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cloud"
+	"eridian/internal/cloud/fake"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 const fakeSecret = "fake-provider-secret-value-0001"
@@ -89,7 +89,7 @@ func newFixture(t *testing.T) *fixture {
 func (f *fixture) boot(ctx context.Context, inst fake.Instance) {
 	f.fp.SetState(inst.ID, cloud.InstanceRunning)
 	b := inst.Request.Bootstrap
-	if b.CallbackURL != f.url || !strings.HasPrefix(b.Token, "mrdn1.") {
+	if b.CallbackURL != f.url || !strings.HasPrefix(b.Token, "erdn1.") {
 		f.t.Errorf("bad bootstrap for %s: url %q", inst.ID, b.CallbackURL)
 		return
 	}
@@ -263,7 +263,7 @@ func (f *fixture) events(typ string) []apiv1.Event {
 // token or the provider credential.
 func (f *fixture) assertNoSecrets() {
 	f.t.Helper()
-	secrets := []string{"mrdn1.", fakeSecret}
+	secrets := []string{"erdn1.", fakeSecret}
 	var blobs []string
 	for _, ev := range f.events("") {
 		b, _ := json.Marshal(ev)

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/ops"
-	"meridian/internal/ops/smtptest"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/ops"
+	"eridian/internal/ops/smtptest"
 )
 
 func optIn(t *testing.T, f *fixture, user, min string) {
@@ -25,7 +25,7 @@ func optIn(t *testing.T, f *fixture, user, min string) {
 // certificate trusted through ca_file). A temporary RCPT failure is
 // retried with backoff; recipients follow opt-in and minimum severity.
 func TestEmailOverSTARTTLSWithRetry(t *testing.T) {
-	sink, err := smtptest.Start(smtptest.Options{StartTLS: true, Username: "meridian", Password: "s3cret-pass"})
+	sink, err := smtptest.Start(smtptest.Options{StartTLS: true, Username: "eridian", Password: "s3cret-pass"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,9 +38,9 @@ func TestEmailOverSTARTTLSWithRetry(t *testing.T) {
 	if err := os.WriteFile(pwFile, []byte("s3cret-pass\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	smtp := &config.SMTP{Host: "127.0.0.1", Port: sink.Port(), From: "Meridian <alerts@example.com>", Username: "meridian",
+	smtp := &config.SMTP{Host: "127.0.0.1", Port: sink.Port(), From: "Eridian <alerts@example.com>", Username: "eridian",
 		PasswordFile: pwFile, CAFile: caFile, Timeout: config.Duration(5 * time.Second)}
-	f := newFixture(t, func(o *ops.Options) { o.SMTP, o.ConsoleURL = smtp, "https://meridian.example.com" })
+	f := newFixture(t, func(o *ops.Options) { o.SMTP, o.ConsoleURL = smtp, "https://eridian.example.com" })
 	if s, _ := f.svc.Settings(f.ctx); !s.EmailConfigured {
 		t.Fatal("email not reported configured")
 	}
@@ -71,11 +71,11 @@ func TestEmailOverSTARTTLSWithRetry(t *testing.T) {
 		t.Fatalf("messages = %d", len(msgs))
 	}
 	m := msgs[0]
-	if m.From != "alerts@example.com" || len(m.To) != 1 || m.To[0] != "ops@example.com" || !m.TLS || m.Auth != "meridian" {
+	if m.From != "alerts@example.com" || len(m.To) != 1 || m.To[0] != "ops@example.com" || !m.TLS || m.Auth != "eridian" {
 		t.Fatalf("message envelope = %+v", m)
 	}
-	for _, want := range []string{"Subject: [Meridian] Heartbeat overdue: sfo-edge-01", "To: <ops@example.com>",
-		"Content-Type: text/plain; charset=utf-8", "Severity: warning", "Console: https://meridian.example.com/"} {
+	for _, want := range []string{"Subject: [Eridian] Heartbeat overdue: sfo-edge-01", "To: <ops@example.com>",
+		"Content-Type: text/plain; charset=utf-8", "Severity: warning", "Console: https://eridian.example.com/"} {
 		if !strings.Contains(m.Data, want) {
 			t.Errorf("message lacks %q:\n%s", want, m.Data)
 		}
@@ -127,7 +127,7 @@ func TestEmailOverSTARTTLSWithRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.work()
-	if msgs := sink.Wait(3, 5*time.Second); len(msgs) != 3 || !strings.Contains(msgs[2].Data, "Subject: [Meridian] Test email") {
+	if msgs := sink.Wait(3, 5*time.Second); len(msgs) != 3 || !strings.Contains(msgs[2].Data, "Subject: [Eridian] Test email") {
 		t.Fatalf("test email missing (%d messages)", len(msgs))
 	}
 }

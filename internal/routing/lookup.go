@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
-	"meridian/internal/inventory"
-	"meridian/internal/transfer"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
+	"eridian/internal/inventory"
+	"eridian/internal/transfer"
 )
 
 // Defaults for Lookup.
@@ -578,11 +578,8 @@ func requestHost(h string) string {
 }
 
 // hidden reports names edges never serve (in-progress transfers,
-// Meridian's own files).
-func hidden(seg string) bool {
-	s := strings.ToLower(seg)
-	return strings.HasPrefix(s, strings.ToLower(inventory.PartialPrefix)) || strings.HasPrefix(s, ".meridian")
-}
+// Eridian's own files).
+func hidden(seg string) bool { return inventory.IsInternalName(seg) }
 
 // serve answers a zone request; a request with a valid trace token
 // (card 17) gets the same status and headers with the lookup's decision as
@@ -943,7 +940,7 @@ func (l *Lookup) pickEdge(rt *lroute, cands []candidate, key string, dry bool) c
 
 // list answers a listing token (card 29): the entries directly below the
 // request path that an edge's replica index lists, as client request
-// paths (meridian.route_files/v1). Hidden and excluded entries are left
+// paths (eridian.route_files/v1). Hidden and excluded entries are left
 // out, like the lookup's own answers.
 func (l *Lookup) list(w http.ResponseWriter, r *http.Request, self string) {
 	select {

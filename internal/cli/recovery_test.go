@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func TestBackupUsageErrors(t *testing.T) {
@@ -52,13 +52,13 @@ func TestControllerReplacementDrill(t *testing.T) {
 		return p
 	}
 	ctlCfg := func(name, data string) string {
-		return writeCfg(name, fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,
+		return writeCfg(name, fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,
 			"shutdown_timeout":"5s","controller":{"listen":%q,"node_listen":%q}}`, data, apiAddr, nodeAddr))
 	}
 	dataA, dataB, dataC := filepath.Join(dir, "host-a"), filepath.Join(dir, "host-b"), filepath.Join(dir, "host-c")
 	cfgA, cfgB, cfgC := ctlCfg("a.json", dataA), ctlCfg("b.json", dataB), ctlCfg("c.json", dataC)
 	agentData := filepath.Join(dir, "agent")
-	agentCfg := writeCfg("agent.json", fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":%q,
+	agentCfg := writeCfg("agent.json", fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller_url":"https://%s","agent":{}}`, agentData, nodeAddr))
 	passFile := writeCfg("pass", "drill passphrase 123\n")
 	archive := filepath.Join(dir, "ctl"+".mbak")

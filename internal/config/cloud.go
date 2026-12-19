@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -26,8 +26,8 @@ type Cloud struct {
 	// enroll before it counts as failed (default 30m, 5m-24h).
 	EnrollTimeout Duration          `json:"enroll_timeout,omitempty"`
 	Credentials   []CloudCredential `json:"credentials,omitempty"`
-	// Packages are Meridian packages new instances install on first boot
-	// when their image does not already include Meridian. Each is fetched
+	// Packages are Eridian packages new instances install on first boot
+	// when their image does not already include Eridian. Each is fetched
 	// over https and verified by sha256 before installing.
 	Packages []CloudPackage `json:"packages,omitempty"`
 }
@@ -41,7 +41,7 @@ type CloudCredential struct {
 	File     string              `json:"file"`
 }
 
-// CloudPackage is a Meridian package for one platform: a .deb or .rpm for
+// CloudPackage is an Eridian package for one platform: a .deb or .rpm for
 // linux, an .msi for windows (card 31 bootstrap).
 type CloudPackage struct {
 	OS     string `json:"os"`   // linux, windows

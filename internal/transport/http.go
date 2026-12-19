@@ -6,9 +6,9 @@ import (
 	"mime"
 	"net/http"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 16 << 10
@@ -66,10 +66,10 @@ func writeView(w http.ResponseWriter, v apiv1.Transport) {
 // Routes registers the transport settings API on the controller's /api/
 // mux (behind auth.Service.Protect; session + CSRF):
 //
-//	GET  /api/v1/transport            cluster.read  meridian.transport/v1 + ETag
-//	POST /api/v1/transport/validate   cluster.read  meridian.transport_settings/v1 -> meridian.transport_validation/v1 (writes nothing)
-//	PUT  /api/v1/transport            cluster.edit  If-Match + meridian.transport_settings/v1 -> meridian.transport/v1
-//	POST /api/v1/transport/rollback   cluster.edit  If-Match + meridian.transport_rollback/v1 -> meridian.transport/v1
+//	GET  /api/v1/transport            cluster.read  eridian.transport/v1 + ETag
+//	POST /api/v1/transport/validate   cluster.read  eridian.transport_settings/v1 -> eridian.transport_validation/v1 (writes nothing)
+//	PUT  /api/v1/transport            cluster.edit  If-Match + eridian.transport_settings/v1 -> eridian.transport/v1
+//	POST /api/v1/transport/rollback   cluster.edit  If-Match + eridian.transport_rollback/v1 -> eridian.transport/v1
 //
 // If-Match may be omitted only while the settings were never changed.
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {

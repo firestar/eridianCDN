@@ -17,10 +17,10 @@ import (
 
 // Transport document schemas.
 const (
-	SchemaTransportSettings   = "meridian.transport_settings/v1"   // PUT /api/v1/transport, ClusterSnapshot.transport
-	SchemaTransport           = "meridian.transport/v1"            // GET /api/v1/transport
-	SchemaTransportValidation = "meridian.transport_validation/v1" // POST /api/v1/transport/validate
-	SchemaTransportRollback   = "meridian.transport_rollback/v1"   // POST /api/v1/transport/rollback
+	SchemaTransportSettings   = "eridian.transport_settings/v1"   // PUT /api/v1/transport, ClusterSnapshot.transport
+	SchemaTransport           = "eridian.transport/v1"            // GET /api/v1/transport
+	SchemaTransportValidation = "eridian.transport_validation/v1" // POST /api/v1/transport/validate
+	SchemaTransportRollback   = "eridian.transport_rollback/v1"   // POST /api/v1/transport/rollback
 )
 
 // ResourceTransport is the transport settings resource; there is one, ID
@@ -33,7 +33,7 @@ const (
 )
 
 // TransportSettings are the peer transport knobs
-// (meridian.transport_settings/v1). Revision is the resource revision that
+// (eridian.transport_settings/v1). Revision is the resource revision that
 // stored them (0: built-in defaults, never changed).
 type TransportSettings struct {
 	Schema   string `json:"schema"`
@@ -177,7 +177,7 @@ func TransportSummary(changes []TransportChange) string {
 }
 
 // TransportValidation is the answer to a proposed change
-// (meridian.transport_validation/v1). Nothing is stored. Targets are the
+// (eridian.transport_validation/v1). Nothing is stored. Targets are the
 // approved nodes that will receive the settings; Offline of them are not
 // connected now and apply when they reconnect.
 type TransportValidation struct {
@@ -194,7 +194,7 @@ type TransportValidation struct {
 }
 
 // TransportRollback re-applies an earlier version
-// (meridian.transport_rollback/v1) as a new revision.
+// (eridian.transport_rollback/v1) as a new revision.
 type TransportRollback struct {
 	Schema   string `json:"schema"`
 	Revision uint64 `json:"revision"` // the version to restore (0: built-in defaults)
@@ -246,7 +246,7 @@ type TransportCounts struct {
 	Failed  int `json:"failed"`
 }
 
-// Transport is the settings view (meridian.transport/v1): current
+// Transport is the settings view (eridian.transport/v1): current
 // settings, the built-in defaults, earlier versions newest first and every
 // approved node's progress with the current revision.
 type Transport struct {

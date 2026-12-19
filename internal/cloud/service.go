@@ -13,11 +13,12 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/secrets"
+	"eridian/internal/store"
 )
 
 // Job types.
@@ -63,6 +64,9 @@ type Options struct {
 	// node when its server enrolls (card 34; nil: provisions asking for
 	// either are refused).
 	Setup NodeSetup
+	// Secrets stores credentials entered in the console (kinds
+	// cloud.aws|azure|gcp are registered by New; nil: only config refs).
+	Secrets *secrets.Service
 }
 
 // NodeSetup applies placement and share assignments to a newly enrolled
@@ -114,6 +118,9 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 	}
 	for _, p := range opts.Providers {
 		s.providers[p.Name()] = p
+	}
+	if opts.Secrets != nil {
+		s.registerKinds(opts.Secrets)
 	}
 	return s
 }
@@ -197,32 +204,47 @@ func precondition(reason, format string, a ...any) *apiv1.Error {
 
 // ---- credentials and providers ----
 
-// readCredential reads the account's credential file. On Unix it must not
-// be accessible by group or others.
+// readCredential reads the account's credential file: the config-declared
+// one when controller.cloud.credentials has the ref, else the one stored
+// from the console. On Unix it must not be accessible by group or others.
 func (s *Service) readCredential(a apiv1.CloudAccount) (Credential, error) {
-	c, ok := s.cfg.Credential(a.CredentialRef)
-	if !ok {
+	name, provider, file := a.CredentialRef, apiv1.CloudProvider(""), ""
+	if c, ok := s.cfg.Credential(a.CredentialRef); ok {
+		provider, file = c.Provider, c.File
+	} else if s.opts.Secrets != nil && apiv1.ValidateID(name, apiv1.PrefixStoredCredential) == nil {
+		// Stored credential (internal/secrets): decrypted per call.
+		kind := apiv1.CloudCredentialKind(a.Provider)
+		if kind == "" {
+			return Credential{}, Permanent(precondition("credential_provider", "provider %s has no stored-credential kind", a.Provider))
+		}
+		b, err := s.opts.Secrets.Read(context.Background(), name, kind)
+		if err != nil {
+			return Credential{}, Permanent(err)
+		}
+		return Credential{Ref: name, Data: b}, nil
+	}
+	if file == "" {
 		return Credential{}, Permanent(precondition("credential_missing",
-			"credential_ref %q is not configured (controller.cloud.credentials)", a.CredentialRef))
+			"credential_ref %q is not configured (controller.cloud.credentials) or stored from the console", a.CredentialRef))
 	}
-	if c.Provider != a.Provider {
+	if provider != a.Provider {
 		return Credential{}, Permanent(precondition("credential_provider",
-			"credential_ref %q is for provider %s, not %s", c.Name, c.Provider, a.Provider))
+			"credential_ref %q is for provider %s, not %s", name, provider, a.Provider))
 	}
-	fi, err := os.Stat(c.File)
+	fi, err := os.Stat(file)
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxSecretFile {
 		return Credential{}, Permanent(precondition("credential_unreadable",
-			"credential file for %q is missing or not a regular file under 64 KiB", c.Name))
+			"credential file for %q is missing or not a regular file under 64 KiB", name))
 	}
 	if runtime.GOOS != "windows" && fi.Mode().Perm()&0o077 != 0 {
 		return Credential{}, Permanent(precondition("credential_permissions",
-			"credential file for %q must be accessible only by its owner (chmod 600)", c.Name))
+			"credential file for %q must be accessible only by its owner (chmod 600)", name))
 	}
-	b, err := os.ReadFile(c.File)
+	b, err := os.ReadFile(file)
 	if err != nil {
-		return Credential{}, Permanent(precondition("credential_unreadable", "credential file for %q is not readable", c.Name))
+		return Credential{}, Permanent(precondition("credential_unreadable", "credential file for %q is not readable", name))
 	}
-	return Credential{Ref: c.Name, Data: b}, nil
+	return Credential{Ref: name, Data: b}, nil
 }
 
 func (s *Service) provider(p apiv1.CloudProvider) (Provider, error) {
@@ -264,28 +286,38 @@ func (s *Service) Providers() []apiv1.CloudProviderInfo {
 
 // check runs the provider access check (no writes).
 func (s *Service) check(ctx context.Context, a apiv1.CloudAccount) apiv1.CloudAccessCheck {
-	res := apiv1.CloudAccessCheck{CheckedAt: time.Now().UTC()}
-	fail := func(err error) apiv1.CloudAccessCheck {
-		res.ErrorCode, res.Error = apiv1.CodeOf(err), errorMessage(err)
-		if res.ErrorCode == apiv1.CodeInternal {
-			res.ErrorCode = apiv1.CodeUnavailable
-		}
-		return res
-	}
-	pr, err := s.provider(a.Provider)
-	if err != nil {
-		return fail(err)
-	}
 	cred, err := s.readCredential(a)
 	if err != nil {
-		return fail(err)
+		if _, perr := s.provider(a.Provider); perr != nil {
+			err = perr
+		}
+		return failedCheck(err)
+	}
+	return s.checkWith(ctx, a.Provider, cred)
+}
+
+func failedCheck(err error) apiv1.CloudAccessCheck {
+	res := apiv1.CloudAccessCheck{CheckedAt: time.Now().UTC()}
+	res.ErrorCode, res.Error = apiv1.CodeOf(err), errorMessage(err)
+	if res.ErrorCode == apiv1.CodeInternal {
+		res.ErrorCode = apiv1.CodeUnavailable
+	}
+	return res
+}
+
+// checkWith runs the provider access check with cred (no writes).
+func (s *Service) checkWith(ctx context.Context, provider apiv1.CloudProvider, cred Credential) apiv1.CloudAccessCheck {
+	pr, err := s.provider(provider)
+	if err != nil {
+		return failedCheck(err)
 	}
 	cctx, cancel := s.call(ctx)
 	defer cancel()
 	acc, err := pr.Validate(cctx, cred)
 	if err != nil {
-		return fail(err)
+		return failedCheck(err)
 	}
+	res := apiv1.CloudAccessCheck{CheckedAt: time.Now().UTC()}
 	res.ProviderAccount, res.Missing = acc.ProviderAccount, acc.Missing
 	if len(acc.Missing) > 0 {
 		res.ErrorCode = apiv1.CodePermissionDenied
@@ -313,7 +345,7 @@ func decodeAccount(res store.Resource) (apiv1.CloudAccount, error) {
 }
 
 func accountDoc(a apiv1.CloudAccount) json.RawMessage {
-	a.Revision, a.DependentServers, a.ActiveProvisions = 0, 0, 0
+	a.Revision, a.DependentServers, a.ActiveProvisions, a.CredentialSource = 0, 0, 0, ""
 	return mustJSON(a)
 }
 
@@ -383,18 +415,29 @@ func (s *Service) CreateAccount(ctx context.Context, actor apiv1.Actor, req apiv
 	if actor.Kind != apiv1.ActorUser {
 		return apiv1.CloudAccount{}, apiv1.NewError(apiv1.CodePermissionDenied, "cloud accounts are connected by users")
 	}
-	c, ok := s.cfg.Credential(req.CredentialRef)
-	if !ok {
-		return apiv1.CloudAccount{}, apiv1.Errorf(apiv1.CodeNotFound,
-			"credential_ref %q is not configured (controller.cloud.credentials)", req.CredentialRef).WithField("credential_ref")
-	}
-	if c.Provider != req.Provider {
-		return apiv1.CloudAccount{}, apiv1.Errorf(apiv1.CodeInvalidArgument,
-			"credential_ref %q is for provider %s", c.Name, c.Provider).WithField("credential_ref")
-	}
 	st, err := s.store()
 	if err != nil {
 		return apiv1.CloudAccount{}, err
+	}
+	var (
+		provider apiv1.CloudProvider
+		source   apiv1.CloudCredentialSource
+		found    bool
+	)
+	if err := st.View(ctx, func(r *store.ReadTx) error {
+		var err error
+		provider, source, found, err = s.credentialSource(r, req.CredentialRef)
+		return err
+	}); err != nil {
+		return apiv1.CloudAccount{}, err
+	}
+	if !found {
+		return apiv1.CloudAccount{}, apiv1.Errorf(apiv1.CodeNotFound,
+			"credential_ref %q is not configured (controller.cloud.credentials) or stored from the console", req.CredentialRef).WithField("credential_ref")
+	}
+	if provider != req.Provider {
+		return apiv1.CloudAccount{}, apiv1.Errorf(apiv1.CodeInvalidArgument,
+			"credential_ref %q is for provider %s", req.CredentialRef, provider).WithField("credential_ref")
 	}
 	a := apiv1.CloudAccount{Schema: apiv1.SchemaCloudAccount, ID: apiv1.NewID(apiv1.PrefixCloudAccount),
 		Provider: req.Provider, Name: req.Name, CredentialRef: req.CredentialRef, CreatedBy: actor.ID}
@@ -432,6 +475,7 @@ func (s *Service) CreateAccount(ctx context.Context, actor apiv1.Actor, req apiv
 	if err != nil {
 		return apiv1.CloudAccount{}, err
 	}
+	a.CredentialSource = source
 	return a, nil
 }
 
@@ -442,6 +486,11 @@ func (s *Service) presentAccounts(r *store.ReadTx, list []apiv1.CloudAccount) er
 	}
 	for i := range list {
 		list[i].DependentServers, list[i].ActiveProvisions = servers[list[i].ID], active[list[i].ID]
+		_, src, _, err := s.credentialSource(r, list[i].CredentialRef)
+		if err != nil {
+			return err
+		}
+		list[i].CredentialSource = src
 	}
 	return nil
 }
@@ -622,7 +671,8 @@ func (s *Service) Reconnect(ctx context.Context, actor apiv1.Actor, id string, e
 	return out, err
 }
 
-// DeleteAccount removes an account no server or provision depends on.
+// DeleteAccount removes an account no server or provision depends on. A
+// console credential no other account uses is deleted with it.
 func (s *Service) DeleteAccount(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {
 	if err := apiv1.ValidateID(id, apiv1.PrefixCloudAccount); err != nil {
 		return err.(*apiv1.Error).WithField("id")
@@ -631,7 +681,8 @@ func (s *Service) DeleteAccount(ctx context.Context, actor apiv1.Actor, id strin
 	if err != nil {
 		return err
 	}
-	return st.Update(ctx, func(tx *store.Tx) error {
+	console := ""
+	err = st.Update(ctx, func(tx *store.Tx) error {
 		res, err := tx.Get(apiv1.ResourceCloudAccount, id)
 		if err != nil {
 			return err
@@ -647,9 +698,25 @@ func (s *Service) DeleteAccount(ctx context.Context, actor apiv1.Actor, id strin
 			return precondition("account_in_use", "%d servers and %d active provisions depend on this account; remove them first",
 				servers[id], active[id]).WithDetail("dependent_servers", strconv.Itoa(servers[id])).WithDetail("active_provisions", strconv.Itoa(active[id]))
 		}
+		a, err := decodeAccount(res)
+		if err != nil {
+			return err
+		}
+		if _, src, _, err := s.credentialSource(&tx.ReadTx, a.CredentialRef); err != nil {
+			return err
+		} else if src == apiv1.CredentialFromConsole {
+			console = a.CredentialRef
+		}
 		_, err = tx.Delete(apiv1.ResourceCloudAccount, id, expected, store.Change{Actor: actor, Summary: "cloud account deleted"})
 		return err
 	})
+	if err == nil && console != "" {
+		// The stored credential goes with its last account.
+		if _, derr := s.opts.Secrets.DeleteIfUnused(ctx, actor, console, "last cloud account deleted"); derr != nil {
+			s.log.Warn("delete unused stored credential failed", "id", console, "err", derr)
+		}
+	}
+	return err
 }
 
 // Dependents lists the servers created through an account whose instance

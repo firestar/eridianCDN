@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // API versions of the AWS query protocols.

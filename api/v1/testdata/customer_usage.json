@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.customer_usage/v1",
+  "schema": "eridian.customer_usage/v1",
   "customer_id": "cust_0w00000000000000000000000w",
   "period": "2026-12",
   "start": "2026-12-01T00:00:00Z",

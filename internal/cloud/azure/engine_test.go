@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cloud"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cloud"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // tokenFromUserData extracts the invitation token the Linux bootstrap
 // writes to its private token file.
 func tokenFromUserData(ud string) string {
-	_, rest, ok := strings.Cut(ud, "<<'MERIDIAN_TOKEN_EOF'\n")
+	_, rest, ok := strings.Cut(ud, "<<'ERIDIAN_TOKEN_EOF'\n")
 	if !ok {
 		return ""
 	}
@@ -68,12 +68,12 @@ func TestProvisionThroughEngine(t *testing.T) {
 		m.deployPolls = 2
 		m.onDeploy = func(d mockDeployment) {
 			tok := tokenFromUserData(d.CustomData)
-			if !strings.Contains(d.CustomData, "url='"+callback+"'") || !strings.HasPrefix(tok, "mrdn1.") {
+			if !strings.Contains(d.CustomData, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
 				t.Errorf("bad custom data for %s", d.Name)
 				return
 			}
 			c := enroll.NewClient(filepath.Join(dir, "nodes", d.Name), callback, nil)
-			if _, err := c.Enroll(bootCtx, tok, enroll.EnrollInfo{Hostname: d.Name, Name: d.Tags["meridian-server"],
+			if _, err := c.Enroll(bootCtx, tok, enroll.EnrollInfo{Hostname: d.Name, Name: d.Tags["eridian-server"],
 				Platform: apiv1.Platform{OS: "linux", Arch: "amd64"}, Roles: []apiv1.Role{apiv1.RoleAgent}, Version: "0.0.0-test"}); err != nil && bootCtx.Err() == nil {
 				t.Errorf("enroll %s: %v", d.Name, err)
 			}
@@ -94,7 +94,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 
 	owner := apiv1.Actor{Kind: apiv1.ActorUser, ID: apiv1.NewID(apiv1.PrefixUser)}
 	acc, err := svc.CreateAccount(ctx, owner, apiv1.CloudAccountRequest{Schema: apiv1.SchemaCloudAccountRequest,
-		Provider: apiv1.CloudAzure, Name: "Meridian Dev Subscription", CredentialRef: "azure-main"})
+		Provider: apiv1.CloudAzure, Name: "Eridian Dev Subscription", CredentialRef: "azure-main"})
 	if err != nil || acc.Status != apiv1.CloudConnected || acc.LastCheck.ProviderAccount != mockSub {
 		t.Fatalf("connect: %+v %v", acc, err)
 	}
@@ -138,7 +138,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		if sv.State != apiv1.CloudServerEnrolled || sv.Membership != apiv1.MembershipPending || sv.Delivery != apiv1.DeliveryHeld || sv.InstanceID != want {
 			t.Fatalf("server %d: %+v", i, sv)
 		}
-		if d := m.deployment(want); d == nil || d.Tags["meridian-provision"] != p.ID || d.Tags["meridian-account"] != acc.ID {
+		if d := m.deployment(want); d == nil || d.Tags["eridian-provision"] != p.ID || d.Tags["eridian-account"] != acc.ID {
 			t.Fatalf("deployment tags: %+v", d)
 		}
 	}
@@ -184,7 +184,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		return nil
 	})
 	for _, b := range blobs {
-		for _, s := range []string{mockSecret, mockAccess, "mrdn1."} {
+		for _, s := range []string{mockSecret, mockAccess, "erdn1."} {
 			if strings.Contains(b, s) {
 				t.Fatalf("secret %q leaked into %s", s, b)
 			}

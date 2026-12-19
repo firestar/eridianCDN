@@ -9,10 +9,10 @@ import (
 	"unicode/utf8"
 )
 
-// Shares (card 09). A share is a replicated folder (meridian.share/v1,
+// Shares (card 09). A share is a replicated folder (eridian.share/v1,
 // resource "share") with one sync policy: schedule, bandwidth limits,
 // retention of replaced versions and exclusions. A membership
-// (meridian.share_member/v1, resource "share_member") places a share on one
+// (eridian.share_member/v1, resource "share_member") places a share on one
 // node at a node-local folder with a role. Memberships reach the node in its
 // ClusterSnapshot; the node validates that the folder is accessible and
 // reports the result back in its heartbeats.
@@ -119,7 +119,7 @@ func DefaultSharePolicy() SharePolicy {
 	return SharePolicy{Schedule: ShareSchedule{Mode: ScheduleContinuous}, Retention: ShareRetention{Days: 14, Versions: 10}}
 }
 
-// Share is a replicated folder (meridian.share/v1, resource "share").
+// Share is a replicated folder (eridian.share/v1, resource "share").
 type Share struct {
 	Schema      string `json:"schema"`
 	ID          string `json:"id"` // share_...
@@ -132,7 +132,7 @@ type Share struct {
 	Revision    uint64      `json:"revision"`
 }
 
-// ShareRequest creates or replaces a share (meridian.share_request/v1).
+// ShareRequest creates or replaces a share (eridian.share_request/v1).
 // A nil policy means DefaultSharePolicy on create and "unchanged" on
 // replace. Pause has its own request (SharePause).
 type ShareRequest struct {
@@ -143,7 +143,7 @@ type ShareRequest struct {
 }
 
 // SharePause pauses or resumes a share or one membership
-// (meridian.share_pause/v1).
+// (eridian.share_pause/v1).
 type SharePause struct {
 	Schema string `json:"schema"`
 	Paused bool   `json:"paused"`
@@ -183,7 +183,7 @@ type ShareMemberStatus struct {
 	ReportedRevision uint64 `json:"reported_revision,omitempty"`
 }
 
-// ShareMember places a share on a node (meridian.share_member/v1,
+// ShareMember places a share on a node (eridian.share_member/v1,
 // resource "share_member"). Path is canonical for OS, the node's platform
 // when the membership was written.
 type ShareMember struct {
@@ -204,7 +204,7 @@ type ShareMember struct {
 func ShareMemberID(nodeID, shareID string) string { return nodeID + "." + shareID }
 
 // ShareMemberRequest creates or replaces one membership
-// (meridian.share_member_request/v1). Path is a node-local absolute folder;
+// (eridian.share_member_request/v1). Path is a node-local absolute folder;
 // Windows paths may use '/' or '\'.
 type ShareMemberRequest struct {
 	Schema string    `json:"schema"`
@@ -222,7 +222,7 @@ type ShareAssignmentItem struct {
 }
 
 // ShareAssignment adds, replaces and removes many memberships of one share
-// in one all-or-nothing change (meridian.share_assignment/v1).
+// in one all-or-nothing change (eridian.share_assignment/v1).
 type ShareAssignment struct {
 	Schema string                `json:"schema"`
 	Assign []ShareAssignmentItem `json:"assign,omitempty"`
@@ -230,7 +230,7 @@ type ShareAssignment struct {
 }
 
 // ShareAssignmentResult answers a ShareAssignment
-// (meridian.share_assignment_result/v1).
+// (eridian.share_assignment_result/v1).
 type ShareAssignmentResult struct {
 	Schema  string        `json:"schema"`
 	ShareID string        `json:"share_id"`
@@ -288,6 +288,10 @@ type ShareReport struct {
 	VersionCount  int                 `json:"version_count,omitempty"`
 	RetainedBytes int64               `json:"retained_bytes,omitempty"`
 	ActionResults []ShareActionResult `json:"action_results,omitempty"`
+	// ReceivedBytes are payload bytes this member received for the share
+	// since the agent's boot (cumulative; v25 console transfer rate).
+	// Omitted by older agents.
+	ReceivedBytes *uint64 `json:"received_bytes,omitempty"`
 }
 
 // ---- validation ----

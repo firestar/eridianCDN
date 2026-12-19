@@ -1,4 +1,4 @@
-// Package config loads and validates the Meridian process configuration.
+// Package config loads and validates the Eridian process configuration.
 //
 // The file is JSON (no external parser dependency). Unknown fields are
 // rejected so typos fail loudly at startup instead of silently using defaults.
@@ -21,11 +21,12 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
-// Schema identifies this configuration format.
-const Schema = "meridian.config/v1"
+// Schema identifies this configuration format. The identifier is part of
+// the stored file format and stays stable across releases.
+const Schema = "eridian.config/v1"
 
 // Defaults.
 const (
@@ -70,7 +71,7 @@ type Controller struct {
 	// NodeListen is the mutual-TLS listener nodes enroll and connect to
 	// (host:port). Without it no node can enroll.
 	NodeListen string `json:"node_listen,omitempty"`
-	// RemoteEnroll configures Meridian-initiated enrollment over SSH,
+	// RemoteEnroll configures Eridian-initiated enrollment over SSH,
 	// WinRM or to preinstalled agents (card 22).
 	RemoteEnroll *RemoteEnroll `json:"remote_enroll,omitempty"`
 	// AllowOriginNetworks are non-public networks (CIDR) proxy service
@@ -88,6 +89,9 @@ type Controller struct {
 	ACME *ACME `json:"acme,omitempty"`
 	// SMTP enables email notifications (card 37; see smtp.go).
 	SMTP *SMTP `json:"smtp,omitempty"`
+	// MCP enables the remote MCP endpoint and its OAuth authorization
+	// server (card MCP5; see mcp.go). Off by default.
+	MCP *MCP `json:"mcp,omitempty"`
 }
 
 // Agent role settings.
@@ -430,6 +434,7 @@ func (c *Config) Validate() error {
 		c.validateCredentialOwners(ve)
 		c.validateACME(ve)
 		c.validateSMTP(ve)
+		c.validateMCP(ve)
 	}
 
 	nodeRole := c.Has(apiv1.RoleAgent) || c.Has(apiv1.RoleLookup) || c.Has(apiv1.RoleEdge)

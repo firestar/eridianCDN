@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eridian · Self-hosted file sync and CDN</title>
+<meta name="description" content="Sync files across your own servers, publish selected folders and route visitors to a working copy. Try it on a simulated world map.">
+<link rel="canonical" href="https://eridian.cloud/">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/home.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<main id="main"><div id=atlas><header><div class=brand><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-hidden="true">
+  <rect width="32" height="32" rx="8" fill="#0c1626" />
+  <circle cx="16" cy="16" r="9.5" fill="none" stroke="#e0661a" stroke-width="2.2" />
+  <path d="M6.5 16h19" stroke="#e0661a" stroke-width="2.2" stroke-linecap="round" />
+  <circle cx="16" cy="6.5" r="2.6" fill="#ffb27a" />
+  <circle cx="7.8" cy="21" r="2.2" fill="#6fb3e8" />
+  <circle cx="24.2" cy="21" r="2.2" fill="#6fd39a" />
+</svg>
+Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">Publish</a><a href="#console">Console</a><a href="screens/index.html">Screens</a><a href="guide/index.html">Tutorial</a><a href="download/index.html">Download</a><a id="open-pg" href="playground/index.html">Open Playground →</a></nav></header>
+<div class=intro><b>Self-hosted file sync &amp; CDN</b><h1>Your servers. <em>Global delivery.</em></h1><p data-src="internal/routing/doc.go|Lookups redirect; they never proxy content">Sync files across your own servers, publish selected folders and route visitors to a working copy.</p><p class="hero-cta"><a class="cta" href="download/index.html">Download Eridian</a><a class="more" href="guide/index.html">Start tutorial →</a></p></div>
+<div class="demo" id="delivery"><figure><svg viewBox="0 0 720 366" role="img" aria-label="Illustrated world map showing delivery to the selected visitor">
+<defs><pattern id="land" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2.35" fill="#9ab3d2"/></pattern></defs>
+<g stroke="#dfe3e6" stroke-dasharray="3 6"><path d="M0 180H720M0 90H720M0 270H720M180 20V335M360 20V335M540 20V335"/></g>
+<g fill="url(#land)"><path d="M22 54L46 38 91 46 126 33 158 45 170 36 202 43 184 64 198 79 213 56 244 80 225 91 208 92 194 105 198 129 185 117 167 119 163 136 179 134 197 159 188 158 174 144 158 142 145 124 132 119 130 132 113 105 110 84 96 80 76 59 57 69 43 63 14 78 32 60Z M149 25L179 20 191 36 170 33Z M196 28L219 33 224 51 208 44Z M220 21L267 10 326 21 311 46 282 56 269 77 249 62 244 40Z M191 159L208 154 244 168 258 184 290 195 277 218 274 233 254 245 245 266 227 283 220 304 236 320 216 311 209 288 214 240 199 215 185 194 190 179Z M190 139L216 143 224 149 206 147Z"/>
+<path d="M324 110L338 101 358 105 371 115 384 108 410 117 429 149 464 157 442 181 441 204 428 217 432 237 403 252 389 246 379 212 381 195 369 170 332 170 322 159 325 140 347 117Z M449 214L461 202 457 229 448 234Z"/>
+<path d="M338 107L341 95 353 92 356 83 377 73 367 61 392 40 421 42 428 54 458 43 475 53 497 38 552 30 584 41 624 37 633 46 675 40 717 50 684 62 672 84 669 62 640 73 645 91 621 105 610 120 599 109 593 126 575 140 565 162 578 189 559 174 548 151 536 138 519 141 506 168 495 150 480 129 458 129 471 146 446 154 427 129 416 114 399 108 398 96 380 92 389 110 378 103 365 94 354 106Z M346 60L354 75 345 80 340 73Z M331 73L338 70 338 81 330 81Z M309 44L329 47 321 53 309 50Z M631 114L644 96 642 110 632 121Z M600 142L612 152 611 170 603 164Z M548 178L573 192 582 203 561 195Z M580 181L601 169 599 193 585 193Z M613 181L624 191 612 200Z M578 205L612 207 606 214 579 211Z M628 185L652 192 665 207 641 201Z"/>
+<path d="M586 223L612 216 625 203 641 219 647 204 666 239 657 266 646 273 628 254 611 254 588 262Z M647 279L658 276 654 288Z M703 249L715 261 700 275 690 285 681 282 705 262Z"/></g>
+<g id="links" fill="none" stroke="#6981a5" stroke-width="2.4" stroke-dasharray="5 5"></g>
+<path id="route" fill="none" stroke="#234deb" stroke-width="7"/>
+<g id="nodes"></g><g id="packet"><rect x="-16" y="-16" width="32" height="32" rx="8" fill="#ff6026" stroke="#fbf8ef" stroke-width="3"/><path fill="white" d="M-6-8H2L7-3V8H-6Z"/></g></svg><figcaption class=key><span>Delivery route</span><span>Visitor</span><span>Edge</span></figcaption></figure><aside><code>Simulation <span id=file></span></code><label>Visitor city<select id=place></select></label><div role=status><div id=state></div><div id=detail></div><p id=why></p></div><button id=play>▶ &nbsp; Trace delivery</button><button id=toggle></button><a class=cta id=republish href="#publish" hidden>Choose what to publish ↓</a><label class="still"><input id="still-mode" type="checkbox">Reduce motion</label></aside></div>
+<div class=rail><div class=stops><a href="#sync"><b>01</b>Sync a file</a><i></i><a href="#publish"><b>02</b>Publish it</a><i></i><a href="#console"><b>03</b>Explore console</a></div></div></div>
+
+<section id="sync" aria-labelledby="v22s-title">
+<div class="v22s-inner">
+<p class="v22s-label">01 / sync</p>
+<div class="v22s-head">
+<h2 class="v22s-title" id="v22s-title">Change a file once. <span>Every member gets the new version.</span></h2>
+<p class="v22s-lede">Save a file on one server and the other members of the share pull the new version straight from it. You choose which servers are members, so you decide where copies live.</p>
+</div>
+<div class="v22s-stage">
+<div class="v22s-side">
+<div class="v22s-file">
+<svg class="v22s-thumb" id="v22s-thumb" viewBox="0 0 320 200" role="img" aria-label="Preview of atlas.jpg, a map image"></svg>
+<div class="v22s-meta"><p class="v22s-name">atlas.jpg</p><span class="v22s-chip v22s-now" id="v22s-ver">v1</span></div>
+<p class="v22s-sub" id="v22s-sub">12 MB &middot; saved on LHR, London</p>
+<button type="button" class="v22s-btn" id="v22s-change">Change atlas.jpg</button>
+</div>
+<div class="v22s-field">
+<label for="v22s-set">Servers in the share</label>
+<select class="v22s-select" id="v22s-set" aria-describedby="v22s-hint">
+<option value="all" selected>All 9 servers</option>
+<option value="five">5 servers</option>
+<option value="three">3 servers</option>
+</select>
+<p class="v22s-hint" id="v22s-hint">Change the member list to see which servers can deliver atlas.jpg on the map.</p>
+</div>
+</div>
+<div class="v22s-panel">
+<div class="v22s-bar"><p class="v22s-status" id="v22s-status" role="status" aria-live="polite"></p><span class="v22s-sim">Simulation</span></div>
+<ul class="v22s-rows" id="v22s-rows" aria-label="Servers and the version of atlas.jpg each one holds"></ul>
+</div>
+</div>
+<div class="v22s-cost" role="group" aria-labelledby="v22s-cost-title">
+<div>
+<p class="v22s-cost-title" id="v22s-cost-title">Storage impact</p>
+<p class="v22s-cost-note" id="v22s-cost-note"></p>
+</div>
+<div class="v22s-meters">
+<div><div class="v22s-meter-top"><span>All 9 servers</span><b id="v22s-all-mb"></b></div><span class="v22s-meter" aria-hidden="true"><i></i></span></div>
+<div><div class="v22s-meter-top"><span id="v22s-mine-label"></span><b id="v22s-mine-mb"></b></div><span class="v22s-meter" aria-hidden="true"><i class="v22s-mine" id="v22s-mine-bar"></i></span></div>
+</div>
+<p class="v22s-delta" aria-live="polite"><b id="v22s-delta"></b><span id="v22s-delta-note"></span></p>
+</div>
+<p class="v22s-foot" data-src="api/v1/share.go|14 days / 10 versions retained"><b>This is a simulation.</b> File sizes and timings are illustrative. In Eridian, receiving members pull the file directly from the source server over mutual TLS, and each chunk is checked against SHA-256 before the file is renamed into place. Replaced versions are retained too (10 versions for 14 days by default), which adds to the disk a share needs.</p>
+</div>
+</section>
+
+
+<section id="publish" aria-labelledby="e22p-title">
+<div class="e22p-inner">
+<div class="e22p-copy">
+<p class="e22p-label">02 / Publish</p>
+<h2 class="e22p-title" id="e22p-title">Sync privately. <em>Publish by folder.</em></h2>
+<p class="e22p-lede">Files sync between your servers and stay private. Nothing can be reached from outside until you publish it. Flip a switch, then test the public URL.</p>
+<ul class="e22p-points">
+<li data-src="internal/cli/placement_e2e_test.go|replication never publishes content"><b aria-hidden="true">1</b><span><strong>Sync never publishes.</strong> A shared folder only copies files between your servers.</span></li>
+<li data-src="api/v1/service.go|Shares and memberships alone"><b aria-hidden="true">2</b><span><strong>Publishing is a separate step.</strong> You pick the folder and the domain visitors use.</span></li>
+<li data-src="internal/routing/lookup.go|no zone route for this host and path"><b aria-hidden="true">3</b><span><strong>Everything else answers 404.</strong> Unpublished files have no public route.</span></li>
+</ul>
+</div>
+<div class="e22p-card">
+<div class="e22p-cardhead"><p class="e22p-kicker" id="e22p-files-h">Shared folder · assets</p><span class="e22p-sim">Simulation</span></div>
+<ul class="e22p-files" aria-labelledby="e22p-files-h">
+<li class="e22p-file" data-e22p-file="atlas" data-e22p-on="true">
+<svg class="e22p-thumb" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="9" fill="#112948"/><path d="M5 21c5-7 11-8 15-4s9 3 12-1 8-4 11 0v15c-4 4-9 3-13 0s-10-2-14 2-8 1-11-3z" fill="#234deb"/><circle cx="31" cy="18" r="4.5" fill="#ff6026"/></svg>
+<div><div class="e22p-name"><span id="e22p-atlas-name">public/atlas.jpg</span><span class="e22p-ver" data-e22p-ver>v1</span></div><div class="e22p-state" data-e22p-state></div></div>
+<div class="e22p-toggle"><span id="e22p-atlas-sw">Publish <code>public/</code></span><button type="button" class="e22p-switch" role="switch" aria-checked="true" aria-labelledby="e22p-atlas-sw" data-e22p-switch="atlas"></button></div>
+</li>
+<li class="e22p-file" data-e22p-file="notes" data-e22p-on="false">
+<svg class="e22p-thumb" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="9" fill="#eef3ff"/><path d="M14 9h14l7 7v23H14z" fill="#fff" stroke="#112948" stroke-width="2.5" stroke-linejoin="round"/><path d="M19 21h11M19 26h11M19 31h7" stroke="#112948" stroke-width="2.5" stroke-linecap="round"/></svg>
+<div><div class="e22p-name"><span id="e22p-notes-name">private/notes.txt</span></div><div class="e22p-state" data-e22p-state></div></div>
+<div class="e22p-toggle"><span id="e22p-notes-sw">Publish <code>private/</code></span><button type="button" class="e22p-switch" role="switch" aria-checked="false" aria-labelledby="e22p-notes-sw" data-e22p-switch="notes"></button></div>
+</li>
+</ul>
+<p class="e22p-note">Eridian publishes a folder of a share under a domain, so each sample file sits in its own folder.</p>
+<p class="e22p-kicker e22p-sub" id="e22p-tests-h">Test a public URL</p>
+<div class="e22p-tests" role="group" aria-labelledby="e22p-tests-h">
+<button type="button" class="e22p-test" aria-pressed="false" data-e22p-test="atlas"><span>https://files.example.net/atlas.jpg</span><i>Test →</i></button>
+<button type="button" class="e22p-test" aria-pressed="false" data-e22p-test="notes"><span>https://notes.example.net/notes.txt</span><i>Test →</i></button>
+</div>
+<div class="e22p-result" role="status" aria-live="polite" data-e22p-result></div>
+<p class="e22p-note">Simulated in your browser. No request is sent, and the example.net addresses are placeholders.</p>
+</div>
+</div>
+</section>
+
+
+<section id="console" aria-labelledby="eck-title">
+<div class="eck-in">
+<p class="eck-label">03 / console</p>
+<div class="eck-head">
+<h2 class="eck-title" id="eck-title">Monitor your fleet.<br>Plan for <em>outages.</em></h2>
+<p class="eck-lede">Find an offline server, track a repair or preview a change with an AI assistant. Console screenshots use sample data.</p>
+</div>
+
+<div class="eck-tabs" role="tablist" aria-label="Console tours">
+<button type="button" class="eck-tab" role="tab" id="eck-tab-fleet" aria-controls="eck-panel-fleet" aria-selected="true"><b aria-hidden="true">A</b><strong>Fleet health</strong><span>Who is up, serving and reachable</span></button>
+<button type="button" class="eck-tab" role="tab" id="eck-tab-recovery" aria-controls="eck-panel-recovery" aria-selected="false"><b aria-hidden="true">B</b><strong>Recovery</strong><span>Rehearse, repair, restore</span></button>
+<button type="button" class="eck-tab" role="tab" id="eck-tab-ai" aria-controls="eck-panel-ai" aria-selected="false"><b aria-hidden="true">C</b><strong>AI-assisted operations</strong><span>Ask, preview, approve</span></button>
+</div>
+
+<!-- ============ Tour A: fleet health ============ -->
+<div class="eck-panel" role="tabpanel" id="eck-panel-fleet" aria-labelledby="eck-tab-fleet">
+<h3 class="eck-ptitle">Fleet health</h3>
+<div class="eck-stage">
+<div class="eck-side">
+<ol class="eck-steps">
+<li><button type="button" class="eck-step"><i aria-hidden="true">1</i><strong>Overview</strong><span>Traffic, errors, cache and replication, as the agents report them.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Servers</strong><span>Every enrolled server with its approval, delivery and heartbeat state.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">3</i><strong>Site links</strong><span>Link health per direction, so a one-way failure shows up.</span></button></li>
+</ol>
+<div class="eck-guide"><h4>Guidance</h4><ul>
+<li><a href="guide/reference.html#monitoring">Transfer monitoring reference</a></li>
+<li><a href="guide/reference.html#capacity">Capacity and fleet size</a></li>
+<li><a href="screens/index.html#fleet">All fleet screenshots</a></li>
+</ul></div>
+</div>
+<div class="eck-views">
+<figure class="eck-shot">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / overview</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Overview screenshot, scrollable"><img src="screens/fleet-overview.png" width="1440" height="880" alt="Fleet overview with 291 of 300 nodes reporting. Charts show traffic, errors, latency, cache hits and replication. Nine nodes have missing data."></div>
+<figcaption class="eck-cap"><strong>Overview.</strong> Live fleet traffic, errors, cache and replication from the agents' own reports. Missing data is called out, not hidden.
+<ul class="eck-facts"><li>291 of 300 nodes reporting</li><li>9 with missing data</li></ul></figcaption>
+</figure>
+<figure class="eck-shot">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / servers / inventory</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Servers inventory screenshot, scrollable"><img src="screens/fleet-servers.png" width="1440" height="975" loading="lazy" alt="Servers inventory in the Eridian console showing 498 servers with state counts: 83 awaiting approval, 171 delivery held, 316 serving, 11 draining, 16 in maintenance and 198 never connected. Filters for site, group, share, membership, delivery, maintenance, connectivity, role, OS and version sit above a table listing each server's approval and serving state, online status with last heartbeat, site, groups, platform such as linux/amd64 or windows/amd64, version, share count and config sync."></div>
+<figcaption class="eck-cap"><strong>Servers.</strong> One table for the whole fleet, filterable by site, group, share, delivery state, connectivity, OS and version.
+<ul class="eck-facts"><li>498 servers</li><li>316 serving</li><li>171 delivery held</li><li>83 awaiting approval</li><li>16 in maintenance</li><li>11 draining</li></ul></figcaption>
+</figure>
+<figure class="eck-shot">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / network</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Site link matrix screenshot, scrollable"><img src="screens/fleet-network.png" width="1440" height="945" loading="lazy" alt="Site link matrix showing a failure from NYC to FRA while the reverse link works. Two links are slow. The header shows 99+ alerts."></div>
+<figcaption class="eck-cap"><strong>Site links.</strong> Each row sends, each column receives. Here NYC to FRA fails while FRA to NYC still works. The sample fleet breaks that link on purpose.
+<ul class="eck-facts"><li>NYC &#8594; FRA failing</li><li>FRA &#8594; NYC working</li><li>2 links slow</li></ul></figcaption>
+</figure>
+<div class="eck-nav"><button type="button" class="eck-btn eck-prev">&#8592; Back</button><p class="eck-count" role="status"></p><button type="button" class="eck-btn eck-go eck-next">Next &#8594;</button></div>
+</div>
+</div>
+</div>
+
+<!-- ============ Tour B: recovery ============ -->
+<div class="eck-panel" role="tabpanel" id="eck-panel-recovery" aria-labelledby="eck-tab-recovery">
+<h3 class="eck-ptitle">Recovery</h3>
+<div class="eck-stage">
+<div class="eck-side">
+<ol class="eck-steps">
+<li><button type="button" class="eck-step"><i aria-hidden="true">1</i><strong>Rehearse a failure</strong><span>Take a site's edges down for one test request and see where it lands.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Watch the repair</strong><span>Follow copies per site and repair progress for a share.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">3</i><strong>Restore the controller</strong><span>Back up, verify and restore from the command line.</span></button></li>
+</ol>
+<div class="eck-guide"><h4>Guidance</h4><ul>
+<li><a href="guide/reference.html#recovery">Recovery reference</a></li>
+<li><a href="guide/reference.html#replicas">Replica changes</a></li>
+<li><a href="guide/reference.html#troubleshooting">Troubleshooting</a></li>
+</ul></div>
+</div>
+<div class="eck-views">
+<figure class="eck-shot">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / delivery / test a URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Route test with failure scenario screenshot, scrollable"><img src="screens/route-test-fallback.png" width="1216" height="1128" loading="lazy" alt="Route test with failure scenario All local edges unavailable, applied to this request only. Result Served and Simulated: the lookup answered HTTP 307 to lax-edge-01.cdn.route.test in LAX, marked fallback site. Candidates: lax-edge-01 selected, sfo-edge-01 simulated failure with edge status probe expired, sfo-edge-02 rejected because delivery is held."></div>
+<figcaption class="eck-cap" data-src="api/v1/routing.go|fallback never chains to a third site"><strong>Failure rehearsal.</strong> The scenario &#8220;All local edges unavailable&#8221; applies to this one test request only. With every SFO edge out, the zone answers with a redirect to its fallback site, LAX.
+<ul class="eck-facts"><li>HTTP 307 &#8594; lax-edge-01</li><li>sfo-edge-01: simulated failure</li><li>sfo-edge-02: delivery held</li></ul></figcaption>
+</figure>
+<figure class="eck-shot">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / shares / media / placement</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Share placement screenshot, scrollable"><img src="screens/share-placement.png" width="1440" height="955" loading="lazy" alt="Two copies per site use 100 GiB compared with 880 GiB for full replication. Repair is 48% complete with 2,379 paths pending across 36 servers."></div>
+<figcaption class="eck-cap" data-src="api/v1/placement.go|rendezvous hashing of (node ID, path)"><strong>Repair progress.</strong> Placement shows how many copies each site keeps and how far repair has come. With a copy count, losing a server moves only the files it held.
+<ul class="eck-facts"><li>2 copies per site</li><li>100 GiB vs 880 GiB full</li><li>Repair 48% complete</li><li>2,379 paths pending</li></ul></figcaption>
+</figure>
+<figure class="eck-shot" data-eck-kind="backup">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">terminal / eridian backup</span><span class="eck-badge eck-sim">Illustrated example &#183; not a screenshot</span></div>
+<div class="eck-ill">
+<p>Controller backup runs from the command line, so there is no console screen to show. Commands are from the reference; output is summarized.</p>
+<div class="eck-chips eck-needjs" role="group" aria-label="Backup command">
+<button type="button" class="eck-chip" aria-pressed="true">1 &#183; Create</button>
+<button type="button" class="eck-chip" aria-pressed="false">2 &#183; Verify</button>
+<button type="button" class="eck-chip" aria-pressed="false">3 &#183; Restore</button>
+</div>
+<div class="eck-term" data-eck-term>
+<pre><b>$</b> eridian backup create --out /var/backups/eridian-&lt;time&gt;.mbak \
+    --passphrase-file /root/eridian-backup.pass</pre>
+<pre><span>Works while the controller is running.</span></pre>
+</div>
+<div class="eck-term" data-eck-term>
+<pre><b>$</b> eridian backup verify --in &lt;file&gt; \
+    --passphrase-file /root/eridian-backup.pass</pre>
+<pre><span>ok  archive</span><span>ok  database</span><span>ok  schema history</span><span>ok  compatibility</span><span>ok  cluster CA</span><span>ok  CA key</span><span>Backup is valid and restorable by this build.</span></pre>
+</div>
+<div class="eck-term" data-eck-term>
+<pre><b>$</b> sudo systemctl stop eridian
+<b>$</b> eridian backup restore --in &lt;file&gt; \
+    --passphrase-file /root/eridian-backup.pass --force
+<b>$</b> sudo systemctl start eridian</pre>
+<pre><span>Old state kept in controller.replaced-&lt;time&gt;.</span><span>Sign-in sessions from the backup are revoked.</span><span>Nodes reconnect after the restart.</span></pre>
+</div>
+</div>
+<figcaption class="eck-cap" data-src="internal/transfer/doc.go|Content never passes through the controller"><strong>Controller backup and restore.</strong> Content never passes through the controller, so lookups and edges keep answering while it is down, until a service's policy lifetime runs out (3600 s by default).
+<small>Changes made after the backup are lost; review the node list after a restore.</small></figcaption>
+</figure>
+<div class="eck-nav"><button type="button" class="eck-btn eck-prev">&#8592; Back</button><p class="eck-count" role="status"></p><button type="button" class="eck-btn eck-go eck-next">Next &#8594;</button></div>
+</div>
+</div>
+</div>
+
+<!-- ============ Tour C: AI-assisted operations ============ -->
+<div class="eck-panel" role="tabpanel" id="eck-panel-ai" aria-labelledby="eck-tab-ai">
+<h3 class="eck-ptitle">AI-assisted operations</h3>
+<div class="eck-stage">
+<div class="eck-side">
+<ol class="eck-steps">
+<li><button type="button" class="eck-step"><i aria-hidden="true">1</i><strong>Ask in plain words</strong><span>An MCP client turns your question into a read-only tool call.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">2</i><strong>Preview, then approve</strong><span>Write tools change nothing until a person approves the preview.</span></button></li>
+<li><button type="button" class="eck-step"><i aria-hidden="true">3</i><strong>Check it in the console</strong><span>The route test an assistant can run is the one you see here.</span></button></li>
+</ol>
+<div class="eck-guide"><h4>Guidance</h4><ul>
+<li><a href="guide/mcp.html">Use Eridian from an AI assistant</a></li>
+<li><a href="guide/mcp.html#safety">Safety rules</a></li>
+<li><a href="guide/mcp.html#examples">Example calls</a></li>
+<li><a href="guide/mcp.html#changes">Changes need a preview</a></li>
+</ul></div>
+</div>
+<div class="eck-views">
+<figure class="eck-shot" data-eck-kind="ask">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">assistant / eridian (MCP)</span><span class="eck-badge eck-sim">Illustrated example &#183; not a screenshot</span></div>
+<div class="eck-ill">
+<p class="eck-needjs">Pick a question. The tool name and arguments are the ones documented in the guide; no result is shown because this is not a live fleet.</p>
+<div class="eck-chips eck-needjs" role="group" aria-label="Sample questions">
+<button type="button" class="eck-chip" aria-pressed="true" data-eck-tool="eridian_fleet_list" data-eck-args="{&quot;connectivity&quot;:&quot;offline&quot;}">Which servers are offline?</button>
+<button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_fleet_list" data-eck-args="{&quot;membership&quot;:&quot;pending&quot;,&quot;limit&quot;:100}">Which servers wait for approval?</button>
+<button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_transfer_list" data-eck-args="{&quot;state&quot;:&quot;failing&quot;}">Which replication links are failing?</button>
+<button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_share_placement" data-eck-args="{&quot;share_id&quot;:&quot;share_media&quot;,&quot;proposed&quot;:{&quot;copies&quot;:2}}" data-eck-note="Plans only. Changes nothing.">What would two copies per site change?</button>
+<button type="button" class="eck-chip" aria-pressed="false" data-eck-tool="eridian_zone_test" data-eck-args="{&quot;zone_id&quot;:&quot;zone_sfo_web&quot;,&quot;path&quot;:&quot;/img/logo.png&quot;}">Trace a request for /img/logo.png.</button>
+</div>
+<div class="eck-chat">
+<p class="eck-say" data-eck-q>Which servers are offline?</p>
+<div class="eck-call"><header><span data-eck-t>eridian_fleet_list</span><em>Read-only</em></header><pre data-eck-a>{"connectivity":"offline"}</pre><p data-eck-n>IDs in these examples are placeholders.</p></div>
+</div>
+<p class="eck-sr" role="status" data-eck-live></p>
+</div>
+<figcaption class="eck-cap" data-src="internal/cli/mcp.go|stdio"><strong>Ask.</strong> Eridian includes an MCP server for clients such as Claude Desktop, Claude Code and VS Code. A new API credential is read-only by default, and a client only sees the tools its permissions allow.</figcaption>
+</figure>
+<figure class="eck-shot" data-eck-kind="approve">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">assistant / eridian (MCP)</span><span class="eck-badge eck-sim">Illustrated example &#183; simulation</span></div>
+<div class="eck-ill">
+<p>A simulated two-step change. Nothing here contacts a controller; IDs and the code are the guide's placeholders.</p>
+<div class="eck-chat">
+<p class="eck-say">Suspend customer acme for an unpaid invoice.</p>
+<div class="eck-call" data-eck-s="1"><header><span>1 &#183; eridian_customer_suspension</span><em class="eck-w">Preview</em></header><pre>{"customer_id":"cust_acme","suspended":true,"reason":"unpaid invoice"}</pre><p>Returns the impact and a single-use confirmation code. Changes nothing.</p></div>
+<div class="eck-call" data-eck-s="2"><header><span>2 &#183; eridian_customer_suspension</span><em class="eck-w">Apply</em></header><pre>{"customer_id":"cust_acme","suspended":true,"reason":"unpaid invoice","confirm":"mcf1.AbC123"}</pre><p>Same arguments plus the code. Refused if the arguments, the credential or the state changed.</p></div>
+</div>
+<p class="eck-state eck-needjs" role="status" data-eck-msg>Nothing sent yet.</p>
+<div class="eck-acts eck-needjs">
+<button type="button" class="eck-btn eck-go" data-eck-do="preview">Request preview</button>
+<button type="button" class="eck-btn eck-go" data-eck-do="approve">Approve and apply</button>
+<button type="button" class="eck-btn" data-eck-do="decline">Decline</button>
+<button type="button" class="eck-btn" data-eck-do="reset">Reset</button>
+</div>
+</div>
+<figcaption class="eck-cap" data-src="internal/mcpdelivery/confirm.go|so a code cannot be"><strong>Approve.</strong> Every write tool works in two steps. The code is bound to the tool, the credential or grant, the exact arguments and the state it was computed from. It expires and works once.</figcaption>
+</figure>
+<figure class="eck-shot">
+<div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / delivery / test a URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Route test screenshot, scrollable"><img src="screens/route-test.png" width="1216" height="1427" loading="lazy" alt="A request for /assets/app.css gets an HTTP 307 redirect to sfo-edge-01. Delivery is held on sfo-edge-02, so the lookup skips it."></div>
+<figcaption class="eck-cap" data-src="internal/routing/doc.go|answers zone requests with a 307"><strong>Route test.</strong> Assistants can run route tests too. This is the console's view of one: a real request through a lookup, with the decision and why the other edge was passed over.
+<ul class="eck-facts"><li>/assets/app.css</li><li>HTTP 307 &#8594; sfo-edge-01</li><li>sfo-edge-02 skipped: delivery held</li></ul></figcaption>
+</figure>
+<div class="eck-nav"><button type="button" class="eck-btn eck-prev">&#8592; Back</button><p class="eck-count" role="status"></p><button type="button" class="eck-btn eck-go eck-next">Next &#8594;</button></div>
+</div>
+</div>
+</div>
+
+</div>
+</section>
+
+
+</main><footer id="end"><a href="#delivery">Trace delivery ↑</a><nav aria-label="Site"><a href="playground/index.html">Playground</a><a href="screens/index.html">Screens</a><a href="guide/index.html">Tutorial</a><a href="guide/reference.html">Reference</a><a href="guide/mcp.html">AI assistants</a><a href="download/index.html">Download</a></nav></footer>
+<script src="assets/home.js" defer></script>
+</body>
+</html>

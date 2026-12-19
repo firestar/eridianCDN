@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
 )
 
 type fakeSnaps struct {
@@ -75,7 +75,7 @@ func TestNodeValidatesFolders(t *testing.T) {
 		t.Skip("paths below are Linux paths")
 	}
 	base := t.TempDir()
-	data := filepath.Join(base, "meridian")
+	data := filepath.Join(base, "eridian")
 	os.MkdirAll(data, 0o700)
 	ok := filepath.Join(base, "web")
 	os.MkdirAll(ok, 0o755)

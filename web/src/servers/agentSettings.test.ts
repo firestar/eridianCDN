@@ -3,10 +3,10 @@ import { AGENT_KNOBS, defaultsGroup, draftErrors, emptyDraft, fromDraft, inherit
 
 describe("agent settings model", () => {
   it("round-trips drafts and leaves empty fields out (inherit)", () => {
-    const d = toDraft({ schema: "meridian.agent_settings/v1", revision: 2, transfer_cap_mib_per_second: 40, defaults_group_id: "grp_a" });
+    const d = toDraft({ schema: "eridian.agent_settings/v1", revision: 2, transfer_cap_mib_per_second: 40, defaults_group_id: "grp_a" });
     expect(d).toEqual({ transfer_cap_mib_per_second: "40", report_interval_seconds: "", scan_interval_minutes: "", defaults_group_id: "grp_a" });
-    expect(fromDraft(d)).toEqual({ schema: "meridian.agent_settings/v1", transfer_cap_mib_per_second: 40, defaults_group_id: "grp_a" });
-    expect(fromDraft(emptyDraft())).toEqual({ schema: "meridian.agent_settings/v1" });
+    expect(fromDraft(d)).toEqual({ schema: "eridian.agent_settings/v1", transfer_cap_mib_per_second: 40, defaults_group_id: "grp_a" });
+    expect(fromDraft(emptyDraft())).toEqual({ schema: "eridian.agent_settings/v1" });
     expect(sameDraft(d, { ...d, transfer_cap_mib_per_second: " 40 " })).toBe(true);
   });
 
@@ -17,7 +17,7 @@ describe("agent settings model", () => {
   });
 
   it("picks the defaults group like apiv1.DefaultsGroup", () => {
-    const set = { schema: "meridian.agent_settings/v1", revision: 1, scan_interval_minutes: 5 };
+    const set = { schema: "eridian.agent_settings/v1", revision: 1, scan_interval_minutes: 5 };
     const groups: AgentGroupRef[] = [
       { group_id: "grp_b", name: "zeta", settings: set },
       { group_id: "grp_a", name: "alpha", settings: set },

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cloud"
-	"meridian/internal/cloud/fake"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cloud"
+	"eridian/internal/cloud/fake"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
 )
 
 // TestCloudProvisioningThroughControllerRoutes drives accounts, cost

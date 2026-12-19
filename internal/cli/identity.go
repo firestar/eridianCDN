@@ -3,10 +3,10 @@ package cli
 import (
 	"fmt"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/roles"
-	"meridian/internal/roles/agent"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/roles"
+	"eridian/internal/roles/agent"
 )
 
 // cmdIdentity prints the node key fingerprint, creating the key when the
@@ -24,17 +24,17 @@ func (a *App) cmdIdentity(args []string) int {
 		return ExitConfig
 	}
 	if !(cfg.Has(apiv1.RoleAgent) || cfg.Has(apiv1.RoleLookup) || cfg.Has(apiv1.RoleEdge)) {
-		fmt.Fprintln(a.Stderr, "meridian identity: configuration has no node role (agent, lookup or edge)")
+		fmt.Fprintln(a.Stderr, "eridian identity: configuration has no node role (agent, lookup or edge)")
 		return ExitConfig
 	}
 	if err := roles.Prepare(cfg); err != nil {
-		fmt.Fprintf(a.Stderr, "meridian identity: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian identity: %v\n", err)
 		return ExitError
 	}
 	c := agent.Enrollment(cfg, newLogger(a.Stderr, cfg.Log))
 	fp, err := c.EnsureKey()
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "meridian identity: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian identity: %v\n", err)
 		return ExitError
 	}
 	fmt.Fprintln(a.Stdout, fp)

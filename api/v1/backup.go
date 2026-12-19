@@ -9,16 +9,16 @@ import (
 
 // Backup, restore and upgrade-check documents (internal/backup).
 const (
-	SchemaBackupManifest = "meridian.backup_manifest/v1"
-	SchemaRestoreRecord  = "meridian.restore_record/v1"
-	SchemaUpgradeCheck   = "meridian.upgrade_check/v1"
+	SchemaBackupManifest = "eridian.backup_manifest/v1"
+	SchemaRestoreRecord  = "eridian.restore_record/v1"
+	SchemaUpgradeCheck   = "eridian.upgrade_check/v1"
 )
 
 // BackupKind says why a backup archive was made.
 type BackupKind string
 
 const (
-	// BackupFull is an operator backup (`meridian backup create`).
+	// BackupFull is an operator backup (`eridian backup create`).
 	BackupFull BackupKind = "full"
 	// BackupPreUpgrade is taken automatically before schema migrations run.
 	// It never carries the CA key: restoring it reuses the CA in place.
@@ -68,7 +68,7 @@ type BackupManifest struct {
 	Schema          string            `json:"schema"`
 	Kind            BackupKind        `json:"kind"`
 	CreatedAt       time.Time         `json:"created_at"`
-	MeridianVersion string            `json:"meridian_version"`
+	EridianVersion string            `json:"eridian_version"`
 	SchemaVersion   int               `json:"schema_version"`
 	Migrations      []SchemaMigration `json:"migrations"`
 	// ClusterCA is the CA public-key pin ("sha256:<hex>", as in invitation
@@ -154,7 +154,7 @@ type RestoreRecord struct {
 	RestoredAt      time.Time  `json:"restored_at"`
 	BackupCreatedAt time.Time  `json:"backup_created_at"`
 	BackupKind      BackupKind `json:"backup_kind"`
-	BackupVersion   string     `json:"backup_meridian_version"`
+	BackupVersion   string     `json:"backup_eridian_version"`
 	SchemaVersion   int        `json:"schema_version"`
 	ClusterCA       string     `json:"cluster_ca,omitempty"`
 	// ReplacedDir is where the previous controller directory was moved
@@ -176,7 +176,7 @@ func (r *RestoreRecord) Validate() error {
 	return nil
 }
 
-// UpgradeCheck is the result of `meridian upgrade check`: whether this build
+// UpgradeCheck is the result of `eridian upgrade check`: whether this build
 // can run on the existing data directory, and what starting it would do.
 type UpgradeCheck struct {
 	Schema     string             `json:"schema"`

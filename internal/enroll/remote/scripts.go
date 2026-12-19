@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Commands run on targets. Secrets (the invitation token) only ever travel
@@ -29,7 +29,7 @@ func rolesArg(roles []apiv1.Role) string {
 
 var fingerprintLineRe = regexp.MustCompile(`Node key fingerprint: (sha256:[0-9a-f]{64})`)
 
-// reportedFingerprint extracts the node key fingerprint `meridian enroll`
+// reportedFingerprint extracts the node key fingerprint `eridian enroll`
 // prints.
 func reportedFingerprint(out string) string {
 	if m := fingerprintLineRe.FindStringSubmatch(out); m != nil {
@@ -58,12 +58,12 @@ func lastLine(s string) string {
 
 const (
 	sshUname   = "uname -sm"
-	sshMktemp  = "umask 077 && mktemp -d /tmp/meridian-enroll.XXXXXXXX"
+	sshMktemp  = "umask 077 && mktemp -d /tmp/eridian-enroll.XXXXXXXX"
 	tokenFile  = "token"
 	installLog = "install.log"
 )
 
-var tmpDirRe = regexp.MustCompile(`^/tmp/meridian-enroll\.[A-Za-z0-9]{8,}$`)
+var tmpDirRe = regexp.MustCompile(`^/tmp/eridian-enroll\.[A-Za-z0-9]{8,}$`)
 
 func sshWrite(path string) string  { return "umask 077 && cat > " + shQuote(path) }
 func sshSHA256(path string) string { return "sha256sum " + shQuote(path) }
@@ -80,17 +80,17 @@ const (
 // linuxInstallScript runs as root (directly or via sudo -n) with
 // arguments: dir package controller_url roles name [bin conf systemd_dir].
 // It installs the package without starting the service (postinst reads
-// MERIDIAN_*), enrolls with the token file, deletes the token and starts
+// ERIDIAN_*), enrolls with the token file, deletes the token and starts
 // the service. Existing configuration is kept by the package scripts.
-// Enrolling as root is safe: `meridian enroll` chowns <data_dir>/node to the
-// data directory owner (the meridian service user).
-const linuxInstallScript = `# meridian:install-linux
+// Enrolling as root is safe: `eridian enroll` chowns <data_dir>/node to the
+// data directory owner (the eridian service user).
+const linuxInstallScript = `# eridian:install-linux
 set -eu
 dir=$1 pkg=$2 url=$3 roles=$4 name=$5
-bin=${6:-/usr/bin/meridian}
-conf=${7:-/etc/meridian/meridian.json}
+bin=${6:-/usr/bin/eridian}
+conf=${7:-/etc/eridian/eridian.json}
 systemd=${8:-/run/systemd/system}
-export MERIDIAN_ROLES="$roles" MERIDIAN_CONTROLLER_URL="$url" MERIDIAN_NO_START=1
+export ERIDIAN_ROLES="$roles" ERIDIAN_CONTROLLER_URL="$url" ERIDIAN_NO_START=1
 case "$pkg" in
 *.deb) dpkg -i "$dir/$pkg" >"$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log" >&2; rm -f "$dir/token"; exit 65; } ;;
 *.rpm) rpm -U --replacepkgs "$dir/$pkg" >"$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log" >&2; rm -f "$dir/token"; exit 65; } ;;
@@ -103,8 +103,8 @@ status=0
 rm -f "$dir/token"
 [ "$status" -eq 0 ] || exit 66
 if [ -d "$systemd" ] && command -v systemctl >/dev/null 2>&1; then
-	systemctl enable meridian.service >/dev/null 2>&1 || true
-	systemctl restart meridian.service || { echo "meridian service failed to start" >&2; exit 67; }
+	systemctl enable eridian.service >/dev/null 2>&1 || true
+	systemctl restart eridian.service || { echo "eridian service failed to start" >&2; exit 67; }
 fi
 `
 
@@ -134,10 +134,10 @@ func platformFromUname(out string) (apiv1.Platform, bool) {
 
 // ---- Windows (winrm) ----
 
-// Windows install locations (installer/windows/meridian.wxs).
+// Windows install locations (installer/windows/eridian.wxs).
 const (
-	winBin  = `C:\Program Files\Meridian\meridian.exe`
-	winConf = `C:\ProgramData\Meridian\meridian.json`
+	winBin  = `C:\Program Files\Eridian\eridian.exe`
+	winConf = `C:\ProgramData\Eridian\eridian.json`
 )
 
 // psEncoded returns a powershell.exe command line running script.
@@ -153,31 +153,31 @@ func psEncoded(script string) string {
 const psPrelude = "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'\n"
 
 func winArch() string {
-	return psPrelude + "# meridian:arch\n[Console]::Out.Write($env:PROCESSOR_ARCHITECTURE)\n"
+	return psPrelude + "# eridian:arch\n[Console]::Out.Write($env:PROCESSOR_ARCHITECTURE)\n"
 }
 
 func winMktemp() string {
-	return psPrelude + "# meridian:mktemp\n" +
-		"$d = Join-Path ([IO.Path]::GetTempPath()) ('meridian-enroll-' + [guid]::NewGuid().ToString('N'))\n" +
+	return psPrelude + "# eridian:mktemp\n" +
+		"$d = Join-Path ([IO.Path]::GetTempPath()) ('eridian-enroll-' + [guid]::NewGuid().ToString('N'))\n" +
 		"New-Item -ItemType Directory -Path $d | Out-Null\n[Console]::Out.Write($d)\n"
 }
 
 // winWrite reads base64 lines from stdin and writes the bytes to path.
 func winWrite(path string) string {
-	return psPrelude + "# meridian:write\n" +
+	return psPrelude + "# eridian:write\n" +
 		"$f = [IO.File]::Open(" + psQuote(path) + ", 'Create', 'Write', 'None')\n" +
 		"try { $in = [Console]::In; while ($null -ne ($l = $in.ReadLine())) { if ($l.Length -gt 0) { $b = [Convert]::FromBase64String($l); $f.Write($b, 0, $b.Length) } } } finally { $f.Close() }\n"
 }
 
 func winSHA256(path string) string {
-	return psPrelude + "# meridian:sha256\n[Console]::Out.Write((Get-FileHash -Algorithm SHA256 -LiteralPath " + psQuote(path) + ").Hash.ToLower())\n"
+	return psPrelude + "# eridian:sha256\n[Console]::Out.Write((Get-FileHash -Algorithm SHA256 -LiteralPath " + psQuote(path) + ").Hash.ToLower())\n"
 }
 
 func winCleanup(dir string) string {
-	return psPrelude + "# meridian:cleanup\nRemove-Item -Recurse -Force -LiteralPath " + psQuote(dir) + "\n"
+	return psPrelude + "# eridian:cleanup\nRemove-Item -Recurse -Force -LiteralPath " + psQuote(dir) + "\n"
 }
 
-var winTmpRe = regexp.MustCompile(`^[A-Za-z]:\\[^"'\r\n]*\\meridian-enroll-[0-9a-f]{32}$`)
+var winTmpRe = regexp.MustCompile(`^[A-Za-z]:\\[^"'\r\n]*\\eridian-enroll-[0-9a-f]{32}$`)
 
 // winInstall installs the MSI unattended without a token, enrolls with the
 // token file, deletes it and starts the service.
@@ -189,7 +189,7 @@ func winInstall(dir, pkg, url string, roles []apiv1.Role, name string) string {
 	if name != "" {
 		nameArg = ", '--name', " + psQuote(name)
 	}
-	return psPrelude + "# meridian:install-windows\n" +
+	return psPrelude + "# eridian:install-windows\n" +
 		"$p = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList @('/i', '\"" + strings.ReplaceAll(msi, "'", "''") + "\"', '/qn', '/norestart', '/l*v', '\"" + strings.ReplaceAll(log, "'", "''") + "\"', " +
 		psQuote("ROLES="+rolesArg(roles)) + ", " + psQuote("CONTROLLER_URL="+url) + ", 'START_SERVICE=0')\n" +
 		"if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Remove-Item -Force -LiteralPath " + psQuote(tok) + " -ErrorAction SilentlyContinue; [Console]::Error.Write('msiexec failed with ' + $p.ExitCode); exit 65 }\n" +
@@ -199,5 +199,5 @@ func winInstall(dir, pkg, url string, roles []apiv1.Role, name string) string {
 		"[Console]::Out.Write($out)\n" +
 		"if ($code -ne 0) { exit 66 }\n" +
 		"& " + psQuote(winBin) + " @('service', 'start', '--config', " + psQuote(winConf) + ") | Out-Null\n" +
-		"if ($LASTEXITCODE -ne 0) { [Console]::Error.Write('meridian service failed to start'); exit 67 }\n"
+		"if ($LASTEXITCODE -ne 0) { [Console]::Error.Write('eridian service failed to start'); exit 67 }\n"
 }

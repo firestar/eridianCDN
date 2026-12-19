@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Compute Engine runs the startup-script / windows-startup-script-ps1
@@ -13,9 +13,9 @@ import (
 // script (cloud.LinuxUserData / cloud.WindowsScript) until it succeeds
 // once, then leave a marker so later boots do nothing.
 const (
-	LinuxStartupMarker   = "/var/lib/meridian-bootstrap.done"
-	WindowsStartupMarker = `C:\ProgramData\Meridian-bootstrap.done`
-	linuxFirstbootEOF    = "MERIDIAN_GCE_FIRSTBOOT_EOF"
+	LinuxStartupMarker   = "/var/lib/eridian-bootstrap.done"
+	WindowsStartupMarker = `C:\ProgramData\Eridian-bootstrap.done`
+	linuxFirstbootEOF    = "ERIDIAN_GCE_FIRSTBOOT_EOF"
 )
 
 func linuxStartup(b cloud.Bootstrap) (string, error) {
@@ -29,11 +29,11 @@ func linuxStartup(b cloud.Bootstrap) (string, error) {
 		}
 	}
 	var sb strings.Builder
-	sb.WriteString("#!/bin/sh\n# meridian:gce-startup (Compute Engine runs this at every boot; the first-boot script runs until it succeeds once)\n")
+	sb.WriteString("#!/bin/sh\n# eridian:gce-startup (Compute Engine runs this at every boot; the first-boot script runs until it succeeds once)\n")
 	fmt.Fprintf(&sb, "marker=%s\n", LinuxStartupMarker)
 	sb.WriteString(`[ -e "$marker" ] && exit 0
 umask 077
-f=$(mktemp /tmp/meridian-firstboot.XXXXXXXX)
+f=$(mktemp /tmp/eridian-firstboot.XXXXXXXX)
 trap 'rm -f "$f"' EXIT
 cat >"$f" <<'` + linuxFirstbootEOF + `'
 `)
@@ -63,10 +63,10 @@ func windowsStartup(b cloud.Bootstrap) (string, error) {
 		inner += "\n"
 	}
 	var sb strings.Builder
-	sb.WriteString("# meridian:gce-startup (Compute Engine runs this at every boot; the first-boot script runs until it succeeds once)\n")
+	sb.WriteString("# eridian:gce-startup (Compute Engine runs this at every boot; the first-boot script runs until it succeeds once)\n")
 	fmt.Fprintf(&sb, "$marker = '%s'\n", WindowsStartupMarker)
 	sb.WriteString(`if (Test-Path -LiteralPath $marker) { exit 0 }
-$d = Join-Path $env:ProgramData ('meridian-firstboot-' + [guid]::NewGuid().ToString('N'))
+$d = Join-Path $env:ProgramData ('eridian-firstboot-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $d | Out-Null
 & icacls.exe $d /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
 $f = Join-Path $d 'firstboot.ps1'

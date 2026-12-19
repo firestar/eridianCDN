@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // JobType is the durable job that runs remote enrollment attempts.
@@ -48,7 +48,7 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Service runs Meridian-initiated enrollment on the controller
+// Service runs Eridian-initiated enrollment on the controller
 // (lifecycle "controller.remote_enroll"): the operator API and a pool of
 // workers that execute enroll.remote jobs.
 type Service struct {

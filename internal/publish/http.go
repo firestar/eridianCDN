@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 256 << 10 // up to 2000 node IDs
@@ -64,12 +64,12 @@ func pageLimit(n int) int {
 // other services answer not_found and unowned services need infrastructure
 // scope.
 //
-//	GET    /api/v1/services                Page[meridian.service/v1] (after, limit)
-//	POST   /api/v1/services                meridian.service_request/v1 -> 201 meridian.service/v1
-//	GET    /api/v1/services/{id}           meridian.service/v1 + ETag
-//	PUT    /api/v1/services/{id}           If-Match + meridian.service_request/v1 -> meridian.service/v1
+//	GET    /api/v1/services                Page[eridian.service/v1] (after, limit)
+//	POST   /api/v1/services                eridian.service_request/v1 -> 201 eridian.service/v1
+//	GET    /api/v1/services/{id}           eridian.service/v1 + ETag
+//	PUT    /api/v1/services/{id}           If-Match + eridian.service_request/v1 -> eridian.service/v1
 //	DELETE /api/v1/services/{id}           If-Match -> 204 (unpublish)
-//	GET    /api/v1/services/{id}/targets   meridian.service_resolution/v1
+//	GET    /api/v1/services/{id}/targets   eridian.service_resolution/v1
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -128,12 +128,23 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		if err != nil {
 			return err
 		}
-		p := apiv1.Page[apiv1.Service]{Items: items}
+		p := apiv1.ServicePage{Page: apiv1.Page[apiv1.Service]{Items: items}}
 		if p.Items == nil {
 			p.Items = []apiv1.Service{}
 		}
 		if n := len(items); n > 0 && n == pageLimit(limit) {
 			p.NextCursor = items[n-1].ID
+		}
+		// Live rates (v25 console) of the listed services that reported.
+		if s.opts.Rate != nil {
+			for _, sv := range p.Items {
+				if rt, ok := s.opts.Rate(sv.ID); ok {
+					if p.Rates == nil {
+						p.Rates = map[string]apiv1.ServiceRate{}
+					}
+					p.Rates[sv.ID] = rt
+				}
+			}
 		}
 		httpapi.WriteJSON(w, http.StatusOK, p)
 		return nil
@@ -203,6 +214,11 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return err
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if s.opts.Rate != nil {
+			if rt, ok := s.opts.Rate(res.ServiceID); ok {
+				res.Rate = &rt
+			}
+		}
 		httpapi.WriteJSON(w, http.StatusOK, res)
 		return nil
 	}))

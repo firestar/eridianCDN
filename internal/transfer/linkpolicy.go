@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Link policies (card 42c): the operator's settings for the link to one

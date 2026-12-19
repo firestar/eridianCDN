@@ -14,14 +14,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/certs"
-	"meridian/internal/placement"
-	"meridian/internal/publish"
-	"meridian/internal/routing"
-	"meridian/internal/store"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/certs"
+	"eridian/internal/placement"
+	"eridian/internal/publish"
+	"eridian/internal/routing"
+	"eridian/internal/store"
+	"eridian/internal/tenancy"
 )
 
 // Defaults for Options.
@@ -145,10 +145,13 @@ type nodeState struct {
 	status    apiv1.NodeStatus
 	checks    []apiv1.HealthCheck
 	inFlight  int64
-	lastHB    time.Time
-	conn      apiv1.Connectivity
-	drained   bool
-	dirty     bool
+	// cpu and mem are the last reported host gauges (v25 console; nil:
+	// never reported).
+	cpu, mem *float64
+	lastHB   time.Time
+	conn     apiv1.Connectivity
+	drained  bool
+	dirty    bool
 	// shares is the last heartbeat's membership report (in memory only:
 	// agents repeat it in every heartbeat).
 	shares map[string]apiv1.ShareReport
@@ -591,7 +594,7 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 	}
 	err = listAll(r, apiv1.ResourceSite, func(res store.Resource) error {
 		l, err := decodeLabel(res)
-		cs.sites[l.ID] = apiv1.Site(l)
+		cs.sites[l.ID] = l.site()
 		return err
 	})
 	if err != nil {
@@ -599,7 +602,7 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 	}
 	err = listAll(r, apiv1.ResourceGroup, func(res store.Resource) error {
 		l, err := decodeLabel(res)
-		cs.groups[l.ID] = apiv1.Group(l)
+		cs.groups[l.ID] = l.group()
 		return err
 	})
 	if err != nil {

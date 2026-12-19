@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.share/v1",
+  "schema": "eridian.share/v1",
   "id": "share_0g00000000000000000000000g",
   "name": "web_assets",
   "description": "static site",

@@ -1,13 +1,15 @@
-// Network section (card 36): directional link health between sites and
-// nodes. A -> B and B -> A are separate links (each measured by its
-// receiver), so every view shows a direction and offers the reverse.
-// Filters live in the URL, so links from Overview and search land here.
-// Card 42c adds link policies (editor, per-link panel, "Link policies"
-// tab) and the ?share= filter (links between two members of a share).
+// Network section (card 36, v25 design): directional link health between
+// sites and nodes. A -> B and B -> A are separate links (each measured by
+// its receiver), so every view shows a direction and offers the reverse.
+// Routes, Transfers and Health draw the focused site's outbound links on a
+// world map; Matrix and Links are the tabular views. Filters live in the
+// URL, so links from Overview and search land here. Card 42c adds link
+// policies (editor, per-link panel, "Link policies" view) and the ?share=
+// filter (links between two members of a share).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { api, type ApiError } from "../api/client";
-import type { FleetNode, Session } from "../api/types";
+import type { FleetNode, Session, Site } from "../api/types";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
 import type { Section } from "../nav";
@@ -37,17 +39,25 @@ import {
   type LinkQuery,
   type LinkState,
   type LinkTelemetry,
+  type SiteGeo,
   type TelemetryRange,
 } from "./api";
+import { Card, DataTable, StatusDot, WorldMap, type Column, type MapRoute, type MapSite } from "../ui";
+import "./network.css";
 
 export const NETWORK = "/network";
 const LIVE_MS = 30_000;
 
+// "sites" is the Routes map: the hash predates the map and other pages link to it.
 const tabs = [
-  { id: "sites", title: "Sites" },
+  { id: "sites", title: "Routes" },
+  { id: "transfers", title: "Transfers" },
+  { id: "health", title: "Health" },
+  { id: "matrix", title: "Matrix" },
   { id: "links", title: "Links" },
   { id: "policies", title: "Link policies" },
 ] as const;
+type SiteViewId = "sites" | "transfers" | "health" | "matrix";
 
 // ---- shared helpers ----
 
@@ -156,6 +166,7 @@ export function NetworkPage({ section, session, headingRef }: { section: Section
   const policies = useLinkPolicies();
   const shareOpts = useShareOptions();
   const canEdit = can(session, "cluster.edit");
+  const [adding, setAdding] = useState(false);
   const tab =
     tabs.find((t) => t.id === loc.hash)?.id ?? (loc.hash === "" && (queryOf(loc.search).node || queryOf(loc.search).share) ? "links" : "sites");
   const q = queryOf(loc.search);
@@ -163,29 +174,46 @@ export function NetworkPage({ section, session, headingRef }: { section: Section
     (patch: Partial<Q>, hash: string = tab) => navigate(hrefOf({ ...queryOf(window.location.search), ...patch }, hash), { replace: true }),
     [tab],
   );
+  const siteView = tab !== "links" && tab !== "policies";
   return (
     <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
-      <nav className="tabs" aria-label="Network views">
+      <PageHeading
+        ref={headingRef}
+        title={section.title}
+        back={{ to: "/overview", label: "Overview" }}
+        actions={
+          <>
+            <a className="button" href="/protocols" onClick={linkHandler("/protocols")}>
+              Protocols
+            </a>
+            {canEdit ? (
+              <button type="button" className="primary" onClick={() => setAdding(true)} disabled={!policies.loaded}>
+                Add link policy
+              </button>
+            ) : null}
+          </>
+        }
+      />
+      <nav className="net-views" aria-label="Network views">
         {tabs.map((t) => {
           const href = hrefOf({ ...q, link: "" }, t.id);
           return (
-            <a key={t.id} href={href} aria-current={tab === t.id ? "page" : undefined} onClick={linkHandler(href)}>
+            <a key={t.id} className="button" href={href} aria-current={tab === t.id ? "page" : undefined} onClick={linkHandler(href)}>
               {t.title}
             </a>
           );
         })}
       </nav>
       {labels.error ? <ErrorState error={labels.error} onRetry={labels.reload} /> : null}
-      {tab === "sites" && q.share ? (
+      {siteView && q.share ? (
         <p className="notice" role="status">
-          The share filter applies to the Links view; site summaries include every share.{" "}
+          The share filter applies to the Links view; site views include every share.{" "}
           <a href={hrefOf({ ...q, link: "" }, "links")} onClick={linkHandler(hrefOf({ ...q, link: "" }, "links"))}>
             Show links for this share
           </a>
         </p>
       ) : null}
-      {tab === "sites" ? <SitesView labels={labels} q={q} set={set} /> : null}
+      {siteView ? <SitesView labels={labels} q={q} set={set} view={tab} /> : null}
       {tab === "links" ? (
         <LinksView labels={labels} names={names} q={q} set={set} automate={canEdit} policies={policies} shares={shareOpts} />
       ) : null}
@@ -197,6 +225,18 @@ export function NetworkPage({ section, session, headingRef }: { section: Section
           node={q.node}
           onNode={(v) => set({ node: v })}
           linkHref={(from, to) => hrefOf({ link: `${from}|${to}` }, "links")}
+        />
+      ) : null}
+      {adding ? (
+        <LinkPolicyDialog
+          names={names}
+          from={q.node}
+          onClose={() => setAdding(false)}
+          onSaved={(p) => {
+            setAdding(false);
+            policies.reload();
+            if (p) set({ link: `${p.from_node_id}|${p.to_node_id}` }, "links");
+          }}
         />
       ) : null}
     </>
@@ -253,9 +293,21 @@ function useSiteLinks() {
 
 const cellText: Record<LinkState, string> = { healthy: "OK", degraded: "Slow", failing: "Fail", idle: "Idle", unknown: "?" };
 
-function SitesView({ labels, q, set }: { labels: Labels; q: Q; set: (p: Partial<Q>, hash?: string) => void }) {
+/** Bytes moved over the link's health window, per second. */
+function throughput(l: LinkHealth): string {
+  return l.window_seconds > 0 ? `${fmtBytes(l.bytes / l.window_seconds)}/s` : "—";
+}
+
+const viewHint: Record<Exclude<SiteViewId, "matrix">, string> = {
+  sites: "Thick arcs are this site's outbound links, colored by health.",
+  transfers: "Arc thickness follows the bytes each destination pulled in the health window.",
+  health: "The thickest arcs are this site's failing or degraded links.",
+};
+
+function SitesView({ labels, q, set, view }: { labels: Labels; q: Q; set: (p: Partial<Q>, hash?: string) => void; view: SiteViewId }) {
   const { page, error, at, reload } = useSiteLinks();
   const links = page?.items ?? [];
+  const sites = labels.sites;
   const byPair = useMemo(() => new Map(links.map((l) => [`${siteKey(l.from_site_id)}|${siteKey(l.to_site_id)}`, l])), [links]);
   const ids = useMemo(() => {
     const seen = new Set<string>(labels.sites.map((s) => s.id));
@@ -265,45 +317,159 @@ function SitesView({ labels, q, set }: { labels: Labels; q: Q; set: (p: Partial<
     }
     return [...seen].sort((a, b) => siteLabel(labels, a).localeCompare(siteLabel(labels, b)));
   }, [labels, links]);
-  const focus = q.site && ids.includes(q.site) ? q.site : (ids[0] ?? "");
+  // Default focus: the site that sends to the most others, so the map opens with arcs.
+  const firstSender = useMemo(() => {
+    const fanout = new Map<string, number>();
+    for (const l of links) {
+      const from = siteKey(l.from_site_id);
+      if (from !== SITE_NONE && from !== siteKey(l.to_site_id)) fanout.set(from, (fanout.get(from) ?? 0) + 1);
+    }
+    return ids.reduce<string | undefined>((best, id) => ((fanout.get(id) ?? 0) > (best ? (fanout.get(best) ?? 0) : 0) ? id : best), undefined);
+  }, [ids, links]);
+  const focus = q.site && ids.includes(q.site) ? q.site : (firstSender ?? ids[0] ?? "");
   const [detail, setDetail] = useState<{ from: string; to: string } | null>(null);
   const out = links.filter((l) => siteKey(l.from_site_id) === focus && siteKey(l.to_site_id) !== focus);
-  out.sort((a, b) => severity[b.state] - severity[a.state] || siteLabel(labels, a.to_site_id).localeCompare(siteLabel(labels, b.to_site_id)));
+  out.sort(
+    (a, b) =>
+      (view === "transfers" ? b.bytes - a.bytes : severity[b.state] - severity[a.state]) || siteLabel(labels, a.to_site_id).localeCompare(siteLabel(labels, b.to_site_id)),
+  );
   const inbound = links.filter((l) => siteKey(l.to_site_id) === focus && siteKey(l.from_site_id) !== focus);
   const ca = affected(page?.counts ?? { healthy: 0, degraded: 0, failing: 0, idle: 0, unknown: 0 });
   const fetchStale = error !== null && page !== null;
 
+  // Every site with its worst link state; sites without coordinates are left off by the map.
+  const mapSites = useMemo<MapSite[]>(() => {
+    const geo = new Map(sites.map((s) => [s.id, s as Site & SiteGeo]));
+    const states = new Map<string, Set<LinkState>>();
+    for (const l of links) {
+      const a = siteKey(l.from_site_id);
+      const b = siteKey(l.to_site_id);
+      if (a === b) continue;
+      for (const id of [a, b]) states.set(id, (states.get(id) ?? new Set<LinkState>()).add(l.state));
+    }
+    return ids
+      .filter((id) => id !== SITE_NONE)
+      .map((id) => {
+        const s = states.get(id);
+        const g = geo.get(id);
+        return {
+          id,
+          label: g?.name ?? id,
+          lat: g?.latitude ?? null,
+          lon: g?.longitude ?? null,
+          tone: !s ? ("muted" as const) : s.has("failing") ? ("bad" as const) : s.has("degraded") ? ("warn" as const) : s.has("healthy") ? ("good" as const) : ("muted" as const),
+        };
+      });
+  }, [ids, links, sites]);
+  const located = mapSites.filter((s) => typeof s.lat === "number" && typeof s.lon === "number").length;
+  const maxBytes = Math.max(0, ...out.map((l) => l.bytes));
+  // The focused site's outbound links carry the view's weight and flow. On a
+  // small mesh the other sites' links are drawn hair-thin behind them, so the
+  // map still shows the whole network; a dense mesh would only be noise.
+  const others = links.filter((l) => siteKey(l.from_site_id) !== focus && siteKey(l.from_site_id) !== siteKey(l.to_site_id) && siteKey(l.from_site_id) !== SITE_NONE);
+  const routes: MapRoute[] = [
+    ...(others.length <= 60 ? others.map((l) => ({ from: siteKey(l.from_site_id), to: siteKey(l.to_site_id), tone: linkTone[l.state], weight: 0 })) : []),
+    ...out.map((l) => ({
+      from: focus,
+      to: siteKey(l.to_site_id),
+      tone: linkTone[l.state],
+      weight: view === "transfers" ? (maxBytes ? 0.3 + (0.7 * l.bytes) / maxBytes : 0.3) : view === "health" ? (severity[l.state] >= 2 ? 1 : 0.3) : 0.6,
+      animated: view !== "health" && l.bytes > 0 && l.state !== "failing",
+    })),
+  ];
+
   if (!page) {
     return error ? <ErrorState error={error} onRetry={reload} /> : <Loading label="Loading site links" />;
   }
+  const status = (
+    <>
+      <span className="muted small net-status">
+        {ca.affected} affected / {ca.observed} observed · {ca.unknown} unknown · updated {ago(new Date(at).toISOString())}
+      </span>
+      <button type="button" onClick={reload}>
+        Refresh
+      </button>
+    </>
+  );
+  const stale = fetchStale ? (
+    <p className="badge badge-warn" role="status">
+      Stale · refresh failed ({error.code}); showing data from {new Date(at).toLocaleTimeString()}
+    </p>
+  ) : null;
+  const focusName = siteLabel(labels, focus);
+  const nodeLinks = (to: string) => hrefOf({ from_site: focus, to_site: to }, "links");
+  const metricCols: Column<LinkHealth>[] =
+    view === "transfers"
+      ? [
+          { id: "rate", header: "Throughput", num: true, cell: throughput },
+          { id: "bytes", header: "Bytes", num: true, optional: true, cell: (l) => fmtBytes(l.bytes) },
+        ]
+      : view === "health"
+        ? [
+            { id: "failed", header: "Failed", num: true, cell: (l) => pct(l.failures, l.requests) },
+            { id: "latency", header: "Latency", num: true, optional: true, cell: latency },
+          ]
+        : [
+            { id: "requests", header: "Requests", num: true, optional: true, cell: (l) => l.requests.toLocaleString() },
+            { id: "latency", header: "Latency", num: true, cell: latency },
+          ];
+  const columns: Column<LinkHealth>[] = [
+    { id: "dest", header: "Destination", rowHeader: true, cell: (l) => siteLabel(labels, siteKey(l.to_site_id)) },
+    {
+      id: "fwd",
+      header: "Forward",
+      cell: (l) => (
+        <>
+          <HealthBadge h={l} />
+          {l.reason ? <div className="muted small">{l.reason}</div> : null}
+        </>
+      ),
+    },
+    {
+      id: "rev",
+      header: "Reverse",
+      optional: true,
+      cell: (l) => {
+        const rev = byPair.get(`${siteKey(l.to_site_id)}|${focus}`);
+        return (
+          <>
+            <HealthBadge h={rev} />
+            {rev && severity[rev.state] !== severity[l.state] ? <span className="badge badge-warn"> asymmetric</span> : null}
+          </>
+        );
+      },
+    },
+    ...metricCols,
+    { id: "seen", header: "Last report", optional: true, cell: (l) => <Freshness h={l} /> },
+    {
+      id: "act",
+      header: <span className="visually-hidden">Actions</span>,
+      cell: (l) => {
+        const to = siteKey(l.to_site_id);
+        return (
+          <div className="actions net-row-actions">
+            <button type="button" onClick={() => setDetail({ from: focus, to })} aria-label={`Inspect ${focusName} to ${siteLabel(labels, to)}`}>
+              Inspect
+            </button>
+            <a className="button" href={nodeLinks(to)} onClick={linkHandler(nodeLinks(to))} aria-label={`Server links ${focusName} to ${siteLabel(labels, to)}`}>
+              Server links
+            </a>
+          </div>
+        );
+      },
+    },
+  ];
+
   return (
     <div className="stack wide">
-      <section className="panel stack wide" aria-labelledby="area-sites">
-        <div className="row-between">
-          <h2 id="area-sites" tabIndex={-1}>
-            Site links
-          </h2>
-          <div className="toolbar">
-            <span className="muted small">
-              {ca.affected} affected / {ca.observed} observed · {ca.unknown} unknown · updated {ago(new Date(at).toISOString())}
-            </span>
-            <button type="button" onClick={reload}>
-              Refresh
-            </button>
-          </div>
-        </div>
-        {fetchStale ? (
-          <p className="badge badge-warn" role="status">
-            Stale · refresh failed ({error.code}); showing data from {new Date(at).toLocaleTimeString()}
-          </p>
-        ) : null}
-        {links.length === 0 ? (
-          <Empty title="No link reports yet">Links appear when nodes replicate from peers in other sites.</Empty>
-        ) : (
-          <>
-            <h3 id="matrix-h">Matrix · row sends → column receives</h3>
+      {view === "matrix" ? (
+        <Card title="Site matrix" titleId="area-sites" meta="Row sends → column receives" actions={status} flush={links.length > 0}>
+          {stale}
+          {links.length === 0 ? (
+            <Empty title="No link reports yet">Links appear when servers replicate from peers in other sites.</Empty>
+          ) : (
             <div className="table-wrap">
-              <table className="table compact matrix" aria-labelledby="matrix-h">
+              <table className="table compact matrix" aria-labelledby="area-sites">
                 <thead>
                   <tr>
                     <th scope="col">From \ To</th>
@@ -320,17 +486,16 @@ function SitesView({ labels, q, set }: { labels: Labels; q: Q; set: (p: Partial<
                       <th scope="row">{siteLabel(labels, from)}</th>
                       {ids.map((to) => {
                         const l = byPair.get(`${from}|${to}`);
-                        if (!l) return <td key={to} className="muted">—</td>;
+                        if (!l)
+                          return (
+                            <td key={to} className="muted">
+                              —
+                            </td>
+                          );
                         const name = `${siteLabel(labels, from)} to ${siteLabel(labels, to)}: ${linkLabel[l.state]}${l.reason ? `, ${l.reason}` : ""}`;
                         return (
                           <td key={to}>
-                            <button
-                              type="button"
-                              className={`cell badge badge-${linkTone[l.state]}`}
-                              aria-label={name}
-                              title={name}
-                              onClick={() => setDetail({ from, to })}
-                            >
+                            <button type="button" className={`cell badge badge-${linkTone[l.state]}`} aria-label={name} title={name} onClick={() => setDetail({ from, to })}>
                               {cellText[l.state]}
                             </button>
                           </td>
@@ -341,9 +506,66 @@ function SitesView({ labels, q, set }: { labels: Labels; q: Q; set: (p: Partial<
                 </tbody>
               </table>
             </div>
-          </>
-        )}
-      </section>
+          )}
+        </Card>
+      ) : (
+        <>
+          <section className="ui-card net-map" aria-labelledby="area-sites">
+            <header className="ui-card-head">
+              <div className="ui-card-title net-focus">
+                <h2 id="area-sites" tabIndex={-1}>
+                  <label htmlFor="net-focus">Outbound from</label>
+                </h2>
+                <Combobox id="net-focus" value={focus} options={siteOptions(labels, ids.includes(SITE_NONE))} onChange={(v) => set({ site: v })} />
+              </div>
+              <div className="actions">
+                {status}
+                {focus && focus !== SITE_NONE ? (
+                  <a className="button" href={`/servers?site=${encodeURIComponent(focus)}#inventory`} onClick={linkHandler(`/servers?site=${encodeURIComponent(focus)}#inventory`)}>
+                    View servers
+                  </a>
+                ) : null}
+              </div>
+            </header>
+            <div className="ui-card-body">
+              {stale}
+              {located > 0 ? (
+                <WorldMap sites={mapSites} routes={routes} selected={focus} onSelect={(id) => set({ site: id })} label={`Outbound links from ${focusName}`} />
+              ) : (
+                <Empty title="No site has a location yet">
+                  The map needs a city or coordinates on each site. Set them under Servers → Sites and groups; the table below lists the same links.
+                </Empty>
+              )}
+              <div className="net-map-foot">
+                <span className="muted small">
+                  Select a site · {out.length} {out.length === 1 ? "destination" : "destinations"} · {inbound.length} {inbound.length === 1 ? "site sends" : "sites send"} to {focusName}.{" "}
+                  {viewHint[view]}
+                </span>
+                <span className="net-legend">
+                  <StatusDot tone="good">Healthy</StatusDot>
+                  <StatusDot tone="warn">Degraded</StatusDot>
+                  <StatusDot tone="bad">Failing</StatusDot>
+                  <StatusDot tone="muted">Idle or unknown</StatusDot>
+                </span>
+              </div>
+            </div>
+          </section>
+          <Card label={`Destinations of ${focusName}`} flush className="net-dest">
+            <DataTable
+              caption={`Outbound links from ${focusName}. Reverse is the other direction, measured by ${focusName} itself.`}
+              columns={columns}
+              rows={out}
+              rowKey={(l) => siteKey(l.to_site_id)}
+              compact
+              empty={
+                <Empty title={links.length ? "No outbound links from this site" : "No link reports yet"}>
+                  {links.length ? "Pick another site, or open Links for both directions." : "Links appear when servers replicate from peers in other sites."}
+                </Empty>
+              }
+            />
+          </Card>
+        </>
+      )}
 
       {detail ? (
         <LinkDetail
@@ -355,90 +577,6 @@ function SitesView({ labels, q, set }: { labels: Labels; q: Q; set: (p: Partial<
           onClose={() => setDetail(null)}
           nodeLinksHref={hrefOf({ from_site: detail.from, to_site: detail.to }, "links")}
         />
-      ) : null}
-
-      {links.length ? (
-        <section className="panel stack wide" aria-labelledby="outbound-h">
-          <div className="row-between">
-            <h2 id="outbound-h">Outbound from {siteLabel(labels, focus)}</h2>
-            <div className="field inline">
-              <label htmlFor="net-focus">Site</label>
-              <Combobox id="net-focus" value={focus} options={siteOptions(labels, ids.includes(SITE_NONE))} onChange={(v) => set({ site: v }, "sites")} />
-            </div>
-          </div>
-          <p className="muted small">
-            {out.length} destinations · {inbound.length} sites send to {siteLabel(labels, focus)}. Reverse shows the other direction, measured by{" "}
-            {siteLabel(labels, focus)} itself.
-          </p>
-          <div className="table-wrap">
-            <table className="table compact">
-              <thead>
-                <tr>
-                  <th scope="col">Destination</th>
-                  <th scope="col">Forward</th>
-                  <th scope="col">Reverse</th>
-                  <th scope="col" className="num">
-                    Requests
-                  </th>
-                  <th scope="col" className="num">
-                    Failed
-                  </th>
-                  <th scope="col" className="num">
-                    Latency
-                  </th>
-                  <th scope="col" className="num">
-                    Bytes
-                  </th>
-                  <th scope="col">Last report</th>
-                  <th scope="col">
-                    <span className="visually-hidden">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {out.map((l) => {
-                  const to = siteKey(l.to_site_id);
-                  const rev = byPair.get(`${to}|${focus}`);
-                  const asym = rev && severity[rev.state] !== severity[l.state];
-                  return (
-                    <tr key={to}>
-                      <th scope="row">{siteLabel(labels, to)}</th>
-                      <td>
-                        <HealthBadge h={l} />
-                        {l.reason ? <div className="muted small">{l.reason}</div> : null}
-                      </td>
-                      <td>
-                        <HealthBadge h={rev} />
-                        {asym ? <span className="badge badge-warn"> asymmetric</span> : null}
-                      </td>
-                      <td className="num">{l.requests.toLocaleString()}</td>
-                      <td className="num">{pct(l.failures, l.requests)}</td>
-                      <td className="num">{latency(l)}</td>
-                      <td className="num">{fmtBytes(l.bytes)}</td>
-                      <td>
-                        <Freshness h={l} />
-                      </td>
-                      <td className="actions">
-                        <button type="button" onClick={() => setDetail({ from: focus, to })} aria-label={`Inspect ${siteLabel(labels, focus)} to ${siteLabel(labels, to)}`}>
-                          Inspect
-                        </button>
-                        <a
-                          className="button"
-                          href={hrefOf({ from_site: focus, to_site: to }, "links")}
-                          onClick={linkHandler(hrefOf({ from_site: focus, to_site: to }, "links"))}
-                          aria-label={`Node links ${siteLabel(labels, focus)} to ${siteLabel(labels, to)}`}
-                        >
-                          Node links
-                        </a>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          {out.length === 0 ? <Empty title="No outbound links from this site">Pick another site, or open Links for both directions.</Empty> : null}
-        </section>
       ) : null}
     </div>
   );
@@ -472,7 +610,6 @@ function LinksView({
   const [loading, setLoading] = useState(false);
   const [nonce, setNonce] = useState(0);
   const reload = useCallback(() => setNonce((n) => n + 1), []);
-  const [adding, setAdding] = useState(false);
   const filter: LinkQuery = { node: q.node, site: q.site, from_site: q.from_site, to_site: q.to_site, state: q.state, share: q.share };
   const key = JSON.stringify([filter, limit]);
   useEffect(() => setCursors([""]), [key]);
@@ -513,11 +650,6 @@ function LinksView({
             {q.from_site ? siteLabel(labels, q.from_site) : "All sites"} → {q.to_site ? siteLabel(labels, q.to_site) : "All sites"}
             {q.share ? ` · ${shares.name(q.share)}` : ""}
           </h2>
-          {automate ? (
-            <button type="button" className="primary" onClick={() => setAdding(true)} disabled={!policies.loaded}>
-              Add link policy
-            </button>
-          ) : null}
         </div>
         <div className="filters" role="group" aria-label="Link filters">
           <div className="field">
@@ -662,18 +794,6 @@ function LinksView({
           nodeHref={nodePath}
           automate={automate}
           policy={<LinkPolicyPanel from={lf} to={lt} names={names} policies={policies} canEdit={automate} />}
-        />
-      ) : null}
-      {adding ? (
-        <LinkPolicyDialog
-          names={names}
-          from={q.node}
-          onClose={() => setAdding(false)}
-          onSaved={(p) => {
-            setAdding(false);
-            policies.reload();
-            if (p) set({ link: `${p.from_node_id}|${p.to_node_id}` });
-          }}
         />
       ) : null}
     </div>

@@ -28,8 +28,182 @@ export function useEdges(): { nodes: FleetNode[]; error: ApiError | null } {
 }
 
 /** Field errors arrive as "x" from services and "spec.x" from drafts. */
-function errFor(e: ApiError | null, f: string): string | undefined {
+export function errFor(e: ApiError | null, f: string): string | undefined {
   return fieldError(e, f) ?? fieldError(e, `spec.${f}`);
+}
+
+/** What every section of the service editor works on. */
+export interface SectionProps {
+  f: ServiceFormState;
+  up: (patch: Partial<ServiceFormState>) => void;
+  error: ApiError | null;
+  labels: Labels;
+  certificates: Certificate[];
+  edges: FleetNode[];
+}
+
+/** Name, domains, path prefix, policy lifetime and listeners. */
+export function ServiceBasics({ f, up, error }: SectionProps) {
+  const fe = (k: string) => errFor(error, k);
+  return (
+    <div className="form-grid">
+      <Field label="Service name" error={fe("name")}>
+        {(p) => <input {...p} value={f.name} maxLength={128} required onChange={(e) => up({ name: e.target.value })} />}
+      </Field>
+      <Field label="Description" error={fe("description")}>
+        {(p) => <input {...p} value={f.description} onChange={(e) => up({ description: e.target.value })} />}
+      </Field>
+      <Field label="Domains" hint="Comma-separated host names, e.g. cdn.example.com." error={fe("domains")}>
+        {(p) => <input {...p} value={f.domains} required spellCheck={false} onChange={(e) => up({ domains: e.target.value })} />}
+      </Field>
+      <Field label="Path prefix" hint="Starts and ends with /." error={fe("path_prefix")}>
+        {(p) => <input {...p} value={f.prefix} spellCheck={false} onChange={(e) => up({ prefix: e.target.value })} />}
+      </Field>
+      <Field label="Policy lifetime (s)" hint="Edges stop serving after this long without controller contact. Empty: 3600." error={fe("policy_ttl_seconds")}>
+        {(p) => <input {...p} inputMode="numeric" value={f.ttl} placeholder="3600" onChange={(e) => up({ ttl: e.target.value })} />}
+      </Field>
+      <fieldset className="field">
+        <legend>Listeners</legend>
+        {LISTENERS.map((l) => (
+          <label key={l.value} className="check">
+            <input
+              type="checkbox"
+              checked={f.listeners.includes(l.value)}
+              onChange={(e) => up({ listeners: e.target.checked ? [...f.listeners, l.value] : f.listeners.filter((x) => x !== l.value) })}
+            />
+            {l.label}
+          </label>
+        ))}
+        {fe("listeners") ? <p className="field-error">{fe("listeners")}</p> : null}
+      </fieldset>
+    </div>
+  );
+}
+
+/** Origin type with the share folder or the proxy endpoints, health check and cache. */
+export function ServiceOriginFields({ f, up, error, labels }: SectionProps) {
+  const fe = (k: string) => errFor(error, k);
+  return (
+    <>
+      <div className="form-grid">
+        <Field label="Origin type" hint="A replicated share folder, or upstream servers and buckets fetched by the edges." error={fe("origin.kind")}>
+          {(p) => (
+            <select
+              {...p}
+              value={f.originKind}
+              onChange={(e) => {
+                const k = e.target.value as ServiceFormState["originKind"];
+                up({ originKind: k, ...(k === "proxy" && f.endpoints.length === 0 ? { endpoints: [newEndpoint()] } : {}) });
+              }}
+            >
+              <option value="share">Share folder</option>
+              <option value="proxy">Proxy (upstream or object storage)</option>
+            </select>
+          )}
+        </Field>
+        {f.originKind === "share" ? (
+          <>
+            <Field label="Share" hint="The replicated share whose folder is served." error={fe("origin.share_id")}>
+              {(p) => (
+                <Combobox
+                  id={p.id}
+                  value={f.share}
+                  onChange={(v) => up({ share: v })}
+                  placeholder="Search shares…"
+                  options={labels.shares.map((s) => ({ value: s.id, label: s.name, hint: s.id }))}
+                  {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+                  {...(p["aria-invalid"] ? { invalid: true } : {})}
+                />
+              )}
+            </Field>
+            <Field label="Subfolder" hint="Optional share-relative folder; nothing outside it is reachable." error={fe("origin.path")}>
+              {(p) => <input {...p} value={f.sub} placeholder="(whole share)" onChange={(e) => up({ sub: e.target.value })} />}
+            </Field>
+            <Field label="Index document" hint="Served for directory requests; empty: directories are 404." error={fe("index_document")}>
+              {(p) => <input {...p} value={f.index} spellCheck={false} onChange={(e) => up({ index: e.target.value })} />}
+            </Field>
+          </>
+        ) : null}
+      </div>
+      {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} /> : null}
+    </>
+  );
+}
+
+/** Certificate and HTTPS options; renders nothing without the HTTPS listener. */
+export function ServiceTlsFields({ f, up, error, certificates }: SectionProps) {
+  const fe = (k: string) => errFor(error, k);
+  if (!f.listeners.includes("https")) return null;
+  const domains = splitList(f.domains);
+  const certOpts = [
+    { value: "", label: "Edge-local certificates", hint: "edge.certificates files on each edge" },
+    ...certificates.map((c) => {
+      const covers = domains.length > 0 && domains.every((d) => certCovers(c.current?.dns_names ?? c.domains, d));
+      return { value: c.id, label: c.name, hint: `${c.state}${covers ? " · covers all domains" : domains.length ? " · does not cover every domain" : ""} · ${c.domains.join(", ")}` };
+    }),
+  ];
+  return (
+    <div className="form-grid">
+      <Field label="Certificate" hint="Must cover every domain. Manage certificates under Domains." error={fe("tls.certificate_id")}>
+        {(p) => (
+          <Combobox
+            id={p.id}
+            value={f.tlsCert}
+            onChange={(v) => up({ tlsCert: v })}
+            placeholder="Search certificates…"
+            options={certOpts}
+            {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+          />
+        )}
+      </Field>
+      <fieldset className="field">
+        <legend>HTTPS options</legend>
+        <label className="check">
+          <input type="checkbox" checked={f.tlsRedirect} disabled={!f.listeners.includes("http")} onChange={(e) => up({ tlsRedirect: e.target.checked })} />
+          Redirect HTTP to HTTPS (308){f.listeners.includes("http") ? "" : " · needs the HTTP listener"}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={f.tlsH2} onChange={(e) => up({ tlsH2: e.target.checked })} />
+          HTTP/2
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={f.tlsH3} onChange={(e) => up({ tlsH3: e.target.checked })} />
+          HTTP/3 (edge.quic_listen, Alt-Svc)
+        </label>
+        {fe("tls") || fe("tls.redirect_http") ? <p className="field-error">{fe("tls") ?? fe("tls.redirect_http")}</p> : null}
+      </fieldset>
+    </div>
+  );
+}
+
+/** Target sites, groups and servers, and exclusions. */
+export function ServicePlacementFields({ f, up, error, labels, edges }: SectionProps) {
+  const fe = (k: string) => errFor(error, k);
+  const nodeOpts = edges.map((n) => ({ value: n.node.id, label: n.node.name, hint: `${labels.siteName(n.node.site_id)} · ${n.node.hostname}` }));
+  for (const id of [...f.nodes, ...f.excludes]) if (!nodeOpts.some((o) => o.value === id)) nodeOpts.push({ value: id, label: id, hint: "not an edge" });
+  return (
+    <>
+      <p className="muted small">Edges in any chosen site or group, plus chosen servers, minus exclusions. Only edge-role servers serve.</p>
+      <div className="form-grid">
+        <Field label="Target sites" error={fe("targets.site_ids")}>
+          {(p) => (
+            <MultiPick id={p.id} label="sites" values={f.sites} onChange={(v) => up({ sites: v })} options={labels.sites.map((s) => ({ value: s.id, label: s.name, hint: s.id }))} />
+          )}
+        </Field>
+        <Field label="Target groups" error={fe("targets.group_ids")}>
+          {(p) => (
+            <MultiPick id={p.id} label="groups" values={f.groups} onChange={(v) => up({ groups: v })} options={labels.groups.map((g) => ({ value: g.id, label: g.name, hint: g.id }))} />
+          )}
+        </Field>
+        <Field label="Target servers" hint="Individual edges added to the selection." error={fe("targets.node_ids")}>
+          {(p) => <MultiPick id={p.id} label="servers" values={f.nodes} onChange={(v) => up({ nodes: v })} options={nodeOpts} />}
+        </Field>
+        <Field label="Excluded servers" hint="Never serve this service, even when selected." error={fe("targets.exclude_node_ids")}>
+          {(p) => <MultiPick id={p.id} label="excluded servers" values={f.excludes} onChange={(v) => up({ excludes: v })} options={nodeOpts} />}
+        </Field>
+      </div>
+    </>
+  );
 }
 
 export function ServiceForm({
@@ -59,7 +233,6 @@ export function ServiceForm({
   const [error, setError] = useState<ApiError | null>(null);
   useEffect(() => setF(initial), [initial]);
   const up = (patch: Partial<ServiceFormState>) => setF((s) => ({ ...s, ...patch }));
-  const fe = (k: string) => errFor(error, k);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -74,17 +247,7 @@ export function ServiceForm({
     }
   };
   const lacking = missing(f);
-  const https = f.listeners.includes("https");
-  const domains = splitList(f.domains);
-  const certOpts = [
-    { value: "", label: "Edge-local certificates", hint: "edge.certificates files on each edge" },
-    ...certificates.map((c) => {
-      const covers = domains.length > 0 && domains.every((d) => certCovers(c.current?.dns_names ?? c.domains, d));
-      return { value: c.id, label: c.name, hint: `${c.state}${covers ? " · covers all domains" : domains.length ? " · does not cover every domain" : ""} · ${c.domains.join(", ")}` };
-    }),
-  ];
-  const nodeOpts = edges.map((n) => ({ value: n.node.id, label: n.node.name, hint: `${labels.siteName(n.node.site_id)} · ${n.node.hostname}` }));
-  for (const id of [...f.nodes, ...f.excludes]) if (!nodeOpts.some((o) => o.value === id)) nodeOpts.push({ value: id, label: id, hint: "not an edge" });
+  const sp: SectionProps = { f, up, error, labels, certificates, edges };
   const h = `${idPrefix}-form-h`;
 
   return (
@@ -94,141 +257,24 @@ export function ServiceForm({
       </h4>
       <fieldset className="panel stack">
         <legend>Service</legend>
-        <div className="form-grid">
-          <Field label="Service name" error={fe("name")}>
-            {(p) => <input {...p} value={f.name} maxLength={128} required onChange={(e) => up({ name: e.target.value })} />}
-          </Field>
-          <Field label="Description" error={fe("description")}>
-            {(p) => <input {...p} value={f.description} onChange={(e) => up({ description: e.target.value })} />}
-          </Field>
-          <Field label="Domains" hint="Comma-separated host names, e.g. cdn.example.com." error={fe("domains")}>
-            {(p) => <input {...p} value={f.domains} required spellCheck={false} onChange={(e) => up({ domains: e.target.value })} />}
-          </Field>
-          <Field label="Path prefix" hint="Starts and ends with /." error={fe("path_prefix")}>
-            {(p) => <input {...p} value={f.prefix} spellCheck={false} onChange={(e) => up({ prefix: e.target.value })} />}
-          </Field>
-          <Field label="Policy lifetime (s)" hint="Edges stop serving after this long without controller contact. Empty: 3600." error={fe("policy_ttl_seconds")}>
-            {(p) => <input {...p} inputMode="numeric" value={f.ttl} placeholder="3600" onChange={(e) => up({ ttl: e.target.value })} />}
-          </Field>
-          <fieldset className="field">
-            <legend>Listeners</legend>
-            {LISTENERS.map((l) => (
-              <label key={l.value} className="check">
-                <input
-                  type="checkbox"
-                  checked={f.listeners.includes(l.value)}
-                  onChange={(e) => up({ listeners: e.target.checked ? [...f.listeners, l.value] : f.listeners.filter((x) => x !== l.value) })}
-                />
-                {l.label}
-              </label>
-            ))}
-            {fe("listeners") ? <p className="field-error">{fe("listeners")}</p> : null}
-          </fieldset>
-        </div>
+        <ServiceBasics {...sp} />
       </fieldset>
 
       <fieldset className="panel stack">
         <legend>Origin</legend>
-        <div className="form-grid">
-          <Field label="Origin type" hint="A replicated share folder, or upstream servers and buckets fetched by the edges." error={fe("origin.kind")}>
-            {(p) => (
-              <select
-                {...p}
-                value={f.originKind}
-                onChange={(e) => {
-                  const k = e.target.value as ServiceFormState["originKind"];
-                  up({ originKind: k, ...(k === "proxy" && f.endpoints.length === 0 ? { endpoints: [newEndpoint()] } : {}) });
-                }}
-              >
-                <option value="share">Share folder</option>
-                <option value="proxy">Proxy (upstream or object storage)</option>
-              </select>
-            )}
-          </Field>
-          {f.originKind === "share" ? (
-            <>
-              <Field label="Share" hint="The replicated share whose folder is served." error={fe("origin.share_id")}>
-                {(p) => (
-                  <Combobox
-                    id={p.id}
-                    value={f.share}
-                    onChange={(v) => up({ share: v })}
-                    placeholder="Search shares…"
-                    options={labels.shares.map((s) => ({ value: s.id, label: s.name, hint: s.id }))}
-                    {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
-                    {...(p["aria-invalid"] ? { invalid: true } : {})}
-                  />
-                )}
-              </Field>
-              <Field label="Subfolder" hint="Optional share-relative folder; nothing outside it is reachable." error={fe("origin.path")}>
-                {(p) => <input {...p} value={f.sub} placeholder="(whole share)" onChange={(e) => up({ sub: e.target.value })} />}
-              </Field>
-              <Field label="Index document" hint="Served for directory requests; empty: directories are 404." error={fe("index_document")}>
-                {(p) => <input {...p} value={f.index} spellCheck={false} onChange={(e) => up({ index: e.target.value })} />}
-              </Field>
-            </>
-          ) : null}
-        </div>
-        {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} /> : null}
+        <ServiceOriginFields {...sp} />
       </fieldset>
 
-      {https ? (
+      {f.listeners.includes("https") ? (
         <fieldset className="panel stack">
           <legend>TLS</legend>
-          <div className="form-grid">
-            <Field label="Certificate" hint="Must cover every domain. Manage certificates under Domains." error={fe("tls.certificate_id")}>
-              {(p) => (
-                <Combobox
-                  id={p.id}
-                  value={f.tlsCert}
-                  onChange={(v) => up({ tlsCert: v })}
-                  placeholder="Search certificates…"
-                  options={certOpts}
-                  {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
-                />
-              )}
-            </Field>
-            <fieldset className="field">
-              <legend>HTTPS options</legend>
-              <label className="check">
-                <input type="checkbox" checked={f.tlsRedirect} disabled={!f.listeners.includes("http")} onChange={(e) => up({ tlsRedirect: e.target.checked })} />
-                Redirect HTTP to HTTPS (308){f.listeners.includes("http") ? "" : " · needs the HTTP listener"}
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={f.tlsH2} onChange={(e) => up({ tlsH2: e.target.checked })} />
-                HTTP/2
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={f.tlsH3} onChange={(e) => up({ tlsH3: e.target.checked })} />
-                HTTP/3 (edge.quic_listen, Alt-Svc)
-              </label>
-              {fe("tls") || fe("tls.redirect_http") ? <p className="field-error">{fe("tls") ?? fe("tls.redirect_http")}</p> : null}
-            </fieldset>
-          </div>
+          <ServiceTlsFields {...sp} />
         </fieldset>
       ) : null}
 
       <fieldset className="panel stack">
         <legend>Placement</legend>
-        <p className="muted small">Edges in any chosen site or group, plus chosen servers, minus exclusions. Only edge-role servers serve.</p>
-        <div className="form-grid">
-          <Field label="Target sites" error={fe("targets.site_ids")}>
-            {(p) => (
-              <MultiPick id={p.id} label="sites" values={f.sites} onChange={(v) => up({ sites: v })} options={labels.sites.map((s) => ({ value: s.id, label: s.name, hint: s.id }))} />
-            )}
-          </Field>
-          <Field label="Target groups" error={fe("targets.group_ids")}>
-            {(p) => (
-              <MultiPick id={p.id} label="groups" values={f.groups} onChange={(v) => up({ groups: v })} options={labels.groups.map((g) => ({ value: g.id, label: g.name, hint: g.id }))} />
-            )}
-          </Field>
-          <Field label="Target servers" hint="Individual edges added to the selection." error={fe("targets.node_ids")}>
-            {(p) => <MultiPick id={p.id} label="servers" values={f.nodes} onChange={(v) => up({ nodes: v })} options={nodeOpts} />}
-          </Field>
-          <Field label="Excluded servers" hint="Never serve this service, even when selected." error={fe("targets.exclude_node_ids")}>
-            {(p) => <MultiPick id={p.id} label="excluded servers" values={f.excludes} onChange={(v) => up({ excludes: v })} options={nodeOpts} />}
-          </Field>
-        </div>
+        <ServicePlacementFields {...sp} />
       </fieldset>
 
       <InlineError error={error} />
@@ -242,7 +288,6 @@ export function ServiceForm({
     </form>
   );
 }
-
 function ProxyOrigin({ f, up, error }: { f: ServiceFormState; up: (p: Partial<ServiceFormState>) => void; error: ApiError | null }) {
   const setRow = (key: number, patch: Partial<EndpointRow>) => up({ endpoints: f.endpoints.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
   const move = (i: number, d: number) => {

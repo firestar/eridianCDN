@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func writeFile(t *testing.T, body string) string {
 	t.Helper()
-	p := filepath.Join(t.TempDir(), "meridian.json")
+	p := filepath.Join(t.TempDir(), "eridian.json")
 	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestExamplesValid(t *testing.T) {
 func TestLoadDefaultsAndOverride(t *testing.T) {
 	dir := t.TempDir()
 	body := `{
-  "schema": "meridian.config/v1",
+  "schema": "eridian.config/v1",
   "roles": ["controller"],
   "data_dir": ` + quote(dir) + `,
   "controller": {"listen": "127.0.0.1:0"},
@@ -96,44 +96,44 @@ func TestValidationProblems(t *testing.T) {
 		body  string
 		field string
 	}{
-		"bad schema":           {`{"schema":"meridian.config/v2","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1"}}`, "schema"},
-		"no roles":             {`{"schema":"meridian.config/v1","roles":[],"data_dir":DIR}`, "roles"},
-		"unknown role":         {`{"schema":"meridian.config/v1","roles":["proxy"],"data_dir":DIR}`, "roles[0]"},
-		"duplicate role":       {`{"schema":"meridian.config/v1","roles":["controller","controller"],"data_dir":DIR,"controller":{"listen":":1"}}`, "roles[1]"},
-		"relative data_dir":    {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":"data","controller":{"listen":":1"}}`, "data_dir"},
-		"missing data_dir":     {`{"schema":"meridian.config/v1","roles":["controller"],"controller":{"listen":":1"}}`, "data_dir"},
-		"missing section":      {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR}`, "controller"},
-		"missing listen":       {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{}}`, "controller.listen"},
-		"bad listen":           {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":"8080"}}`, "controller.listen"},
-		"bad port":             {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":70000"}}`, "controller.listen"},
-		"bad public_url":       {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","public_url":"ftp://x"}}`, "controller.public_url"},
-		"short timeout":        {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"shutdown_timeout":"10ms","controller":{"listen":":1"}}`, "shutdown_timeout"},
-		"bad log level":        {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"log":{"level":"loud"},"controller":{"listen":":1"}}`, "log.level"},
-		"bad log format":       {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"log":{"format":"xml"},"controller":{"listen":":1"}}`, "log.format"},
-		"agent no url":         {`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":DIR,"agent":{}}`, "controller_url"},
-		"plain http remote":    {`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":DIR,"controller_url":"http://ctl.example.com","agent":{}}`, "controller_url"},
-		"url credentials":      {`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":DIR,"controller_url":"https://u:p@ctl.example.com","agent":{}}`, "controller_url"},
-		"port conflict":        {`{"schema":"meridian.config/v1","roles":["lookup","edge"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"listen":":8080"},"edge":{"listen":"10.0.0.1:8080"}}`, "edge.listen"},
-		"same addr":            {`{"schema":"meridian.config/v1","roles":["controller","edge"],"data_dir":DIR,"controller":{"listen":"127.0.0.1:9000"},"edge":{"listen":"127.0.0.1:9000"}}`, "edge.listen"},
-		"http loopback":        {`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":DIR,"controller_url":"http://127.0.0.1:7404","agent":{}}`, "controller_url"},
-		"bad node_listen":      {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","node_listen":"7404"}}`, "controller.node_listen"},
-		"node_listen clash":    {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":"127.0.0.1:7400","node_listen":":7400"}}`, "controller.node_listen"},
-		"edge no listener":     {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{}}`, "edge.listen"},
-		"quic without tls":     {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"listen":":80","quic_listen":":443"}}`, "edge.quic_listen"},
-		"bad quic listen":      {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"tls_listen":":443","quic_listen":"443"}}`, "edge.quic_listen"},
-		"bad https port":       {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"tls_listen":":443","public_https_port":70000}}`, "edge.public_https_port"},
-		"acme no terms":        {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"https://acme.example.com/dir"}}}`, "controller.acme.accept_terms"},
-		"acme plain http":      {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"http://acme.example.com/dir","accept_terms":true}}}`, "controller.acme.directory_url"},
-		"acme bad email":       {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"https://acme.example.com/dir","accept_terms":true,"email":"nope"}}}`, "controller.acme.email"},
-		"acme relative ca":     {`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"https://acme.example.com/dir","accept_terms":true,"ca_file":"roots.pem"}}}`, "controller.acme.ca_file"},
-		"certs without tls":    {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"listen":":80","certificates":[{"cert_file":"/c.pem","key_file":"/k.pem"}]}}`, "edge.tls_listen"},
-		"relative cert":        {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"tls_listen":":8443","certificates":[{"cert_file":"c.pem","key_file":"/k.pem"}]}}`, "edge.certificates[0].cert_file"},
-		"tls port clash":       {`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"listen":":8443","tls_listen":":8443","certificates":[{"cert_file":"/c.pem","key_file":"/k.pem"}]}}`, "edge.tls_listen"},
-		"lookup no listener":   {`{"schema":"meridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{}}`, "lookup.listen"},
-		"lookup bad tls":       {`{"schema":"meridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"tls_listen":"443"}}`, "lookup.tls_listen"},
-		"lookup certs, no tls": {`{"schema":"meridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"listen":":80","certificates":[{"cert_file":"/c.pem","key_file":"/k.pem"}]}}`, "lookup.tls_listen"},
-		"lookup relative cert": {`{"schema":"meridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"tls_listen":":8443","certificates":[{"cert_file":"/c.pem","key_file":"k.pem"}]}}`, "lookup.certificates[0].key_file"},
-		"lookup tls clash":     {`{"schema":"meridian.config/v1","roles":["lookup","edge"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"tls_listen":":443"},"edge":{"tls_listen":":443"}}`, "edge.tls_listen"},
+		"bad schema":           {`{"schema":"eridian.config/v2","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1"}}`, "schema"},
+		"no roles":             {`{"schema":"eridian.config/v1","roles":[],"data_dir":DIR}`, "roles"},
+		"unknown role":         {`{"schema":"eridian.config/v1","roles":["proxy"],"data_dir":DIR}`, "roles[0]"},
+		"duplicate role":       {`{"schema":"eridian.config/v1","roles":["controller","controller"],"data_dir":DIR,"controller":{"listen":":1"}}`, "roles[1]"},
+		"relative data_dir":    {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":"data","controller":{"listen":":1"}}`, "data_dir"},
+		"missing data_dir":     {`{"schema":"eridian.config/v1","roles":["controller"],"controller":{"listen":":1"}}`, "data_dir"},
+		"missing section":      {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR}`, "controller"},
+		"missing listen":       {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{}}`, "controller.listen"},
+		"bad listen":           {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":"8080"}}`, "controller.listen"},
+		"bad port":             {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":70000"}}`, "controller.listen"},
+		"bad public_url":       {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","public_url":"ftp://x"}}`, "controller.public_url"},
+		"short timeout":        {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"shutdown_timeout":"10ms","controller":{"listen":":1"}}`, "shutdown_timeout"},
+		"bad log level":        {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"log":{"level":"loud"},"controller":{"listen":":1"}}`, "log.level"},
+		"bad log format":       {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"log":{"format":"xml"},"controller":{"listen":":1"}}`, "log.format"},
+		"agent no url":         {`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":DIR,"agent":{}}`, "controller_url"},
+		"plain http remote":    {`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":DIR,"controller_url":"http://ctl.example.com","agent":{}}`, "controller_url"},
+		"url credentials":      {`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":DIR,"controller_url":"https://u:p@ctl.example.com","agent":{}}`, "controller_url"},
+		"port conflict":        {`{"schema":"eridian.config/v1","roles":["lookup","edge"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"listen":":8080"},"edge":{"listen":"10.0.0.1:8080"}}`, "edge.listen"},
+		"same addr":            {`{"schema":"eridian.config/v1","roles":["controller","edge"],"data_dir":DIR,"controller":{"listen":"127.0.0.1:9000"},"edge":{"listen":"127.0.0.1:9000"}}`, "edge.listen"},
+		"http loopback":        {`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":DIR,"controller_url":"http://127.0.0.1:7404","agent":{}}`, "controller_url"},
+		"bad node_listen":      {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","node_listen":"7404"}}`, "controller.node_listen"},
+		"node_listen clash":    {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":"127.0.0.1:7400","node_listen":":7400"}}`, "controller.node_listen"},
+		"edge no listener":     {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{}}`, "edge.listen"},
+		"quic without tls":     {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"listen":":80","quic_listen":":443"}}`, "edge.quic_listen"},
+		"bad quic listen":      {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"tls_listen":":443","quic_listen":"443"}}`, "edge.quic_listen"},
+		"bad https port":       {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"tls_listen":":443","public_https_port":70000}}`, "edge.public_https_port"},
+		"acme no terms":        {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"https://acme.example.com/dir"}}}`, "controller.acme.accept_terms"},
+		"acme plain http":      {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"http://acme.example.com/dir","accept_terms":true}}}`, "controller.acme.directory_url"},
+		"acme bad email":       {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"https://acme.example.com/dir","accept_terms":true,"email":"nope"}}}`, "controller.acme.email"},
+		"acme relative ca":     {`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":DIR,"controller":{"listen":":1","acme":{"directory_url":"https://acme.example.com/dir","accept_terms":true,"ca_file":"roots.pem"}}}`, "controller.acme.ca_file"},
+		"certs without tls":    {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"listen":":80","certificates":[{"cert_file":"/c.pem","key_file":"/k.pem"}]}}`, "edge.tls_listen"},
+		"relative cert":        {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"tls_listen":":8443","certificates":[{"cert_file":"c.pem","key_file":"/k.pem"}]}}`, "edge.certificates[0].cert_file"},
+		"tls port clash":       {`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":DIR,"controller_url":"https://c.example.com","edge":{"listen":":8443","tls_listen":":8443","certificates":[{"cert_file":"/c.pem","key_file":"/k.pem"}]}}`, "edge.tls_listen"},
+		"lookup no listener":   {`{"schema":"eridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{}}`, "lookup.listen"},
+		"lookup bad tls":       {`{"schema":"eridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"tls_listen":"443"}}`, "lookup.tls_listen"},
+		"lookup certs, no tls": {`{"schema":"eridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"listen":":80","certificates":[{"cert_file":"/c.pem","key_file":"/k.pem"}]}}`, "lookup.tls_listen"},
+		"lookup relative cert": {`{"schema":"eridian.config/v1","roles":["lookup"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"tls_listen":":8443","certificates":[{"cert_file":"/c.pem","key_file":"k.pem"}]}}`, "lookup.certificates[0].key_file"},
+		"lookup tls clash":     {`{"schema":"eridian.config/v1","roles":["lookup","edge"],"data_dir":DIR,"controller_url":"https://c.example.com","lookup":{"tls_listen":":443"},"edge":{"tls_listen":":443"}}`, "edge.tls_listen"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -162,8 +162,8 @@ func TestAllProblemsReported(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	cases := map[string]struct{ body, want string }{
-		"unknown field": {`{"schema":"meridian.config/v1","rolez":["controller"]}`, `unknown field "rolez"`},
-		"syntax":        {"{\n  \"schema\": \"meridian.config/v1\",\n  \"roles\": [\"controller\",]\n}", "line 3"},
+		"unknown field": {`{"schema":"eridian.config/v1","rolez":["controller"]}`, `unknown field "rolez"`},
+		"syntax":        {"{\n  \"schema\": \"eridian.config/v1\",\n  \"roles\": [\"controller\",]\n}", "line 3"},
 		"type":          {"{\n\"roles\": \"controller\"\n}", "line 2"},
 		"empty":         {``, "empty"},
 		"trailing":      {`{} {}`, "after the JSON object"},
@@ -212,7 +212,7 @@ func TestAgentRoots(t *testing.T) {
 	srv := t.TempDir()
 	const s1, s2 = "share_0g00000000000000000000000g", "share_0g000000000000000000000000"
 	base := func(agent string) *Config {
-		c, err := Parse([]byte(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":` + quote(data) +
+		c, err := Parse([]byte(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":` + quote(data) +
 			`,"controller_url":"https://c.example.com","agent":` + agent + `}`))
 		if err != nil {
 			t.Fatal(err)
@@ -257,7 +257,7 @@ func TestAgentRoots(t *testing.T) {
 	}
 }
 func TestAgentTransferSettings(t *testing.T) {
-	c, err := Parse([]byte(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":` + quote(t.TempDir()) +
+	c, err := Parse([]byte(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":` + quote(t.TempDir()) +
 		`,"controller_url":"https://c.example.com","agent":{"listen":":7401","advertise":"node-7.example.internal:7401",` +
 		`"transfer":{"concurrency":8,"min_free_bytes":1073741824}}}`))
 	if err != nil {

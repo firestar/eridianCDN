@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/lifecycle"
-	"meridian/internal/publish"
-	"meridian/internal/routing"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/lifecycle"
+	"eridian/internal/publish"
+	"eridian/internal/routing"
 )
 
 // nodeDir mirrors roles.NodeDir (importing roles here would be a cycle).

@@ -1,7 +1,7 @@
-// Accounts → Cloud accounts (card 34): connection status from the last
-// access check, connect by credential reference, check, dependency-aware
-// disconnect, reconnect and delete. Credentials never pass through the
-// console: an account names a file configured on the controller.
+// Accounts → Cloud accounts (cards 34, v25): connection status from the
+// last access check, add an account with credentials entered in the console
+// (stored on the controller, write-only) or by a configured credential
+// reference, check, rotate, dependency-aware disconnect, reconnect, delete.
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { ApiError } from "../api/client";
@@ -10,6 +10,7 @@ import { Empty, ErrorState, Loading } from "../components/States";
 import { linkHandler } from "../router";
 import { canEdit, ConfirmButton, nodePath, usePoll, when } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
+import { AddCloudAccount, RotateCredentials } from "./AddCloudAccount";
 import { cloud, type CloudAccount, type CloudProviderInfo, type CloudServer } from "./api";
 import {
   accountStatusText,
@@ -30,6 +31,8 @@ export function CloudAccounts({ session }: { session: Session }) {
   const [error, setError] = useState<ApiError | null>(null);
   const [opError, setOpError] = useState<ApiError | null>(null);
   const [status, setStatus] = useState("");
+  const [adding, setAdding] = useState<"" | "secret" | "config">("");
+  const [saved, setSaved] = useState("");
 
   const load = useCallback(() => {
     Promise.all([cloud.providers(), cloud.accounts()]).then(
@@ -67,8 +70,9 @@ export function CloudAccounts({ session }: { session: Session }) {
         Cloud accounts
       </h2>
       <p className="muted">
-        Provider credentials stay in files on the controller (<code>controller.cloud.credentials</code>); the console only names them. Disconnecting
-        blocks new provisioning; servers created through an account stay managed.
+        Add an account with credentials entered here (stored only on the controller, never shown again) or name a credential file from the
+        controller configuration (<code>controller.cloud.credentials</code>). Disconnecting blocks new provisioning; servers created through an account
+        stay managed.
       </p>
       {error ? <ErrorState error={error} onRetry={load} /> : null}
       {!accounts && !error ? <Loading label="Loading cloud accounts" /> : null}
@@ -79,7 +83,55 @@ export function CloudAccounts({ session }: { session: Session }) {
           {status ? <span className="visually-hidden"> · {status}</span> : null}
         </p>
       ) : null}
-      {edit && providers ? <Connect providers={providers} accounts={accounts ?? []} onDone={load} /> : null}
+      {edit && providers && !adding ? (
+        <div className="actions">
+          <button type="button" className="primary" onClick={() => setAdding("secret")}>
+            Add cloud account
+          </button>
+          <button type="button" onClick={() => setAdding("config")}>
+            Use credentials from controller configuration
+          </button>
+        </div>
+      ) : null}
+      {saved ? (
+        <p className="notice" role="status">
+          {saved} connected. Its credentials are stored on the controller and are not shown again.
+        </p>
+      ) : null}
+      {edit && providers && adding === "secret" ? (
+        <AddCloudAccount
+          providers={providers}
+          accounts={accounts ?? []}
+          onCancel={() => setAdding("")}
+          onUseConfig={() => setAdding("config")}
+          onSaved={(a) => {
+            setAdding("");
+            setSaved(a.name);
+            setStatus(`${a.name} connected`);
+            load();
+          }}
+        />
+      ) : null}
+      {edit && providers && adding === "config" ? (
+        <>
+          <Connect
+            providers={providers}
+            accounts={accounts ?? []}
+            onDone={() => {
+              setAdding("");
+              load();
+            }}
+          />
+          <div className="actions">
+            <button type="button" onClick={() => setAdding("")}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => setAdding("secret")}>
+              Enter credentials in the console instead
+            </button>
+          </div>
+        </>
+      ) : null}
       <InlineError error={opError} />
       {accounts && accounts.length === 0 ? (
         <Empty title="No cloud accounts">Connect an account to provision servers. Until then, enroll existing servers from the Servers page.</Empty>
@@ -117,7 +169,7 @@ function Connect({ providers, accounts, onDone }: { providers: CloudProviderInfo
     return (
       <Empty title="No credential references configured">
         Add provider credentials under <code>controller.cloud.credentials</code> in the controller configuration (a name, the provider and a file
-        readable only by the controller), then restart it. Keys are never entered in the console.
+        readable only by the controller), then restart it. Or add the account with credentials entered here instead.
       </Empty>
     );
   }
@@ -137,7 +189,7 @@ function Connect({ providers, accounts, onDone }: { providers: CloudProviderInfo
   };
   return (
     <section className="panel stack" aria-labelledby="connect-h">
-      <h3 id="connect-h">Connect an account</h3>
+      <h3 id="connect-h">Use credentials from controller configuration</h3>
       <p className="muted small">The controller checks access with the referenced credentials before saving the account.</p>
       <form className="form-row" onSubmit={submit}>
         <Field label="Provider">
@@ -178,6 +230,7 @@ function Connect({ providers, accounts, onDone }: { providers: CloudProviderInfo
 
 function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (label: string, fn: () => Promise<unknown>) => Promise<void> }) {
   const [reviewing, setReviewing] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const t = terms(a.provider);
   const chk = a.last_check;
   const blocker = deleteBlocker(a);
@@ -194,7 +247,8 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
         <div>
           <dt>Credential reference</dt>
           <dd>
-            <code>{a.credential_ref}</code>
+            <code>{a.credential_ref}</code>{" "}
+            <span className="muted small">{a.credential_source === "console" ? "stored on the controller from the console" : "controller configuration file"}</span>
           </dd>
         </div>
         <div>
@@ -233,6 +287,16 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
           }}
         />
       ) : null}
+      {rotating ? (
+        <RotateCredentials
+          a={a}
+          onCancel={() => setRotating(false)}
+          onDone={() => {
+            setRotating(false);
+            void run(`${a.name} credentials rotated`, () => Promise.resolve());
+          }}
+        />
+      ) : null}
       <div className="actions">
         {a.status === "connected" ? (
           <a className="button" href={provisionLink} onClick={linkHandler(provisionLink)}>
@@ -254,12 +318,21 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
                 Reconnect
               </button>
             ) : null}
+            {a.credential_source === "console" && !rotating ? (
+              <button type="button" onClick={() => setRotating(true)} aria-label={`Rotate credentials of ${a.name}`}>
+                Rotate credentials
+              </button>
+            ) : null}
             <ConfirmButton
               label="Delete"
               name={`Delete account ${a.name}`}
               disabled={!!blocker}
               describedBy={blocker ? `acct-del-${a.id}` : undefined}
-              message="The account reference is removed; the credential file stays on the controller."
+              message={
+                a.credential_source === "console"
+                  ? "The account is removed, and with it the credentials stored on the controller unless another account uses them."
+                  : "The account reference is removed; the credential file stays on the controller."
+              }
               onConfirm={() => void run(`${a.name} deleted`, () => cloud.remove(a))}
             />
           </>

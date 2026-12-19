@@ -7,25 +7,25 @@ import { api } from "../api/client";
 import type { FleetNode, FleetPage, Page } from "../api/types";
 
 export const DeliverySchemas = {
-  service: "meridian.service/v1",
-  serviceRequest: "meridian.service_request/v1",
-  serviceResolution: "meridian.service_resolution/v1",
-  zone: "meridian.zone_route/v1",
-  zoneRequest: "meridian.zone_route_request/v1",
-  routeTestRequest: "meridian.route_test_request/v1",
-  routeTest: "meridian.route_test/v1",
-  routeFiles: "meridian.route_files/v1",
-  draft: "meridian.service_draft/v1",
-  draftRequest: "meridian.service_draft_request/v1",
-  preview: "meridian.service_preview/v1",
-  rollout: "meridian.service_rollout/v1",
-  rolloutRequest: "meridian.rollout_request/v1",
-  drift: "meridian.service_drift/v1",
-  purgeRequest: "meridian.cache_purge_request/v1",
-  purge: "meridian.cache_purge/v1",
-  serviceCache: "meridian.service_cache/v1",
-  certificate: "meridian.certificate/v1",
-  certificateRequest: "meridian.certificate_request/v1",
+  service: "eridian.service/v1",
+  serviceRequest: "eridian.service_request/v1",
+  serviceResolution: "eridian.service_resolution/v1",
+  zone: "eridian.zone_route/v1",
+  zoneRequest: "eridian.zone_route_request/v1",
+  routeTestRequest: "eridian.route_test_request/v1",
+  routeTest: "eridian.route_test/v1",
+  routeFiles: "eridian.route_files/v1",
+  draft: "eridian.service_draft/v1",
+  draftRequest: "eridian.service_draft_request/v1",
+  preview: "eridian.service_preview/v1",
+  rollout: "eridian.service_rollout/v1",
+  rolloutRequest: "eridian.rollout_request/v1",
+  drift: "eridian.service_drift/v1",
+  purgeRequest: "eridian.cache_purge_request/v1",
+  purge: "eridian.cache_purge/v1",
+  serviceCache: "eridian.service_cache/v1",
+  certificate: "eridian.certificate/v1",
+  certificateRequest: "eridian.certificate_request/v1",
 } as const;
 
 export type ListenerKind = "http" | "https";
@@ -164,6 +164,15 @@ export const targetStateText: Record<TargetState, string> = {
   folder_unavailable: "Share folder unavailable",
 };
 
+/** Requests and response bytes per second over the last complete minutes (edge usage counters). */
+export interface ServiceRate {
+  service_id: string;
+  rps: number;
+  /** Bytes per second. */
+  egress_bps: number;
+  window_seconds: number;
+}
+
 export interface ServiceResolution {
   schema: string;
   service_id: string;
@@ -171,6 +180,8 @@ export interface ServiceResolution {
   targets: { node_id: string; name: string; state: TargetState; delivered: boolean; path?: string }[];
   serving: number;
   suspended?: string;
+  /** Absent when no edge reported usage for the service (unknown, not 0). */
+  rate?: ServiceRate;
 }
 
 export type RoutingStrategy = "least_utilization" | "least_connections" | "weighted_round_robin" | "consistent_hash";
@@ -533,6 +544,22 @@ const enc = encodeURIComponent;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 export const delivery = {
+  /** Services plus their rates; services without reported usage have no rate (unknown). Older controllers send none. */
+  async servicesWithRates(signal?: AbortSignal): Promise<{ services: DeliveryService[]; rates: Record<string, ServiceRate> }> {
+    const services: DeliveryService[] = [];
+    const rates: Record<string, ServiceRate> = {};
+    let after: string | undefined;
+    do {
+      const p = await api.get<Page<DeliveryService> & { rates?: Record<string, ServiceRate> }>("/api/v1/services", {
+        query: { limit: 1000, after },
+        ...(signal ? { signal } : {}),
+      });
+      services.push(...p.items);
+      Object.assign(rates, p.rates ?? {});
+      after = p.next_cursor || undefined;
+    } while (after && services.length < 5000);
+    return { services, rates };
+  },
   services: (signal?: AbortSignal) => all<DeliveryService>("/api/v1/services", signal),
   async createService(req: ServiceRequest): Promise<DeliveryService> {
     return (

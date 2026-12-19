@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Boot disks and price conversion.
@@ -22,8 +22,8 @@ const (
 	// hoursPerMonth converts hourly list prices (Google bills 730 h/month).
 	hoursPerMonth = 730
 	// ImageLabel marks a project's own images to offer (for example images
-	// with Meridian preinstalled).
-	ImageLabel = "meridian-image"
+	// with Eridian preinstalled).
+	ImageLabel = "eridian-image"
 	maxPages   = 200
 )
 
@@ -418,7 +418,7 @@ func (p *Provider) subnetworks(ctx context.Context, a *account) (map[string][]ap
 }
 
 // catalogImages returns the latest image of each public family and up to
-// 50 of the project's own images labelled meridian-image (newest first).
+// 50 of the project's own images labelled eridian-image (newest first).
 // Images are global.
 func (p *Provider) catalogImages(ctx context.Context, a *account) ([]gceImage, error) {
 	var out []gceImage

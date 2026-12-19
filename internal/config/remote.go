@@ -9,10 +9,10 @@ import (
 	"regexp"
 	"strings"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
-// RemoteEnroll configures Meridian-initiated enrollment (card 22,
+// RemoteEnroll configures Eridian-initiated enrollment (card 22,
 // controller.remote_enroll). Only targets listed here can be enrolled:
 // the API starts enrollments by target name and never accepts an address.
 // Credentials are references to files on the controller; their contents
@@ -254,7 +254,7 @@ func (c *Config) validateRemoteEnroll(ve *ValidationError) {
 			}
 		case apiv1.RemoteAgent:
 			if apiv1.NormalizeFingerprint(t.HostKey) == "" {
-				ve.add(f+".host_key", "must be the agent's node key fingerprint sha256:<hex> (meridian identity)")
+				ve.add(f+".host_key", "must be the agent's node key fingerprint sha256:<hex> (eridian identity)")
 			}
 			if t.Credential != "" || t.Package != "" || len(t.Roles) > 0 {
 				ve.add(f+".credential", "agent targets take no credential, package or roles (the agent is already installed and configured)")

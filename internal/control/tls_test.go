@@ -4,7 +4,7 @@ import (
 	"crypto/tls"
 	"net"
 
-	"meridian/internal/enroll"
+	"eridian/internal/enroll"
 )
 
 func tlsListener(ln net.Listener, en *enroll.Service) net.Listener {

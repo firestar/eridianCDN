@@ -15,18 +15,18 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func TestEnrollUsageErrors(t *testing.T) {
 	dir := t.TempDir()
 	ctl := filepath.Join(dir, "ctl.json")
-	os.WriteFile(ctl, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,"controller":{"listen":"127.0.0.1:0"}}`, filepath.Join(dir, "c"))), 0o600)
+	os.WriteFile(ctl, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,"controller":{"listen":"127.0.0.1:0"}}`, filepath.Join(dir, "c"))), 0o600)
 	if code, _, errOut := run(t, "enroll", "--config", ctl, "--token", "x"); code != ExitConfig || !strings.Contains(errOut, "no node role") {
 		t.Fatalf("controller-only: %d %q", code, errOut)
 	}
 	agent := filepath.Join(dir, "agent.json")
-	os.WriteFile(agent, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":%q,"controller_url":"https://127.0.0.1:1","agent":{}}`, filepath.Join(dir, "a"))), 0o600)
+	os.WriteFile(agent, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":%q,"controller_url":"https://127.0.0.1:1","agent":{}}`, filepath.Join(dir, "a"))), 0o600)
 	t.Setenv(EnvEnrollToken, "")
 	if code, _, errOut := run(t, "enroll", "--config", agent); code != ExitUsage || !strings.Contains(errOut, "token is required") {
 		t.Fatalf("no token: %d %q", code, errOut)
@@ -37,17 +37,17 @@ func TestEnrollUsageErrors(t *testing.T) {
 }
 
 // TestEnrollEndToEnd runs a controller process, enrolls a separate agent
-// with `meridian enroll`, approves it through the API, then starts the agent
-// with `meridian run` and waits for it to collect its certificate.
+// with `eridian enroll`, approves it through the API, then starts the agent
+// with `eridian run` and waits for it to collect its certificate.
 func TestEnrollEndToEnd(t *testing.T) {
 	apiAddr, nodeAddr := freePort(t), freePort(t)
 	dir := t.TempDir()
 	ctlData, agentData := filepath.Join(dir, "controller"), filepath.Join(dir, "agent")
 	ctlCfg := filepath.Join(dir, "ctl.json")
-	os.WriteFile(ctlCfg, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,
+	os.WriteFile(ctlCfg, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller":{"listen":%q,"node_listen":%q}}`, ctlData, apiAddr, nodeAddr)), 0o600)
 	agentCfg := filepath.Join(dir, "agent.json")
-	os.WriteFile(agentCfg, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":%q,
+	os.WriteFile(agentCfg, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller_url":"https://%s","agent":{}}`, agentData, nodeAddr)), 0o600)
 
 	start := func(cfg string) (stop func() int, log *syncBuffer) {

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 const (
@@ -624,7 +624,7 @@ func TestHashMemoryBounded(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "big")
 	fh, _ := os.Create(p)
-	chunk := bytes.Repeat([]byte("meridian"), 1<<17) // 1 MiB
+	chunk := bytes.Repeat([]byte("eridian"), 1<<17) // 1 MiB
 	h := sha256.New()
 	for range 64 {
 		fh.Write(chunk)

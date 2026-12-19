@@ -5,8 +5,8 @@ import (
 	"crypto/x509"
 	"database/sql"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // rejoin adopts leaf when it is a node certificate this CA issued after the

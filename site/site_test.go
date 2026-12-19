@@ -1,0 +1,135 @@
+// Package site checks the static Eridian site (homepage site/index.html,
+// playground, screenshots, guide, download): every fact the homepage cites
+// must still be in the source it names, local links must resolve, and the
+// pages must work without a controller. More checks: gallery_test.go. The
+// site itself has no Go code.
+package site
+
+import (
+	"html"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func read(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// TestCitedFactsExist: data-src="<module path>|<token>" must name a file
+// whose text contains token.
+func TestCitedFactsExist(t *testing.T) {
+	page := read(t, "index.html")
+	re := regexp.MustCompile(`data-src="([^"]+)"`)
+	ms := re.FindAllStringSubmatch(page, -1)
+	if len(ms) < 10 {
+		t.Fatalf("only %d cited facts; the walkthrough should cite its sources", len(ms))
+	}
+	for _, m := range ms {
+		ref := html.UnescapeString(m[1])
+		file, token, ok := strings.Cut(ref, "|")
+		if !ok || token == "" {
+			t.Errorf("data-src %q: want path|token", ref)
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join("..", filepath.FromSlash(file)))
+		if err != nil {
+			t.Errorf("data-src %q: %v", ref, err)
+			continue
+		}
+		if !strings.Contains(string(body), token) {
+			t.Errorf("data-src %q: %s no longer contains %q", ref, file, token)
+		}
+	}
+}
+
+// TestLocalLinks: local href/src targets exist, including the screenshot
+// gallery and the guide (fragments into other pages: TestPageLinks).
+func TestLocalLinks(t *testing.T) {
+	page := read(t, "index.html")
+	re := regexp.MustCompile(`\s(?:href|src)="([^"#]+)(?:#[^"]*)?"`)
+	for _, m := range re.FindAllStringSubmatch(page, -1) {
+		u := m[1]
+		switch {
+		case strings.HasPrefix(u, "https://eridian.cloud/"):
+			continue
+		case strings.Contains(u, "://"), strings.HasPrefix(u, "//"):
+			t.Errorf("external reference %q: the site must work offline", u)
+			continue
+		}
+		if _, err := os.Stat(filepath.FromSlash(u)); err != nil {
+			t.Errorf("broken local reference %q", u)
+		}
+	}
+	for _, id := range regexp.MustCompile(`href="#([^"]+)"`).FindAllStringSubmatch(page, -1) {
+		if !strings.Contains(page, `id="`+id[1]+`"`) {
+			t.Errorf("anchor #%s has no target", id[1])
+		}
+	}
+}
+
+// TestDownloadsViaDownloadPage: packages are published on the download page
+// (site/download/, checked by its own test). The homepage and the playground
+// send visitors there and never link to a package file themselves.
+func TestDownloadsViaDownloadPage(t *testing.T) {
+	re := regexp.MustCompile(`href="[^"]*\.(?:deb|rpm|msi|exe|zip|tar\.gz)"`)
+	for p, link := range map[string]string{"index.html": "download/index.html", "playground/index.html": "../download/index.html"} {
+		page := read(t, filepath.FromSlash(p))
+		if m := re.FindString(page); m != "" {
+			t.Errorf("%s: direct download link %s: link to the download page instead", p, m)
+		}
+		if !strings.Contains(page, `href="`+link+`"`) {
+			t.Errorf("%s: no link to %s", p, link)
+		}
+	}
+}
+
+// TestCommandsExist: every `eridian <cmd>` on the homepage (inline code or a
+// "$ eridian ..." terminal line) is a command the CLI dispatches. The full
+// command table is on guide/reference.html and is checked by
+// site/guide/guide_test.go.
+func TestCommandsExist(t *testing.T) {
+	page := read(t, "index.html")
+	cli := read(t, filepath.Join("..", "internal", "cli", "cli.go"))
+	re := regexp.MustCompile(`(?:<code>|<b>\$</b> )eridian ([a-z-]+)`)
+	seen := map[string]bool{}
+	for _, m := range re.FindAllStringSubmatch(page, -1) {
+		seen[m[1]] = true
+	}
+	if len(seen) == 0 {
+		t.Fatal("no commands shown")
+	}
+	for c := range seen {
+		if !strings.Contains(cli, `case "`+c+`"`) && !strings.Contains(cli, `case "`+c+`",`) {
+			t.Errorf("eridian %s: not dispatched by internal/cli/cli.go", c)
+		}
+	}
+}
+
+// TestDemoStatuses: the answers the homepage's publish demo shows are ones
+// the lookup really writes.
+func TestDemoStatuses(t *testing.T) {
+	lookup := read(t, filepath.Join("..", "internal", "routing", "lookup.go"))
+	js := read(t, filepath.Join("assets", "home.js"))
+	for shown, name := range map[string]string{
+		"A lookup answers 307": "StatusTemporaryRedirect", "404 Not Found": "StatusNotFound",
+	} {
+		if !strings.Contains(js, shown) {
+			t.Errorf("home.js no longer shows %q", shown)
+		}
+		if !strings.Contains(lookup, "http."+name) {
+			t.Errorf("%s (%s) not written by internal/routing/lookup.go", shown, name)
+		}
+	}
+	const msg = "no zone route for this host and path"
+	if !strings.Contains(js, msg) || !strings.Contains(lookup, msg) {
+		t.Errorf("%q must be shown by home.js and written by lookup.go", msg)
+	}
+}

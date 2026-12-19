@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiError } from "../api/client";
-import type { MeridianEvent } from "../api/types";
+import type { EridianEvent } from "../api/types";
 import { linkHandler } from "../router";
 import { when } from "../servers/common";
 import { toApiError } from "../setup";
+import { EntryList, EntryRow } from "../ui";
 import type { Subject } from "./api";
-import { actorLabel, eventSummary, subjectHref, subjectKindLabel, type Tone } from "./model";
+import { actorLabel, eventSummary, fieldRows, subjectHref, subjectKindLabel, type Tone } from "./model";
+import "./ops.css";
 
 export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
@@ -123,20 +125,26 @@ export function MoreButton({ paged, label }: { paged: Pick<Paged<unknown, never>
   );
 }
 
-/** Redacted JSON document (payload, result). */
+/** A redacted document (job payload, result) as labelled fields; wire-format schema keys are not shown. */
 export function Json({ value, label }: { value: unknown; label: string }) {
-  if (value === undefined || value === null) return null;
+  const rows = fieldRows(value);
+  if (!rows.length) return null;
   return (
-    <details className="json">
+    <details className="json ops-fields">
       <summary>{label}</summary>
-      <pre className="mono small" tabIndex={0} aria-label={label}>
-        {JSON.stringify(value, null, 2)}
-      </pre>
+      <dl className="kv compact">
+        {rows.map((r, i) => (
+          <div key={`${r.label}-${i}`}>
+            <dt>{r.label}</dt>
+            <dd className="break">{r.value}</dd>
+          </div>
+        ))}
+      </dl>
     </details>
   );
 }
 
-/** Audit events as a list; subject links are shown unless hideSubject. */
+/** Audit events as compact entry rows; subject links are shown unless hideSubject. */
 export function EventList({
   events,
   label,
@@ -144,7 +152,7 @@ export function EventList({
   userName,
   subjectName,
 }: {
-  events: MeridianEvent[];
+  events: EridianEvent[];
   label: string;
   hideSubject?: boolean;
   userName?: (id: string) => string | undefined;
@@ -152,33 +160,44 @@ export function EventList({
   subjectName?: (s: Subject) => string | undefined;
 }) {
   return (
-    <ol className="activity" aria-label={label}>
+    <EntryList label={label}>
       {events.map((ev) => {
         const d = eventSummary(ev);
         return (
-          <li key={ev.id}>
-            <span className={d.bad ? "bad-text" : undefined}>
-              <strong>{d.title}</strong>
-            </span>
-            {d.detail ? <span className="muted small"> · {d.detail}</span> : null}
-            <span className="small">
-              {hideSubject ? null : (
-                <>
-                  <SubjectLink subject={ev.subject} name={subjectName?.(ev.subject)} />
-                  {" · "}
-                </>
-              )}
-              <span className="muted">
-                by {actorLabel(ev, userName)} · <code>{ev.type}</code>
-              </span>
-            </span>
-            <time className="muted small" dateTime={ev.time}>
-              {when(ev.time)}
-            </time>
-          </li>
+          <EntryRow
+            key={ev.id}
+            tone={d.bad ? "bad" : "muted"}
+            primary={d.title}
+            secondary={
+              <>
+                {hideSubject ? null : (
+                  <>
+                    <SubjectLink subject={ev.subject} name={subjectName?.(ev.subject)} />
+                    {" · "}
+                  </>
+                )}
+                by {actorLabel(ev, userName)}
+                {d.detail ? ` · ${d.detail}` : ""}
+              </>
+            }
+            meta={
+              <time className="muted small" dateTime={ev.time} title={ev.type}>
+                {when(ev.time)}
+              </time>
+            }
+          />
         );
       })}
-    </ol>
+    </EntryList>
+  );
+}
+
+/** One line that truncates with an ellipsis; the full text is the tooltip. */
+export function Clip({ text }: { text: string }) {
+  return (
+    <span className="ops-clip" title={text}>
+      {text}
+    </span>
   );
 }
 

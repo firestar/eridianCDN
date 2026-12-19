@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Credential is the content of a configured credential file, read when a
@@ -35,13 +35,13 @@ type Bootstrap struct {
 	Token       string
 	NodeName    string
 	Roles       []apiv1.Role
-	// Packages install Meridian on images that do not include it
+	// Packages install Eridian on images that do not include it
 	// (controller.cloud.packages); the script picks the one matching the
 	// instance's OS, architecture and package manager.
 	Packages []Package
 }
 
-// Package is a Meridian package an instance may download on first boot.
+// Package is an Eridian package an instance may download on first boot.
 type Package struct {
 	OS     string // linux, windows
 	Arch   string // amd64, arm64
@@ -64,8 +64,8 @@ type CreateRequest struct {
 	Size    string
 	Network string
 	DiskGiB int
-	// Tags label the instance (meridian-provision, meridian-server,
-	// meridian-account) so cleanup and operators can find it.
+	// Tags label the instance (eridian-provision, eridian-server,
+	// eridian-account) so cleanup and operators can find it.
 	Tags      map[string]string
 	Bootstrap Bootstrap
 }

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func cloudConfig(t *testing.T) *Config {
@@ -24,9 +24,9 @@ func cloudConfig(t *testing.T) *Config {
 			{Name: "gcp-dev", Provider: apiv1.CloudGCP, File: filepath.Join(dir, "gcp-dev.json")},
 		},
 		Packages: []CloudPackage{
-			{OS: "linux", Arch: "amd64", URL: "https://pkg.example.internal/meridian_1.0_amd64.deb", SHA256: strings.Repeat("ab", 32)},
-			{OS: "linux", Arch: "amd64", URL: "https://pkg.example.internal/meridian-1.0.x86_64.rpm", SHA256: strings.Repeat("cd", 32)},
-			{OS: "windows", Arch: "amd64", URL: "https://pkg.example.internal/meridian-1.0-x64.msi", SHA256: strings.Repeat("ef", 32)},
+			{OS: "linux", Arch: "amd64", URL: "https://pkg.example.internal/eridian_1.0_amd64.deb", SHA256: strings.Repeat("ab", 32)},
+			{OS: "linux", Arch: "amd64", URL: "https://pkg.example.internal/eridian-1.0.x86_64.rpm", SHA256: strings.Repeat("cd", 32)},
+			{OS: "windows", Arch: "amd64", URL: "https://pkg.example.internal/eridian-1.0-x64.msi", SHA256: strings.Repeat("ef", 32)},
 		},
 	}
 	return c

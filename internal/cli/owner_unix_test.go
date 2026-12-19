@@ -89,15 +89,15 @@ func TestMatchDataOwnerAsRoot(t *testing.T) {
 	}
 }
 
-// TestEnrollAsRootChownsNodeDir: `meridian enroll` under root hands the node
+// TestEnrollAsRootChownsNodeDir: `eridian enroll` under root hands the node
 // directory it created to the data directory owner even when enrollment
-// fails, so meridian.service (User=meridian) can use it afterwards.
+// fails, so eridian.service (User=eridian) can use it afterwards.
 func TestEnrollAsRootChownsNodeDir(t *testing.T) {
 	dir := t.TempDir()
 	data := filepath.Join(dir, "a")
 	os.MkdirAll(data, 0o750)
 	cfg := filepath.Join(dir, "agent.json")
-	os.WriteFile(cfg, []byte(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":"`+data+`","controller_url":"https://127.0.0.1:1","agent":{}}`), 0o600)
+	os.WriteFile(cfg, []byte(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":"`+data+`","controller_url":"https://127.0.0.1:1","agent":{}}`), 0o600)
 	got := stubRoot(t)
 	if code, _, errOut := run(t, "enroll", "--config", cfg, "--token", "not-a-token"); code != ExitError {
 		t.Fatalf("enroll: %d %q", code, errOut)

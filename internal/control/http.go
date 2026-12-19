@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 64 << 10
@@ -84,7 +84,7 @@ func page[T any](items []T, limit int, cursor func(T) string) apiv1.Page[T] {
 // NodeRoutes registers the control stream on the controller's mutual-TLS
 // node listener:
 //
-//	POST /node/v1/control   meridian.heartbeat/v1 -> meridian.control/v1 (long poll)
+//	POST /node/v1/control   eridian.heartbeat/v1 -> eridian.control/v1 (long poll)
 func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 	mux.Handle("POST /node/v1/control", na.RequireNode(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -136,17 +136,17 @@ func ResolvePeerAddress(addr, remote string) string {
 // Routes registers the operator API on the controller's /api/ mux (behind
 // auth.Service.Protect):
 //
-//	GET    /api/v1/sites                     Page[meridian.site/v1] (after, limit)
-//	POST   /api/v1/sites                     meridian.site_request/v1 -> 201 meridian.site/v1
-//	GET    /api/v1/sites/{id}                meridian.site/v1 + ETag
-//	PUT    /api/v1/sites/{id}                If-Match + meridian.site_request/v1 -> meridian.site/v1
+//	GET    /api/v1/sites                     Page[eridian.site/v1] (after, limit)
+//	POST   /api/v1/sites                     eridian.site_request/v1 -> 201 eridian.site/v1
+//	GET    /api/v1/sites/{id}                eridian.site/v1 + ETag
+//	PUT    /api/v1/sites/{id}                If-Match + eridian.site_request/v1 -> eridian.site/v1
 //	DELETE /api/v1/sites/{id}                If-Match; refused while nodes are in the site -> 204
-//	(same for /api/v1/groups with meridian.group/v1 and meridian.group_request/v1)
-//	POST   /api/v1/nodes/{id}/assignment     If-Match + meridian.node_assignment/v1 -> meridian.node/v1
-//	POST   /api/v1/nodes/{id}/maintenance    If-Match + meridian.node_maintenance/v1 -> meridian.node/v1
-//	POST   /api/v1/nodes/{id}/delivery       If-Match + meridian.node_delivery/v1 -> meridian.node/v1
-//	GET    /api/v1/nodes/{id}/health         meridian.node_health/v1
-//	GET    /api/v1/node-health               Page[meridian.node_health/v1] (after, limit, connectivity)
+//	(same for /api/v1/groups with eridian.group/v1 and eridian.group_request/v1)
+//	POST   /api/v1/nodes/{id}/assignment     If-Match + eridian.node_assignment/v1 -> eridian.node/v1
+//	POST   /api/v1/nodes/{id}/maintenance    If-Match + eridian.node_maintenance/v1 -> eridian.node/v1
+//	POST   /api/v1/nodes/{id}/delivery       If-Match + eridian.node_delivery/v1 -> eridian.node/v1
+//	GET    /api/v1/nodes/{id}/health         eridian.node_health/v1
+//	GET    /api/v1/node-health               Page[eridian.node_health/v1] (after, limit, connectivity)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -155,20 +155,21 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	read := func(h http.HandlerFunc) http.Handler { return a.Require(auth.PermClusterRead, h) }
 	edit := func(h http.HandlerFunc) http.Handler { return a.Require(auth.PermClusterEdit, h) }
 
-	// Sites and groups share one shape.
+	// Sites and groups share one shape; requests travel as a SiteRequest
+	// (groups ignore the location fields).
 	type labelAPI struct {
 		path, reqSchema string
-		create          func(context.Context, apiv1.Actor, string, string) (any, uint64, error)
+		create          func(context.Context, apiv1.Actor, apiv1.SiteRequest) (any, uint64, error)
 		get             func(context.Context, string) (any, uint64, error)
 		list            func(context.Context, string, int) (any, error)
-		update          func(context.Context, apiv1.Actor, string, uint64, string, string) (any, uint64, error)
+		update          func(context.Context, apiv1.Actor, string, uint64, apiv1.SiteRequest) (any, uint64, error)
 		del             func(context.Context, apiv1.Actor, string, uint64) error
 	}
 	labels := []labelAPI{
 		{
 			path: "/api/v1/sites", reqSchema: apiv1.SchemaSiteRequest,
-			create: func(ctx context.Context, ac apiv1.Actor, name, desc string) (any, uint64, error) {
-				v, err := s.CreateSite(ctx, ac, apiv1.SiteRequest{Name: name, Description: desc})
+			create: func(ctx context.Context, ac apiv1.Actor, req apiv1.SiteRequest) (any, uint64, error) {
+				v, err := s.CreateSite(ctx, ac, req)
 				return v, v.Revision, err
 			},
 			get: func(ctx context.Context, id string) (any, uint64, error) {
@@ -179,16 +180,16 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 				v, err := s.ListSites(ctx, after, limit)
 				return page(v, limit, func(x apiv1.Site) string { return x.ID }), err
 			},
-			update: func(ctx context.Context, ac apiv1.Actor, id string, rev uint64, name, desc string) (any, uint64, error) {
-				v, err := s.UpdateSite(ctx, ac, id, rev, apiv1.SiteRequest{Name: name, Description: desc})
+			update: func(ctx context.Context, ac apiv1.Actor, id string, rev uint64, req apiv1.SiteRequest) (any, uint64, error) {
+				v, err := s.UpdateSite(ctx, ac, id, rev, req)
 				return v, v.Revision, err
 			},
 			del: s.DeleteSite,
 		},
 		{
 			path: "/api/v1/groups", reqSchema: apiv1.SchemaGroupRequest,
-			create: func(ctx context.Context, ac apiv1.Actor, name, desc string) (any, uint64, error) {
-				v, err := s.CreateGroup(ctx, ac, apiv1.GroupRequest{Name: name, Description: desc})
+			create: func(ctx context.Context, ac apiv1.Actor, req apiv1.SiteRequest) (any, uint64, error) {
+				v, err := s.CreateGroup(ctx, ac, apiv1.GroupRequest{Name: req.Name, Description: req.Description})
 				return v, v.Revision, err
 			},
 			get: func(ctx context.Context, id string) (any, uint64, error) {
@@ -199,24 +200,23 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 				v, err := s.ListGroups(ctx, after, limit)
 				return page(v, limit, func(x apiv1.Group) string { return x.ID }), err
 			},
-			update: func(ctx context.Context, ac apiv1.Actor, id string, rev uint64, name, desc string) (any, uint64, error) {
-				v, err := s.UpdateGroup(ctx, ac, id, rev, apiv1.GroupRequest{Name: name, Description: desc})
+			update: func(ctx context.Context, ac apiv1.Actor, id string, rev uint64, req apiv1.SiteRequest) (any, uint64, error) {
+				v, err := s.UpdateGroup(ctx, ac, id, rev, apiv1.GroupRequest{Name: req.Name, Description: req.Description})
 				return v, v.Revision, err
 			},
 			del: s.DeleteGroup,
 		},
 	}
 	for _, l := range labels {
-		readReq := func(w http.ResponseWriter, r *http.Request) (string, string, error) {
-			// SiteRequest and GroupRequest share fields; decode as either.
+		readReq := func(w http.ResponseWriter, r *http.Request) (apiv1.SiteRequest, error) {
 			if l.reqSchema == apiv1.SchemaSiteRequest {
 				var req apiv1.SiteRequest
 				err := readJSON(w, r, l.reqSchema, &req)
-				return req.Name, req.Description, err
+				return req, err
 			}
 			var req apiv1.GroupRequest
 			err := readJSON(w, r, l.reqSchema, &req)
-			return req.Name, req.Description, err
+			return apiv1.SiteRequest{Name: req.Name, Description: req.Description}, err
 		}
 		mux.Handle("GET "+l.path, read(func(w http.ResponseWriter, r *http.Request) {
 			after, limit, err := pageParams(r)
@@ -232,12 +232,12 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			httpapi.WriteJSON(w, http.StatusOK, p)
 		}))
 		mux.Handle("POST "+l.path, edit(func(w http.ResponseWriter, r *http.Request) {
-			name, desc, err := readReq(w, r)
+			req, err := readReq(w, r)
 			if err != nil {
 				httpapi.WriteError(w, err)
 				return
 			}
-			v, rev, err := l.create(r.Context(), actor(r), name, desc)
+			v, rev, err := l.create(r.Context(), actor(r), req)
 			if err != nil {
 				httpapi.WriteError(w, err)
 				return
@@ -258,12 +258,12 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 				httpapi.WriteError(w, err)
 				return
 			}
-			name, desc, err := readReq(w, r)
+			req, err := readReq(w, r)
 			if err != nil {
 				httpapi.WriteError(w, err)
 				return
 			}
-			v, nrev, err := l.update(r.Context(), actor(r), r.PathValue("id"), rev, name, desc)
+			v, nrev, err := l.update(r.Context(), actor(r), r.PathValue("id"), rev, req)
 			if err != nil {
 				httpapi.WriteError(w, err)
 				return
@@ -372,4 +372,6 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		w.Header().Set("Cache-Control", "no-store")
 		httpapi.WriteJSON(w, http.StatusOK, apiv1.Page[apiv1.NodeHealth]{Items: items, NextCursor: cursor})
 	}))
+	// Bulk retry of pending configuration (v25 console).
+	s.RetryRoutes(mux, a)
 }

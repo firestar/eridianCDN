@@ -3,7 +3,7 @@ package publish
 import (
 	"slices"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Selects reports whether targets t select node n (site, group or node ID)

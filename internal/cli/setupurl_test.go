@@ -17,7 +17,7 @@ func TestPackageConfigAndSetupURL(t *testing.T) {
 			t.Fatalf("example %v: %d %s", args, code, errOut)
 		}
 		p := filepath.Join(dir, name)
-		cfg := strings.ReplaceAll(out, `"/var/lib/meridian"`, `"`+filepath.ToSlash(filepath.Join(dir, "data"))+`"`)
+		cfg := strings.ReplaceAll(out, `"/var/lib/eridian"`, `"`+filepath.ToSlash(filepath.Join(dir, "data"))+`"`)
 		if err := os.WriteFile(p, []byte(cfg), 0o600); err != nil {
 			t.Fatal(err)
 		}

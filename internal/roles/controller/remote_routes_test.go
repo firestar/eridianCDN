@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/enroll/remote"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/enroll/remote"
+	"eridian/internal/httpapi"
 )
 
-// TestRemoteEnrollmentThroughControllerRoutes drives Meridian-initiated
+// TestRemoteEnrollmentThroughControllerRoutes drives Eridian-initiated
 // enrollment of a preinstalled agent through the operator API: configured
 // targets only, CSRF, If-Match, callback, fingerprint-confirmed approval.
 func TestRemoteEnrollmentThroughControllerRoutes(t *testing.T) {

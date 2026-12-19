@@ -31,7 +31,7 @@ describe("link policy form", () => {
 
   it("round-trips a stored policy", () => {
     const p: LinkPolicy = {
-      schema: "meridian.link_policy/v1",
+      schema: "eridian.link_policy/v1",
       id: "lnk_1",
       revision: 2,
       created_at: "",

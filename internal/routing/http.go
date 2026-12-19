@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 64 << 10
@@ -51,12 +51,12 @@ func writeDoc(w http.ResponseWriter, status int, rev uint64, v any) {
 // Routes registers the zone route API on the controller's /api/ mux
 // (behind auth.Service.Protect; session + CSRF; cluster.read / cluster.edit):
 //
-//	GET    /api/v1/zones            Page[meridian.zone_route/v1] (after, limit, service_id)
-//	POST   /api/v1/zones            meridian.zone_route_request/v1 -> 201 meridian.zone_route/v1
-//	GET    /api/v1/zones/{id}       meridian.zone_route/v1 + ETag
-//	PUT    /api/v1/zones/{id}       If-Match + meridian.zone_route_request/v1 -> meridian.zone_route/v1
+//	GET    /api/v1/zones            Page[eridian.zone_route/v1] (after, limit, service_id)
+//	POST   /api/v1/zones            eridian.zone_route_request/v1 -> 201 eridian.zone_route/v1
+//	GET    /api/v1/zones/{id}       eridian.zone_route/v1 + ETag
+//	PUT    /api/v1/zones/{id}       If-Match + eridian.zone_route_request/v1 -> eridian.zone_route/v1
 //	DELETE /api/v1/zones/{id}       If-Match -> 204
-//	POST   /api/v1/zones/{id}/test  meridian.route_test_request/v1 -> meridian.route_test/v1 (card 17)
+//	POST   /api/v1/zones/{id}/test  eridian.route_test_request/v1 -> eridian.route_test/v1 (card 17)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())

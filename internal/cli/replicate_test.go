@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestReplicationEndToEnd runs a controller and two enrolled agents as
-// `meridian run` processes, places one share on both through the API
+// `eridian run` processes, places one share on both through the API
 // (source read_write with a peer listener, receiver receive_only without
 // one) and waits for a file written on the source to appear, verified,
 // on the receiver. Content never passes the controller.
@@ -28,7 +28,7 @@ func TestReplicationEndToEnd(t *testing.T) {
 	dir := t.TempDir()
 	srcDir, dstDir := filepath.Join(dir, "src-share"), filepath.Join(dir, "dst-share")
 	os.MkdirAll(srcDir, 0o755)
-	payload := bytes.Repeat([]byte("meridian replication "), 300_000) // ~6 MiB, two chunks
+	payload := bytes.Repeat([]byte("eridian replication "), 300_000) // ~6 MiB, two chunks
 	os.MkdirAll(filepath.Join(srcDir, "site"), 0o755)
 	os.WriteFile(filepath.Join(srcDir, "site", "index.html"), []byte("<h1>hello</h1>"), 0o644)
 	os.WriteFile(filepath.Join(srcDir, "big.bin"), payload, 0o644)
@@ -37,11 +37,11 @@ func TestReplicationEndToEnd(t *testing.T) {
 	os.Chtimes(filepath.Join(srcDir, "big.bin"), old, old)
 
 	ctlCfg := filepath.Join(dir, "ctl.json")
-	os.WriteFile(ctlCfg, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,
+	os.WriteFile(ctlCfg, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller":{"listen":%q,"node_listen":%q}}`, filepath.Join(dir, "controller"), apiAddr, nodeAddr)), 0o600)
 	agentCfg := func(name, agent string) string {
 		p := filepath.Join(dir, name+".json")
-		os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":%q,
+		os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":%q,
 			"shutdown_timeout":"5s","controller_url":"https://%s","agent":%s}`, filepath.Join(dir, name), nodeAddr, agent)), 0o600)
 		return p
 	}
@@ -174,7 +174,7 @@ func TestReplicationEndToEnd(t *testing.T) {
 	if json.Unmarshal(body, &n) != nil || n.PeerAddress != peerAddr {
 		t.Errorf("source peer address %q, want %q", n.PeerAddress, peerAddr)
 	}
-	if ents, _ := os.ReadDir(filepath.Join(dstDir, ".meridian-partial-staging")); len(ents) != 0 {
+	if ents, _ := os.ReadDir(filepath.Join(dstDir, ".eridian-partial-staging")); len(ents) != 0 {
 		t.Errorf("staging leftovers: %v", ents)
 	}
 	// /healthz on the peer listener still answers plain HTTP.

@@ -9,7 +9,7 @@ import (
 
 // TLS certificates and listener options (card 27).
 //
-// A certificate (meridian.certificate/v1, resource "certificate") is either
+// A certificate (eridian.certificate/v1, resource "certificate") is either
 // managed — issued and renewed by the controller over ACME, domain control
 // proven with HTTP-01 challenges that the edges answer on their plain HTTP
 // listener — or imported from PEM. Each keeps its active version (Current)
@@ -27,8 +27,8 @@ import (
 
 // Certificate schema identifiers.
 const (
-	SchemaCertificate        = "meridian.certificate/v1"
-	SchemaCertificateRequest = "meridian.certificate_request/v1"
+	SchemaCertificate        = "eridian.certificate/v1"
+	SchemaCertificateRequest = "eridian.certificate_request/v1"
 )
 
 // Certificate resource kinds.
@@ -113,7 +113,7 @@ type CertificateRenewal struct {
 	Requested bool `json:"requested,omitempty"`
 }
 
-// Certificate is a TLS certificate (meridian.certificate/v1).
+// Certificate is a TLS certificate (eridian.certificate/v1).
 type Certificate struct {
 	Schema string            `json:"schema"`
 	ID     string            `json:"id"` // crt_...
@@ -133,7 +133,7 @@ type Certificate struct {
 }
 
 // CertificateRequest creates or replaces a certificate
-// (meridian.certificate_request/v1). Managed: name, domains. Imported:
+// (eridian.certificate_request/v1). Managed: name, domains. Imported:
 // name, certificate_pem (leaf first, then intermediates) and
 // private_key_pem; a PUT with new PEM installs a new version, a PUT with
 // neither keeps the current one. The source of an existing certificate

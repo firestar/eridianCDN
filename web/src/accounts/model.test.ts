@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Customer, EffectivePermissions, MeridianEvent, Service } from "../api/types";
+import type { Customer, EffectivePermissions, EridianEvent, Service } from "../api/types";
 import { groupSecret } from "./MyAccount";
 import {
   browserOf,
@@ -15,7 +15,7 @@ import {
 } from "./model";
 
 const svc = (id: string, domains: string[], share: string, customer = "cust_a"): Service => ({
-  schema: "meridian.service/v1",
+  schema: "eridian.service/v1",
   id,
   name: id,
   domains,
@@ -27,7 +27,7 @@ const svc = (id: string, domains: string[], share: string, customer = "cust_a"):
 });
 
 const cust = (over: Partial<Customer> = {}): Customer => ({
-  schema: "meridian.customer/v1",
+  schema: "eridian.customer/v1",
   id: "cust_a",
   name: "Alpha",
   email: "ops@alpha.test",
@@ -37,7 +37,7 @@ const cust = (over: Partial<Customer> = {}): Customer => ({
   suspended: false,
   revision: 3,
   state: "active",
-  usage: { schema: "meridian.customer_usage/v1", customer_id: "cust_a", period: "2026-12", start: "", end: "", requests: 500, bytes: 10 },
+  usage: { schema: "eridian.customer_usage/v1", customer_id: "cust_a", period: "2026-12", start: "", end: "", requests: 500, bytes: 10 },
   ...over,
 });
 
@@ -94,7 +94,7 @@ describe("customer state and impact", () => {
 
 describe("permissions and history", () => {
   const eff = (granted: string[]): EffectivePermissions => ({
-    schema: "meridian.effective_permissions/v1",
+    schema: "eridian.effective_permissions/v1",
     user_id: "usr_x",
     role: "operator",
     status: "active",
@@ -109,8 +109,8 @@ describe("permissions and history", () => {
     });
   });
   it("describes access events", () => {
-    const ev = (type: string, data: Record<string, unknown>): MeridianEvent => ({
-      schema: "meridian.event/v1",
+    const ev = (type: string, data: Record<string, unknown>): EridianEvent => ({
+      schema: "eridian.event/v1",
       id: "evt_1",
       seq: 1,
       time: "2026-12-18T00:00:00Z",

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/roles"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/roles"
 )
 
 func TestIdentityIsStableAndAcceptorIsWired(t *testing.T) {
@@ -20,7 +20,7 @@ func TestIdentityIsStableAndAcceptorIsWired(t *testing.T) {
 	cfg.ControllerURL = "https://ctl.example.internal:7404"
 	cfg.AcceptEnrollment = &config.AcceptEnrollment{Listen: "127.0.0.1:0", ControllerCA: "sha256:" + strings.Repeat("ab", 32)}
 	b, _ := json.Marshal(cfg)
-	path := filepath.Join(dir, "meridian.json")
+	path := filepath.Join(dir, "eridian.json")
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}

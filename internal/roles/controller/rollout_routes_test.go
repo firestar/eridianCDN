@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
 )
 
 // TestRolloutEndToEnd drives staged rollouts through the API exactly as

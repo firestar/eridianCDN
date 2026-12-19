@@ -3,11 +3,11 @@ package controller
 import (
 	"log/slog"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/ops"
-	"meridian/internal/telemetry"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/ops"
+	"eridian/internal/telemetry"
 )
 
 // OpsLinks lists every directional node link's current health for

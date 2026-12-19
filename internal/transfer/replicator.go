@@ -17,9 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
-	"meridian/internal/placement"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
+	"eridian/internal/placement"
 )
 
 // Replicator defaults.
@@ -161,6 +161,27 @@ type problem struct {
 type counters struct {
 	files, bytes, chunks, corruptChunks, resumedBytes, diskFull, failures, evicted atomic.Int64
 	conflicts, deletions                                                           atomic.Int64 // card 24
+	// shareBytes are chunk bytes received per share (v25 console rate).
+	shareMu    sync.Mutex
+	shareBytes map[string]uint64
+}
+
+func (c *counters) addShare(id string, n int64) {
+	if n <= 0 {
+		return
+	}
+	c.shareMu.Lock()
+	if c.shareBytes == nil {
+		c.shareBytes = map[string]uint64{}
+	}
+	c.shareBytes[id] += uint64(n)
+	c.shareMu.Unlock()
+}
+
+func (c *counters) shareReceived(id string) uint64 {
+	c.shareMu.Lock()
+	defer c.shareMu.Unlock()
+	return c.shareBytes[id]
 }
 
 // Stats is a snapshot of the replicator's counters.

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Card 24 state: peers' tombstones and version vectors, detected

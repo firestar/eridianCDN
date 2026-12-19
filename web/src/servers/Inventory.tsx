@@ -1,22 +1,32 @@
 // Server inventory: server-side filtered and paginated, selection across
-// pages, bulk review and per-node results (card 23).
+// pages, bulk review and per-node results (card 23). v25 layout: page head
+// with Add server, one-row filter bar (the rest under "More filters"), and
+// one table card whose head row carries bulk actions and the pager.
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { api, type ApiError } from "../api/client";
-import type { FleetActionKind, FleetActionResult, FleetActionTarget, FleetNode, FleetPage, FleetQuery, Session } from "../api/types";
+import type {
+  Connectivity,
+  FleetActionKind,
+  FleetActionResult,
+  FleetActionTarget,
+  FleetNode,
+  FleetPage,
+  FleetQuery,
+  MembershipState,
+  Session,
+} from "../api/types";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
 import { linkHandler, navigate } from "../router";
 import { Field, InlineError, toApiError } from "../setup";
-import { useMedia } from "../hooks";
+import { PageHeader } from "../ui";
 import {
   actionInfo,
+  addServerLink,
   canEdit,
-  ConnLabel,
-  DeliveryBadge,
-  inventoryLink,
-  MembershipBadge,
   nodePath,
+  NodeStatusBadges,
   normFingerprint,
   parseQuery,
   queryString,
@@ -44,7 +54,19 @@ function toSel(f: FleetNode): Sel {
 }
 
 /** The inventory list; filters live in the URL so detail links come back to them. */
-export function Inventory({ session, labels, search }: { session: Session; labels: Labels; search: string }) {
+export function Inventory({
+  session,
+  labels,
+  search,
+  title,
+  headingRef,
+}: {
+  session: Session;
+  labels: Labels;
+  search: string;
+  title: string;
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
   const fleetQuery = useMemo(() => parseQuery(search), [search]);
   const edit = canEdit(session);
   const [size, setSize] = useState(50);
@@ -140,327 +162,344 @@ export function Inventory({ session, labels, search }: { session: Session; label
   const siteOptions: ComboOption[] = [
     { value: "", label: "All sites" },
     { value: "none", label: "No site" },
-    ...labels.sites.map((s) => ({ value: s.id, label: s.name, hint: s.id })),
+    ...labels.sites.map((s) => ({ value: s.id, label: s.name })),
   ];
-  const groupOptions: ComboOption[] = [{ value: "", label: "All groups" }, ...labels.groups.map((g) => ({ value: g.id, label: g.name, hint: g.id }))];
-  const shareOptions: ComboOption[] = [{ value: "", label: "All shares" }, ...labels.shares.map((s) => ({ value: s.id, label: s.name, hint: s.id }))];
-  const activeFilters = Object.values(fleetQuery).filter(Boolean).length;
-  const anyFilter = activeFilters > 0;
-  const mobile = useMedia("(max-width: 760px)");
+  const groupOptions: ComboOption[] = [{ value: "", label: "All groups" }, ...labels.groups.map((g) => ({ value: g.id, label: g.name }))];
+  const shareOptions: ComboOption[] = [{ value: "", label: "All shares" }, ...labels.shares.map((s) => ({ value: s.id, label: s.name }))];
+  const anyFilter = Object.values(fleetQuery).some(Boolean);
   const c = data?.counts;
-  const quick: [string, number | undefined, FleetQuery][] = [
-    ["Awaiting approval", c?.pending, { membership: "pending" }],
-    ["Delivery held", c?.held, { delivery: "held" }],
-    ["Serving", c?.active, { delivery: "active" }],
-    ["Draining", c?.draining, { delivery: "draining" }],
-    ["Maintenance", c?.maintenance, { maintenance: "true" }],
-    ["Stale", c?.stale, { connectivity: "stale" }],
-    ["Offline", c?.offline, { connectivity: "offline" }],
-    ["Never connected", c?.unknown, { connectivity: "unknown" }],
-  ];
+  const cnt = (n?: number) => (n === undefined ? "" : ` (${n})`);
+  // "Status" is connectivity, or a membership that is not "approved".
+  const statusValue =
+    fleetQuery.membership && fleetQuery.membership !== "approved"
+      ? `m:${fleetQuery.membership}`
+      : fleetQuery.connectivity
+        ? `c:${fleetQuery.connectivity}`
+        : "";
+  const setStatus = (v: string) => {
+    const next: FleetQuery = { ...fleetQuery };
+    if (v.startsWith("m:")) {
+      next.membership = v.slice(2) as MembershipState;
+      next.connectivity = "";
+    } else {
+      next.connectivity = v.slice(2) as Connectivity | "";
+      if (next.membership && next.membership !== "approved") next.membership = "";
+    }
+    navigate(`${SERVERS}${queryString(next)}#inventory`);
+  };
+  const moreActive = [fleetQuery.membership === "approved", fleetQuery.delivery, fleetQuery.maintenance, fleetQuery.role, fleetQuery.os].filter(Boolean).length;
   const pageNo = cursors.length;
   const pages = data ? Math.max(1, Math.ceil(data.matching / size)) : 1;
+  const qs = queryString(fleetQuery);
+  const sitesHref = `${SERVERS}#sites`;
 
   return (
-    <div className="stack wide">
-      <div className="row-between">
-        <h2 id="area-inventory" tabIndex={-1}>
-          Server inventory
-        </h2>
-        <p className="muted">
+    <>
+      <PageHeader
+        ref={headingRef}
+        title={title}
+        summary={
           <span role="status" aria-live="polite">
-            {data ? `${data.matching} of ${data.total} servers${anyFilter ? " match" : ""}` : ""}
+            {data ? `${data.matching.toLocaleString()} of ${data.total.toLocaleString()} servers${anyFilter ? " match" : ""}` : "Loading servers…"}
           </span>
-          <span aria-hidden="true">{loading && data ? " · refreshing" : ""}</span>
-        </p>
+        }
+        actions={
+          <>
+            <a className="button" href={sitesHref} onClick={linkHandler(sitesHref)}>
+              Sites and groups
+            </a>
+            <a className="button primary" href={addServerLink()} onClick={linkHandler(addServerLink())}>
+              Add server
+            </a>
+          </>
+        }
+      />
+      <div className="sv-page">
+        <form className="sv-filterbar" role="search" aria-label="Filter servers" onSubmit={(e) => e.preventDefault()}>
+          <SearchBox value={fleetQuery.q ?? ""} onChange={(v) => setFilter("q", v, true)} />
+          <Field label="Site">
+            {(p) => <Combobox id={p.id} value={fleetQuery.site ?? ""} options={siteOptions} onChange={(v) => setFilter("site", v)} placeholder="All sites" />}
+          </Field>
+          <Field label="Group">
+            {(p) => <Combobox id={p.id} value={fleetQuery.group ?? ""} options={groupOptions} onChange={(v) => setFilter("group", v)} placeholder="All groups" />}
+          </Field>
+          <Select
+            label="Status"
+            value={statusValue}
+            onChange={setStatus}
+            options={[
+              ["", "All statuses"],
+              ["c:online", `Online${cnt(c?.online)}`],
+              ["c:stale", `Stale${cnt(c?.stale)}`],
+              ["c:offline", `Offline${cnt(c?.offline)}`],
+              ["c:unknown", `Never connected${cnt(c?.unknown)}`],
+              ["m:pending", `Awaiting approval${cnt(c?.pending)}`],
+              ["m:revoked", `Revoked${cnt(c?.revoked)}`],
+              ["m:decommissioned", `Decommissioned${cnt(c?.decommissioned)}`],
+            ]}
+          />
+          <Select
+            label="Version"
+            value={fleetQuery.version ?? ""}
+            onChange={(v) => setFilter("version", v)}
+            options={[["", "All versions"], ...(data?.versions ?? []).map((v): [string, string] => [v, v])]}
+          />
+          <Field label="Share">
+            {(p) => <Combobox id={p.id} value={fleetQuery.share ?? ""} options={shareOptions} onChange={(v) => setFilter("share", v)} placeholder="All shares" />}
+          </Field>
+          <div className="sv-filterbar-end">
+            <MoreFilters active={moreActive}>
+              <Select
+                label="Membership"
+                value={fleetQuery.membership === "approved" ? "approved" : ""}
+                onChange={(v) => setFilter("membership", v)}
+                options={[
+                  ["", "Current (not decommissioned)"],
+                  ["approved", `Approved only${cnt(c?.approved)}`],
+                ]}
+              />
+              <Select
+                label="Delivery"
+                value={fleetQuery.delivery ?? ""}
+                onChange={(v) => setFilter("delivery", v)}
+                options={[
+                  ["", "Any"],
+                  ["active", `Serving${cnt(c?.active)}`],
+                  ["held", `Held${cnt(c?.held)}`],
+                  ["draining", `Draining${cnt(c?.draining)}`],
+                ]}
+              />
+              <Select
+                label="Maintenance"
+                value={fleetQuery.maintenance ?? ""}
+                onChange={(v) => setFilter("maintenance", v)}
+                options={[
+                  ["", "Any"],
+                  ["true", `In maintenance${cnt(c?.maintenance)}`],
+                  ["false", "Not in maintenance"],
+                ]}
+              />
+              <Select
+                label="Role"
+                value={fleetQuery.role ?? ""}
+                onChange={(v) => setFilter("role", v)}
+                options={[
+                  ["", "Any"],
+                  ["agent", "Agent"],
+                  ["edge", "Edge"],
+                  ["lookup", "Lookup"],
+                ]}
+              />
+              <Select
+                label="OS"
+                value={fleetQuery.os ?? ""}
+                onChange={(v) => setFilter("os", v)}
+                options={[
+                  ["", "Any"],
+                  ["linux", "Linux"],
+                  ["windows", "Windows"],
+                ]}
+              />
+            </MoreFilters>
+            <button type="button" disabled={!anyFilter} onClick={() => navigate(`${SERVERS}#inventory`)}>
+              Reset
+            </button>
+          </div>
+        </form>
+
+        {result ? <ResultPanel result={result} onSelectFailed={(ids) => setSelected((prev) => new Map([...prev].filter(([id]) => ids.has(id))))} onClose={() => setResult(null)} /> : null}
+        {error ? <ErrorState error={error} onRetry={reload} /> : null}
+
+        <section className="ui-card sv-tablecard" aria-labelledby="area-inventory">
+          <h2 id="area-inventory" tabIndex={-1} className="visually-hidden">
+            Server inventory
+          </h2>
+          <div className="sv-tablehead">
+            {edit ? (
+              <div className="sv-bulk" aria-label="Bulk actions" role="region">
+                {selected.size ? (
+                  <>
+                    <strong>{selected.size.toLocaleString()} selected</strong>
+                    {data && selected.size < data.matching ? (
+                      <button type="button" className="link" disabled={selecting} onClick={selectAllMatching}>
+                        {selecting ? "Selecting…" : `Select all ${data.matching.toLocaleString()} matching`}
+                      </button>
+                    ) : null}
+                    <button type="button" onClick={() => setSelected(new Map())}>
+                      Clear
+                    </button>
+                    <label className="visually-hidden" htmlFor="bulk-action">
+                      Action for selected servers
+                    </label>
+                    <select id="bulk-action" value={action} onChange={(e) => setAction(e.target.value as FleetActionKind | "")}>
+                      <option value="">Choose an action…</option>
+                      {Object.entries(actionInfo).map(([k, a]) => (
+                        <option key={k} value={k}>
+                          {a.label}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="primary" disabled={!action} onClick={() => action && setReview(action)}>
+                      Review
+                    </button>
+                  </>
+                ) : (
+                  <span className="muted small">Select servers to approve, release, drain, hold, move or decommission them</span>
+                )}
+              </div>
+            ) : null}
+            {data && data.matching > 0 ? (
+              <nav className="sv-pager" aria-label="Inventory pages">
+                {pageNo > 1 ? (
+                  <button type="button" onClick={() => setCursors((cs) => cs.slice(0, -1))}>
+                    Previous
+                  </button>
+                ) : null}
+                <span>
+                  Page {pageNo} of {pages}
+                </span>
+                {data.next_cursor ? (
+                  <button type="button" onClick={() => data.next_cursor && setCursors((cs) => [...cs, data.next_cursor!])}>
+                    Next
+                  </button>
+                ) : null}
+                <label htmlFor="page-size" className="visually-hidden">
+                  Servers per page
+                </label>
+                <select id="page-size" value={size} onChange={(e) => setSize(Number(e.target.value))}>
+                  {PAGE_SIZES.map((s) => (
+                    <option key={s} value={s}>
+                      {s} per page
+                    </option>
+                  ))}
+                </select>
+              </nav>
+            ) : null}
+          </div>
+          {!data && loading ? (
+            <div className="sv-foot">
+              <Loading label="Loading servers" />
+            </div>
+          ) : null}
+          {data && items.length === 0 ? (
+            <div className="sv-foot">
+              <Empty
+                title={data.total === 0 ? "No servers enrolled yet" : "No servers match. Try clearing filters."}
+                action={
+                  data.total === 0 ? (
+                    <a className="button primary" href={addServerLink()} onClick={linkHandler(addServerLink())}>
+                      Add server
+                    </a>
+                  ) : (
+                    <button type="button" onClick={() => navigate(`${SERVERS}#inventory`)}>
+                      Reset filters
+                    </button>
+                  )
+                }
+              />
+            </div>
+          ) : null}
+          {items.length ? (
+            <div className="table-wrap">
+              <table className="table sv-table">
+                <caption className="visually-hidden">Servers, page {pageNo}</caption>
+                <thead>
+                  <tr>
+                    {edit ? (
+                      <th scope="col" className="col-check">
+                        <input type="checkbox" aria-label="Select all servers on this page" checked={allOnPage} onChange={(e) => togglePage(e.target.checked)} />
+                      </th>
+                    ) : null}
+                    <th scope="col">Server</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Site</th>
+                    <th scope="col" className="col-opt">
+                      Group
+                    </th>
+                    <th scope="col" className="col-opt">
+                      OS
+                    </th>
+                    <th scope="col" className="col-opt">
+                      Version
+                    </th>
+                    <th scope="col" className="col-opt">
+                      Config
+                    </th>
+                    <th scope="col" className="col-opt num">
+                      Shares
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((f) => {
+                    const n = f.node;
+                    const h = f.health;
+                    const groups = n.group_ids ?? [];
+                    const href = nodePath(n.id) + (qs ? `?from=${encodeURIComponent(qs)}` : "");
+                    return (
+                      <tr
+                        key={n.id}
+                        aria-selected={edit ? selected.has(n.id) : undefined}
+                        onClick={(e) => {
+                          if (!(e.target as HTMLElement).closest("a, input, button, label, .col-check")) navigate(href);
+                        }}
+                      >
+                        {edit ? (
+                          <td className="col-check">
+                            <input type="checkbox" aria-label={`Select ${n.name}`} checked={selected.has(n.id)} onChange={(e) => toggle(f, e.target.checked)} />
+                          </td>
+                        ) : null}
+                        <td>
+                          <a className="sv-name" href={href} onClick={linkHandler(href)} title={n.hostname !== n.name ? n.hostname : undefined}>
+                            {n.name}
+                          </a>
+                        </td>
+                        <td>
+                          <NodeStatusBadges n={n} h={h} />
+                        </td>
+                        <td>{n.site_id ? labels.siteName(n.site_id) : <span className="muted">—</span>}</td>
+                        <td className="col-opt">
+                          {groups.length ? (
+                            <span title={groups.map(labels.groupName).join(", ")}>
+                              {labels.groupName(groups[0]!)}
+                              {groups.length > 1 ? ` +${groups.length - 1}` : ""}
+                            </span>
+                          ) : (
+                            <span className="muted">—</span>
+                          )}
+                        </td>
+                        <td className="col-opt" title={`${n.platform.os}/${n.platform.arch}`}>
+                          {osName(n.platform.os)}
+                        </td>
+                        <td className="col-opt">{n.version || "—"}</td>
+                        <td className="col-opt">
+                          {n.membership !== "approved" ? (
+                            <span className="muted">—</span>
+                          ) : h.apply_error ? (
+                            <span className="bad-text" title={h.apply_error}>
+                              r{h.applied_revision} · Rejected
+                            </span>
+                          ) : h.in_sync ? (
+                            `r${h.applied_revision}`
+                          ) : (
+                            <span className="muted" title="Applied revision → desired revision">
+                              r{h.applied_revision} → r{h.desired_revision}
+                            </span>
+                          )}
+                        </td>
+                        <td className="col-opt num">{f.shares}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
       </div>
 
-      <ul className="quick" aria-label="Quick filters">
-        {quick.map(([label, n, q]) => (
-          <li key={label}>
-            <a href={inventoryLink(q)} onClick={linkHandler(inventoryLink(q))} className={n ? "" : "muted"}>
-              {label} <strong>{n ?? "–"}</strong>
-            </a>
-          </li>
-        ))}
-      </ul>
-
-      <details className="filters-box" key={mobile ? "m" : "d"} open={!mobile}>
-        <summary>
-          Filters{activeFilters ? ` · ${activeFilters} active` : ""}
-        </summary>
-      <form className="filters" role="search" aria-label="Filter servers" onSubmit={(e) => e.preventDefault()}>
-        <SearchBox value={fleetQuery.q ?? ""} onChange={(v) => setFilter("q", v, true)} />
-        <Field label="Site">
-          {(p) => <Combobox id={p.id} value={fleetQuery.site ?? ""} options={siteOptions} onChange={(v) => setFilter("site", v)} placeholder="All sites" />}
-        </Field>
-        <Field label="Group">
-          {(p) => <Combobox id={p.id} value={fleetQuery.group ?? ""} options={groupOptions} onChange={(v) => setFilter("group", v)} placeholder="All groups" />}
-        </Field>
-        <Field label="Share">
-          {(p) => <Combobox id={p.id} value={fleetQuery.share ?? ""} options={shareOptions} onChange={(v) => setFilter("share", v)} placeholder="All shares" />}
-        </Field>
-        <Select
-          label="Membership"
-          value={fleetQuery.membership ?? ""}
-          onChange={(v) => setFilter("membership", v)}
-          options={[
-            ["", "Current (not decommissioned)"],
-            ["pending", "Awaiting approval"],
-            ["approved", "Approved"],
-            ["revoked", "Revoked"],
-            ["decommissioned", "Decommissioned"],
-          ]}
-        />
-        <Select
-          label="Delivery"
-          value={fleetQuery.delivery ?? ""}
-          onChange={(v) => setFilter("delivery", v)}
-          options={[
-            ["", "Any"],
-            ["held", "Held"],
-            ["active", "Serving"],
-            ["draining", "Draining"],
-          ]}
-        />
-        <Select
-          label="Maintenance"
-          value={fleetQuery.maintenance ?? ""}
-          onChange={(v) => setFilter("maintenance", v)}
-          options={[
-            ["", "Any"],
-            ["true", "In maintenance"],
-            ["false", "Not in maintenance"],
-          ]}
-        />
-        <Select
-          label="Connectivity"
-          value={fleetQuery.connectivity ?? ""}
-          onChange={(v) => setFilter("connectivity", v)}
-          options={[
-            ["", "Any"],
-            ["online", "Online"],
-            ["stale", "Stale"],
-            ["offline", "Offline"],
-            ["unknown", "Never connected"],
-          ]}
-        />
-        <Select
-          label="Role"
-          value={fleetQuery.role ?? ""}
-          onChange={(v) => setFilter("role", v)}
-          options={[
-            ["", "Any"],
-            ["agent", "Agent"],
-            ["edge", "Edge"],
-            ["lookup", "Lookup"],
-          ]}
-        />
-        <Select
-          label="OS"
-          value={fleetQuery.os ?? ""}
-          onChange={(v) => setFilter("os", v)}
-          options={[
-            ["", "Any"],
-            ["linux", "Linux"],
-            ["windows", "Windows"],
-          ]}
-        />
-        <Select
-          label="Version"
-          value={fleetQuery.version ?? ""}
-          onChange={(v) => setFilter("version", v)}
-          options={[["", "Any"], ...(data?.versions ?? []).map((v): [string, string] => [v, v])]}
-        />
-        <div className="filters-end">
-          <button type="button" disabled={!anyFilter} onClick={() => navigate(`${SERVERS}#inventory`)}>
-            Reset filters
-          </button>
-        </div>
-      </form>
-      </details>
-
-      {edit ? (
-        <div className="bulkbar" aria-label="Bulk actions" role="region">
-          {selected.size ? (
-            <>
-              <strong>{selected.size} selected</strong>
-              {data && selected.size < data.matching ? (
-                <button type="button" className="link" disabled={selecting} onClick={selectAllMatching}>
-                  {selecting ? "Selecting…" : `Select all ${data.matching} matching`}
-                </button>
-              ) : null}
-              <button type="button" className="link" onClick={() => setSelected(new Map())}>
-                Clear selection
-              </button>
-              <label className="visually-hidden" htmlFor="bulk-action">
-                Action for selected servers
-              </label>
-              <select id="bulk-action" value={action} onChange={(e) => setAction(e.target.value as FleetActionKind | "")}>
-                <option value="">Choose an action…</option>
-                {Object.entries(actionInfo).map(([k, a]) => (
-                  <option key={k} value={k}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-              <button type="button" className="primary" disabled={!action} onClick={() => action && setReview(action)}>
-                Review
-              </button>
-            </>
-          ) : (
-            <span className="muted">Select servers to approve, release, drain, hold, place in maintenance, move or decommission them.</span>
-          )}
-        </div>
-      ) : null}
-
-      {result ? <ResultPanel result={result} onSelectFailed={(ids) => setSelected((prev) => new Map([...prev].filter(([id]) => ids.has(id))))} onClose={() => setResult(null)} /> : null}
-
-      {error ? <ErrorState error={error} onRetry={reload} /> : null}
-      {!data && loading ? <Loading label="Loading servers" /> : null}
-      {data && items.length === 0 ? (
-        <Empty
-          title={data.total === 0 ? "No servers enrolled yet" : "No servers match these filters"}
-          action={
-            data.total === 0 ? (
-              <a className="button" href={`${SERVERS}#enrollment`} onClick={linkHandler(`${SERVERS}#enrollment`)}>
-                Add servers
-              </a>
-            ) : (
-              <button type="button" onClick={() => navigate(`${SERVERS}#inventory`)}>
-                Reset filters
-              </button>
-            )
-          }
-        />
-      ) : null}
-      {items.length ? (
-        <div className="table-wrap">
-          <table className="table">
-            <caption className="visually-hidden">Servers, page {pageNo}</caption>
-            <thead>
-              <tr>
-                {edit ? (
-                  <th scope="col" className="col-check">
-                    <input type="checkbox" aria-label="Select all servers on this page" checked={allOnPage} onChange={(e) => togglePage(e.target.checked)} />
-                  </th>
-                ) : null}
-                <th scope="col">Server</th>
-                <th scope="col">State</th>
-                <th scope="col">Connectivity</th>
-                <th scope="col">Site</th>
-                <th scope="col" className="col-opt">
-                  Groups
-                </th>
-                <th scope="col" className="col-opt">
-                  Platform
-                </th>
-                <th scope="col" className="col-opt">
-                  Version
-                </th>
-                <th scope="col" className="col-opt num">
-                  Shares
-                </th>
-                <th scope="col" className="col-opt">
-                  Config
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((f) => {
-                const n = f.node;
-                const h = f.health;
-                const groups = n.group_ids ?? [];
-                const qs = queryString(fleetQuery);
-                const href = nodePath(n.id) + (qs ? `?from=${encodeURIComponent(qs)}` : "");
-                return (
-                  <tr key={n.id} aria-selected={edit ? selected.has(n.id) : undefined}>
-                    {edit ? (
-                      <td className="col-check">
-                        <input type="checkbox" aria-label={`Select ${n.name}`} checked={selected.has(n.id)} onChange={(e) => toggle(f, e.target.checked)} />
-                      </td>
-                    ) : null}
-                    <td>
-                      <a href={href} onClick={linkHandler(href)}>
-                        {n.name}
-                      </a>
-                      {n.hostname !== n.name ? <div className="muted small">{n.hostname}</div> : null}
-                    </td>
-                    <td>
-                      <div className="badges">
-                        <MembershipBadge m={n.membership} />
-                        <DeliveryBadge d={n.delivery} membership={n.membership} />
-                        {n.maintenance ? <span className="badge badge-warn">Maintenance</span> : null}
-                        {h.status && h.status !== "ok" ? <span className={`badge badge-${h.status === "failing" ? "bad" : "warn"}`}>{h.status}</span> : null}
-                      </div>
-                    </td>
-                    <td>
-                      <ConnLabel c={h.connectivity} at={h.last_heartbeat_at} />
-                    </td>
-                    <td>{n.site_id ? labels.siteName(n.site_id) : <span className="muted">—</span>}</td>
-                    <td className="col-opt">
-                      {groups.length ? (
-                        <span title={groups.map(labels.groupName).join(", ")}>
-                          {groups.slice(0, 2).map(labels.groupName).join(", ")}
-                          {groups.length > 2 ? ` +${groups.length - 2}` : ""}
-                        </span>
-                      ) : (
-                        <span className="muted">—</span>
-                      )}
-                    </td>
-                    <td className="col-opt">
-                      {n.platform.os}/{n.platform.arch}
-                    </td>
-                    <td className="col-opt">{n.version || "—"}</td>
-                    <td className="col-opt num">{f.shares}</td>
-                    <td className="col-opt">
-                      {n.membership !== "approved" ? (
-                        <span className="muted">—</span>
-                      ) : h.in_sync ? (
-                        <span className="ok-text">In sync</span>
-                      ) : h.apply_error ? (
-                        <span className="bad-text" title={h.apply_error}>
-                          Rejected
-                        </span>
-                      ) : (
-                        <span className="muted">
-                          Pending r{h.desired_revision}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-      {data && data.matching > 0 ? (
-        <nav className="pager" aria-label="Inventory pages">
-          <button type="button" disabled={cursors.length <= 1} onClick={() => setCursors((cs) => cs.slice(0, -1))}>
-            Previous
-          </button>
-          <span>
-            Page {pageNo} of {pages}
-          </span>
-          <button type="button" disabled={!data.next_cursor} onClick={() => data.next_cursor && setCursors((cs) => [...cs, data.next_cursor!])}>
-            Next
-          </button>
-          <label htmlFor="page-size" className="muted">
-            Per page
-          </label>
-          <select id="page-size" value={size} onChange={(e) => setSize(Number(e.target.value))}>
-            {PAGE_SIZES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </nav>
-      ) : null}
-
       {review ? (
-        <ReviewDialog
+        <BulkReview
           action={review}
           nodes={[...selected.values()]}
           labels={labels}
@@ -475,6 +514,44 @@ export function Inventory({ session, labels, search }: { session: Session; label
             labels.reload();
           }}
         />
+      ) : null}
+    </>
+  );
+}
+
+export function osName(os: string): string {
+  return os === "linux" ? "Linux" : os === "windows" ? "Windows" : os === "darwin" ? "macOS" : os;
+}
+
+/** The less-used filters, in a popover so the bar stays one row. */
+function MoreFilters({ active, children }: { active: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const popId = useId();
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("mousedown", down);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open]);
+  return (
+    <div className="sv-more" ref={box}>
+      <button type="button" aria-expanded={open} aria-controls={popId} aria-pressed={active > 0} onClick={() => setOpen((o) => !o)}>
+        More filters{active ? ` · ${active}` : ""}
+      </button>
+      {open ? (
+        <div id={popId} className="sv-more-pop" role="group" aria-label="More filters">
+          {children}
+        </div>
       ) : null}
     </div>
   );
@@ -491,7 +568,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (v: string) =
         <input
           {...p}
           type="search"
-          placeholder="Name, host, ID or fingerprint"
+          placeholder="Name, host or ID"
           value={text}
           maxLength={128}
           onChange={(e) => {
@@ -585,7 +662,7 @@ function ResultPanel({
 }
 
 /** Confirms a bulk action: who is affected, who is skipped and why, extra inputs. */
-function ReviewDialog({
+function BulkReview({
   action,
   nodes,
   labels,
@@ -649,7 +726,7 @@ function ReviewDialog({
         succeeded += r.succeeded;
         failed += r.failed;
       }
-      onDone({ schema: "meridian.fleet_action_result/v1", action, succeeded, failed, items }, new Map(nodes.map((n) => [n.id, n.name])));
+      onDone({ schema: "eridian.fleet_action_result/v1", action, succeeded, failed, items }, new Map(nodes.map((n) => [n.id, n.name])));
     } catch (e) {
       setError(toApiError(e));
       setBusy(false);
@@ -673,8 +750,8 @@ function ReviewDialog({
         {action === "approve" ? (
           <>
             <p className="notice">
-              Approve only identities you confirmed on the servers. Paste the fingerprints printed by <code>meridian enroll</code> or{" "}
-              <code>meridian identity</code> (one per line). Only pending servers whose key matches a pasted fingerprint are approved;
+              Approve only identities you confirmed on the servers. Paste the fingerprints printed by <code>eridian enroll</code> or{" "}
+              <code>eridian identity</code> (one per line). Only pending servers whose key matches a pasted fingerprint are approved;
               delivery stays held.
             </p>
             <Field label="Confirmed fingerprints" hint={`${confirmed.length} match · ${unmatched} pending servers without a matching fingerprint are skipped`}>

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // Team management (card 20): members, invitations, last-owner protection
@@ -305,6 +305,9 @@ func (s *Service) UpdateUser(ctx context.Context, p *Principal, id string, rev u
 			if _, err := revokeUserSessions(tx, id, "", "user_disabled", p.Actor(), c); err != nil {
 				return err
 			}
+			if _, err := revokeUserCredentials(tx, id, "user_disabled", p.Actor(), c); err != nil {
+				return err
+			}
 		}
 		out = next
 		return nil
@@ -329,6 +332,12 @@ func (s *Service) DeleteUser(ctx context.Context, p *Principal, id string, rev u
 			return err
 		}
 		if _, err := revokeUserSessions(tx, id, "", "user_removed", p.Actor(), c); err != nil {
+			return err
+		}
+		if _, err := revokeUserCredentials(tx, id, "user_removed", p.Actor(), c); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM auth_api_credentials WHERE user_id = ?`, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM auth_credentials WHERE user_id = ?`, id); err != nil {
@@ -621,6 +630,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, p *Principal, id string,
 }
 
 var errBadInvite = apiv1.NewError(apiv1.CodePermissionDenied, "invitation is invalid, expired, revoked or already used; ask an owner for a new one")
+
 // pendingInvite loads the pending invitation for token or fails with
 // errBadInvite and a reason for the audit record. An invitation is only as
 // good as its creator's authority: once the inviter is removed, disabled

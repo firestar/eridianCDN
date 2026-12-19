@@ -1,11 +1,11 @@
 {
-  "schema": "meridian.service_cache/v1",
+  "schema": "eridian.service_cache/v1",
   "service_id": "svc_10000000000000000000000010",
   "seq": 5,
   "floor": 3,
   "purges": [
     {
-      "schema": "meridian.cache_purge/v1",
+      "schema": "eridian.cache_purge/v1",
       "service_id": "svc_10000000000000000000000010",
       "seq": 4,
       "paths": [
@@ -18,7 +18,7 @@
       }
     },
     {
-      "schema": "meridian.cache_purge/v1",
+      "schema": "eridian.cache_purge/v1",
       "service_id": "svc_10000000000000000000000010",
       "seq": 5,
       "prefixes": [

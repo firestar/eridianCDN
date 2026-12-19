@@ -2,7 +2,22 @@ import { describe, expect, it } from "vitest";
 import { certCovers, SCENARIOS, type ServiceRequest } from "./api";
 import { strategyOf } from "./Rollouts";
 import { requestPath, utilization } from "./RouteTest";
-import { emptyForm, fromRequest, missing, newEndpoint, originSummary, serviceHref, servicesOfShare, toRequest } from "./serviceModel";
+import {
+  emptyForm,
+  fromRequest,
+  listenerText,
+  lookupState,
+  missing,
+  newEndpoint,
+  originSummary,
+  parseTestUrl,
+  serviceHref,
+  servicesOfShare,
+  serviceStatus,
+  toRequest,
+  ttlText,
+  zoneTestHref,
+} from "./serviceModel";
 import { subjectHref } from "../ops/model";
 
 const proxy: ServiceRequest = {
@@ -129,7 +144,9 @@ describe("route test helpers", () => {
 
   it("deep-links services and finds the services publishing a share", () => {
     expect(serviceHref("svc 1")).toBe("/delivery?service=svc%201#services");
-    expect(serviceHref("svc_1", "zones")).toBe("/delivery?service=svc_1#zones");
+    expect(serviceHref("svc_1", "zones")).toBe("/zones?service=svc_1#zones");
+    expect(zoneTestHref("zone 1")).toBe("/zones?zone=zone+1#test");
+    expect(zoneTestHref()).toBe("/zones#test");
     expect(subjectHref({ kind: "service", id: "svc_1" })).toBe("/delivery?service=svc_1#services");
     const list = [
       { name: "web", origin: { share_id: "sh_a" } },
@@ -139,5 +156,43 @@ describe("route test helpers", () => {
     ];
     expect(servicesOfShare(list, "sh_a").map((s) => s.name)).toEqual(["assets", "web"]);
     expect(servicesOfShare(list, "sh_none")).toEqual([]);
+  });
+
+  it("summarizes listeners, lifetimes and service state", () => {
+    expect(listenerText({ listeners: ["http"] })).toBe("HTTP");
+    expect(listenerText({ listeners: ["http", "https"] })).toBe("HTTP + HTTPS");
+    expect(listenerText({ listeners: ["http", "https"], tls: { redirect_http: true } })).toBe("HTTP → HTTPS");
+    expect(listenerText({ listeners: ["https"] })).toBe("HTTPS");
+    expect([45, 300, 3600, 172800].map(ttlText)).toEqual(["45 s", "5 min", "1 h", "2 d"]);
+    expect(serviceStatus(undefined).text).toBe("Checking");
+    expect(serviceStatus({ serving: 2, targets: [1, 2], suspended: "overdue" })).toEqual({ text: "Suspended", tone: "bad" });
+    expect(serviceStatus({ serving: 0, targets: [] }).text).toBe("No targets");
+    expect(serviceStatus({ serving: 0, targets: [1] }).tone).toBe("bad");
+    expect(serviceStatus({ serving: 1, targets: [1, 2] }).text).toBe("Partly serving");
+    expect(serviceStatus({ serving: 2, targets: [1, 2] })).toEqual({ text: "Serving", tone: "good" });
+  });
+
+  it("flags zones without two healthy lookups", () => {
+    expect(lookupState(0, 0)).toMatchObject({ text: "No lookup", weak: true });
+    expect(lookupState(2, 0)).toMatchObject({ text: "All lookups down", weak: true });
+    expect(lookupState(1, 1)).toMatchObject({ text: "Single lookup", weak: true });
+    expect(lookupState(3, 2)).toMatchObject({ text: "1 down", weak: false });
+    expect(lookupState(2, 1)).toMatchObject({ text: "1 down", weak: true });
+    expect(lookupState(2, 2)).toMatchObject({ text: "", weak: false });
+    // Health unknown: only the assignment counts.
+    expect(lookupState(2, null)).toMatchObject({ text: "", weak: false });
+    expect(lookupState(1, null).weak).toBe(true);
+  });
+
+  it("maps a full URL to its zone and path", () => {
+    const zones = [
+      { id: "z1", hostname: "sfo.cdn.example.com" },
+      { id: "z2", hostname: "lax.cdn.example.com" },
+    ];
+    expect(parseTestUrl("http://SFO.cdn.example.com/a/b.css?v=1", zones)).toEqual({ zone: zones[0], path: "/a/b.css?v=1" });
+    expect(parseTestUrl(" https://lax.cdn.example.com ", zones)).toEqual({ zone: zones[1], path: "/" });
+    expect(parseTestUrl("http://other.example.com/x", zones)).toBeNull();
+    expect(parseTestUrl("ftp://sfo.cdn.example.com/x", zones)).toBeNull();
+    expect(parseTestUrl("/just/a/path", zones)).toBeNull();
   });
 });

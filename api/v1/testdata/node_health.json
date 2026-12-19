@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.node_health/v1",
+  "schema": "eridian.node_health/v1",
   "node_id": "node_04000000000000000000000004",
   "name": "sfo-edge-01",
   "membership": "approved",

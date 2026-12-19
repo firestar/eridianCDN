@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/routing"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/routing"
+	"eridian/internal/store"
 )
 
 // TestZoneRouteAPI drives /api/v1/zones (card 13) through the controller

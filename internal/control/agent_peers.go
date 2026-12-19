@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Agent side of share peer sets (card 40 follow-up): the agent keeps each

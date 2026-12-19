@@ -3,8 +3,8 @@ package control
 import (
 	"context"
 	"encoding/json"
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 	"slices"
 	"time"
 )
@@ -80,6 +80,16 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	ns.bootID, ns.startedAt, ns.version = hb.BootID, hb.StartedAt.UTC(), hb.Version
 	ns.status, ns.checks, ns.inFlight = hb.Status, hb.Checks, hb.InFlight
 	ns.lastHB, ns.conn, ns.dirty = now, apiv1.ConnOnline, true
+	if t := hb.Telemetry; t != nil && t.Host != nil {
+		if t.Host.CPURatio != nil {
+			v := *t.Host.CPURatio
+			ns.cpu = &v
+		}
+		if t.Host.MemRatio != nil {
+			v := *t.Host.MemRatio
+			ns.mem = &v
+		}
+	}
 	// Peer delivery mode (card 40 follow-up): nodes not heard from yet are
 	// built as peer-set nodes; a different mode needs a rebuild
 	// (reconcileIfChanged picks it up).
@@ -349,6 +359,7 @@ func (s *Service) healthLocked(n apiv1.NodeIdentity) apiv1.NodeHealth {
 	h.DesiredRevision, h.AppliedRevision, h.ApplyError, h.InFlight = ns.desired, ns.applied, ns.applyErr, ns.inFlight
 	h.InSync = ns.desired > 0 && ns.desired == ns.applied
 	h.Drained = n.Delivery == apiv1.DeliveryDraining && ns.drained
+	h.CPURatio, h.MemRatio = ns.cpu, ns.mem
 	h.Eligible = n.Serving() && h.Connectivity == apiv1.ConnOnline && ns.status != apiv1.StatusFailing
 	return h
 }

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 func TestEffectivePermissionMatrix(t *testing.T) {
@@ -109,7 +109,7 @@ func TestMFAEnrollLoginRecoveryAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(setup.OTPAuthURI, "otpauth://totp/Meridian:owner@example.com?") || setup.Digits != 6 || setup.Period != 30 {
+	if !strings.HasPrefix(setup.OTPAuthURI, "otpauth://totp/Eridian:owner@example.com?") || setup.Digits != 6 || setup.Period != 30 {
 		t.Fatalf("setup: %+v", setup)
 	}
 	// Pending setup is not enforced.

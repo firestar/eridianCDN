@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.service_resolution/v1",
+  "schema": "eridian.service_resolution/v1",
   "service_id": "svc_0m00000000000000000000000m",
   "revision": 2,
   "targets": [

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Zone routing (card 13). A zone route (meridian.zone_route/v1, resource
+// Zone routing (card 13). A zone route (eridian.zone_route/v1, resource
 // "zone") makes the lookup nodes of one site answer a zone hostname for one
 // published service: each request is redirected (HTTP 307, path and query
 // preserved) to an edge of that site that holds the file, chosen by the
@@ -22,7 +22,7 @@ import (
 // Lookups learn which edge holds which file from the edges themselves
 // (replica index: the edge's share inventory over the peer listener,
 // GET /peer/v1/routing/shares/{share}/inventory) and their load and
-// serving state from GET /peer/v1/routing/status (meridian.edge_status/v1).
+// serving state from GET /peer/v1/routing/status (eridian.edge_status/v1).
 // Both expire, so a lookup that cannot reach an edge stops routing to it,
 // and a lookup without controller contact stops answering after the
 // service's policy_ttl_seconds, like edges.
@@ -67,7 +67,7 @@ func (s RoutingStrategy) Valid() bool {
 }
 
 // ZoneRoute routes one service's requests in one site
-// (meridian.zone_route/v1, resource "zone").
+// (eridian.zone_route/v1, resource "zone").
 type ZoneRoute struct {
 	Schema    string `json:"schema"`
 	ID        string `json:"id"` // zone_...
@@ -90,7 +90,7 @@ type ZoneRoute struct {
 }
 
 // ZoneRouteRequest creates or replaces a zone route
-// (meridian.zone_route_request/v1). Host names are normalized to lowercase;
+// (eridian.zone_route_request/v1). Host names are normalized to lowercase;
 // an empty strategy means least_utilization.
 type ZoneRouteRequest struct {
 	Schema         string          `json:"schema"`
@@ -333,7 +333,7 @@ func validateNodeRoutes(routes []NodeRoute) error {
 }
 
 // EdgeStatus is an edge's live state for its lookups
-// (meridian.edge_status/v1, GET /peer/v1/routing/status on the edge's peer
+// (eridian.edge_status/v1, GET /peer/v1/routing/status on the edge's peer
 // listener). Services lists only the services the calling lookup routes.
 type EdgeStatus struct {
 	Schema string    `json:"schema"`

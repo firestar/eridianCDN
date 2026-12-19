@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // usageCounter meters one service on this edge (card 19).
@@ -95,9 +95,21 @@ func (w *countingWriter) ReadFrom(r io.Reader) (int64, error) {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (w *countingWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// latencySlots is the edge latency histogram's size: one slot per
+// apiv1.LatencyBoundsMs bound plus overflow.
+const latencySlots = 14
+
+func init() {
+	if len(apiv1.LatencyBoundsMs)+1 != latencySlots {
+		panic("publish: latencySlots does not match apiv1.LatencyBoundsMs")
+	}
+}
+
 // served records one finished request's duration and 5xx status.
 func (e *Edge) served(w *countingWriter, start time.Time) {
-	e.latencyMicros.Add(uint64(max(time.Since(start), 0) / time.Microsecond))
+	d := max(time.Since(start), 0)
+	e.latencyMicros.Add(uint64(d / time.Microsecond))
+	e.latencyHist[apiv1.LatencyBucketIndex(float64(d)/float64(time.Millisecond))].Add(1)
 	if w.status >= 500 {
 		e.errors.Add(1)
 	}
@@ -114,6 +126,10 @@ func (e *Edge) Telemetry() (apiv1.EdgeCounters, *apiv1.CacheCounters) {
 	}
 	e.umu.Unlock()
 	ec.Errors, ec.LatencyMicros = e.errors.Load(), e.latencyMicros.Load()
+	ec.LatencyBuckets = make([]uint64, latencySlots)
+	for i := range e.latencyHist {
+		ec.LatencyBuckets[i] = e.latencyHist[i].Load()
+	}
 	if e.Proxy == nil {
 		return ec, nil
 	}

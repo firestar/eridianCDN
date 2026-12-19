@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eridian console screenshots</title>
+<meta name="description" content="Real captures of the Eridian console with disposable sample data: fleet health, share placement, delivery and route testing.">
+<link rel="canonical" href="https://eridian.cloud/screens/">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/site.css">
+<script>document.documentElement.classList.remove("no-js");</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="../index.html" aria-label="Eridian home">
+      <img src="../assets/logo.svg" alt="" width="32" height="32">
+      <span>Eridian</span>
+    </a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
+      <span aria-hidden="true">&#9776;</span> Menu
+    </button>
+    <nav class="nav" id="site-nav" aria-label="Main">
+      <ul>
+        <li><a href="../index.html">Home</a></li>
+        <li><a href="../playground/index.html">Playground</a></li>
+        <li><a href="index.html" aria-current="page">Screens</a></li>
+        <li><a href="../guide/index.html">Tutorial</a></li>
+        <li><a href="../guide/reference.html">Reference</a></li>
+        <li><a href="../guide/mcp.html">AI assistants</a></li>
+        <li><a class="nav-cta" href="../download/index.html">Download</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section>
+  <div class="wrap" data-gallery="screens">
+    <p class="eyebrow">The console</p>
+    <h1>Eridian console screenshots</h1>
+    <p class="lede">Explore a sample fleet and a five-node delivery cluster. Select any screenshot to see how Eridian tracks servers, places replicas and routes requests.</p>
+    <nav aria-label="Screenshot sections">
+      <ul class="page-nav">
+        <li><a href="#fleet">Fleet health</a></li>
+        <li><a href="#placement">Share placement</a></li>
+        <li><a href="#delivery">Delivery</a></li>
+        <li><a href="#route-test">Route testing</a></li>
+        <li><a href="#phone">On a phone</a></li>
+      </ul>
+    </nav>
+
+    <h2 class="gallery-h" id="fleet">Fleet health</h2>
+    <div class="shots">
+      <figure class="shot filled">
+        <a class="frame zoom" href="fleet-servers.png"><img src="fleet-servers.png" width="1440" height="975" loading="lazy" alt="Servers inventory in the Eridian console showing 498 servers with state counts: 83 awaiting approval, 171 delivery held, 316 serving, 11 draining, 16 in maintenance and 198 never connected. Filters for site, group, share, membership, delivery, maintenance, connectivity, role, OS and version sit above a table listing each server's approval and serving state, online status with last heartbeat, site, groups, platform such as linux/amd64 or windows/amd64, version, share count and config sync."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Servers.</strong> Fleet health: every enrolled server with its approval, delivery and heartbeat state, filterable by site, group and share.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="fleet-overview.png"><img src="fleet-overview.png" width="1440" height="880" loading="lazy" alt="Fleet overview with 291 of 300 nodes reporting. Charts show traffic, errors, latency, cache hits and replication. Nine nodes have missing data."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Overview.</strong> Live fleet traffic, errors, cache and replication from the agents' own reports.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="fleet-network.png"><img src="fleet-network.png" width="1440" height="945" loading="lazy" alt="Site link matrix showing a failure from NYC to FRA while the reverse link works. Two links are slow. The header shows 99+ alerts."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Network.</strong> Directional link health between sites: a one-way NYC to FRA failure is visible at a glance.</figcaption>
+      </figure>
+    </div>
+
+    <h2 class="gallery-h" id="placement">Share placement</h2>
+    <div class="shots">
+      <figure class="shot filled">
+        <a class="frame zoom" href="share-placement.png"><img src="share-placement.png" width="1440" height="955" loading="lazy" alt="Two copies per site use 100 GiB compared with 880 GiB for full replication. Repair is 48% complete with 2,379 paths pending across 36 servers."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Placement.</strong> Two copies per site instead of everywhere, with repair progress and per-site coverage.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="shares-list.png"><img src="shares-list.png" width="1440" height="840" loading="lazy" alt="Shares page in the Eridian console explaining that shares replicate folders but never publish content, with a Create share form and a list of four shares: docs (active, under-replicated, 7 conflicts, 294 members), downloads (active, up to date, 229 members), media (active, under-replicated, 2 copies per site) and web-assets (active, under-replicated, 294 members), each with size, repair progress and a continuous schedule."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Shares.</strong> Shares replicate folders between servers; publishing is a separate, explicit step.</figcaption>
+      </figure>
+    </div>
+
+    <h2 class="gallery-h" id="delivery">Delivery</h2>
+    <div class="shots">
+      <figure class="shot filled">
+        <a class="frame zoom" href="delivery-publish.png"><img src="delivery-publish.png" width="1440" height="1640" loading="lazy" alt="Delivery Services tab in the Eridian console with the Publish a service form filled in: service docs, description Product documentation, domain docs.route.test, path prefix /, HTTP listener, origin type Share folder with share web-assets and subfolder docs, index document index.html, and target sites LAX and SFO. Below, Published services lists the existing service web for www.route.test with Zones, Test a URL, Targets, Change and Unpublish actions."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Publish a service.</strong> Publish a share folder under your domains on chosen sites; replication alone never serves files.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="delivery-zones.png"><img src="delivery-zones.png" width="1440" height="1100" loading="lazy" alt="Delivery Zones tab in the Eridian console explaining that DNS points a zone hostname at its lookup hosts, which answer with a 307 redirect to a ready edge and never proxy content. A form routes a service through a zone with service, site, zone hostname, edge domain, lookup hosts, strategy Least utilization and fallback site. Zone routes lists sfo.cdn.route.test for service web, site SFO, fallback LAX, edges *.cdn.route.test, 2 lookup hosts."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Zones.</strong> Lookup hosts answer DNS-routed requests with a redirect to the best ready edge.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="delivery-services.png"><img src="delivery-services.png" width="1216" height="310" loading="lazy" alt="Confirmation Published docs. Add a zone to route it through lookups, above a Published services list with two services: docs at docs.route.test serving share web-assets subfolder docs on sites LAX and SFO, and web at www.route.test serving share web-assets on sites SFO and LAX."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Published services.</strong> Each service shows its domains, origin and target sites.</figcaption>
+      </figure>
+    </div>
+
+    <h2 class="gallery-h" id="route-test">Route testing</h2>
+    <div class="shots">
+      <figure class="shot filled">
+        <a class="frame zoom" href="route-test.png"><img src="route-test.png" width="1216" height="1427" loading="lazy" alt="A request for /assets/app.css gets an HTTP 307 redirect to sfo-edge-01. Delivery is held on sfo-edge-02, so the lookup skips it."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Test a URL.</strong> One real request through a lookup, with the decision and why every other edge was passed over.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="route-test-fallback.png"><img src="route-test-fallback.png" width="1216" height="1128" loading="lazy" alt="Route test with failure scenario All local edges unavailable, applied to this request only. Result Served and Simulated: the lookup answered HTTP 307 to lax-edge-01.cdn.route.test in LAX, marked fallback site. Candidates: lax-edge-01 selected, sfo-edge-01 simulated failure with edge status probe expired, sfo-edge-02 rejected because delivery is held."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Failure rehearsal.</strong> With every SFO edge down for one test request, the zone falls back to LAX.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame zoom" href="zone-redundancy.png"><img src="zone-redundancy.png" width="1216" height="500" loading="lazy" alt="Zone route sfo.cdn.route.test with its lookup redundancy check for path /docs/guide.txt: 2 of 2 answering. Lookups sfo-lookup-01 and sfo-lookup-02 are both online and each answers HTTP 307 to sfo-edge-01.cdn.route.test in 1 ms."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Redundancy check.</strong> Every lookup host of a zone is asked the same path and must agree.</figcaption>
+      </figure>
+    </div>
+
+    <h2 class="gallery-h" id="phone">On a phone</h2>
+    <div class="shots phones">
+      <figure class="shot filled">
+        <a class="frame tall zoom" href="mobile-servers.png"><img src="mobile-servers.png" width="390" height="844" loading="lazy" alt="Mobile inventory of 498 servers with nine stale reports, 99+ alerts, collapsed filters and a scrollable status table."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Servers.</strong> The same console on a phone.</figcaption>
+      </figure>
+      <figure class="shot filled">
+        <a class="frame tall zoom" href="mobile-route-test.png"><img src="mobile-route-test.png" width="390" height="844" loading="lazy" alt="Route test on a phone-width screen for path /downloads/big.bin with scenario Normal; the result reads Served, with step 1 lookup HTTP 307 from sfo-lookup-01."><span class="zoom-hint">Enlarge</span></a>
+        <figcaption><strong>Route test.</strong> Route tests work from a phone too.</figcaption>
+      </figure>
+    </div>
+
+    <p style="margin-top:32px"><a class="btn btn-line" href="../guide/index.html">Try it yourself: the tutorial</a></p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div><strong>Eridian</strong> · eridian.cloud<br>Self-hosted file sync and CDN.</div>
+    <div>Captured 2026-12-19 from console version 0.0.0-dev.<br>Sample data only: no customer data is shown.</div>
+    <div><a href="../index.html">Home</a> · <a href="../playground/index.html">Playground</a> · <a href="../download/index.html">Download</a> · <a href="#main">Back to top</a></div>
+  </div>
+</footer>
+
+<script src="../assets/site.js" defer></script>
+</body>
+</html>

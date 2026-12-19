@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // Drafts, validation and target previews (card 28). A draft is stored as

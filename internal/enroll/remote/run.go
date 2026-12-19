@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/store"
 )
 
 // permanentError marks failures retrying cannot fix: host identity

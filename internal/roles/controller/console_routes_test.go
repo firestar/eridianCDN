@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/store"
 )
 
 // testAuth opens a fresh store in a temp dir and returns an auth service

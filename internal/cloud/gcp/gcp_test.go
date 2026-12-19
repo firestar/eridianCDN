@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 const (
@@ -18,14 +18,14 @@ const (
 	imgWindows = "windows-cloud:windows-server-2022-dc-v20241112"
 	netUSC     = "us-central1:default"
 	testToken  = "cprv_0123456789abcdefghjkmnpqrs-1"
-	bootToken  = "mrdn1.fixture-invitation-token-0001"
+	bootToken  = "erdn1.fixture-invitation-token-0001"
 )
 
 func linuxRequest(token string) cloud.CreateRequest {
 	return cloud.CreateRequest{Token: token, Name: "use-cloud-1", Region: "us-central1-a", Image: imgUbuntu,
 		Size: "n2-standard-2@us-central1-a", Network: netUSC, DiskGiB: 20,
-		Tags: map[string]string{"meridian-provision": "cprv_0123456789abcdefghjkmnpqrs", "meridian-server": "use-cloud-1",
-			"meridian-account": "cacct_0123456789abcdefghjkmnpqrs"},
+		Tags: map[string]string{"eridian-provision": "cprv_0123456789abcdefghjkmnpqrs", "eridian-server": "use-cloud-1",
+			"eridian-account": "cacct_0123456789abcdefghjkmnpqrs"},
 		Bootstrap: cloud.Bootstrap{CallbackURL: "https://ctl.example.test:7404", Token: bootToken, NodeName: "use-cloud-1",
 			Roles: []apiv1.Role{apiv1.RoleAgent}}}
 }
@@ -43,10 +43,10 @@ func TestCredentialParsing(t *testing.T) {
 	_, keyPEM := mockKey()
 	cases := map[string]string{
 		"not json":     `nope`,
-		"wrong type":   `{"type":"authorized_user","project_id":"meridian-test-1"}`,
-		"no email":     `{"type":"service_account","project_id":"meridian-test-1","private_key":"x"}`,
+		"wrong type":   `{"type":"authorized_user","project_id":"eridian-test-1"}`,
+		"no email":     `{"type":"service_account","project_id":"eridian-test-1","private_key":"x"}`,
 		"bad project":  `{"type":"service_account","project_id":"X","client_email":"a@b.iam.gserviceaccount.com","private_key":"x"}`,
-		"bad key":      `{"type":"service_account","project_id":"meridian-test-1","client_email":"a@b.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}`,
+		"bad key":      `{"type":"service_account","project_id":"eridian-test-1","client_email":"a@b.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}`,
 		"bad zone":     string(testCredJSON(map[string]any{"zones": []string{"us-central1"}})),
 		"bad mt":       string(testCredJSON(map[string]any{"machine_types": []string{"E2 medium"}})),
 		"project over": string(testCredJSON(map[string]any{"project": "Bad_Project"})),
@@ -99,7 +99,7 @@ func TestValidate(t *testing.T) {
 	other := testCred(nil)
 	var c map[string]any
 	_ = json.Unmarshal(other.Data, &c)
-	c["client_email"] = "someone-else@meridian-test-1.iam.gserviceaccount.com"
+	c["client_email"] = "someone-else@eridian-test-1.iam.gserviceaccount.com"
 	other.Data, _ = json.Marshal(c)
 	_, err = m2.provider().Validate(ctx, other)
 	permanentCode(t, err, apiv1.CodePermissionDenied)
@@ -182,7 +182,7 @@ func TestCatalog(t *testing.T) {
 			t.Fatalf("images are global: %+v", im)
 		}
 	}
-	if strings.Join(imgs, ",") != imgUbuntu+"/linux/amd64,"+imgArm+"/linux/arm64,"+imgWindows+"/windows/amd64,"+mockProject+":meridian-agent-v3/linux/amd64" {
+	if strings.Join(imgs, ",") != imgUbuntu+"/linux/amd64,"+imgArm+"/linux/arm64,"+imgWindows+"/windows/amd64,"+mockProject+":eridian-agent-v3/linux/amd64" {
 		t.Fatalf("images: %v", imgs)
 	}
 	// Cached: no further API calls.
@@ -236,8 +236,8 @@ func TestCreateRequestShape(t *testing.T) {
 		len(b.NetworkInterfaces[0].AccessConfigs) != 1 || b.NetworkInterfaces[0].AccessConfigs[0].Type != "ONE_TO_ONE_NAT" {
 		t.Fatalf("body: %+v", b)
 	}
-	wantLabels := map[string]string{"meridian-token": "cprv_0123456789abcdefghjkmnpqrs-1", "meridian-provision": "cprv_0123456789abcdefghjkmnpqrs",
-		"meridian-server": "use-cloud-1", "meridian-account": "cacct_0123456789abcdefghjkmnpqrs", "meridian-name": "use-cloud-1"}
+	wantLabels := map[string]string{"eridian-token": "cprv_0123456789abcdefghjkmnpqrs-1", "eridian-provision": "cprv_0123456789abcdefghjkmnpqrs",
+		"eridian-server": "use-cloud-1", "eridian-account": "cacct_0123456789abcdefghjkmnpqrs", "eridian-name": "use-cloud-1"}
 	for k, v := range wantLabels {
 		if b.Labels[k] != v || d.InitializeParams.Labels[k] != v {
 			t.Fatalf("label %s: %v / %v", k, b.Labels, d.InitializeParams.Labels)
@@ -250,13 +250,13 @@ func TestCreateRequestShape(t *testing.T) {
 		t.Fatalf("metadata: %+v", b.Metadata)
 	}
 	s := insts[0].Script
-	if !strings.HasPrefix(s, "#!/bin/sh\n# meridian:gce-startup") || !strings.Contains(s, "marker=/var/lib/meridian-bootstrap.done") ||
-		!strings.Contains(s, "# meridian:cloud-bootstrap") || !strings.Contains(s, "<<'MERIDIAN_TOKEN_EOF'\n"+bootToken+"\n") ||
+	if !strings.HasPrefix(s, "#!/bin/sh\n# eridian:gce-startup") || !strings.Contains(s, "marker=/var/lib/eridian-bootstrap.done") ||
+		!strings.Contains(s, "# eridian:cloud-bootstrap") || !strings.Contains(s, "<<'ERIDIAN_TOKEN_EOF'\n"+bootToken+"\n") ||
 		!strings.HasSuffix(s, "exit \"$status\"\n") {
 		t.Fatalf("startup script:\n%s", s)
 	}
 	for _, l := range b.Labels {
-		if strings.Contains(l, "mrdn1") {
+		if strings.Contains(l, "erdn1") {
 			t.Fatal("bootstrap token in labels")
 		}
 	}
@@ -269,8 +269,8 @@ func TestCreateRequestShape(t *testing.T) {
 	}
 	w := m.instances()[1]
 	if w.Body.Metadata.Items[0].Key != "windows-startup-script-ps1" || len(w.Body.NetworkInterfaces[0].AccessConfigs) != 0 ||
-		!strings.Contains(w.Script, "$s = @'\n# meridian:cloud-bootstrap") || !strings.Contains(w.Script, "\n'@\n") ||
-		!strings.Contains(w.Script, `C:\ProgramData\Meridian-bootstrap.done`) || strings.Contains(w.Script, "<powershell>") {
+		!strings.Contains(w.Script, "$s = @'\n# eridian:cloud-bootstrap") || !strings.Contains(w.Script, "\n'@\n") ||
+		!strings.Contains(w.Script, `C:\ProgramData\Eridian-bootstrap.done`) || strings.Contains(w.Script, "<powershell>") {
 		t.Fatalf("windows: %+v\n%s", w.Body, w.Script)
 	}
 
@@ -332,7 +332,7 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	if err != nil || again.ID != inst.ID || len(m.instances()) != 1 {
 		t.Fatalf("retry: %+v %v", again, err)
 	}
-	// An instance with the same name Meridian did not create is not adopted.
+	// An instance with the same name Eridian did not create is not adopted.
 	m.set(func(m *mockGCP) {
 		m.insts["us-central1-a/"+inst.ID].Body.Labels = map[string]string{"owner": "someone"}
 	})

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"sync"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // KeyLabel is the CA-derived key label for TLS private keys at rest

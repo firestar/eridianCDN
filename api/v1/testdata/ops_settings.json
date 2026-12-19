@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.ops_settings/v1",
+  "schema": "eridian.ops_settings/v1",
   "revision": 3,
   "automation_paused": false,
   "heartbeat": {

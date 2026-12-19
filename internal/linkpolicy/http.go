@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 16 << 10
@@ -43,10 +43,10 @@ func writePolicy(w http.ResponseWriter, status int, p apiv1.LinkPolicy) {
 // Routes registers the link policy API on the controller's /api/ mux
 // (behind auth.Service.Protect; session + CSRF):
 //
-//	GET    /api/v1/link-policies?node=&peer=&after=&limit=  cluster.read  meridian.link_policy_page/v1
-//	GET    /api/v1/link-policies/{id}                       cluster.read  meridian.link_policy/v1 + ETag
-//	POST   /api/v1/link-policies                            cluster.edit  meridian.link_policy_request/v1 -> 201 meridian.link_policy/v1
-//	PUT    /api/v1/link-policies/{id}                       cluster.edit  If-Match + meridian.link_policy_request/v1 -> meridian.link_policy/v1
+//	GET    /api/v1/link-policies?node=&peer=&after=&limit=  cluster.read  eridian.link_policy_page/v1
+//	GET    /api/v1/link-policies/{id}                       cluster.read  eridian.link_policy/v1 + ETag
+//	POST   /api/v1/link-policies                            cluster.edit  eridian.link_policy_request/v1 -> 201 eridian.link_policy/v1
+//	PUT    /api/v1/link-policies/{id}                       cluster.edit  If-Match + eridian.link_policy_request/v1 -> eridian.link_policy/v1
 //	DELETE /api/v1/link-policies/{id}                       cluster.edit  If-Match -> 204
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	handle := func(perm auth.Permission, f func(w http.ResponseWriter, r *http.Request) error) http.Handler {

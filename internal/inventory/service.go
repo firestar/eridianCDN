@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Root is one share directory indexed on this node.

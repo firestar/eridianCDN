@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cloud"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cloud"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // tokenFromUserData extracts the invitation token the Linux bootstrap
 // writes to its private token file.
 func tokenFromUserData(ud string) string {
-	_, rest, ok := strings.Cut(ud, "<<'MERIDIAN_TOKEN_EOF'\n")
+	_, rest, ok := strings.Cut(ud, "<<'ERIDIAN_TOKEN_EOF'\n")
 	if !ok {
 		return ""
 	}
@@ -66,7 +66,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 	m.onRun = func(inst mockInst) {
 		m.setState(inst.ID, "running")
 		tok := tokenFromUserData(inst.UserData)
-		if !strings.Contains(inst.UserData, "url='"+callback+"'") || !strings.HasPrefix(tok, "mrdn1.") {
+		if !strings.Contains(inst.UserData, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
 			t.Errorf("bad user data for %s", inst.ID)
 			return
 		}
@@ -174,7 +174,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		return nil
 	})
 	for _, b := range blobs {
-		for _, s := range []string{mockSecret, "mrdn1."} {
+		for _, s := range []string{mockSecret, "erdn1."} {
 			if strings.Contains(b, s) {
 				t.Fatalf("secret %q leaked into %s", s, b)
 			}

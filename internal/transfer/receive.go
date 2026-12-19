@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
 )
 
 // StagingDir is the per-share folder (inside the share root, so promotion
@@ -416,6 +416,7 @@ func (r *receiver) chunk(ctx context.Context, j job, src apiv1.SharePeer, i int,
 		return false, apiv1.Wrap(apiv1.CodeUnavailable, err, fmt.Sprintf("chunk %d from %s interrupted", i, src.NodeID))
 	}
 	r.stats.bytes.Add(n)
+	r.stats.addShare(j.share.ShareID, n)
 	return n == size && "sha256:"+hex.EncodeToString(h.Sum(nil)) == want, nil
 }
 

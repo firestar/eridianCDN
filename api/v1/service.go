@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// Published services (card 11). A service (meridian.service/v1, resource
-// "service") is the only way content leaves Meridian: it binds domains, a
+// Published services (card 11). A service (eridian.service/v1, resource
+// "service") is the only way content leaves Eridian: it binds domains, a
 // path prefix and listeners to one share folder (optionally a subfolder)
 // and places that binding on target nodes — the union of sites, groups and
 // node IDs minus excluded nodes. Only nodes with the edge role and a
@@ -71,7 +71,7 @@ type ServiceTargets struct {
 	ExcludeNodeIDs []string `json:"exclude_node_ids,omitempty"`
 }
 
-// Service is a published binding (meridian.service/v1, resource "service").
+// Service is a published binding (eridian.service/v1, resource "service").
 type Service struct {
 	Schema      string `json:"schema"`
 	ID          string `json:"id"` // svc_...
@@ -101,7 +101,7 @@ type Service struct {
 	Revision uint64      `json:"revision"`
 }
 
-// ServiceRequest creates or replaces a service (meridian.service_request/v1).
+// ServiceRequest creates or replaces a service (eridian.service_request/v1).
 // Domains are normalized to lowercase without a trailing dot; an empty
 // path_prefix means "/"; policy_ttl_seconds 0 means DefaultPolicyTTL.
 type ServiceRequest struct {
@@ -173,7 +173,7 @@ type ServiceTarget struct {
 }
 
 // ServiceResolution lists where a service is placed
-// (meridian.service_resolution/v1), in node ID order.
+// (eridian.service_resolution/v1), in node ID order.
 type ServiceResolution struct {
 	Schema    string          `json:"schema"`
 	ServiceID string          `json:"service_id"`
@@ -183,10 +183,12 @@ type ServiceResolution struct {
 	// Suspended: the owning customer is suspended; delivered targets
 	// refuse requests (serving counts nodes that would serve otherwise).
 	Suspended SuspensionReason `json:"suspended,omitempty"`
+	// Rate is the service's live request rate and egress (v25 console);
+	// nil when no edge reported usage in the window.
+	Rate *ServiceRate `json:"rate,omitempty"`
 }
 
 // NodeService is a service as delivered to one target edge in its
-// ClusterSnapshot. The node-local folder comes from the node's membership
 // of ShareID (snapshot shares).
 type NodeService struct {
 	ServiceID        string         `json:"service_id"`

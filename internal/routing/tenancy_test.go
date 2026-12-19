@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestLookupSuspension (card 19b): one lookup routes customer A

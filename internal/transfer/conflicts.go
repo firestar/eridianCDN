@@ -9,9 +9,9 @@ import (
 	"slices"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
-	"meridian/internal/placement"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
+	"eridian/internal/placement"
 )
 
 // evaluateVersions decides what path needs from the peers' versions and

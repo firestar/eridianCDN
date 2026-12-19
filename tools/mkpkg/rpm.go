@@ -231,6 +231,10 @@ func BuildRPM(s *Spec) ([]byte, error) {
 		str(1124, "cpio"), str(1125, "gzip"), str(1126, "9"),
 		i32s(5011, 8), // file digest algorithm: SHA-256
 	}
+	if len(s.Supersedes) > 0 {
+		// Obsoletes: OBSOLETENAME 1090, OBSOLETEFLAGS 1114 (0 = any version), OBSOLETEVERSION 1115.
+		main = append(main, strs(1090, s.Supersedes), i32s(1114, make([]uint32, len(s.Supersedes))...), strs(1115, make([]string, len(s.Supersedes))))
+	}
 	if len(s.PostInst) == 0 {
 		main = withoutTags(main, 1024, 1086)
 	}

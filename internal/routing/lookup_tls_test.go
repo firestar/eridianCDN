@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/publish"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/publish"
 )
 
 // serverCert issues a server certificate for names from ca (PEM).

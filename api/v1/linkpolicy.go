@@ -23,9 +23,9 @@ import (
 
 // Link policy schemas.
 const (
-	SchemaLinkPolicy        = "meridian.link_policy/v1"         // GET /api/v1/link-policies/{id}, write responses
-	SchemaLinkPolicyRequest = "meridian.link_policy_request/v1" // POST /api/v1/link-policies, PUT /api/v1/link-policies/{id}
-	SchemaLinkPolicyPage    = "meridian.link_policy_page/v1"    // GET /api/v1/link-policies
+	SchemaLinkPolicy        = "eridian.link_policy/v1"         // GET /api/v1/link-policies/{id}, write responses
+	SchemaLinkPolicyRequest = "eridian.link_policy_request/v1" // POST /api/v1/link-policies, PUT /api/v1/link-policies/{id}
+	SchemaLinkPolicyPage    = "eridian.link_policy_page/v1"    // GET /api/v1/link-policies
 )
 
 // ResourceLinkPolicy is the link policy resource (ID lnk_...).
@@ -125,7 +125,7 @@ func (s *LinkPolicySpec) Summary() string {
 }
 
 // LinkPolicyRequest creates or replaces a policy
-// (meridian.link_policy_request/v1). A replacement must keep the policy's
+// (eridian.link_policy_request/v1). A replacement must keep the policy's
 // two nodes (in either order).
 type LinkPolicyRequest struct {
 	Schema string `json:"schema"`
@@ -140,7 +140,7 @@ func (r *LinkPolicyRequest) Validate() error {
 	return r.LinkPolicySpec.Validate()
 }
 
-// LinkPolicy is a stored policy (meridian.link_policy/v1).
+// LinkPolicy is a stored policy (eridian.link_policy/v1).
 type LinkPolicy struct {
 	Schema   string `json:"schema"`
 	ID       string `json:"id"` // lnk_...
@@ -177,7 +177,7 @@ func (p *LinkPolicy) For(node string) *NodeLinkPolicy {
 	return out
 }
 
-// LinkPolicyPage lists policies in ID order (meridian.link_policy_page/v1);
+// LinkPolicyPage lists policies in ID order (eridian.link_policy_page/v1);
 // next_cursor continues.
 type LinkPolicyPage struct {
 	Schema     string       `json:"schema"`

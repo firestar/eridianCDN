@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.link_policy_request/v1",
+  "schema": "eridian.link_policy_request/v1",
   "from_node_id": "node_04000000000000000000000004",
   "to_node_id": "node_08000000000000000000000008",
   "enabled": true,

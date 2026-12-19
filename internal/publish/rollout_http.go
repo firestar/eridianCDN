@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 // Drift (card 28): per node, the service revision the controller wants
@@ -82,17 +82,17 @@ func (s *Service) ServiceDrift(ctx context.Context, id string, reconcile bool) (
 // /api/ mux (session + CSRF; service.read / service.edit; customer-scoped
 // like services: out of scope = not_found).
 //
-//	GET    /api/v1/drafts                          Page[meridian.service_draft/v1] (after, limit, service_id)
-//	POST   /api/v1/drafts                          meridian.service_draft_request/v1 -> 201 meridian.service_draft/v1
-//	GET    /api/v1/drafts/{id}                     meridian.service_draft/v1 + ETag
-//	PUT    /api/v1/drafts/{id}                     If-Match + meridian.service_draft_request/v1
+//	GET    /api/v1/drafts                          Page[eridian.service_draft/v1] (after, limit, service_id)
+//	POST   /api/v1/drafts                          eridian.service_draft_request/v1 -> 201 eridian.service_draft/v1
+//	GET    /api/v1/drafts/{id}                     eridian.service_draft/v1 + ETag
+//	PUT    /api/v1/drafts/{id}                     If-Match + eridian.service_draft_request/v1
 //	DELETE /api/v1/drafts/{id}                     If-Match -> 204
-//	GET    /api/v1/drafts/{id}/preview             meridian.service_preview/v1
-//	POST   /api/v1/drafts/{id}/rollout             If-Match (draft) + meridian.rollout_request/v1 -> 201 meridian.service_rollout/v1
-//	GET    /api/v1/services/{id}/rollout           meridian.service_rollout/v1 + ETag
+//	GET    /api/v1/drafts/{id}/preview             eridian.service_preview/v1
+//	POST   /api/v1/drafts/{id}/rollout             If-Match (draft) + eridian.rollout_request/v1 -> 201 eridian.service_rollout/v1
+//	GET    /api/v1/services/{id}/rollout           eridian.service_rollout/v1 + ETag
 //	POST   /api/v1/services/{id}/rollout/{action}  If-Match; advance | pause | resume | rollback
-//	GET    /api/v1/services/{id}/drift             meridian.service_drift/v1
-//	POST   /api/v1/services/{id}/drift/reconcile   meridian.service_drift/v1 (redelivered set)
+//	GET    /api/v1/services/{id}/drift             eridian.service_drift/v1
+//	POST   /api/v1/services/{id}/drift/reconcile   eridian.service_drift/v1 (redelivered set)
 func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())

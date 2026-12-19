@@ -1,10 +1,10 @@
-// Package buildinfo reports the version of the running Meridian binary.
+// Package buildinfo reports the version of the running Eridian binary.
 //
 // Release builds stamp values with:
 //
-//	go build -ldflags "-X meridian/internal/buildinfo.version=1.2.3 \
-//	  -X meridian/internal/buildinfo.commit=<sha> \
-//	  -X meridian/internal/buildinfo.date=<RFC3339>" ./cmd/meridian
+//	go build -ldflags "-X eridian/internal/buildinfo.version=1.2.3 \
+//	  -X eridian/internal/buildinfo.commit=<sha> \
+//	  -X eridian/internal/buildinfo.date=<RFC3339>" ./cmd/eridian
 //
 // Unstamped builds fall back to VCS data embedded by the Go toolchain.
 package buildinfo
@@ -13,7 +13,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Set by -ldflags -X. Must stay plain string variables.

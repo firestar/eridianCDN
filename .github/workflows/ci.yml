@@ -45,8 +45,8 @@ jobs:
         run: sh scripts/build.sh dist/out
       - uses: actions/upload-artifact@v4
         with:
-          name: meridian-build
+          name: eridian-build
           path: |
-            dist/out/meridian-*
+            dist/out/eridian-*
             dist/out/SHA256SUMS
           retention-days: 7

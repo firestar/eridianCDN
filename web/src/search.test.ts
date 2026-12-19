@@ -21,7 +21,8 @@ describe("search", () => {
   });
 
   it("is case and accent insensitive and ignores blank queries", () => {
-    expect(search("ZÓNES", entries)[0]?.entry.id).toBe("delivery.zones");
+    expect(search("ZÓNES", entries)[0]?.entry.id).toBe("zones");
+    expect(search("zone routing", entries)[0]?.entry.path).toBe("/zones#zones");
     expect(search("   ", entries)).toHaveLength(0);
   });
 

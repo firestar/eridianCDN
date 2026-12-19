@@ -1,0 +1,23 @@
+{
+  "schema": "eridian.config/v1",
+  "roles": ["controller"],
+  "data_dir": "/var/lib/eridian",
+  "controller": {
+    "listen": "127.0.0.1:7400",
+    "public_url": "https://eridian.example.net",
+    "node_listen": "0.0.0.0:7404",
+    "mcp": {
+      "enabled": true,
+      "access_token_ttl": "1h",
+      "refresh_token_ttl": "720h",
+      "dynamic_registration": true,
+      "clients": [
+        {
+          "id": "desk-agent",
+          "name": "Desk agent",
+          "redirect_uris": ["http://127.0.0.1/callback"]
+        }
+      ]
+    }
+  }
+}

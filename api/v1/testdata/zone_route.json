@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.zone_route/v1",
+  "schema": "eridian.zone_route/v1",
   "id": "zone_14000000000000000000000014",
   "service_id": "svc_10000000000000000000000010",
   "site_id": "site_08000000000000000000000008",

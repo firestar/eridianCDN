@@ -1,6 +1,6 @@
 // Command routefixture starts an isolated cluster for browser testing the
 // Delivery console (card 17): a controller and five node processes, all
-// `meridian run` with real enrollment, control streams, replication,
+// `eridian run` with real enrollment, control streams, replication,
 // lookups and edges on 127.0.0.1:
 //
 //	SFO  sfo-edge-01  agent+edge  share source (read_write), delivery released
@@ -37,9 +37,9 @@ import (
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cli"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cli"
 )
 
 var (
@@ -76,7 +76,7 @@ func main() {
 
 	ctlCfg := filepath.Join(abs, "controller.json")
 	writeJSON(ctlCfg, map[string]any{
-		"schema": "meridian.config/v1", "roles": []string{"controller"}, "data_dir": filepath.Join(abs, "controller"),
+		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": filepath.Join(abs, "controller"),
 		"log":        map[string]string{"level": "warn"},
 		"controller": map[string]any{"listen": apiAddr, "node_listen": nodeAddr, "public_url": "http://" + apiAddr},
 	})
@@ -90,7 +90,7 @@ func main() {
 	listens := map[string]string{}
 	for _, n := range nodes {
 		n.data = filepath.Join(abs, n.name)
-		cfg := map[string]any{"schema": "meridian.config/v1", "roles": n.roles, "data_dir": n.data,
+		cfg := map[string]any{"schema": "eridian.config/v1", "roles": n.roles, "data_dir": n.data,
 			"log": map[string]string{"level": "warn"}, "controller_url": "https://" + nodeAddr, "shutdown_timeout": "5s"}
 		if n.shareRole != "" {
 			cfg["agent"] = map[string]any{"listen": next(), "scan_interval": "10s"}
@@ -107,10 +107,10 @@ func main() {
 	// The site the share source serves.
 	src := filepath.Join(abs, "sfo-edge-01-share")
 	files := map[string]string{
-		"index.html":         "<!doctype html><title>Meridian fixture</title><h1>Hello from the edge</h1>\n",
+		"index.html":         "<!doctype html><title>Eridian fixture</title><h1>Hello from the edge</h1>\n",
 		"assets/app.css":     "body { font-family: sans-serif; }\n",
 		"assets/logo.svg":    `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4"/></svg>` + "\n",
-		"downloads/big.bin":  strings.Repeat("meridian fixture payload\n", 100_000), // ~2.4 MiB: the route test reads 1 MiB
+		"downloads/big.bin":  strings.Repeat("eridian fixture payload\n", 100_000), // ~2.4 MiB: the route test reads 1 MiB
 		"docs/index.html":    "<h1>Docs</h1>\n",
 		"docs/guide.txt":     "Route tests show the lookup's decision and the edge's answer.\n",
 		"releases/v1/readme": "v1\n",

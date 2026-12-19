@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.rollout_request/v1",
+  "schema": "eridian.rollout_request/v1",
   "strategy": {
     "stages": [
       {

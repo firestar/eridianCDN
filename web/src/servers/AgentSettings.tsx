@@ -3,7 +3,7 @@
 // the controller (errors, warnings, changes, servers affected) and
 // "Apply" writes conditionally on the revision reviewed.
 
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ApiError } from "../api/client";
 import { Combobox } from "../components/Combobox";
 import { ErrorState, Loading } from "../components/States";
@@ -27,6 +27,7 @@ import {
   type NodeAgentSettings,
 } from "./agentSettings";
 import { when } from "./common";
+import { Pairs } from "./parts";
 
 type View = { kind: "nodes"; v: NodeAgentSettings } | { kind: "groups"; v: GroupAgentSettings };
 
@@ -83,6 +84,8 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [done, setDone] = useState("");
+  // A server shows its values in use first; the override form opens on demand.
+  const [editing, setEditing] = useState(view.kind === "groups");
   const dirty = !sameDraft(draft, origin);
   const stale = val !== null && (checked === null || !sameDraft(checked, draft));
   const local = draftErrors(draft);
@@ -160,33 +163,35 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
     <form className="stack" onSubmit={review} noValidate>
       {node ? (
         <>
-          <dl className="kv" aria-label="Values in use">
-            {AGENT_KNOBS.map((k) => (
-              <div key={k.key}>
-                <dt>{k.label}</dt>
-                <dd>
-                  {fmtAgent(k.key, node.effective[k.key])} <span className="muted small">· {sourceText[node.sources[k.key]]}</span>
-                  {k.key === "report_interval_seconds" && (node.effective[k.key] ?? 0) > hb ? (
-                    <span className="muted small"> · reports every {hb} s (controller heartbeat)</span>
-                  ) : null}
-                </dd>
-              </div>
-            ))}
-            <div>
-              <dt>Delivery</dt>
-              <dd>
-                <span className={`badge ${node.state === "applied" ? "badge-good" : node.state === "failed" ? "badge-bad" : "badge-warn"}`}>
-                  {stateText[node.state]}
-                </span>
-                {node.error ? <span className="bad-text"> · {node.error}</span> : null}
-              </dd>
-            </div>
-          </dl>
-          <p className="muted small">
-            {node.groups.length === 0
-              ? "This server is in no group: empty fields use the agent's own defaults."
-              : `Leave fields empty to inherit ${node.defaults_group_id ? `the defaults of ${node.groups.find((g) => g.group_id === node.defaults_group_id)?.name ?? "its group"}` : "group defaults"}.`}
-          </p>
+          <div className="row-between">
+            <span className="muted small">
+              {node.groups.length === 0
+                ? "In no group: the agent's own defaults apply."
+                : `Defaults from ${node.defaults_group_id ? (node.groups.find((g) => g.group_id === node.defaults_group_id)?.name ?? "its group") : "its groups"}`}
+            </span>
+            <span className="badge badge-muted">{AGENT_KNOBS.some((k) => node.sources[k.key] === "node") ? "Custom" : "Inherited"}</span>
+          </div>
+          <Pairs
+            label="Values in use"
+            rows={[
+              ...AGENT_KNOBS.map((k): [string, ReactNode] => [
+                `${k.label} · ${k.unit}`,
+                <>
+                  {node.effective[k.key] === undefined ? fmtAgent(k.key, undefined) : node.effective[k.key]}
+                  {node.sources[k.key] === "node" ? " · Override" : node.sources[k.key] === "group" ? "" : node.effective[k.key] === undefined ? "" : ` · ${sourceText.default}`}
+                  {k.key === "report_interval_seconds" && (node.effective[k.key] ?? 0) > hb ? ` · reports every ${hb} s` : ""}
+                </>,
+              ]),
+              [
+                "Delivery to the server",
+                <>
+                  <span className={`badge ${node.state === "applied" ? "badge-good" : node.state === "failed" ? "badge-bad" : "badge-warn"}`}>{stateText[node.state]}</span>
+                  {node.error ? <span className="bad-text"> · {node.error}</span> : null}
+                </>,
+              ],
+            ]}
+          />
+          {editing ? <p className="muted small">Leave fields empty to inherit.</p> : null}
         </>
       ) : (
         <p className="muted small">
@@ -195,6 +200,7 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
             : null}
         </p>
       )}
+      {editing ? (
       <fieldset className="grid tight" disabled={!edit || busy}>
         <legend className="visually-hidden">{node ? "Server overrides" : "Group defaults"}</legend>
         {node && node.groups.length ? (
@@ -237,7 +243,16 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
           </Field>
         ))}
       </fieldset>
-      {edit ? (
+      ) : null}
+      {!editing ? (
+        edit ? (
+          <div className="actions">
+            <button type="button" className="primary" onClick={() => setEditing(true)}>
+              Edit settings
+            </button>
+          </div>
+        ) : null
+      ) : edit ? (
         <div className="actions">
           <button type="submit" className="primary" disabled={busy || !dirty || Object.keys(local).length > 0}>
             Review changes

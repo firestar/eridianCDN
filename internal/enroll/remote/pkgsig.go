@@ -12,13 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Signed agent packages. Next to every package <name> in package_dir lies
 // <name>.sig: the base64 Ed25519 signature over
 //
-//	meridian.package/v1\n<name>\nsha256:<hex of the package>\n
+//	eridian.package/v1\n<name>\nsha256:<hex of the package>\n
 //
 // The name is signed too, so a valid signature cannot be moved to another
 // package (an .rpm signature reused for a .msi). The controller checks the
@@ -46,7 +46,7 @@ func (p *signedPackage) doc() *apiv1.RemotePackage {
 }
 
 func signedMessage(name, sum string) []byte {
-	return []byte("meridian.package/v1\n" + name + "\n" + sum + "\n")
+	return []byte("eridian.package/v1\n" + name + "\n" + sum + "\n")
 }
 
 // KeyFingerprint identifies a signing key: "sha256:<hex>" of the raw key.

@@ -26,7 +26,7 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Node identity files, inside <data_dir>/node/identity (0700).
@@ -174,7 +174,7 @@ func (c *Client) setKeyLocked(k crypto.Signer) error {
 func selfSigned(k crypto.Signer, now time.Time) (*tls.Certificate, error) {
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "meridian-node"},
+		Subject:      pkix.Name{CommonName: "eridian-node"},
 		NotBefore:    now.Add(-clockSkew),
 		NotAfter:     now.Add(10 * 365 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
@@ -561,7 +561,7 @@ func (c *Client) Rotate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "meridian-node"}}, next)
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "eridian-node"}}, next)
 	if err != nil {
 		return err
 	}
@@ -684,7 +684,7 @@ func (c *Client) Run(ctx context.Context) error {
 			c.Logger.Error("node identity unreadable", "dir", c.Dir, "err", err)
 			wait = idle
 		case st == nil:
-			once("unenrolled", "node is not enrolled; run `meridian enroll --token <invitation token>` on this host", slog.LevelWarn)
+			once("unenrolled", "node is not enrolled; run `eridian enroll --token <invitation token>` on this host", slog.LevelWarn)
 			wait = idle
 		case st.Membership == apiv1.MembershipRevoked || st.Membership == apiv1.MembershipDecommissioned:
 			once("revoked", "node identity was revoked by the controller; enroll again with a new invitation", slog.LevelError,

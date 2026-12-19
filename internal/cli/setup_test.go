@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
-// TestSingleHostSetupThroughRun runs one real `meridian run` process with
+// TestSingleHostSetupThroughRun runs one real `eridian run` process with
 // controller and agent roles: the owner is created, the wizard enrolls the
 // in-process agent (single-host), the owner approves its fingerprint, and
-// `meridian node status` reports the node ready once the running agent
+// `eridian node status` reports the node ready once the running agent
 // collected its certificate. A second join is refused, and after finish
 // and a restart every wizard write stays refused.
 func TestSingleHostSetupThroughRun(t *testing.T) {
@@ -28,8 +28,8 @@ func TestSingleHostSetupThroughRun(t *testing.T) {
 	}
 	dataDir := filepath.Join(t.TempDir(), "data")
 	addr, nodeAddr := freePort(t), freePort(t)
-	p := filepath.Join(t.TempDir(), "meridian.json")
-	os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller","agent"],"data_dir":%q,
+	p := filepath.Join(t.TempDir(), "eridian.json")
+	os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller","agent"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller":{"listen":%q,"node_listen":%q},"agent":{}}`, dataDir, addr, nodeAddr)), 0o600)
 	base := "http://" + addr
 
@@ -80,7 +80,7 @@ func TestSingleHostSetupThroughRun(t *testing.T) {
 			t.Fatalf("%s %s: %d %s", method, path, res.StatusCode, b)
 		}
 		for _, c := range res.Cookies() {
-			if c.Name == "meridian_session" {
+			if c.Name == "eridian_session" {
 				cookie = c
 			}
 		}
@@ -158,11 +158,11 @@ func TestSingleHostSetupThroughRun(t *testing.T) {
 
 func TestNodeStatusUnenrolled(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "meridian.json")
-	os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":%q,
+	p := filepath.Join(dir, "eridian.json")
+	os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":%q,
 		"controller_url":"https://ctl.example.invalid:7404","agent":{}}`, filepath.Join(dir, "data"))), 0o600)
 	code, out, _ := run(t, "node", "status", "--config", p)
-	if code != ExitError || !strings.Contains(out, "Enrolled:     no") || !strings.Contains(out, "meridian enroll --token") {
+	if code != ExitError || !strings.Contains(out, "Enrolled:     no") || !strings.Contains(out, "eridian enroll --token") {
 		t.Fatalf("unenrolled: %d %q", code, out)
 	}
 	if code, _, _ := run(t, "node"); code != ExitUsage {

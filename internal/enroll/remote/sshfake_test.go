@@ -18,8 +18,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
 )
 
 // fakeSSH is an in-process SSH server emulating a Linux host. It
@@ -213,7 +213,7 @@ func (s *fakeSSH) exec(ctx context.Context, cmd string, ch ssh.Channel) (string,
 	case cmd == sshMktemp:
 		var rb [6]byte
 		_, _ = rand.Read(rb[:])
-		dir := "/tmp/meridian-enroll." + hex.EncodeToString(rb[:])
+		dir := "/tmp/eridian-enroll." + hex.EncodeToString(rb[:])
 		s.mu.Lock()
 		s.dirs[dir] = true
 		s.mu.Unlock()
@@ -264,7 +264,7 @@ func (s *fakeSSH) install(ctx context.Context, script string, args []string) (st
 	s.installs++
 	n, failFirst, block := s.installs, s.failFirst, s.block
 	s.mu.Unlock()
-	if !strings.HasPrefix(script, "# meridian:install-linux") || len(args) != 5 {
+	if !strings.HasPrefix(script, "# eridian:install-linux") || len(args) != 5 {
 		return "", "bad install invocation", 2
 	}
 	dir, pkg, url, name := args[0], args[1], args[2], args[4]
@@ -292,7 +292,7 @@ func (s *fakeSSH) install(ctx context.Context, script string, args []string) (st
 	c := enroll.NewClient(s.nodeDir, url, nil)
 	e, err := c.Enroll(ctx, token, nodeInfoNamed("ssh-host", name, apiv1.Platform{OS: "linux", Arch: "amd64"}))
 	if err != nil {
-		return "", "meridian enroll: " + err.Error(), exitEnrollFailed
+		return "", "eridian enroll: " + err.Error(), exitEnrollFailed
 	}
 	s.mu.Lock()
 	s.enrolled = e.Fingerprint

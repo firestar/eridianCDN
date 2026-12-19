@@ -18,9 +18,9 @@ import (
 
 	"golang.org/x/crypto/acme"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
+	"eridian/internal/tenancy"
 )
 
 // issuerActor attributes issuance writes to the controller.
@@ -422,7 +422,7 @@ func (s *Service) client(ctx context.Context) (*acme.Client, error) {
 		}
 		key, rec = k, accountRecord{DirectoryURL: cfg.DirectoryURL, Email: cfg.Email}
 	}
-	client := &acme.Client{Key: key, DirectoryURL: cfg.DirectoryURL, HTTPClient: cfg.HTTPClient, UserAgent: "meridian"}
+	client := &acme.Client{Key: key, DirectoryURL: cfg.DirectoryURL, HTTPClient: cfg.HTTPClient, UserAgent: "eridian"}
 	if rec.KID != "" {
 		client.KID = acme.KeyID(rec.KID)
 		return client, nil

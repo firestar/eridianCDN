@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // fixture is an isolated controller: store, enrollment service with its
@@ -219,7 +219,7 @@ func (f *fixture) events(typ string) []apiv1.Event {
 // invitation token or the given secrets.
 func (f *fixture) assertNoSecrets(secrets ...string) {
 	f.t.Helper()
-	secrets = append(secrets, "mrdn1.")
+	secrets = append(secrets, "erdn1.")
 	var blobs []string
 	for _, ev := range f.events("") {
 		b, _ := json.Marshal(ev)

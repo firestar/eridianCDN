@@ -13,14 +13,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/fleet"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/shares"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/fleet"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/shares"
 )
 
 // TestFleetRoutes drives the fleet API as Services wires it: the filtered
@@ -179,7 +179,7 @@ func TestFleetRoutes(t *testing.T) {
 	r = owner.do("POST", dec, nil, map[string]string{"If-Match": apiv1.ETag(n0.Revision)})
 	var gone apiv1.NodeIdentity
 	if r.status != 200 || apiv1.Decode([]byte(r.body), apiv1.SchemaNode, &gone) != nil || gone.Membership != apiv1.MembershipDecommissioned ||
-		r.res.Header.Get("Meridian-Detail") != "removed 1 share memberships" || r.res.Header.Get("ETag") != apiv1.ETag(gone.Revision) {
+		r.res.Header.Get("Eridian-Detail") != "removed 1 share memberships" || r.res.Header.Get("ETag") != apiv1.ETag(gone.Revision) {
 		t.Fatalf("decommission: %d %s %v", r.status, r.body, r.res.Header)
 	}
 	if p := fleetPage(""); p.Total != 2 || p.Counts.Decommissioned != 1 {

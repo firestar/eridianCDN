@@ -1,0 +1,242 @@
+/* Shares pages (list and share detail). Tokens come from styles.css :root;
+   shared components from web/src/ui. Only layout local to these pages. */
+
+/* Page stack: cards one under another with the design's gap */
+.sh-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.sh-page > * {
+  min-width: 0;
+}
+
+/* Two cards side by side (Sync policy | Versions, Placement policy | Storage cost) */
+.sh-grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (max-width: 900px) {
+  .sh-grid2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Compact filter row inside a card: search, select, live figure */
+.sh-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sh-tools input[type="search"] {
+  width: min(100%, 210px);
+}
+.sh-tools select {
+  width: auto;
+  max-width: 100%;
+}
+.sh-tools .sh-now {
+  color: var(--muted);
+  font-size: var(--fs-control);
+}
+
+/* Lines of a summary card */
+.sh-lines {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.sh-lines p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sh-lines .sh-k {
+  color: var(--muted);
+}
+
+/* Header badges beside the description */
+.sh-head-state {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  vertical-align: middle;
+}
+
+/* Jump links to the sections of the one-page share view */
+.sh-jump {
+  margin-bottom: 0;
+}
+
+/* Section title with a badge and actions (Placement) */
+.sh-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  margin-top: 6px;
+}
+.sh-section-head h2 {
+  margin: 0;
+  scroll-margin-top: calc(var(--top-h) + 12px);
+}
+.sh-section-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Tables: links, row buttons, folder column */
+.sh-table td.sh-name a,
+.sh-table th.sh-name a {
+  font-weight: var(--fw-semi);
+  text-decoration: none;
+}
+.sh-table td.sh-name a:hover,
+.sh-table th.sh-name a:hover {
+  text-decoration: underline;
+}
+.sh-table td.sh-path {
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+  min-width: 190px;
+}
+.sh-table td.sh-nowrap {
+  white-space: nowrap;
+}
+/* Long member lists scroll inside the card with the header in view */
+.sh-scroll {
+  max-height: 62vh;
+  overflow: auto;
+}
+.sh-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.sh-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.sh-row-actions button,
+.sh-row-actions .button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: var(--fs-control);
+  white-space: nowrap;
+}
+.sh-table .sh-sub {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: var(--fw-normal);
+}
+
+/* Repair & eviction headline */
+.sh-repair-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+}
+.sh-repair-state span {
+  color: var(--muted);
+  font-size: var(--fs-control);
+}
+
+/* Conflict rows */
+.sh-conflicts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sh-conflicts > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sh-conflicts > li:first-child {
+  padding-top: 0;
+}
+.sh-conflicts > li:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.sh-conflicts > li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Dialog bodies */
+.sh-dialog-body {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.sh-dialog-body > * {
+  min-width: 0;
+  margin: 0;
+}
+.sh-dialog-body .field {
+  max-width: none;
+}
+.sh-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+  align-items: start;
+}
+.ui-review-impact .field {
+  margin-top: 10px;
+  max-width: none;
+}
+.sh-dialog-grid > .sh-span {
+  grid-column: 1 / -1;
+}
+.sh-names {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  max-height: 30vh;
+  overflow-y: auto;
+  font-size: var(--fs-control);
+}
+@media (max-width: 680px) {
+  .sh-dialog-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sh-tools input[type="search"] {
+    width: 100%;
+  }
+}
+
+/* Labelled filters above a table (versions) */
+.sh-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+.sh-filters .field {
+  max-width: none;
+  margin: 0;
+}
+@media (max-width: 680px) {
+  .sh-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

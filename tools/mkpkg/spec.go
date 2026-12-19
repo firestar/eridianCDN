@@ -1,4 +1,4 @@
-// Command mkpkg builds Meridian's Linux .deb and .rpm packages from one file
+// Command mkpkg builds Eridian's Linux .deb and .rpm packages from one file
 // manifest using only the Go standard library, so releases need neither
 // dpkg-deb, rpmbuild nor a container. Output is reproducible: all timestamps
 // come from SOURCE_DATE_EPOCH and ownership is root:root.
@@ -34,7 +34,10 @@ type Spec struct {
 	PostInst    []byte
 	PreRm       []byte
 	PostRm      []byte
-	MTime       time.Time
+	// Supersedes names installed packages this one replaces in place: deb
+	// Conflicts+Replaces, rpm Obsoletes. Their state is adopted by PostInst.
+	Supersedes []string
+	MTime      time.Time
 }
 
 type archNames struct{ deb, rpm string }

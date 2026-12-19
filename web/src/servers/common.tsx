@@ -116,6 +116,54 @@ export function ConnLabel({ c, at }: { c: Connectivity; at?: string | undefined 
   );
 }
 
+export interface StatusView {
+  label: string;
+  tone: "good" | "warn" | "bad" | "muted";
+}
+
+/**
+ * One status for a server (design: a single filled badge) plus at most one
+ * qualifier. Membership wins over connectivity: a revoked or pending server
+ * is that first, whatever its connection.
+ */
+export function nodeStatus(
+  n: Pick<NodeIdentity, "membership" | "delivery" | "maintenance">,
+  h: { connectivity: Connectivity; status?: "ok" | "degraded" | "failing" | undefined },
+): { main: StatusView; extra: StatusView | null } {
+  if (n.membership !== "approved") {
+    const tone = n.membership === "pending" ? "warn" : n.membership === "revoked" ? "bad" : "muted";
+    return { main: { label: membershipText[n.membership], tone }, extra: null };
+  }
+  const main: StatusView =
+    h.connectivity === "online"
+      ? { label: "Online", tone: "good" }
+      : h.connectivity === "offline"
+        ? { label: "Offline", tone: "bad" }
+        : { label: connText[h.connectivity], tone: "warn" };
+  const extra: StatusView | null = n.maintenance
+    ? { label: "Maintenance", tone: "warn" }
+    : n.delivery === "draining"
+      ? { label: "Draining", tone: "warn" }
+      : h.status === "failing"
+        ? { label: "Failing checks", tone: "bad" }
+        : h.status === "degraded"
+          ? { label: "Degraded", tone: "warn" }
+          : n.delivery === "held"
+            ? { label: "Delivery held", tone: "muted" }
+            : null;
+  return { main, extra };
+}
+
+export function NodeStatusBadges({ n, h }: { n: Parameters<typeof nodeStatus>[0]; h: Parameters<typeof nodeStatus>[1] }) {
+  const s = nodeStatus(n, h);
+  return (
+    <>
+      <span className={`badge badge-${s.main.tone}`}>{s.main.label}</span>
+      {s.extra ? <span className={`badge badge-${s.extra.tone}`}>{s.extra.label}</span> : null}
+    </>
+  );
+}
+
 export function ago(iso: string, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
   if (s < 60) return `${s}s ago`;
@@ -166,6 +214,16 @@ export function queryString(q: FleetQuery): string {
 
 export function inventoryLink(q: FleetQuery): string {
   return `${SERVERS}${queryString(q)}#inventory`;
+}
+
+/** The Add server page; mode opens its wizard, node or job resumes one. */
+export function addServerLink(mode?: "incoming" | "outgoing", resume?: { node?: string; job?: string }): string {
+  const p = new URLSearchParams();
+  if (mode) p.set("add", mode);
+  if (resume?.node) p.set("node", resume.node);
+  if (resume?.job) p.set("job", resume.job);
+  const s = p.toString();
+  return `${SERVERS}${s ? `?${s}` : ""}#enrollment`;
 }
 
 // ---- labels ----

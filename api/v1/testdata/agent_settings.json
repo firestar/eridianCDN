@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.agent_settings/v1",
+  "schema": "eridian.agent_settings/v1",
   "revision": 2,
   "transfer_cap_mib_per_second": 40,
   "scan_interval_minutes": 30,

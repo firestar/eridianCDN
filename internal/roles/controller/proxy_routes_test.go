@@ -15,14 +15,14 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/store"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/store"
+	"eridian/internal/tenancy"
 )
 
 func proxyReq(name, domain, url, cust string, cache *apiv1.CachePolicy) apiv1.ServiceRequest {

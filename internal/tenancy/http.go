@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 64 << 10
@@ -65,13 +65,13 @@ func pageLimit(n int) int {
 // and deleting customers and changing their domains, share links or quota
 // need customer.manage with infrastructure scope.
 //
-//	GET    /api/v1/customers                    customer.read   Page[meridian.customer/v1] (after, limit)
-//	POST   /api/v1/customers                    customer.manage meridian.customer_request/v1 -> 201 meridian.customer/v1
-//	GET    /api/v1/customers/{id}               customer.read   meridian.customer/v1 + ETag (live state, current usage)
-//	PUT    /api/v1/customers/{id}               customer.edit   If-Match + meridian.customer_request/v1 -> meridian.customer/v1
+//	GET    /api/v1/customers                    customer.read   Page[eridian.customer/v1] (after, limit)
+//	POST   /api/v1/customers                    customer.manage eridian.customer_request/v1 -> 201 eridian.customer/v1
+//	GET    /api/v1/customers/{id}               customer.read   eridian.customer/v1 + ETag (live state, current usage)
+//	PUT    /api/v1/customers/{id}               customer.edit   If-Match + eridian.customer_request/v1 -> eridian.customer/v1
 //	DELETE /api/v1/customers/{id}               customer.manage If-Match -> 204 (refused while it owns services)
-//	POST   /api/v1/customers/{id}/suspension    customer.edit   If-Match + meridian.customer_suspension/v1 -> meridian.customer/v1
-//	GET    /api/v1/customers/{id}/usage         customer.read   meridian.customer_usage/v1 (period=YYYY-MM, default current)
+//	POST   /api/v1/customers/{id}/suspension    customer.edit   If-Match + eridian.customer_suspension/v1 -> eridian.customer/v1
+//	GET    /api/v1/customers/{id}/usage         customer.read   eridian.customer_usage/v1 (period=YYYY-MM, default current)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())

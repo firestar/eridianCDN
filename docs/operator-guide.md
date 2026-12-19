@@ -1,19 +1,19 @@
-# Meridian installer and operator guide
+# Eridian installer and operator guide
 
-Self-hosted file replication and CDN. One binary (`meridian`), four roles:
+Self-hosted file replication and CDN. One binary (`eridian`), four roles:
 `controller`, `agent`, `lookup`, `edge`. No Docker, Node runtime, external
 database or broker. Content traffic never touches the controller.
 
 Related: [backup, upgrade and recovery](backup-upgrade-recovery.md) ·
 [Windows installer](windows-installer.md) · [Linux packaging](../packaging/linux/README.md) ·
-[architecture](architecture.md).
+[architecture](architecture.md) · [MCP](mcp.md).
 
 ## 1. Supported platforms
 
 | Role | Linux amd64/arm64 | Windows x64 |
 | --- | --- | --- |
 | controller | yes (`.deb`, `.rpm`, systemd) | no |
-| agent, lookup, edge | yes | yes (MSI, service `MeridianNode`) |
+| agent, lookup, edge | yes | yes (MSI) |
 
 Build targets are `linux/amd64`, `linux/arm64`, `windows/amd64`
 (`CGO_ENABLED=0`, `scripts/build.sh`). Linux packages need systemd. The Windows
@@ -23,27 +23,27 @@ MSI and service were not executed on Windows in the authoring environment;
 ## 2. Quick start (one host, controller + agent)
 
 ```sh
-sudo apt install ./meridian_<version>_amd64.deb        # or: sudo dnf install ./meridian-<version>.x86_64.rpm
-sudo cat /var/lib/meridian/controller/bootstrap-token  # one-time owner token (root only)
-meridian setup-url                                      # e.g. http://host:7400/
+sudo apt install ./eridian_<version>_amd64.deb         # or: sudo dnf install ./eridian-<version>.x86_64.rpm
+sudo cat /var/lib/eridian/controller/bootstrap-token   # one-time owner token (root only)
+eridian setup-url                                      # e.g. http://host:7400/
 ```
 
 1. The console listens on `127.0.0.1:7400` by default. From your workstation:
    `ssh -L 7400:127.0.0.1:7400 user@host`, then open `http://127.0.0.1:7400/`.
-   To listen elsewhere, set `controller.listen` in `/etc/meridian/meridian.json`
-   and `sudo systemctl restart meridian`.
+   To listen elsewhere, set `controller.listen` in `/etc/eridian/eridian.json`
+   and `sudo systemctl restart eridian`.
 2. Create the owner with the bootstrap token (valid 24 h, single use, file
    deleted afterwards; a lost or expired token is rotated within a minute).
    Passwords need 12+ characters.
 3. The `/setup` wizard: cluster name → join first server (`single_host` for
    this machine, or an invitation for another) → approve its fingerprint →
    first share → finish.
-4. Unattended installs: `MERIDIAN_ROLES`, `MERIDIAN_LISTEN`,
-   `MERIDIAN_CONTROLLER_URL`, `MERIDIAN_NO_START=1`. Read only when
-   `/etc/meridian/meridian.json` does not exist (see the Linux packaging page).
+4. Unattended installs: `ERIDIAN_ROLES`, `ERIDIAN_LISTEN`,
+   `ERIDIAN_CONTROLLER_URL`, `ERIDIAN_NO_START=1`. Read only when
+   `/etc/eridian/eridian.json` does not exist (see the Linux packaging page).
 
-Check: `meridian version`, `meridian config validate`, `systemctl status meridian`,
-`meridian node status` (node host; exit 0 = approved and ready).
+Check: `eridian version`, `eridian config validate`, `systemctl status eridian`,
+`eridian node status` (node host; exit 0 = approved and ready).
 
 ## 3. Ports
 
@@ -69,20 +69,20 @@ content, so size its bandwidth for control traffic only.
 ## 4. Identity and trust
 
 - **Cluster CA.** Created by the controller. Its key is the cluster identity;
-  nodes pin it. Back it up (section 8).
+  nodes pin it. Back it up (section 10).
 - **Node identity.** Each node holds its own key under `<data_dir>/node`.
-  `meridian identity` prints the fingerprint (use it to pin a preinstalled
+  `eridian identity` prints the fingerprint (use it to pin a preinstalled
   agent for remote enrollment).
 - **Enrollment.** Create an invitation in the console, then on the node:
-  `sudo -u meridian env MERIDIAN_ENROLL_TOKEN=<token> meridian enroll --name sfo1`
+  `sudo -u eridian env ERIDIAN_ENROLL_TOKEN=<token> eridian enroll --name sfo1`
   (also `--token-file`; avoid `--token`, it lands in shell history).
   `--force` discards an existing identity.
 - **Enrolled nodes are held.** A new node receives no content or service until an
   operator approves it by checking the fingerprint shown in the console against
-  `meridian node status` on the node. Cloud-provisioned nodes are never
+  `eridian node status` on the node. Cloud-provisioned nodes are never
   auto-approved.
-- Node connections use mutual TLS; the controller name is `meridian-controller`
-  regardless of DNS.
+- Node connections use mutual TLS; the controller's certificate name is fixed
+  and does not depend on DNS.
 
 ## 5. DNS and TLS
 
@@ -93,7 +93,14 @@ DNS you own:
 | `ctl.example.net` | controller (`controller_url` host, port 7404) |
 | `sfo1.cdn.example.net` | the SFO edge (an edge's host is `<label>.<edge_domain>`; label = node name if a DNS label) |
 | `sfo.cdn.example.net` (zone host name) | the SFO lookup node(s); two or more avoid a single point of failure |
-| `files.example.net` (published domain) | CNAME to the zone host name |
+
+Clients use the **zone host name**. Lookups match a request's `Host` against
+zone host names only, never a service's published domains, so a CNAME from
+`files.example.net` to the zone host name does not work: the client keeps
+`Host: files.example.net` and the lookup answers `404 no zone route for this
+host and path`. To serve clients under a public name, make that name the zone
+host name (e.g. zone hostname `files.example.net`, its A/AAAA records → the
+lookups) and cover it with the service's certificate.
 
 Lookups answer GET/HEAD with a `307` to a healthy edge, `no-store`.
 
@@ -112,20 +119,20 @@ Certificates (console Delivery → certificates; contract in architecture.md
   re-read every 10 s.
 - The console is plain HTTP. Put it behind a TLS reverse proxy or an SSH tunnel and
   set `controller.public_url` to the `https://` address so the session cookie
-  becomes `__Host-meridian_session` with `Secure`.
+  is sent with `Secure` and the `__Host-` prefix.
 
 ## 6. Storage
 
 | What | Where | Notes |
 | --- | --- | --- |
-| Config | `/etc/meridian/meridian.json` (0640 root:meridian); Windows `%ProgramData%\Meridian\meridian.json` | back up separately |
-| Controller state | `<data_dir>/controller` (`meridian.db`, CA, backups) | `data_dir` default `/var/lib/meridian`, mode 0750 |
+| Config | `/etc/eridian/eridian.json` (0640 root:eridian); Windows `%ProgramData%\Eridian\eridian.json` | back up separately |
+| Controller state | `<data_dir>/controller` (database, CA, backups) | `data_dir` default `/var/lib/eridian`, mode 0750 |
 | Node state | `<data_dir>/node` (identity, `inventory.db`, `routing.db`) | indexes are caches; delete to rescan |
 | Share content | `agent` share roots, absolute, outside `data_dir`, non-overlapping | assigned in the console |
 | Edge proxy cache | `<data_dir>/edge/cache` | `edge.cache_max_bytes`, default 10 GiB |
 
-systemd allows writes only to `/var/lib/meridian` and `/srv/meridian`. For share
-roots elsewhere: `sudo systemctl edit meridian` →
+systemd allows writes only to `/var/lib/eridian` and `/srv/eridian`. For share
+roots elsewhere: `sudo systemctl edit eridian` →
 `[Service]` / `ReadWritePaths=/data/shares`.
 Replication leaves `agent.transfer.min_free_bytes` free (default 256 MiB). Plan
 disk for the share size plus retained deletions and conflicts.
@@ -147,13 +154,36 @@ suspension. The last active owner cannot be demoted, disabled or deleted. Add
 members by invitation (7 days by default). Optional TOTP MFA with 10 recovery
 codes; an owner resets a member's MFA. Sign-in is throttled after 5 failures.
 
+Programmatic access (scripts, MCP clients) uses API credentials, not
+sessions; see [api-credentials.md](api-credentials.md) and [mcp.md](mcp.md).
+
 ## 8. Cloud accounts and costs
 
 Provisioning creates real cloud servers for AWS, Azure or GCP.
 
-- Credentials are files on the controller, referenced by name:
-  `controller.cloud.credentials: [{name, provider, file}]` (owner-only, ≤64 KiB).
-  They never enter the database, API or events.
+- Credentials are entered in the console or kept in files on the controller:
+  - **Add cloud account** (Accounts → Cloud accounts): pick the provider,
+    follow the setup steps (IAM user access key, Azure service principal with
+    client secret and resource group, GCP service-account JSON key), name the
+    account, **Test connection**, confirm with your current password (and
+    authenticator code when two-factor sign-in is on), **Save**. The secret
+    becomes a stored credential: encrypted with the controller's master key in
+    `<data_dir>/controller/secrets/<id>.sec` (0600, directory 0700, key in
+    `master.key`) and never shown again or returned by the API. **Rotate
+    credentials** checks the new secret (same provider account) and asks for
+    your password again; deleting the last account using a stored credential
+    deletes it. Needs `cluster.edit`. The generic API is
+    `/api/v1/credentials` (other features will store their secrets the same
+    way).
+  - **Use credentials from controller configuration**:
+    `controller.cloud.credentials: [{name, provider, file}]` (owner-only,
+    ≤64 KiB; restart to add). Config names are resolved first. Rotate these
+    by replacing the file.
+  Neither kind enters the database, API, events or logs. Full backups (with
+  passphrase) carry the stored credentials and their master key sealed with
+  the passphrase; `--no-keys` and pre-upgrade backups leave them out (an
+  in-place restore keeps the ones present). Keep `master.key` with the data
+  directory: without it stored credentials cannot be read.
 - `controller.cloud.callback_url` must be the public `https://…:7404` address new
   servers can reach. Packages for the new servers come from
   `controller.cloud.packages` (https URL + sha256, verified before install).
@@ -179,23 +209,23 @@ A controller at `ctl.example.net` and one San Francisco site node `sfo1` running
 agent + lookup + edge, serving `files.example.net`. Files:
 [`examples/sfo/controller.json`](examples/sfo/controller.json),
 [`examples/sfo/sfo-node.json`](examples/sfo/sfo-node.json) (both pass
-`meridian config validate`).
+`eridian config validate`).
 
 ```sh
 # --- controller host ---
-sudo apt install ./meridian_<version>_amd64.deb
-sudo install -m 0640 -o root -g meridian docs/examples/sfo/controller.json /etc/meridian/meridian.json
-sudo systemctl restart meridian
+sudo apt install ./eridian_<version>_amd64.deb
+sudo install -m 0640 -o root -g eridian docs/examples/sfo/controller.json /etc/eridian/eridian.json
+sudo systemctl restart eridian
 
 # --- sfo1 host (agent, lookup, edge) ---
-sudo MERIDIAN_NO_START=1 MERIDIAN_ROLES=agent,lookup,edge \
-     MERIDIAN_CONTROLLER_URL=https://ctl.example.net:7404 apt-get install -y ./meridian_<version>_amd64.deb
-sudo install -m 0640 -o root -g meridian docs/examples/sfo/sfo-node.json /etc/meridian/meridian.json
-sudo meridian config validate
+sudo ERIDIAN_NO_START=1 ERIDIAN_ROLES=agent,lookup,edge \
+     ERIDIAN_CONTROLLER_URL=https://ctl.example.net:7404 apt-get install -y ./eridian_<version>_amd64.deb
+sudo install -m 0640 -o root -g eridian docs/examples/sfo/sfo-node.json /etc/eridian/eridian.json
+sudo eridian config validate
 # firewall: 80->7403, 443->7443 (tcp), 443->7443 (udp only if edge.quic_listen is set), 7402, 7401 from peers
-sudo -u meridian env MERIDIAN_ENROLL_TOKEN='<invitation-token>' meridian enroll --name sfo1
-sudo systemctl start meridian
-sudo -u meridian meridian node status      # "pending approval" until step 3
+sudo -u eridian env ERIDIAN_ENROLL_TOKEN='<invitation-token>' eridian enroll --name sfo1
+sudo systemctl start eridian
+sudo -u eridian eridian node status      # "pending approval" until step 1 below
 ```
 
 Then in the console:
@@ -203,17 +233,24 @@ Then in the console:
 1. **Approve** `sfo1` after matching the fingerprint. It stays held until then.
 2. **Sites**: create site `sfo`; set `sfo1` site to `sfo`.
 3. **Shares**: create share `assets`, place it on `sfo1` with a folder such as
-   `/srv/meridian/assets`.
+   `/srv/eridian/assets`.
 4. **Delivery**: publish a service for `assets` bound to `files.example.net`
    (http and https). Issue a managed certificate for `files.example.net` and
-   `sfo1.cdn.example.net`.
+   `sfo1.cdn.example.net` (add `sfo.cdn.example.net` only if a lookup runs
+   `lookup.tls_listen`).
 5. **Zone**: hostname `sfo.cdn.example.net`, edge domain `cdn.example.net`,
    site `sfo`, lookup `sfo1`, strategy `least_utilization`.
-6. **DNS**: `files.example.net` CNAME `sfo.cdn.example.net`; `sfo.cdn.example.net`
-   and `sfo1.cdn.example.net` → sfo1's public IP.
+6. **DNS**: `sfo.cdn.example.net` and `sfo1.cdn.example.net` → sfo1's public IP.
+   Clients fetch `http://sfo.cdn.example.net:7402/…` (the lookup's
+   `lookup.listen`; port 443 on this host is the edge, which does not answer
+   the zone host name). For an `https://sfo.cdn.example.net/` URL, run the
+   lookup with `lookup.tls_listen` on a host or address whose 443 is not the
+   edge's. Do not CNAME `files.example.net` to the zone host name (the lookup
+   matches zone host names only; see §5); to route `files.example.net`
+   through the lookup, use it as the zone hostname instead.
 7. **Route test** in Delivery: expect a `307` to `https://sfo1.cdn.example.net/…`.
 
-## 10. Fallback and rollback
+## 10. Backup, fallback and rollback
 
 **Routing fallback.** A zone names at most one other site (`fallback_site_id`).
 Lookups use local-site edges first; the fallback site only when no local edge is
@@ -232,17 +269,17 @@ written automatically; restore them with `--force` and reinstall the older
 package. Take a backup with the CA key before every upgrade:
 
 ```sh
-meridian backup create --out /var/backups/meridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
-    --passphrase-file /root/meridian-backup.pass
-meridian backup verify --in <file> --passphrase-file /root/meridian-backup.pass
-meridian upgrade check
+eridian backup create --out /var/backups/eridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
+    --passphrase-file /root/eridian-backup.pass
+eridian backup verify --in <file> --passphrase-file /root/eridian-backup.pass
+eridian upgrade check
 ```
 
 Upgrade nodes after the controller. Uninstall keeps config and state.
 
 ## 11. Verification status
 
-Checked while writing: both SFO configs pass `meridian config validate`; the
+Checked while writing: both SFO configs pass `eridian config validate`; the
 CLI usage, ports and defaults above match `internal/cli`, `internal/config`
 and `internal/auth`. Package install, remove/reinstall, backup, verify and
 restore are exercised by `scripts/test-packages/container-test.sh`. Not run

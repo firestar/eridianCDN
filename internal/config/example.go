@@ -4,19 +4,19 @@ import (
 	"encoding/json"
 	"runtime"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // DefaultDataDir is the platform's conventional state directory.
 func DefaultDataDir() string {
 	if runtime.GOOS == "windows" {
-		return `C:\ProgramData\Meridian`
+		return `C:\ProgramData\Eridian`
 	}
-	return "/var/lib/meridian"
+	return "/var/lib/eridian"
 }
 
 // Example returns a valid configuration for the given roles with
-// conventional ports. It is what `meridian config example` prints.
+// conventional ports. It is what `eridian config example` prints.
 func Example(roles []apiv1.Role) *Config {
 	c := &Config{
 		Schema:          Schema,
@@ -42,7 +42,7 @@ func Example(roles []apiv1.Role) *Config {
 		}
 	}
 	if nodeRole && c.Controller == nil {
-		c.ControllerURL = "https://meridian-controller.example.internal:7404"
+		c.ControllerURL = "https://eridian-controller.example.internal:7404"
 	}
 	return c
 }

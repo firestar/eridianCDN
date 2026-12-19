@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
-const bootToken = "mrdn1.c2VjcmV0LWludml0ZS10b2tlbg.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const bootToken = "erdn1.c2VjcmV0LWludml0ZS10b2tlbg.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func bootstrap(pkgs ...cloud.Package) cloud.Bootstrap {
 	return cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: bootToken, NodeName: "use-cloud-01",
@@ -24,7 +24,7 @@ func bootstrap(pkgs ...cloud.Package) cloud.Bootstrap {
 
 // linuxHost is a sandbox for the Linux first-boot script: PATH holds only
 // links to the real basic tools plus stubs for curl, dpkg, systemctl and
-// meridian, and the script's absolute paths point into a temp dir.
+// eridian, and the script's absolute paths point into a temp dir.
 type linuxHost struct {
 	t                    *testing.T
 	dir, stubs, bin, log string
@@ -36,7 +36,7 @@ func newLinuxHost(t *testing.T) *linuxHost {
 	}
 	h := &linuxHost{t: t, dir: t.TempDir()}
 	h.stubs = filepath.Join(h.dir, "path")
-	h.bin = filepath.Join(h.dir, "usr-bin-meridian")
+	h.bin = filepath.Join(h.dir, "usr-bin-eridian")
 	h.log = filepath.Join(h.dir, "calls.log")
 	if err := os.MkdirAll(h.stubs, 0o755); err != nil {
 		t.Fatal(err)
@@ -53,9 +53,9 @@ func newLinuxHost(t *testing.T) *linuxHost {
 	h.stub("systemctl", `echo "systemctl $*" >>"$CALLS"`)
 	h.stub("curl", `out=; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) url=$1; shift ;; esac; done
 echo "curl $url" >>"$CALLS"; printf '%s' "$PKG_CONTENT" >"$out"`)
-	h.stub("dpkg", `echo "dpkg $* roles=$MERIDIAN_ROLES url=$MERIDIAN_CONTROLLER_URL nostart=$MERIDIAN_NO_START" >>"$CALLS"; cp "$MERIDIAN_STUB" "$MERIDIAN_BIN"`)
-	if err := os.WriteFile(filepath.Join(h.dir, "meridian-stub"), []byte(`#!/bin/sh
-echo "meridian $*" >>"$CALLS"
+	h.stub("dpkg", `echo "dpkg $* roles=$ERIDIAN_ROLES url=$ERIDIAN_CONTROLLER_URL nostart=$ERIDIAN_NO_START" >>"$CALLS"; cp "$ERIDIAN_STUB" "$ERIDIAN_BIN"`)
+	if err := os.WriteFile(filepath.Join(h.dir, "eridian-stub"), []byte(`#!/bin/sh
+echo "eridian $*" >>"$CALLS"
 if [ "$1" = config ]; then echo '{"roles":["agent"]}'; exit 0; fi
 while [ $# -gt 0 ]; do
 	if [ "$1" = --token-file ]; then cp "$2" "$TOKEN_SEEN"; fi
@@ -76,7 +76,7 @@ func (h *linuxHost) stub(name, body string) {
 }
 
 func (h *linuxHost) preinstall() {
-	b, _ := os.ReadFile(filepath.Join(h.dir, "meridian-stub"))
+	b, _ := os.ReadFile(filepath.Join(h.dir, "eridian-stub"))
 	if err := os.WriteFile(h.bin, b, 0o755); err != nil {
 		h.t.Fatal(err)
 	}
@@ -90,8 +90,8 @@ func (h *linuxHost) run(b cloud.Bootstrap, env ...string) (int, string) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	conf := filepath.Join(h.dir, "etc", "meridian.json")
-	script = strings.NewReplacer("'/usr/bin/meridian'", "'"+h.bin+"'", "'/etc/meridian/meridian.json'", "'"+conf+"'",
+	conf := filepath.Join(h.dir, "etc", "eridian.json")
+	script = strings.NewReplacer("'/usr/bin/eridian'", "'"+h.bin+"'", "'/etc/eridian/eridian.json'", "'"+conf+"'",
 		"'"+cloud.LinuxBootstrapLog+"'", "'"+filepath.Join(h.dir, "bootstrap.log")+"'").Replace(script)
 	path := filepath.Join(h.dir, "user-data.sh")
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
@@ -99,7 +99,7 @@ func (h *linuxHost) run(b cloud.Bootstrap, env ...string) (int, string) {
 	}
 	cmd := exec.Command(filepath.Join(h.stubs, "sh"), path)
 	cmd.Env = append([]string{"PATH=" + h.stubs, "CALLS=" + h.log, "TOKEN_SEEN=" + filepath.Join(h.dir, "token-seen"),
-		"MERIDIAN_STUB=" + filepath.Join(h.dir, "meridian-stub"), "MERIDIAN_BIN=" + h.bin}, env...)
+		"ERIDIAN_STUB=" + filepath.Join(h.dir, "eridian-stub"), "ERIDIAN_BIN=" + h.bin}, env...)
 	err = cmd.Run()
 	code := 0
 	var ee *exec.ExitError
@@ -124,12 +124,12 @@ func TestLinuxBootstrapPreinstalledImage(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
 	}
-	conf := filepath.Join(h.dir, "etc", "meridian.json")
+	conf := filepath.Join(h.dir, "etc", "eridian.json")
 	for _, want := range []string{
-		"meridian config example --role agent,edge --controller-url https://ctl.example.internal:7404",
-		"meridian enroll --config " + conf + " --token-file /tmp/meridian-bootstrap.",
+		"eridian config example --role agent,edge --controller-url https://ctl.example.internal:7404",
+		"eridian enroll --config " + conf + " --token-file /tmp/eridian-bootstrap.",
 		" --name use-cloud-01",
-		"systemctl enable meridian.service", "systemctl restart meridian.service",
+		"systemctl enable eridian.service", "systemctl restart eridian.service",
 	} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("missing %q in calls:\n%s", want, calls)
@@ -159,13 +159,13 @@ func TestLinuxBootstrapPreinstalledImage(t *testing.T) {
 }
 
 func TestLinuxBootstrapInstallsVerifiedPackage(t *testing.T) {
-	content := "meridian-package-bytes"
+	content := "eridian-package-bytes"
 	sum := sha256.Sum256([]byte(content))
-	pkg := cloud.Package{OS: "linux", Arch: goArch(t), Format: "deb", URL: "https://pkg.example.internal/meridian_1.0_" + goArch(t) + ".deb", SHA256: hex.EncodeToString(sum[:])}
+	pkg := cloud.Package{OS: "linux", Arch: goArch(t), Format: "deb", URL: "https://pkg.example.internal/eridian_1.0_" + goArch(t) + ".deb", SHA256: hex.EncodeToString(sum[:])}
 	h := newLinuxHost(t)
 	code, calls := h.run(bootstrap(pkg), "PKG_CONTENT="+content)
 	if code != 0 || !strings.Contains(calls, "curl "+pkg.URL) || !strings.Contains(calls, "roles=agent,edge url=https://ctl.example.internal:7404 nostart=1") ||
-		!strings.Contains(calls, "meridian enroll") {
+		!strings.Contains(calls, "eridian enroll") {
 		t.Fatalf("exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
 	}
 
@@ -176,7 +176,7 @@ func TestLinuxBootstrapInstallsVerifiedPackage(t *testing.T) {
 		t.Fatalf("tampered: exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
 	}
 
-	// No Meridian and no matching package: fail clearly.
+	// No Eridian and no matching package: fail clearly.
 	h = newLinuxHost(t)
 	code, _ = h.run(bootstrap())
 	if code != 65 || !strings.Contains(h.bootLog(), "controller.cloud.packages has no linux") {
@@ -202,13 +202,13 @@ func goArch(t *testing.T) string {
 }
 
 func TestWindowsBootstrapScript(t *testing.T) {
-	pkg := cloud.Package{OS: "windows", Arch: "amd64", Format: "msi", URL: "https://pkg.example.internal/meridian.msi", SHA256: strings.Repeat("ab", 32)}
+	pkg := cloud.Package{OS: "windows", Arch: "amd64", Format: "msi", URL: "https://pkg.example.internal/eridian.msi", SHA256: strings.Repeat("ab", 32)}
 	ud, err := cloud.WindowsUserData(bootstrap(pkg, cloud.Package{OS: "linux", Arch: "amd64", Format: "deb", URL: "https://pkg.example.internal/m.deb", SHA256: strings.Repeat("cd", 32)}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"<powershell>\n", "</powershell>\n", "$url = 'https://ctl.example.internal:7404'", "$roles = 'agent,edge'",
-		"$pkgs['amd64'] = @('https://pkg.example.internal/meridian.msi', '" + strings.Repeat("ab", 32) + "')",
+		"$pkgs['amd64'] = @('https://pkg.example.internal/eridian.msi', '" + strings.Repeat("ab", 32) + "')",
 		"[IO.File]::WriteAllText($tok, '" + bootToken + "')", "'START_SERVICE=0'", "'--token-file', $tok", "Remove-Item -Recurse -Force -LiteralPath $dir"} {
 		if !strings.Contains(ud, want) {
 			t.Fatalf("missing %q in:\n%s", want, ud)
@@ -223,7 +223,7 @@ func TestBootstrapRejectsUnsafeInput(t *testing.T) {
 	cases := map[string]func(b *cloud.Bootstrap){
 		"http callback":      func(b *cloud.Bootstrap) { b.CallbackURL = "http://ctl.example:7404" },
 		"quote in callback":  func(b *cloud.Bootstrap) { b.CallbackURL = "https://ctl.example:7404/'$(id)'" },
-		"token with newline": func(b *cloud.Bootstrap) { b.Token = bootToken + "\nMERIDIAN_TOKEN_EOF\nreboot" },
+		"token with newline": func(b *cloud.Bootstrap) { b.Token = bootToken + "\nERIDIAN_TOKEN_EOF\nreboot" },
 		"controller role":    func(b *cloud.Bootstrap) { b.Roles = []apiv1.Role{apiv1.RoleController} },
 		"odd node name":      func(b *cloud.Bootstrap) { b.NodeName = "a'; reboot; '" },
 		"bad package": func(b *cloud.Bootstrap) {
@@ -239,5 +239,29 @@ func TestBootstrapRejectsUnsafeInput(t *testing.T) {
 		if _, err := cloud.WindowsUserData(b); !cloud.IsPermanent(err) {
 			t.Fatalf("%s: windows accepted (%v)", name, err)
 		}
+	}
+}
+
+// A host that already has a configuration keeps using it: no new file is
+// written and the node enrolls against that path.
+func TestLinuxBootstrapKeepsExistingConfiguration(t *testing.T) {
+	h := newLinuxHost(t)
+	h.preinstall()
+	conf := filepath.Join(h.dir, "etc", "eridian.json")
+	if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conf, []byte(`{"roles":["agent"]}`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	code, calls := h.run(bootstrap())
+	if code != 0 {
+		t.Fatalf("exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
+	}
+	if strings.Contains(calls, "config example") || !strings.Contains(calls, "eridian enroll --config "+conf) {
+		t.Fatalf("existing configuration not used:\n%s", calls)
+	}
+	if b, err := os.ReadFile(conf); err != nil || string(b) != `{"roles":["agent"]}` {
+		t.Fatalf("configuration rewritten: %q %v", b, err)
 	}
 }

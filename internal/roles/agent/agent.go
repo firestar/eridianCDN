@@ -15,17 +15,18 @@ import (
 	"path/filepath"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/inventory"
-	"meridian/internal/lifecycle"
-	"meridian/internal/nodeactions"
-	"meridian/internal/shares"
-	"meridian/internal/transfer"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/hoststat"
+	"eridian/internal/httpapi"
+	"eridian/internal/inventory"
+	"eridian/internal/lifecycle"
+	"eridian/internal/nodeactions"
+	"eridian/internal/shares"
+	"eridian/internal/transfer"
 )
 
 // nodeDir mirrors roles.NodeDir (importing roles here would be a cycle).
@@ -95,11 +96,16 @@ func Control(cfg *config.Config, ec *enroll.Client, log *slog.Logger) *control.A
 	a := control.NewAgent(ec, filepath.Join(cfg.DataDir, nodeDir, control.Dir), buildinfo.Version(), roles, log.With("component", "control"))
 	a.PeerAddress = PeerAddress(cfg)
 	a.Listeners = Listeners(cfg)
-	// Utilization gauge of the data directory's filesystem (card 35).
+	// Utilization gauge of the data directory's filesystem (card 35), and
+	// host CPU and memory (v25 console; omitted where unmeasurable).
 	dataDir := cfg.DataDir
+	host := &hoststat.Sampler{}
 	a.AddTelemetry(func(t *apiv1.TelemetryReport) {
 		if free, total, err := transfer.DiskUsage(dataDir); err == nil && total > 0 {
 			t.Disk = &apiv1.DiskGauge{FreeBytes: min(free, total), TotalBytes: total}
+		}
+		if cpu, mem := host.Sample(); cpu != nil || mem != nil {
+			t.Host = &apiv1.HostGauge{CPURatio: cpu, MemRatio: mem}
 		}
 	})
 	return a

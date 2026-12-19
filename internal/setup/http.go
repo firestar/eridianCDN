@@ -5,9 +5,9 @@ import (
 	"mime"
 	"net/http"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 64 << 10
@@ -45,11 +45,11 @@ func writeWizard(w http.ResponseWriter, status int, wz apiv1.SetupWizard) {
 // with the wizard revision (none only to name a new cluster); after
 // setup finished they answer failed_precondition (reason setup_completed).
 //
-//	GET  /api/v1/setup/wizard    meridian.setup_wizard/v1 + ETag
-//	PUT  /api/v1/setup/cluster   meridian.cluster_request/v1 -> meridian.setup_wizard/v1
-//	POST /api/v1/setup/join      meridian.setup_join_request/v1 -> meridian.setup_join/v1 (token shown once)
-//	POST /api/v1/setup/share     meridian.setup_share_request/v1 -> meridian.setup_wizard/v1
-//	POST /api/v1/setup/complete  meridian.setup_complete/v1 -> meridian.setup_wizard/v1
+//	GET  /api/v1/setup/wizard    eridian.setup_wizard/v1 + ETag
+//	PUT  /api/v1/setup/cluster   eridian.cluster_request/v1 -> eridian.setup_wizard/v1
+//	POST /api/v1/setup/join      eridian.setup_join_request/v1 -> eridian.setup_join/v1 (token shown once)
+//	POST /api/v1/setup/share     eridian.setup_share_request/v1 -> eridian.setup_wizard/v1
+//	POST /api/v1/setup/complete  eridian.setup_complete/v1 -> eridian.setup_wizard/v1
 //
 // Identity approval is POST /api/v1/nodes/{id}/approve (internal/enroll).
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {

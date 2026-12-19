@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build, sign and verify a Meridian release candidate. LOCAL ONLY: nothing is
+# Build, sign and verify an Eridian release candidate. LOCAL ONLY: nothing is
 # uploaded, tagged, published or deployed. See docs/release.md.
 #
 # Usage: scripts/release-candidate.sh [outdir]      (default: dist/rc/<version>)
@@ -13,11 +13,11 @@
 #        CONTAINER_TESTS  auto (default: run every drill whose docker images are
 #                         local; nothing is pulled) | no
 #        TEST_IMAGE       local Debian-family image (default postgres:18)
-#        MERIDIAN_ARM64_IMAGES  arm64 cloud images for the qemu guests
+#        ERIDIAN_ARM64_IMAGES  arm64 cloud images for the qemu guests
 #                         (default dist/pkgtest/arm64-images; never downloaded here)
 #        WINDOWS_EVIDENCE dir with checks.tsv + inputs.sha256 from the Windows
 #                         device (default docs/evidence/windows-msi)
-#        WINDOWS_MSI      MSI built there (default dist/windows-msi/Meridian-Node-<v>-x64.msi)
+#        WINDOWS_MSI      MSI built there (default dist/windows-msi/Eridian-Node-<v>-x64.msi)
 #        EXTRA_CHECKS     TSV of further checks run elsewhere
 #
 # Output: <outdir>/ binaries, .deb, .rpm, sbom.spdx.json, release-manifest.json,
@@ -35,8 +35,8 @@ KEY_KIND=${KEY_KIND:-test}
 CONTAINER_TESTS=${CONTAINER_TESTS:-auto}
 TEST_IMAGE=${TEST_IMAGE:-postgres:18}
 WINDOWS_EVIDENCE=${WINDOWS_EVIDENCE:-docs/evidence/windows-msi}
-WINDOWS_MSI=${WINDOWS_MSI:-dist/windows-msi/Meridian-Node-$VERSION-x64.msi}
-arm64imgs=${MERIDIAN_ARM64_IMAGES:-dist/pkgtest/arm64-images}
+WINDOWS_MSI=${WINDOWS_MSI:-dist/windows-msi/Eridian-Node-$VERSION-x64.msi}
+arm64imgs=${ERIDIAN_ARM64_IMAGES:-dist/pkgtest/arm64-images}
 case $WINDOWS_EVIDENCE in /*) ;; *) WINDOWS_EVIDENCE=$root/$WINDOWS_EVIDENCE ;; esac
 case $WINDOWS_MSI in /*) ;; *) WINDOWS_MSI=$root/$WINDOWS_MSI ;; esac
 case $arm64imgs in /*) ;; *) arm64imgs=$root/$arm64imgs ;; esac
@@ -44,8 +44,8 @@ export VERSION COMMIT SOURCE_DATE_EPOCH
 out=${1:-dist/rc/$VERSION}
 case $out in /*) ;; *) out=$root/$out ;; esac
 
-# Only a directory this script created (marker .meridian-rc) may be replaced.
-if [ -e "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/.meridian-rc" ]; then
+# Only a directory this script created (marker .eridian-rc) may be replaced.
+if [ -e "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/.eridian-rc" ]; then
 	echo "release-candidate: $out exists and is not a previous candidate; refusing to overwrite" >&2
 	exit 1
 fi
@@ -54,7 +54,7 @@ if [ "$KEY_KIND" = release ] && [ -z "${SIGNING_KEY:-}" ]; then
 	exit 1
 fi
 
-work=$(mktemp -d "${TMPDIR:-/tmp}/meridian-rc.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/eridian-rc.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 checks=$work/checks.tsv
 : >"$checks"
@@ -74,7 +74,7 @@ fi
 echo "== source snapshot"
 src=$work/src
 mkdir -p "$src"
-tar -C "$root" --exclude=./dist --exclude=./web/node_modules --exclude=./graphify-out --exclude=./.git \
+tar -C "$root" --exclude=./dist --exclude=./web/node_modules --exclude=./graphify-out --exclude=./.git --exclude=./.release-keys \
 	-cf - . | tar -C "$src" -xf -
 srcsum=$(cd "$src" && find . -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
 echo "source sha256 $srcsum"
@@ -89,9 +89,9 @@ assemble() {
 	sh scripts/build.sh "$d/bin" >/dev/null
 	sh scripts/package-linux.sh "$d/pkg" >/dev/null
 	mkdir -p "$d/out"
-	cp "$d/bin/meridian-$VERSION-"* "$d/pkg/"*.deb "$d/pkg/"*.rpm "$d/out/"
+	cp "$d/bin/eridian-$VERSION-"* "$d/pkg/"*.deb "$d/pkg/"*.rpm "$d/out/"
 	(cd "$d/out" && "$work/release" sbom -version "$VERSION" -lock "$src/web/package-lock.json" \
-		-out sbom.spdx.json meridian* >/dev/null)
+		-out sbom.spdx.json eridian* >/dev/null)
 	(cd "$d/out" && sha256sum -- *) >"$d/sums"
 }
 
@@ -110,14 +110,14 @@ fi
 rm -rf "$out"
 mkdir -p "$out/evidence"
 cp "$work/a/out/"* "$out/"
-: >"$out/.meridian-rc"
+: >"$out/.eridian-rc"
 
 # The MSI and the native Windows evidence come from the Peckboard device
 # 'windows' (installer/windows/*.ps1, see docs/release.md). They count only if
 # that run used the exact exe of this candidate (reproducible build) and the
 # MSI file is the one it tested.
-winexe=meridian-$VERSION-windows-amd64.exe
-winmsi=Meridian-Node-$VERSION-x64.msi
+winexe=eridian-$VERSION-windows-amd64.exe
+winmsi=Eridian-Node-$VERSION-x64.msi
 win_ev=no
 winref="no native evidence in $WINDOWS_EVIDENCE (run installer/windows/test-msi.ps1 + test-msi-upgrade.ps1 on Peckboard device 'windows'; never a hosted runner)"
 if [ -f "$WINDOWS_EVIDENCE/checks.tsv" ] && [ -f "$WINDOWS_EVIDENCE/inputs.sha256" ]; then
@@ -148,10 +148,10 @@ pub=$("$work/signpkg" pub -key "$key")
 echo "public key $pub"
 
 echo "== sign artifacts"
-# [Mm]: the Windows installer is Meridian-Node-<v>-x64.msi.
-"$work/signpkg" sign -key "$key" "$out"/[Mm]eridian* "$out/sbom.spdx.json" >/dev/null
+# The Windows installer is Eridian-Node-<v>-x64.msi.
+"$work/signpkg" sign -key "$key" "$out"/[Ee]ridian* "$out/sbom.spdx.json" >/dev/null
 bad=
-for f in "$out"/[Mm]eridian* "$out/sbom.spdx.json"; do
+for f in "$out"/[Ee]ridian* "$out/sbom.spdx.json"; do
 	case $f in *.sig) continue ;; esac
 	"$work/signpkg" verify -pub "$pub" "$f" 2>/dev/null || bad="$bad $(basename "$f")"
 done
@@ -161,13 +161,13 @@ echo "== static package checks"
 haspath() { awk -v p="$1" -v col="$2" '$col==p{f=1} END{exit !f}'; } # stdin listing has path p in column col
 case $VERSION in *-*) debver=${VERSION%%-*}~${VERSION#*-} ;; *) debver=$VERSION ;; esac
 for arch in amd64 arm64; do
-	f=$out/meridian_${VERSION}_$arch.deb
+	f=$out/eridian_${VERSION}_$arch.deb
 	if ! command -v dpkg-deb >/dev/null 2>&1; then
 		record "package-static:linux-$arch-deb" skip "dpkg-deb not installed"
 	elif dpkg-deb --info "$f" >/dev/null 2>&1 &&
 		[ "$(dpkg-deb -f "$f" Version)" = "$debver" ] && [ "$(dpkg-deb -f "$f" Architecture)" = "$arch" ] &&
-		dpkg-deb --contents "$f" | haspath ./usr/bin/meridian 6 &&
-		dpkg-deb --contents "$f" | haspath ./usr/lib/systemd/system/meridian.service 6; then
+		dpkg-deb --contents "$f" | haspath ./usr/bin/eridian 6 &&
+		dpkg-deb --contents "$f" | haspath ./usr/lib/systemd/system/eridian.service 6; then
 		record "package-static:linux-$arch-deb" pass "dpkg-deb parses; Version $debver, Architecture $arch, binary and unit present"
 	else
 		record "package-static:linux-$arch-deb" fail "dpkg-deb metadata/contents check failed for $(basename "$f")"
@@ -176,11 +176,11 @@ done
 have_docker=no
 if [ "$CONTAINER_TESTS" != no ] && command -v docker >/dev/null 2>&1; then have_docker=yes; fi
 img_ok() { [ "$have_docker" = yes ] || return 1; for i; do docker image inspect "$i" >/dev/null 2>&1 || return 1; done; }
-rpmimg=meridian-systemd-rpm-amd64 # Fedora 41 + systemd, built by scripts/test-packages/systemd/run.sh
+rpmimg=eridian-systemd-rpm-amd64 # Fedora 41 + systemd, built by scripts/test-packages/systemd/run.sh
 for arch in x86_64 aarch64; do
 	goarch=amd64
 	[ "$arch" = aarch64 ] && goarch=arm64
-	f=$(ls "$out"/meridian-*."$arch".rpm)
+	f=$(ls "$out"/eridian-*."$arch".rpm)
 	n=$(basename "$f")
 	case $VERSION in *-*) rpmver=${VERSION%%-*}-$(echo "${VERSION#*-}" | tr - .) ;; *) rpmver=$VERSION-1 ;; esac
 	# rpm on this host, else the real rpm of the local Fedora test image.
@@ -198,8 +198,8 @@ for arch in x86_64 aarch64; do
 		record "package-static:linux-$goarch-rpm" skip "rpm not installed and no local $rpmimg image"
 	elif rpmq -K --nosignature "$rpmf" >/dev/null 2>&1 &&
 		[ "$(rpmq -qp --nosignature --qf '%{ARCH} %{VERSION}-%{RELEASE}' "$rpmf" 2>/dev/null)" = "$arch $rpmver" ] &&
-		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/bin/meridian 1 &&
-		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/lib/systemd/system/meridian.service 1; then
+		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/bin/eridian 1 &&
+		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/lib/systemd/system/eridian.service 1; then
 		record "package-static:linux-$goarch-rpm" pass "$where: rpm -K digests ok, $arch $rpmver, binary and unit present in $n"
 	else
 		record "package-static:linux-$goarch-rpm" fail "$where could not verify $n (rpm -K / -qp / -qpl)"
@@ -207,9 +207,9 @@ for arch in x86_64 aarch64; do
 done
 
 echo "== binary smoke"
-qemuimg=meridian-pkg-qemu # Debian + qemu-user-static, built by run.sh arm64-user
+qemuimg=eridian-pkg-qemu # Debian + qemu-user-static, built by run.sh arm64-user
 for t in linux-amd64 linux-arm64; do
-	b=$out/meridian-$VERSION-$t
+	b=$out/eridian-$VERSION-$t
 	v= how=
 	if v=$("$b" version 2>/dev/null); then
 		how="native $(uname -m)"
@@ -220,12 +220,12 @@ for t in linux-amd64 linux-arm64; do
 	if [ -z "$how" ]; then
 		record "smoke:$t-bin" skip "cannot execute $t binary on $(uname -m) host (no native host or emulation image)"
 	else
-		case $v in "meridian $VERSION "*) record "smoke:$t-bin" pass "$v ($how)" ;; *) record "smoke:$t-bin" fail "version printed: $v ($how)" ;; esac
+		case $v in "eridian $VERSION "*) record "smoke:$t-bin" pass "$v ($how)" ;; *) record "smoke:$t-bin" fail "version printed: $v ($how)" ;; esac
 	fi
 done
 
 echo "== container drills"
-if img_ok "$TEST_IMAGE" || img_ok $rpmimg || img_ok meridian-pkg-vm; then
+if img_ok "$TEST_IMAGE" || img_ok $rpmimg || img_ok eridian-pkg-vm; then
 	VERSION=$PREV_VERSION sh scripts/package-linux.sh "$work/prev" >/dev/null
 fi
 if img_ok "$TEST_IMAGE"; then
@@ -252,8 +252,8 @@ fi
 pkgres=$work/pkgres
 mkdir -p "$pkgres"
 sysd() { # arch kind
-	MERIDIAN_RESULTS=$pkgres SUITES="lifecycle upgrade" V1_VERSION=$PREV_VERSION V2_VERSION=$VERSION \
-		MERIDIAN_ARM64_IMAGES=$arm64imgs sh scripts/test-packages/systemd/run.sh "$work/prev" "$out" "$2" "$1" \
+	ERIDIAN_RESULTS=$pkgres SUITES="lifecycle upgrade" V1_VERSION=$PREV_VERSION V2_VERSION=$VERSION \
+		ERIDIAN_ARM64_IMAGES=$arm64imgs sh scripts/test-packages/systemd/run.sh "$work/prev" "$out" "$2" "$1" \
 		>"$pkgres/run-$1-$2.out" 2>&1
 }
 sysd_record() { # arch kind where
@@ -261,7 +261,7 @@ sysd_record() { # arch kind where
 		log=$pkgres/$1-$2-$s.log
 		case $s in
 		lifecycle) id=lifecycle:linux-$1-$2 want="ALL PASSED ($2)"
-			detail="install $PREV_VERSION, sandbox applied (uid meridian, seccomp, NoNewPrivs, no caps, ProtectSystem=strict), restart keeps token, owner setup, crash restart, upgrade to $VERSION, remove keeps state, reinstall, all four roles 20s under sandbox, root enroll ownership" ;;
+			detail="install $PREV_VERSION, sandbox applied (uid eridian, seccomp, NoNewPrivs, no caps, ProtectSystem=strict), restart keeps token, owner setup, crash restart, upgrade to $VERSION, remove keeps state, reinstall, all four roles 20s under sandbox, root enroll ownership" ;;
 		upgrade) id=upgrade-rollback:linux-$1-$2 want="ALL PASSED (upgrade-rollback $2)"
 			detail="install $PREV_VERSION + owner + backup -> upgrade check with $VERSION binary -> upgrade (service restarted on new binary, config/CA/owner kept) -> rollback (stop, restore, package downgrade) -> roll forward -> remove/wipe -> clean reinstall gets new CA" ;;
 		esac
@@ -282,7 +282,7 @@ else
 	record lifecycle:linux-amd64-rpm skip "docker or local image $rpmimg unavailable (build it once with scripts/test-packages/systemd/run.sh)"
 	record upgrade-rollback:linux-amd64-rpm skip "docker or local image $rpmimg unavailable"
 fi
-if img_ok meridian-pkg-vm && [ -s "$arm64imgs/fedora.qcow2" ] && [ -s "$arm64imgs/debian.qcow2" ]; then
+if img_ok eridian-pkg-vm && [ -s "$arm64imgs/fedora.qcow2" ] && [ -s "$arm64imgs/debian.qcow2" ]; then
 	echo "booting arm64 rpm + deb guests in parallel (qemu TCG, ~10-20 min)"
 	sysd arm64 rpm &
 	p_rpm=$!
@@ -295,8 +295,8 @@ if img_ok meridian-pkg-vm && [ -s "$arm64imgs/fedora.qcow2" ] && [ -s "$arm64img
 	sysd_record arm64 deb "real apt, $vmwhere"
 else
 	for k in rpm deb; do
-		record lifecycle:linux-arm64-$k skip "no arm64 host; local image meridian-pkg-vm or arm64 cloud images in $arm64imgs missing (scripts/test-packages/systemd/fetch-arm64-images.sh)"
-		record upgrade-rollback:linux-arm64-$k skip "no arm64 host; meridian-pkg-vm or arm64 cloud images missing"
+		record lifecycle:linux-arm64-$k skip "no arm64 host; local image eridian-pkg-vm or arm64 cloud images in $arm64imgs missing (scripts/test-packages/systemd/fetch-arm64-images.sh)"
+		record upgrade-rollback:linux-arm64-$k skip "no arm64 host; eridian-pkg-vm or arm64 cloud images missing"
 	done
 fi
 

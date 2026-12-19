@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // RejoinPeriod is how long after a restore nodes may rejoin with
@@ -71,7 +71,7 @@ func Restore(ctx context.Context, archive string, opts RestoreOptions) (*Restore
 		}
 		rel, err := store.AcquireLock(ctx, store.Path(opts.DataDir))
 		if errors.Is(err, store.ErrLocked) {
-			return nil, apiv1.NewError(apiv1.CodeUnavailable, "the controller is running; stop it (systemctl stop meridian) before restoring")
+			return nil, apiv1.NewError(apiv1.CodeUnavailable, "the controller is running; stop it (systemctl stop eridian) before restoring")
 		}
 		if err != nil {
 			return nil, err
@@ -95,7 +95,7 @@ func Restore(ctx context.Context, archive string, opts RestoreOptions) (*Restore
 			os.RemoveAll(stage)
 		}
 	}()
-	rep, keyPEM, err := unpack(ctx, archive, stage, opts.Passphrase)
+	rep, sec, err := unpack(ctx, archive, stage, opts.Passphrase)
 	res := &RestoreResult{Report: rep, ControllerDir: ctrl}
 	if err != nil {
 		return res, err
@@ -110,10 +110,18 @@ func Restore(ctx context.Context, archive string, opts RestoreOptions) (*Restore
 		if opts.Passphrase == "" {
 			return res, apiv1.NewError(apiv1.CodeInvalidArgument, "this backup carries the encrypted cluster CA key; a passphrase is required to restore it").WithField("passphrase")
 		}
-		if err := writeFile(filepath.Join(stageCA, enroll.CAKeyFile), keyPEM, 0o600); err != nil {
+		if err := writeFile(filepath.Join(stageCA, enroll.CAKeyFile), sec.keyPEM, 0o600); err != nil {
 			return res, err
 		}
 		os.Remove(filepath.Join(stageCA, enroll.CAKeyFile+".enc"))
+		// Stored credentials (v25) come back from the sealed member.
+		os.Remove(filepath.Join(stage, filepath.Base(memberSecrets)))
+		if sec.secrets != nil {
+			if err := installSecrets(stage, sec.secrets); err != nil {
+				return res, err
+			}
+			res.Notes = append(res.Notes, fmt.Sprintf("restored %d stored credentials and their master key", len(sec.secrets.Files)))
+		}
 		if cur, err := enroll.LoadCA(filepath.Join(ctrl, caDir)); err == nil && cur.Pin() != m.ClusterCA {
 			res.Notes = append(res.Notes, "the replaced controller had a different cluster CA ("+cur.Pin()+"); nodes enrolled with it must enroll again")
 		}
@@ -133,6 +141,17 @@ func Restore(ctx context.Context, archive string, opts RestoreOptions) (*Restore
 				}
 			}
 		}
+		// Without keys the archive has no stored credentials: keep the
+		// ones in place (master key and files), like the CA.
+		sb, err := readSecrets(ctrl)
+		if err != nil {
+			return res, err
+		}
+		if sb != nil {
+			if err := installSecrets(stage, sb); err != nil {
+				return res, err
+			}
+		}
 	}
 	if _, err := os.Stat(filepath.Join(stageCA, enroll.CACertFile)); err == nil {
 		os.Chmod(filepath.Join(stageCA, enroll.CACertFile), 0o644)
@@ -149,7 +168,7 @@ func Restore(ctx context.Context, archive string, opts RestoreOptions) (*Restore
 	ts := now().UTC()
 	rec := apiv1.RestoreRecord{
 		Schema: apiv1.SchemaRestoreRecord, RestoredAt: ts, BackupCreatedAt: m.CreatedAt, BackupKind: m.Kind,
-		BackupVersion: m.MeridianVersion, SchemaVersion: m.SchemaVersion, ClusterCA: m.ClusterCA,
+		BackupVersion: m.EridianVersion, SchemaVersion: m.SchemaVersion, ClusterCA: m.ClusterCA,
 	}
 	replaced := filepath.Join(opts.DataDir, "controller.replaced-"+ts.Format("20060102T150405Z"))
 	if exists {

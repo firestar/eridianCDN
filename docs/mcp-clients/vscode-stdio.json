@@ -1,0 +1,13 @@
+{
+  "servers": {
+    "eridian": {
+      "type": "stdio",
+      "command": "eridian",
+      "args": ["mcp", "stdio"],
+      "env": {
+        "ERIDIAN_API_URL": "https://eridian.example.net",
+        "ERIDIAN_API_CREDENTIAL_FILE": "/home/YOU/.config/eridian/mcp.credential"
+      }
+    }
+  }
+}

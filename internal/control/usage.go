@@ -1,6 +1,6 @@
 package control
 
-import apiv1 "meridian/api/v1"
+import apiv1 "eridian/api/v1"
 
 // deliveredUsage keeps the usage reports for services in snap (the node's
 // desired snapshot), so an edge can only meter services it was given.

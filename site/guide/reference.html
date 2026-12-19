@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eridian usage reference · commands, capacity, monitoring and recovery</title>
+<meta name="description" content="Eridian commands, ports, paths, capacity, transfer monitoring, replica changes, access, recovery and troubleshooting.">
+<link rel="canonical" href="https://eridian.cloud/guide/reference.html">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <nav class="wrap bar" aria-label="Main">
+    <a class="brand" href="../index.html"><img src="../assets/logo.svg" alt="" width="32" height="32">Eridian</a>
+    <a href="index.html">Tutorial</a>
+    <span aria-current="page">Usage reference</span>
+    <a href="mcp.html">AI assistants</a>
+    <a href="../screens/index.html">Screens</a>
+    <a href="../playground/index.html">Playground</a>
+    <a class="cta" href="../download/index.html">Download</a>
+  </nav>
+</header>
+
+<div class="wrap layout">
+<nav class="toc" aria-label="Reference sections">
+  <strong>Reference</strong>
+  <ol>
+    <li><a href="#commands">Commands</a></li>
+    <li><a href="#ports">Ports</a></li>
+    <li><a href="#paths">Paths</a></li>
+    <li><a href="#capacity">Capacity</a></li>
+    <li><a href="#monitoring">Transfer monitoring</a></li>
+    <li><a href="#replicas">Replica changes</a></li>
+    <li><a href="#access">Access</a></li>
+    <li><a href="#recovery">Recovery</a></li>
+    <li><a href="#troubleshooting">Troubleshooting</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+<h1>Usage reference</h1>
+<p class="lede">Find commands, plan storage and troubleshoot delivery. For a first installation, follow the <a href="index.html">tutorial</a>.</p>
+
+<h2 id="commands">Commands</h2>
+<p>Eridian is one executable, <code>eridian</code>, that runs any mix of four roles: <code>controller</code>, <code>agent</code>, <code>lookup</code> and <code>edge</code>. The config path is <code>--config</code>, else <code>$ERIDIAN_CONFIG</code>, else <code>/etc/eridian/eridian.json</code>. Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Command</th><th>Use</th></tr></thead>
+<tbody>
+<tr><td><code>eridian run</code></td><td>Run the configured roles.</td></tr>
+<tr><td><code>eridian config validate</code> / <code>eridian config example --role …</code></td><td>Check a config, or print a starter config.</td></tr>
+<tr><td><code>eridian configure --roles … --controller-url …</code></td><td>Write a node config. Used by installers.</td></tr>
+<tr><td><code>eridian setup-url</code></td><td>Print the console URL for first-time owner setup.</td></tr>
+<tr><td><code>eridian enroll --token-file F --name N [--force]</code></td><td>Enroll with an invitation (<code>ERIDIAN_ENROLL_TOKEN</code> also works). <code>--force</code> discards the old identity.</td></tr>
+<tr><td><code>eridian identity</code></td><td>Print this node's key fingerprint.</td></tr>
+<tr><td><code>eridian node status [--json]</code></td><td>Show enrollment, certificate and cluster state. Exits 0 when approved and ready.</td></tr>
+<tr><td><code>eridian backup create|verify|restore</code></td><td>Controller backup with the CA key encrypted.</td></tr>
+<tr><td><code>eridian upgrade check</code></td><td>Check whether this build can run on the existing data.</td></tr>
+<tr><td><code>eridian service install|uninstall|start|stop|status|run</code></td><td>Windows service management.</td></tr>
+<tr><td><code>eridian mcp stdio</code></td><td>Serve the AI assistant tools to a local client. See <a href="mcp.html">AI assistants</a>.</td></tr>
+<tr><td><code>eridian version [--json]</code></td><td>Print build information.</td></tr>
+</tbody></table></div>
+<p class="small muted" data-src="internal/cli/cli.go|Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.">Source: <code>internal/cli/cli.go</code> usage text.</p>
+
+<h2 id="ports">Ports</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Port</th><th>Config key</th><th>Who connects</th></tr></thead>
+<tbody>
+<tr><td>7400</td><td><code>controller.listen</code></td><td>Operators: console and API, HTTP, loopback by default.</td></tr>
+<tr><td>7404</td><td><code>controller.node_listen</code></td><td>Every node, over mutual TLS. Nodes only dial out.</td></tr>
+<tr><td>7401</td><td><code>agent.listen</code></td><td>Other agents in the same share: peer transfers over mutual TLS.</td></tr>
+<tr><td>7402</td><td><code>lookup.listen</code></td><td>Clients: zone requests, answered with a 307 redirect.</td></tr>
+<tr><td>7403</td><td><code>edge.listen</code></td><td>Clients: content over HTTP. Forward 80 here.</td></tr>
+<tr><td>your choice</td><td><code>edge.tls_listen</code>, <code>edge.quic_listen</code></td><td>Clients: HTTPS and HTTP/3. Forward 443 and set <code>edge.public_https_port</code>.</td></tr>
+</tbody></table></div>
+<p class="small muted" data-src="docs/operator-guide.md|| 7402 | `lookup.listen` |">Source: <code>docs/operator-guide.md</code> §3. The service binds no privileged ports.</p>
+
+<h2 id="paths">Paths</h2>
+<ul>
+<li>Config: <code>/etc/eridian/eridian.json</code> (mode 0640, readable by the service).</li>
+<li>Controller state: <code>&lt;data_dir&gt;/controller</code>. It holds the controller database, the cluster CA, <code>backups/</code> and the one-time <code>bootstrap-token</code>. <code>data_dir</code> defaults to <code>/var/lib/eridian</code>.</li>
+<li>Node state: <code>&lt;data_dir&gt;/node</code>. It holds the node identity and local caches of the file inventory and routing data; deleting the caches forces a rescan.</li>
+<li>Share folders are absolute and set per member in the console. They must not overlap each other and must sit outside <code>data_dir</code>. systemd lets the service write only to <code>/var/lib/eridian</code> and <code>/srv/eridian</code>; add <code>ReadWritePaths=</code> for anything else.</li>
+<li>Partial downloads only appear in the share once complete.</li>
+<li>Edge proxy cache: <code>&lt;data_dir&gt;/edge/cache</code>.</li>
+</ul>
+
+<h2 id="capacity">Capacity</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Setting</th><th>Default</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><td><code>edge.capacity_bytes_per_second</code></td><td>0 = 1 Gbit/s</td><td>The edge's outbound capacity as reported to lookups. Least utilization and weighted round robin follow it.</td></tr>
+<tr><td><code>edge.cache_max_bytes</code></td><td>10 GiB (min 16 MiB)</td><td>Bounds the proxy-origin cache. Share content is served from the share folder, not this cache.</td></tr>
+<tr><td><code>agent.transfer.concurrency</code></td><td>4 (max 64)</td><td>Files downloaded at once per agent.</td></tr>
+<tr><td><code>agent.transfer.min_free_bytes</code></td><td>256 MiB</td><td>Free space every download must leave on the share's volume.</td></tr>
+<tr><td><code>agent.scan_interval</code></td><td>10 m (10 s – 24 h)</td><td>Period of the full reconcile. File change notifications apply at once.</td></tr>
+<tr><td>Share <em>Bandwidth</em>: per transfer / per server</td><td>unlimited</td><td>MiB/s caps set on the share's Settings tab.</td></tr>
+<tr><td>Server <em>Agent settings</em></td><td>inherit</td><td>Per-server or per-group overrides: per transfer (1–10000 MiB/s), report interval (2–60 s) and scan interval (1–1440 min).</td></tr>
+</tbody></table></div>
+<p class="small muted" data-src="internal/config/config.go|0 = 1 Gbit/s">Source: <code>internal/config/config.go</code>; the console's Shares and Servers pages.</p>
+<p><strong>Disk planning:</strong> a share needs its logical size times the number of copies (full replication puts a copy on every receiving member), plus retained versions and conflicts (10 versions for 14 days by default), plus <code>min_free_bytes</code>. The share's <strong>Placement → Storage cost</strong> panel shows logical size, full-replication size and current-policy size.</p>
+<p><strong>Fleet size:</strong> the control plane, lookups and replication were measured at 500 nodes in 13 sites. Example results: all 500 online and in sync 2.09 s after the agents start; controller memory about 201 MiB with all 500 connected. The controller carries control traffic only, never content, so size its bandwidth for control traffic. Run at least two lookups per site. Details: <code>docs/fleet-scale.md</code>.</p>
+<p class="small muted" data-src="docs/fleet-scale.md|Reproducible 500-node, 13-site validation">Source: <code>docs/fleet-scale.md</code>.</p>
+
+<h2 id="monitoring">Transfer monitoring</h2>
+<ul>
+<li><strong>Overview → Fleet activity</strong>: nodes reporting, requests, egress, error rate, cache hit ratio and <em>Replicated (1h)</em>, with per-second charts for requests, egress, 5xx errors, latency, cache hit ratio, <em>Replication per second</em> and disk used. Each chart has a <em>Table</em> view and a <em>Range</em> select. <em>Site summaries</em> breaks the same figures down by site.</li>
+<li><strong>Shares → &lt;share&gt; → Placement</strong>: <em>Repair progress</em> (percent of planned bytes held, pending paths, held / planned, surplus copies awaiting eviction) and <em>Coverage by site</em> with <strong>Inspect</strong>.</li>
+<li><strong>Shares → &lt;share&gt; → Members</strong>: per-member state (Pending report, Active, Paused, Folder rejected, Folder unavailable) and how long ago each member reported.</li>
+<li><strong>Network → Sites / Links / Link policies</strong>: the site link matrix (each row sends, each column receives) and per-link health.</li>
+<li><strong>Servers → &lt;server&gt; → Health</strong>: control connection, config in sync, and <em>In flight</em> transfers.</li>
+<li><strong>Operations → Jobs / Audit log</strong> and <strong>Alerts</strong>: long-running actions, who changed what, and open alerts.</li>
+<li><strong>Node logs</strong>: <code>inventory scan complete … files=1 hashed=… changes=…</code>, <code>share folder state … state=active</code>, <code>control stream connected</code>.</li>
+</ul>
+
+<h2 id="replicas">Replica changes</h2>
+<ul>
+<li><strong>Add members</strong>: <em>Shares → &lt;share&gt; → Members → Add servers</em>. Add one server, every server in a site, or every server in a group. Pick a role with the select (Read and write, Receive only, Send only) and give one folder for Linux servers and one for Windows. You can tick <em>Start paused</em>. The controller checks every folder against each server's other shares; one rejected folder rejects the whole change.</li>
+<li><strong>Roles:</strong> read-and-write members send and apply changes. Receive-only members never send theirs. Send-only members never apply others'.</li>
+<li><strong>Edit, Pause, Remove</strong> a member from the <em>Current members</em> table, or select several members and act on them together.</li>
+<li><strong>Copies per site</strong>: <em>Placement → Change placement</em>. Choose full replication or a fixed copy count, optionally limited to some sites or groups. Use <strong>Preview plan</strong> first, then <strong>Apply placement</strong>. With a copy count, files are spread across members by stable hashing, so losing a server moves only the files it held. Members outside the filters keep what they have but receive nothing new. Surplus copies are deleted only after every designated holder in that site has verified its copy.</li>
+<li><strong>Pause share</strong> stops replication. An optional pause reason is audited.</li>
+<li><strong>Conflicts and restore</strong>: retained versions (10 versions for 14 days by default, set on the Settings tab) can be restored from this tab.</li>
+<li>Replica changes never publish or unpublish anything. A share service is served only by edges that are members of the share and are targeted by the service.</li>
+</ul>
+
+<h2 id="access">Access</h2>
+<ul>
+<li>Roles: <code>owner</code> can do everything, including <code>setup.manage</code>. <code>operator</code> manages the cluster, customers, services and audit, but not the team. <code>viewer</code> is read-only.</li>
+<li>Scopes: <code>infrastructure</code> is the default; owners always have it. <code>customers</code> plus a customer list limits a user to those customers' services and domains; anything else answers 404.</li>
+<li><strong>Accounts → Team members</strong>: invite people (invitations last 7 days by default). Optional TOTP MFA comes with 10 recovery codes, set up under <strong>My account</strong>. An owner can reset a member's MFA. Sign-in is throttled after 5 failures. The last active owner cannot be demoted, disabled or deleted.</li>
+<li><strong>Accounts → Customers</strong>: customers own services and domain claims. Customer changes never affect replication.</li>
+<li>The console speaks plain HTTP. Use an SSH tunnel, or put it behind a TLS reverse proxy and set <code>controller.public_url</code> to the <code>https://</code> address so the session cookie is marked <code>Secure</code>.</li>
+</ul>
+<p class="small muted" data-src="docs/operator-guide.md|setup.manage">Source: <code>docs/operator-guide.md</code> §5, §7.</p>
+
+<h2 id="recovery">Recovery</h2>
+<h3>Controller backup and restore</h3>
+<pre><code>eridian backup create --out /var/backups/eridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
+    --passphrase-file /root/eridian-backup.pass
+eridian backup verify --in &lt;file&gt; --passphrase-file /root/eridian-backup.pass
+# restore: stop the controller first
+sudo systemctl stop eridian
+eridian backup restore --in &lt;file&gt; --passphrase-file /root/eridian-backup.pass --force
+sudo systemctl start eridian</code></pre>
+<div class="expect"><strong>Observed</strong><code>backup create</code> worked with the controller running. <code>verify</code> printed six <code>ok</code> lines (archive, database, schema history, compatibility, cluster CA, CA key) and ended <code>Backup is valid and restorable by this build.</code> <code>restore</code> kept the old state in <code>controller.replaced-&lt;time&gt;</code> and revoked the sign-in sessions in the backup. After a restart both nodes reconnected unchanged (<code>Ready: yes</code>), and the owner signed in again.</div>
+<ul>
+<li>Changes made after the backup (approvals, revocations, holds, sites, groups) are lost. Review the node list after a restore.</li>
+<li>Nodes enrolled after the backup must enroll again: <code>eridian enroll --force --token-file &lt;new invitation&gt;</code>. They then wait, held, for approval.</li>
+<li>Upgrades write a pre-upgrade archive automatically. Run <code>eridian upgrade check</code> before upgrading, and upgrade nodes after the controller.</li>
+</ul>
+<p class="small muted" data-src="docs/backup-upgrade-recovery.md|revokes every sign-in session from the backup">Source: <code>docs/backup-upgrade-recovery.md</code>.</p>
+<h3>Controller outage</h3>
+<p>With the controller stopped, the lookup still answered 307 and both edges still answered 200. Content never passes through the controller. Edges stop serving a service after its <em>Policy lifetime</em> (3600 s by default) without controller contact. After that, lookups answer 503 <code>routing policy is stale: no controller contact within the policy lifetime</code>.</p>
+<h3>Lost owner token or node identity</h3>
+<ul>
+<li>If the bootstrap token is lost or expired, the controller writes a new one within a minute. Read it again from <code>&lt;data_dir&gt;/controller/bootstrap-token</code>.</li>
+<li>If a node lost its key, decommission or revoke it in the console, then run <code>eridian enroll --force</code> with a new invitation. Approve it by its new fingerprint.</li>
+</ul>
+
+<h2 id="troubleshooting">Troubleshooting</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
+<tbody>
+<tr><td><code>node status</code> exits 1, <code>Next: awaiting approval: confirm fingerprint …</code></td><td>The node is enrolled but not yet approved.</td><td>Approve it in the console with the same fingerprint. The running service collects its certificate within 15 s.</td></tr>
+<tr><td><strong>Approve server</strong> stays disabled</td><td>The pasted fingerprint does not match the one on record.</td><td>Paste the full value including <code>sha256:</code>, taken from <code>eridian enroll</code> or <code>eridian identity</code> on that host.</td></tr>
+<tr><td>Owner page: <code>bootstrap token is invalid or expired</code></td><td>The token was used, has expired (24 h) or was rotated.</td><td>Read the current file again. A new token appears within a minute.</td></tr>
+<tr><td><code>eridian enroll: an invitation token is required</code></td><td>No token was given.</td><td>Use <code>--token-file</code> or <code>ERIDIAN_ENROLL_TOKEN</code>.</td></tr>
+<tr><td>Exit code 3 from <code>run</code> or <code>config validate</code></td><td>The config is invalid, for example with clashing listeners.</td><td>Run <code>eridian config validate --json</code> and fix the listed fields.</td></tr>
+<tr><td>Member state <em>Folder rejected</em> or <em>Folder unavailable</em></td><td>The path is not absolute, overlaps another share or <code>data_dir</code>, its parent is missing, or systemd blocks writes there.</td><td>Choose another folder, create its parent, or add <code>ReadWritePaths=</code> with <code>systemctl edit eridian</code>.</td></tr>
+<tr><td>File does not arrive on a member</td><td>The share is paused or outside its schedule, the member is send-only, the file matches an exclusion, or the disk would fall below <code>min_free_bytes</code>.</td><td>Check the share state, Settings (schedule, exclusions), the member's role and Placement → Repair progress.</td></tr>
+<tr><td>Edge <code>503</code> <code>delivery is held on this node</code></td><td>The node is approved but not released.</td><td><strong>Servers → select → Release for delivery</strong>.</td></tr>
+<tr><td>Edge <code>404</code> <code>no published service for this host</code></td><td>The Host header is not one of the service's domains or <code>&lt;edge&gt;.&lt;edge domain&gt;</code>, or the service does not target this edge.</td><td>Check the service's Domains and Targets, and that the edge is a member of the share.</td></tr>
+<tr><td>Lookup <code>404</code> <code>no zone route for this host and path</code></td><td>The lookup routes only by <strong>zone hostname</strong>. A request carrying the published domain (for example through a CNAME from <code>files.example.test</code>) is not matched.</td><td>Send clients to the zone hostname, or make the zone hostname the name clients use. Do not CNAME a published domain to the zone hostname.</td></tr>
+<tr><td>Lookup <code>404</code> <code>not found</code></td><td>No edge in the site (or fallback site) has the path indexed.</td><td>Check the path and that replication finished (Placement tab).</td></tr>
+<tr><td>Lookup <code>503</code> <code>no edge holding this file is available</code></td><td>The file is known, but every holder is held, draining, unhealthy or excluded.</td><td>Release or repair an edge, or add a fallback site.</td></tr>
+<tr><td>Lookup <code>503</code> <code>lookup has no cluster snapshot yet</code> / <code>lookup is starting</code></td><td>The lookup is not yet approved, or has not reached the controller yet.</td><td>Approve the node and wait for <code>control stream connected</code>.</td></tr>
+<tr><td>Redirect goes to <code>http://&lt;edge&gt;.&lt;domain&gt;/…</code> with no port, and the connection fails</td><td>Redirects assume public ports 80 and 443.</td><td>Forward 80→<code>edge.listen</code> and 443→<code>edge.tls_listen</code>, and set <code>edge.public_https_port</code>.</td></tr>
+<tr><td>Everyone is signed out after a restore</td><td>Restore revokes the sessions in the backup.</td><td>Sign in again.</td></tr>
+</tbody></table></div>
+<p class="small muted" data-src="internal/routing/lookup.go|no edge holding this file is available">Source: <code>internal/routing/lookup.go</code>, <code>internal/publish/edge.go</code>, <code>internal/auth/auth.go</code>.</p>
+</main>
+</div>
+<footer><div class="wrap"><a href="../index.html">Eridian</a> · <a href="index.html">Tutorial</a> · <a href="mcp.html">AI assistants</a> · <a href="../screens/index.html">Screens</a> · <a href="../playground/index.html">Playground</a> · <a href="../download/index.html">Download</a></div></footer>
+</body>
+</html>

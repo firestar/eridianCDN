@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/ops"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/ops"
+	"eridian/internal/store"
 )
 
 // TestHeartbeatOverdueDedupeRecoveryRestart: an overdue node opens one

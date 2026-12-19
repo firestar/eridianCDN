@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.heartbeat/v1",
+  "schema": "eridian.heartbeat/v1",
   "node_id": "node_04000000000000000000000004",
   "boot_id": "Zm9vYmFyYmF6cXV4",
   "seq": 42,

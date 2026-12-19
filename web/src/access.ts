@@ -29,6 +29,8 @@ export function customerScoped(s: Session): boolean {
  */
 const sectionNeeds: Record<string, Permission[]> = {
   delivery: ["service.read"],
+  // Zones are infrastructure: lookups, placement and route tests.
+  zones: ["cluster.read"],
   provisioning: ["cluster.read"],
   servers: ["cluster.read"],
   shares: ["cluster.read"],

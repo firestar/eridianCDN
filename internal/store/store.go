@@ -16,18 +16,18 @@ import (
 
 	_ "modernc.org/sqlite" // CGO-free SQLite driver, registers "sqlite"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // FileName is the controller database file inside <data_dir>/controller.
-const FileName = "meridian.db"
+const FileName = "eridian.db"
 
 // Path returns the controller database path for a data directory. The
 // "controller" segment matches roles.ControllerDir.
 func Path(dataDir string) string { return filepath.Join(dataDir, "controller", FileName) }
 
-// applicationID marks SQLite files created by Meridian ("MRDN").
-const applicationID = 0x4d52444e
+// applicationID marks SQLite files created by Eridian ("ERDN").
+const applicationID = 0x4552444e
 
 // Options tune a Store. The zero value is valid.
 type Options struct {
@@ -216,7 +216,7 @@ func isBusy(err error) bool {
 }
 
 // checkApplication refuses SQLite files that belong to something else and
-// stamps new files as Meridian's.
+// stamps new files as Eridian's.
 func (s *Store) checkApplication(ctx context.Context) error {
 	var id int64
 	if err := s.w.QueryRowContext(ctx, "PRAGMA application_id").Scan(&id); err != nil {
@@ -226,14 +226,14 @@ func (s *Store) checkApplication(ctx context.Context) error {
 		return nil
 	}
 	if id != 0 {
-		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not a Meridian controller database (application_id %#x)", s.path, id)
+		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not an Eridian controller database (application_id %#x)", s.path, id)
 	}
 	var tables int
 	if err := s.w.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_schema").Scan(&tables); err != nil {
 		return apiv1.Wrap(apiv1.CodeInternal, err, "inspect controller database")
 	}
 	if tables != 0 {
-		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not a Meridian controller database", s.path)
+		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not an Eridian controller database", s.path)
 	}
 	if _, err := s.w.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id = %d", applicationID)); err != nil {
 		return apiv1.Wrap(apiv1.CodeInternal, err, "initialise controller database")

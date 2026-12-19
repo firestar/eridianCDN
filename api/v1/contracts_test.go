@@ -187,9 +187,9 @@ func TestDecodeCompatibility(t *testing.T) {
 		data []byte
 		code Code
 	}{
-		"next major":  {bytes.Replace(good, []byte(SchemaNode), []byte("meridian.node/v2"), 1), CodeUnsupportedSchema},
+		"next major":  {bytes.Replace(good, []byte(SchemaNode), []byte("eridian.node/v2"), 1), CodeUnsupportedSchema},
 		"wrong kind":  {bytes.Replace(good, []byte(SchemaNode), []byte(SchemaEvent), 1), CodeInvalidArgument},
-		"missing":     {bytes.Replace(good, []byte(`"schema":"meridian.node/v1",`), nil, 1), CodeInvalidArgument},
+		"missing":     {bytes.Replace(good, []byte(`"schema":"eridian.node/v1",`), nil, 1), CodeInvalidArgument},
 		"malformed":   {[]byte(`{"schema":`), CodeInvalidArgument},
 		"wrong type":  {bytes.Replace(good, []byte(`"revision":1`), []byte(`"revision":"1"`), 1), CodeInvalidArgument},
 		"fails check": {bytes.Replace(good, []byte(`"delivery":"held"`), []byte(`"delivery":"active"`), 1), CodeInvalidArgument},

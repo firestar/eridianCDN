@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Customers (card 19). A customer (meridian.customer/v1, resource
+// Customers (card 19). A customer (eridian.customer/v1, resource
 // "customer") owns services and the domains it claims, is linked to the
 // shares it may publish, and has usage quotas per calendar month (UTC).
 //
@@ -86,7 +86,7 @@ const (
 	CustomerOverQuota CustomerState = "over_quota" // quota exceeded, action suspend
 )
 
-// Customer is a CDN customer (meridian.customer/v1, resource "customer").
+// Customer is a CDN customer (eridian.customer/v1, resource "customer").
 type Customer struct {
 	Schema string `json:"schema"`
 	ID     string `json:"id"` // cust_...
@@ -107,7 +107,7 @@ type Customer struct {
 }
 
 // CustomerRequest creates or replaces a customer
-// (meridian.customer_request/v1). Domains are normalized like service
+// (eridian.customer_request/v1). Domains are normalized like service
 // domains; an empty quota action means advisory. Suspension is changed
 // only through CustomerSuspension.
 type CustomerRequest struct {
@@ -120,7 +120,7 @@ type CustomerRequest struct {
 }
 
 // CustomerSuspension suspends or resumes a customer
-// (meridian.customer_suspension/v1).
+// (eridian.customer_suspension/v1).
 type CustomerSuspension struct {
 	Schema    string `json:"schema"`
 	Suspended bool   `json:"suspended"`
@@ -136,7 +136,7 @@ type ServiceUsage struct {
 }
 
 // CustomerUsage is a customer's usage in one period
-// (meridian.customer_usage/v1).
+// (eridian.customer_usage/v1).
 type CustomerUsage struct {
 	Schema     string `json:"schema"`
 	CustomerID string `json:"customer_id"`

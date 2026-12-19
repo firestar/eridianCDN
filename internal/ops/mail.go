@@ -19,10 +19,10 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/store"
 )
 
 // Message is one plain-text email to one recipient.
@@ -157,7 +157,7 @@ func classify(err error) error {
 // Header values come from our own texts with control characters removed.
 func compose(from, to *mail.Address, m Message, at time.Time) []byte {
 	var b bytes.Buffer
-	host := "meridian.local"
+	host := "eridian.local"
 	if _, h, ok := strings.Cut(from.Address, "@"); ok && h != "" {
 		host = h
 	}
@@ -244,10 +244,10 @@ func (s *Service) runEmail(ctx context.Context, st *store.Store, j store.Job) {
 	}
 	m := Message{To: u.Email, ID: j.ID}
 	if p.Test {
-		m.Subject = "[Meridian] Test email"
-		m.Body = "This is a test message from your Meridian controller. Email notifications are working."
+		m.Subject = "[Eridian] Test email"
+		m.Body = "This is a test message from your Eridian controller. Email notifications are working."
 	} else {
-		m.Subject = "[Meridian] " + n.Title
+		m.Subject = "[Eridian] " + n.Title
 		m.Body = n.Body + "\n\nSeverity: " + n.Severity + "\nTime: " + n.CreatedAt.Format(time.RFC3339)
 		if s.opts.ConsoleURL != "" {
 			m.Body += "\nConsole: " + strings.TrimSuffix(s.opts.ConsoleURL, "/") + "/"

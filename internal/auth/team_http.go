@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
 )
 
 func ifMatch(r *http.Request) (uint64, error) {
@@ -79,38 +79,38 @@ func (s *Service) writeActivity(w http.ResponseWriter, r *http.Request, userID s
 // teamRoutes registers team access endpoints (card 20). All need a session
 // except invitation lookup/accept; writes need CSRF.
 //
-//	GET    /api/v1/users                      team.read   Page[meridian.user/v1] (after, limit)
-//	GET    /api/v1/users/{id}                 team.read   meridian.user/v1 + ETag
-//	PUT    /api/v1/users/{id}                 team.manage If-Match + meridian.user_update/v1 -> meridian.user/v1
+//	GET    /api/v1/users                      team.read   Page[eridian.user/v1] (after, limit)
+//	GET    /api/v1/users/{id}                 team.read   eridian.user/v1 + ETag
+//	PUT    /api/v1/users/{id}                 team.manage If-Match + eridian.user_update/v1 -> eridian.user/v1
 //	DELETE /api/v1/users/{id}                 team.manage If-Match -> 204
-//	GET    /api/v1/users/{id}/permissions     team.read   meridian.effective_permissions/v1
-//	POST   /api/v1/users/{id}/permissions/preview team.manage meridian.user_update/v1 -> meridian.effective_permissions/v1 (nothing changes)
-//	GET    /api/v1/users/{id}/activity        audit.read  Page[meridian.event/v1] newest first (before, limit)
-//	GET    /api/v1/users/{id}/sessions        team.manage Page[meridian.session_info/v1]
-//	DELETE /api/v1/users/{id}/sessions        team.manage -> meridian.session_revocation/v1
-//	DELETE /api/v1/users/{id}/mfa             team.manage MFA recovery reset -> meridian.user/v1
-//	GET    /api/v1/team/invitations           team.read   Page[meridian.team_invitation/v1]
-//	POST   /api/v1/team/invitations           team.manage meridian.team_invitation_request/v1 -> 201 (with token)
-//	POST   /api/v1/team/invitations/preview   team.manage meridian.team_invitation_request/v1 -> meridian.effective_permissions/v1 (nothing stored)
+//	GET    /api/v1/users/{id}/permissions     team.read   eridian.effective_permissions/v1
+//	POST   /api/v1/users/{id}/permissions/preview team.manage eridian.user_update/v1 -> eridian.effective_permissions/v1 (nothing changes)
+//	GET    /api/v1/users/{id}/activity        audit.read  Page[eridian.event/v1] newest first (before, limit)
+//	GET    /api/v1/users/{id}/sessions        team.manage Page[eridian.session_info/v1]
+//	DELETE /api/v1/users/{id}/sessions        team.manage -> eridian.session_revocation/v1
+//	DELETE /api/v1/users/{id}/mfa             team.manage MFA recovery reset -> eridian.user/v1
+//	GET    /api/v1/team/invitations           team.read   Page[eridian.team_invitation/v1]
+//	POST   /api/v1/team/invitations           team.manage eridian.team_invitation_request/v1 -> 201 (with token)
+//	POST   /api/v1/team/invitations/preview   team.manage eridian.team_invitation_request/v1 -> eridian.effective_permissions/v1 (nothing stored)
 //	DELETE /api/v1/team/invitations/{id}      team.manage -> 204
-//	POST   /api/v1/team/invitations/lookup    public meridian.team_invitation_token/v1 -> meridian.team_invitation/v1
-//	POST   /api/v1/team/invitations/accept    public meridian.team_invitation_accept/v1 -> 201 meridian.session/v1 + cookie
+//	POST   /api/v1/team/invitations/lookup    public eridian.team_invitation_token/v1 -> eridian.team_invitation/v1
+//	POST   /api/v1/team/invitations/accept    public eridian.team_invitation_accept/v1 -> 201 eridian.session/v1 + cookie
 //
 // Every signed-in user manages their own account:
 //
-//	GET    /api/v1/me                         meridian.user/v1 + ETag
-//	PUT    /api/v1/me/profile                 If-Match + meridian.profile_update/v1 -> meridian.user/v1
-//	PUT    /api/v1/me/password                meridian.password_change/v1 -> meridian.session_revocation/v1
-//	GET    /api/v1/me/permissions             meridian.effective_permissions/v1
-//	GET    /api/v1/me/activity                Page[meridian.event/v1] own access history, newest first (before, limit)
-//	GET    /api/v1/me/sessions                Page[meridian.session_info/v1]
-//	DELETE /api/v1/me/sessions                revoke all others -> meridian.session_revocation/v1
+//	GET    /api/v1/me                         eridian.user/v1 + ETag
+//	PUT    /api/v1/me/profile                 If-Match + eridian.profile_update/v1 -> eridian.user/v1
+//	PUT    /api/v1/me/password                eridian.password_change/v1 -> eridian.session_revocation/v1
+//	GET    /api/v1/me/permissions             eridian.effective_permissions/v1
+//	GET    /api/v1/me/activity                Page[eridian.event/v1] own access history, newest first (before, limit)
+//	GET    /api/v1/me/sessions                Page[eridian.session_info/v1]
+//	DELETE /api/v1/me/sessions                revoke all others -> eridian.session_revocation/v1
 //	DELETE /api/v1/me/sessions/{id}           -> 204 (the current one also signs out)
-//	GET    /api/v1/me/mfa                     meridian.mfa_status/v1
-//	POST   /api/v1/me/mfa/setup               meridian.mfa_challenge/v1 -> meridian.mfa_setup/v1
-//	POST   /api/v1/me/mfa/enable              meridian.mfa_code/v1 -> meridian.recovery_codes/v1
-//	POST   /api/v1/me/mfa/disable             meridian.mfa_challenge/v1 -> meridian.mfa_status/v1
-//	POST   /api/v1/me/mfa/recovery-codes      meridian.mfa_challenge/v1 -> meridian.recovery_codes/v1
+//	GET    /api/v1/me/mfa                     eridian.mfa_status/v1
+//	POST   /api/v1/me/mfa/setup               eridian.mfa_challenge/v1 -> eridian.mfa_setup/v1
+//	POST   /api/v1/me/mfa/enable              eridian.mfa_code/v1 -> eridian.recovery_codes/v1
+//	POST   /api/v1/me/mfa/disable             eridian.mfa_challenge/v1 -> eridian.mfa_status/v1
+//	POST   /api/v1/me/mfa/recovery-codes      eridian.mfa_challenge/v1 -> eridian.recovery_codes/v1
 func (s *Service) teamRoutes(mux *http.ServeMux) {
 	read := func(f func(http.ResponseWriter, *http.Request, *Principal) error) http.Handler {
 		return s.Require(PermTeamRead, handle(f))
@@ -129,7 +129,7 @@ func (s *Service) teamRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return err
 		}
-		page := apiv1.Page[apiv1.User]{Items: items}
+		page := apiv1.Page[apiv1.User]{Items: s.withLastActive(r.Context(), items)}
 		if page.Items == nil {
 			page.Items = []apiv1.User{}
 		}
@@ -144,7 +144,7 @@ func (s *Service) teamRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return err
 		}
-		writeUser(w, http.StatusOK, u, rev)
+		writeUser(w, http.StatusOK, s.withLastActive(r.Context(), []apiv1.User{u})[0], rev)
 		return nil
 	}))
 	mux.Handle("PUT /api/v1/users/{id}", manage(func(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -313,7 +313,7 @@ func (s *Service) teamRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return err
 		}
-		writeUser(w, http.StatusOK, u, rev)
+		writeUser(w, http.StatusOK, s.withLastActive(r.Context(), []apiv1.User{u})[0], rev)
 		return nil
 	}))
 	mux.Handle("PUT /api/v1/me/profile", me(func(w http.ResponseWriter, r *http.Request, p *Principal) error {

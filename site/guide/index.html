@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eridian tutorial · first install to first file delivery</title>
+<meta name="description" content="Step by step: build Eridian, create the owner, enroll and approve nodes, replicate a share, publish it explicitly and fetch a file.">
+<link rel="canonical" href="https://eridian.cloud/guide/">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <nav class="wrap bar" aria-label="Main">
+    <a class="brand" href="../index.html"><img src="../assets/logo.svg" alt="" width="32" height="32">Eridian</a>
+    <span aria-current="page">Tutorial</span>
+    <a href="reference.html">Usage reference</a>
+    <a href="mcp.html">AI assistants</a>
+    <a href="../screens/index.html">Screens</a>
+    <a href="../playground/index.html">Playground</a>
+    <a class="cta" href="../download/index.html">Download</a>
+  </nav>
+</header>
+
+<div class="wrap layout">
+<nav class="toc" aria-label="Tutorial steps">
+  <strong>Steps</strong>
+  <ol>
+    <li><a href="#prereq">Prerequisites</a></li>
+    <li><a href="#build">Get the binary</a></li>
+    <li><a href="#install">Install or run</a></li>
+    <li><a href="#owner">Create the owner</a></li>
+    <li><a href="#enroll">Enroll a node</a></li>
+    <li><a href="#approve">Approve it</a></li>
+    <li><a href="#share">First share and paths</a></li>
+    <li><a href="#replicate">Replicate to a second node</a></li>
+    <li><a href="#publish">Publish explicitly</a></li>
+    <li><a href="#release">Release for delivery</a></li>
+    <li><a href="#zone">Route through a zone</a></li>
+    <li><a href="#fetch">Fetch the file</a></li>
+    <li><a href="#cleanup">Clean up</a></li>
+    <li><a href="#unverified">Not covered here</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+<h1>First install to first file delivery</h1>
+<p class="lede">This tutorial takes one controller and two nodes from nothing to a file that is replicated, published and served. You can run all of it on one Linux machine without root. The output shown under <strong>Expected</strong> is what Eridian prints; IDs, fingerprints and times will differ on your machine.</p>
+<p class="small muted">Sources: <code>docs/operator-guide.md</code>, <code>packaging/linux/README.md</code>, <code>internal/cli/cli.go</code>. More detail is in the <a href="reference.html">usage reference</a>.</p>
+
+<h2 id="prereq">1. Prerequisites</h2>
+<ul>
+<li><strong>Controller host:</strong> Linux amd64 or arm64. A package install also needs systemd. Windows cannot run the controller.</li>
+<li><strong>Node hosts:</strong> Linux amd64/arm64, or Windows x64 through the Windows installer.</li>
+<li><strong>To build from source:</strong> Go with toolchain <code>go1.26.5</code> (it is pinned in <code>go.mod</code>; with Go 1.21 or later the <code>go</code> command fetches it). Node.js and npm are needed only to rebuild the console, which is already built into the binary.</li>
+<li><strong>Not needed:</strong> Docker, a Node runtime on servers, an external database or a message broker.</li>
+<li><strong>Network:</strong> nodes dial the controller on 7404 (mutual TLS). Agents in the same share reach each other on 7401. Clients reach lookups on 7402 and edges on 7403. Operators reach the console on 7400, which listens on loopback by default. The full table is in the <a href="reference.html#ports">reference</a>.</li>
+<li><strong>Disk:</strong> enough for the share plus retained versions (10 versions for 14 days by default) and 256 MiB of headroom, which replication always leaves free.</li>
+</ul>
+<p class="small muted" data-src="go.mod|toolchain go1.26.5">Source: <code>go.mod</code>, <code>docs/operator-guide.md</code> §1, §3, §6.</p>
+
+<h2 id="build">2. Get the binary</h2>
+<p>Packages for Linux and Windows are on the <a href="../download/index.html">download page</a>, with checksums and signatures. With a package, continue at <a href="#install">step 3, Path A</a>. To build from source instead, run these from the repository root. Pick one of the two.</p>
+<h3>One binary for this machine</h3>
+<pre><code>go build -trimpath -o dist/eridian ./cmd/eridian
+./dist/eridian version</code></pre>
+<div class="expect"><strong>Expected</strong><code>eridian 0.0.0-dev (commit &lt;sha&gt;[-dirty], built &lt;commit time&gt;) go1.26.5 linux/amd64 api v1</code></div>
+<p class="small muted" data-src="internal/buildinfo/buildinfo.go|DevVersion = &quot;0.0.0-dev&quot;">A build without a stamped version reports <code>0.0.0-dev</code>, and <code>-dirty</code> when the source had local changes. Source: <code>internal/buildinfo/buildinfo.go</code>.</p>
+<h3>Reproducible binaries for all targets</h3>
+<pre><code>VERSION=0.0.0-guide sh scripts/build.sh dist/build
+# TARGETS defaults to "linux/amd64 linux/arm64 windows/amd64"</code></pre>
+<div class="expect"><strong>Expected</strong>Three lines <code>build eridian-0.0.0-guide-…</code> (the Windows one ends in <code>.exe</code>), then one digest per binary, also written to <code>dist/build/SHA256SUMS</code>. <code>dist/build/eridian-0.0.0-guide-linux-amd64 version</code> prints <code>eridian 0.0.0-guide (commit unknown, built 1970-01-01T00:00:00Z) …</code>. The fixed date keeps the builds byte-for-byte reproducible.</div>
+<details><summary>Rebuild the console (optional)</summary>
+<pre><code>cd web &amp;&amp; npm ci &amp;&amp; npm run build   # writes ../internal/console/dist
+cd .. &amp;&amp; go build -trimpath -o dist/eridian ./cmd/eridian</code></pre>
+<p class="small muted" data-src="web/vite.config.ts|outDir: &quot;../internal/console/dist&quot;">Source: <code>web/package.json</code>, <code>web/vite.config.ts</code>.</p>
+</details>
+
+<h2 id="install">3. Install or run</h2>
+<h3>Path A · Linux package (production)</h3>
+<p>Get the package for your distribution from the <a href="../download/index.html#packages">download page</a> and <a href="../download/index.html#verify">verify it</a>. Then, in the directory you saved it to:</p>
+<pre><code>sudo apt install ./eridian_1.0.0_amd64.deb           # or: sudo dnf install ./eridian-1.0.0-1.x86_64.rpm
+sudo cat /var/lib/eridian/controller/bootstrap-token # one-time owner token (root only)
+eridian setup-url                                    # e.g. http://127.0.0.1:7400/</code></pre>
+<p>The package installs the <code>eridian</code> systemd service, with its configuration in <code>/etc/eridian/eridian.json</code>. The console listens on <code>127.0.0.1:7400</code>. From your workstation, run <code>ssh -L 7400:127.0.0.1:7400 user@host</code> and open <code>http://127.0.0.1:7400/</code>.</p>
+
+<h3>Path B · Everything on one machine (no root)</h3>
+<p>This path needs no root, no systemd and no free well-known ports. It puts one controller and two nodes (<code>n1</code>: agent, lookup and edge; <code>n2</code>: agent and edge) on one machine, with each data directory under <code>$R</code>. The rest of this tutorial uses it.</p>
+<pre><code>R=$PWD/dist/tutorial; mkdir -p $R
+
+cat &gt; $R/ctl.json &lt;&lt;EOF
+{ "schema": "eridian.config/v1", "roles": ["controller"], "data_dir": "$R/ctl",
+  "log": {"level": "info", "format": "text"},
+  "controller": { "listen": "127.0.0.1:18400", "node_listen": "127.0.0.1:18404" } }
+EOF
+cat &gt; $R/n1.json &lt;&lt;EOF
+{ "schema": "eridian.config/v1", "roles": ["agent", "lookup", "edge"], "data_dir": "$R/n1",
+  "controller_url": "https://127.0.0.1:18404", "log": {"level": "info", "format": "text"},
+  "agent": {"listen": "127.0.0.1:18411", "scan_interval": "10s"},
+  "lookup": {"listen": "127.0.0.1:18412"}, "edge": {"listen": "127.0.0.1:18413"} }
+EOF
+cat &gt; $R/n2.json &lt;&lt;EOF
+{ "schema": "eridian.config/v1", "roles": ["agent", "edge"], "data_dir": "$R/n2",
+  "controller_url": "https://127.0.0.1:18404", "log": {"level": "info", "format": "text"},
+  "agent": {"listen": "127.0.0.1:18421", "scan_interval": "10s"},
+  "edge": {"listen": "127.0.0.1:18423"} }
+EOF
+
+./dist/eridian config validate --config $R/ctl.json
+./dist/eridian config validate --config $R/n1.json
+./dist/eridian config validate --config $R/n2.json
+./dist/eridian run --config $R/ctl.json        # leave running (terminal 1)</code></pre>
+<div class="expect"><strong>Expected</strong><code>…/ctl.json: valid (roles: controller)</code>, <code>…/n1.json: valid (roles: agent,lookup,edge)</code> and <code>…/n2.json: valid (roles: agent,edge)</code>. The controller log ends with <code>owner setup pending: read the single-use bootstrap token from the token file and open the setup page … setup_url=http://127.0.0.1:18400/setup</code>.</div>
+<p class="small muted">Keep the <code>"schema"</code> value exactly as shown; it is the configuration format identifier, and <code>eridian config example</code> prints the same value. Use any free ports. The short <code>scan_interval</code> of 10 s only speeds up the demo. The default is 10 minutes, and file change notifications still apply at once.</p>
+
+<h2 id="owner">4. Create the owner</h2>
+<ol>
+<li>Read the token: <code>cat $R/ctl/controller/bootstrap-token</code>. A package install keeps it at <code>/var/lib/eridian/controller/bootstrap-token</code>, readable by root only.</li>
+<li>Open <code>http://127.0.0.1:18400/</code>. The page <strong>Create the owner account</strong> asks for the <em>Bootstrap token</em>, <em>Email (sign-in name)</em>, <em>Display name</em>, <em>Password</em> (at least 12 characters) and <em>Confirm password</em>. Choose <strong>Create owner and continue</strong>.</li>
+<li>The setup wizard opens with six steps: Owner account → Name the cluster → Join the first server → Approve its identity → Create the first share → Finish. Enter a <strong>Cluster name</strong>, then choose <strong>Save and continue</strong>.</li>
+</ol>
+<div class="expect"><strong>Expected</strong>The token works once and is valid for 24 hours (the log shows <code>expires_at</code>). The token file is deleted once the owner exists.</div>
+<p class="small muted" data-src="docs/operator-guide.md|rotated within a minute">If the token is lost or expires unused, the controller writes a new one within a minute. Source: <code>docs/operator-guide.md</code>.</p>
+
+<h2 id="enroll">5. Enroll the first node</h2>
+<ol>
+<li>In <strong>Join the first server</strong>, choose <strong>Another server (incoming invitation)</strong>. (<em>This host</em> is available only when the controller also runs the agent role.) Pick an <em>Invitation lifetime</em> (15 minutes to 7 days; default 1 hour), then choose <strong>Create invitation</strong>. The <em>Invitation token</em> is shown once.</li>
+<li>Save the token to a file and enroll. Pass the token in a file or an environment variable, not as an argument, so it stays out of shell history.</li>
+</ol>
+<pre><code>printf '%s\n' '&lt;invitation-token&gt;' &gt; $R/n1.token
+./dist/eridian enroll --config $R/n1.json --token-file $R/n1.token --name n1
+./dist/eridian run --config $R/n1.json          # leave running (terminal 2)
+./dist/eridian node status --config $R/n1.json  # exit 1 until approved</code></pre>
+<div class="expect"><strong>Expected</strong><code>Enrolled as node_… (membership pending, delivery held).</code><br><code>Node key fingerprint: sha256:…</code><br><code>node status</code> prints <code>Ready: no</code> and <code>Next: awaiting approval: confirm fingerprint sha256:… in the console</code>, then exits with code 1.</div>
+<p data-src="internal/cli/cli.go|Delivery stays held until an operator releases it.">On a package-installed node, the wizard's copy box gives the commands: <code>sudo -u eridian env ERIDIAN_ENROLL_TOKEN='&lt;token&gt;' eridian enroll</code>, then <code>sudo systemctl start eridian</code>.</p>
+<div class="note"><strong>Token in the copy box</strong>The copy box puts the token in <code>ERIDIAN_ENROLL_TOKEN</code> (Windows: <code>$env:ERIDIAN_ENROLL_TOKEN='…'; … enroll; Remove-Item Env:ERIDIAN_ENROLL_TOKEN</code>), so it is never a <code>--token</code> argument. A pasted command can still reach shell history; to avoid that, save the token to a file with an editor and use <code>--token-file</code>.</div>
+
+<h2 id="approve">6. Approve by fingerprint</h2>
+<ol>
+<li>The wizard moves to <strong>Approve its identity</strong> and shows the server name, node ID, platform (with roles and version) and fingerprint.</li>
+<li>On the node, run <code>eridian identity</code> (or reuse the enroll output). Paste that fingerprint into <strong>Fingerprint printed on the server</strong>. <strong>Approve server</strong> stays disabled until the two match.</li>
+</ol>
+<div class="expect"><strong>Expected</strong>Within 15 seconds the node log shows <code>node certificate issued … delivery=held</code>, then <code>control stream connected</code>. <code>node status</code> now prints <code>membership approved, delivery held</code> and <code>Ready: yes</code>, and exits with code 0. The node is approved but serves nothing until you release it (step 10).</div>
+
+<h2 id="share">7. First share and its paths</h2>
+<ol>
+<li>In <strong>Create the first share</strong>, set the <em>Share name</em> (it must start with a letter; letters, digits, <code>_</code> or <code>-</code>), <em>Folder on n1</em> (an absolute path) and <em>Role on this server</em>. The role is a select with three options: Read and write, Receive only and Send only. Here use the name <code>files</code>, the folder <code>$R/n1-files</code> (as an absolute path) and Read and write. Then choose <strong>Create share</strong>.</li>
+<li>The default folder is <code>/srv/eridian/&lt;share&gt;</code>. The Linux service may write only below <code>/var/lib/eridian</code> and <code>/srv/eridian</code>. For other paths, add a drop-in: <code>sudo systemctl edit eridian</code>, then <code>[Service]</code> and <code>ReadWritePaths=/data/shares</code>.</li>
+<li>Choose <strong>Finish setup</strong>.</li>
+</ol>
+<div class="expect"><strong>Expected</strong>The wizard shows <code>files at … (pending)</code> and <em>Waiting for the server to accept the folder…</em>, then <code>(active)</code>. The node log shows <code>share folder created</code>, then <code>share folder state … state=active</code>. The folder is created if its parent exists.</div>
+<p class="small muted" data-src="packaging/linux/README.md|ReadWritePaths=/data/shares">Source: <code>packaging/linux/README.md</code>.</p>
+<p>A share only replicates. The share page says so: “Membership alone never publishes files. Only the services below serve this share from edges.”</p>
+
+<h2 id="replicate">8. Replicate to a second node</h2>
+<ol>
+<li>Go to <strong>Servers → Enrollment</strong>. Enter a <em>Label (optional)</em> and choose <strong>Create invitation</strong>. Enroll <code>n2</code> the same way as in step 5, using <code>$R/n2.json</code> and <code>$R/n2.token</code>, then start it (terminal 3).</li>
+<li>Choose <strong>Review pending servers</strong>, open <code>n2</code>, paste its fingerprint and choose <strong>Approve server</strong>. The console confirms: “Approved. Delivery stays held until you release it.”</li>
+<li>Go to <strong>Shares → files → Members</strong>. Under <strong>Add servers</strong>, keep <em>Add</em> at One server. In <em>Server</em>, search and pick <code>n2</code>. Keep <em>Role</em> at Receive only and enter the <em>Folder on Linux servers</em> (<code>$R/n2-files</code> as an absolute path). Choose <strong>Add 1 server</strong>.</li>
+<li>Put a file on n1: <code>echo 'Hello from the Eridian tutorial (v1).' &gt; $R/n1-files/hello.txt</code>.</li>
+</ol>
+<div class="expect"><strong>Expected</strong>“1 server(s) added to files.” n2 shows <em>Pending report</em>, then <strong>Active</strong> within about 15 seconds. Within about 20 seconds of writing the file, <code>$R/n2-files/hello.txt</code> exists with the same 38 bytes and the same SHA-256. Once both members have reported, the <strong>Placement</strong> tab shows Fully placed, 100% of planned bytes held, and Held / planned 76 B / 76 B (one 38-byte copy on each server). An edit on n1 reaches n2 the same way.</div>
+<p class="small muted" data-src="docs/architecture.md|partial-staging/&lt;hex&gt;.part">Partial downloads are staged in a hidden folder and appear in the share only once complete. Source: <code>docs/architecture.md</code>.</p>
+
+<h2 id="publish">9. Publish explicitly</h2>
+<p>Replication never publishes anything. A <strong>service</strong> selects the share and the edges that serve it.</p>
+<ol>
+<li>Go to <strong>Delivery → Services → Publish a service</strong>. Fill in <em>Service name</em> <code>files-web</code> and <em>Domains</em> <code>files.example.test</code>, and keep <em>Path prefix</em> <code>/</code>. Under <em>Listeners</em>, keep HTTP (edge.listen).</li>
+<li>Keep <em>Origin type</em> at Share folder, and in <em>Share</em> search and pick <code>files</code>. Under <em>Target servers</em>, add <code>n1</code> and <code>n2</code>. You could also target a site or a group.</li>
+<li>Choose <strong>Publish</strong>. The console shows: “Published files-web. Add a zone to route it through lookups.”</li>
+</ol>
+<pre><code>curl -i -H 'Host: files.example.test' http://127.0.0.1:18413/hello.txt</code></pre>
+<div class="expect"><strong>Expected (still held)</strong><code>HTTP/1.1 503 Service Unavailable</code>, <code>Retry-After: 30</code>, <code>{"…","error":{"code":"unavailable","message":"delivery is held on this node"}}</code></div>
+<p class="small muted" data-src="internal/publish/edge.go|delivery is held on this node">Source: <code>internal/publish/edge.go</code>.</p>
+
+<h2 id="release">10. Release the nodes for delivery</h2>
+<ol>
+<li>Go to <strong>Servers → Inventory</strong> and tick <strong>Select all servers on this page</strong>. In <em>Action for selected servers</em>, choose <strong>Release for delivery</strong>, then choose <strong>Review</strong>.</li>
+<li>The dialog shows “Release 2 servers”. Optionally add an audited reason, then choose <strong>Release 2</strong>.</li>
+</ol>
+<pre><code>curl -i -H 'Host: files.example.test' http://127.0.0.1:18413/hello.txt   # n1 edge
+curl -i -H 'Host: files.example.test' http://127.0.0.1:18423/hello.txt   # n2 edge (replica)</code></pre>
+<div class="expect"><strong>Expected</strong>Both return <code>HTTP/1.1 200 OK</code>, <code>Content-Length: 38</code>, the same <code>Etag</code>, and the file's text.</div>
+
+<h2 id="zone">11. Route through a zone (lookup)</h2>
+<ol>
+<li>Go to <strong>Servers → Sites and groups</strong>. Create the site <code>lab</code>. In <strong>Inventory</strong>, select both servers, choose <strong>Move to site…</strong>, choose <strong>Review</strong>, pick <code>lab</code> and choose <strong>Move 2</strong>.</li>
+<li>Go to <strong>Delivery → Zones → Route a service through a zone</strong>. Set <em>Service</em> to <code>files-web</code> and <em>Site</em> to <code>lab</code>. Enter <em>Zone hostname</em> <code>lab.cdn.example.test</code> and <em>Edge domain</em> <code>cdn.example.test</code>. Add <code>n1</code> to <em>Lookup hosts</em>. Keep <em>Strategy</em> (a select) at Least utilization. Choose <strong>Create zone</strong>.</li>
+</ol>
+<div class="expect"><strong>Expected</strong>“Zone lab.cdn.example.test created.” The zone row warns <em>single point of failure</em> because it has one lookup host. Use two or more in production.</div>
+
+<h2 id="fetch">12. Fetch the file</h2>
+<h3>From the console</h3>
+<p>Go to <strong>Delivery → Test a URL</strong>, pick zone <code>lab.cdn.example.test</code>, set the path to <code>/hello.txt</code> and choose <strong>Run test</strong>. This sends one real request.</p>
+<div class="expect"><strong>Expected</strong>Result <strong>Served</strong>. Lookup n1 answers HTTP 307 and redirects to one of the edges, for example <code>http://n2.cdn.example.test/hello.txt</code>; the candidate table lists both edges as eligible. The edge answers HTTP 200 with 38 bytes and the same SHA-256 as the file on n1.</div>
+<h3>As a client</h3>
+<pre><code>curl -i -H 'Host: lab.cdn.example.test' http://127.0.0.1:18412/hello.txt
+curl -i -H 'Host: n2.cdn.example.test'  http://127.0.0.1:18423/hello.txt   # follow the redirect</code></pre>
+<div class="expect"><strong>Expected</strong><code>HTTP/1.1 307 Temporary Redirect</code>, <code>Cache-Control: no-store</code>, <code>Location: http://n2.cdn.example.test/hello.txt</code> (or n1, then use port 18413), and then <code>200 OK</code> with the file. An unknown path on the zone returns <code>404</code> with <code>"not found"</code>.</div>
+<div class="note"><strong>Two things to know</strong>
+1. The lookup routes by <em>zone hostname</em>. A request with <code>Host: files.example.test</code> (the published domain) answers <code>404 no zone route for this host and path</code>. Give clients the zone hostname, or make the zone hostname the public name you point at the lookups. See <a href="reference.html#troubleshooting">troubleshooting</a>.<br>
+2. Redirects carry no port. In production, forward 80→7403 (and 443→<code>edge.tls_listen</code>, with <code>edge.public_https_port</code> set to 443). Locally, follow the redirect yourself with a <code>Host</code> header, as above.</div>
+<p class="small muted" data-src="internal/routing/lookup.go|no zone route for this host and path">Source: <code>internal/routing/lookup.go</code> (<code>answer</code>; routes are keyed by zone hostname).</p>
+
+<h2 id="cleanup">13. Clean up</h2>
+<p>Stop the three <code>eridian run</code> processes with Ctrl-C. They shut down gracefully. Then remove <code>$R</code>. Nothing was installed system-wide.</p>
+<p>Next: <a href="reference.html#monitoring">monitor transfers</a>, <a href="reference.html#replicas">change replicas</a>, <a href="reference.html#access">invite your team</a>, and <a href="reference.html#recovery">take a backup</a>.</p>
+
+<h2 id="unverified">14. Not covered here</h2>
+<p>These come from the operator documentation and were not part of this walkthrough:</p>
+<ul>
+<li>Package install, upgrade and removal through apt, dnf or systemd.</li>
+<li>The Windows installer and its node service (see <code>docs/windows-installer.md</code>).</li>
+<li>Separate hosts, real DNS, firewall forwarding of 80/443 and public IPs.</li>
+<li>HTTPS listeners, managed (ACME) or imported certificates, and HTTP/3.</li>
+<li>Rebuilding the console with npm.</li>
+<li>Cloud provisioning. It creates real servers and costs money.</li>
+</ul>
+</main>
+</div>
+<footer><div class="wrap"><a href="../index.html">Eridian</a> · <a href="reference.html">Usage reference</a> · <a href="mcp.html">AI assistants</a> · <a href="../screens/index.html">Screens</a> · <a href="../playground/index.html">Playground</a> · <a href="../download/index.html">Download</a></div></footer>
+</body>
+</html>

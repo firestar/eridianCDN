@@ -15,20 +15,20 @@ import (
 
 // Schema identifiers.
 const (
-	SchemaJob                   = "meridian.job/v1"
-	SchemaJobPage               = "meridian.job_page/v1"
-	SchemaAutomationRule        = "meridian.automation_rule/v1"
-	SchemaAutomationRuleRequest = "meridian.automation_rule_request/v1"
-	SchemaAutomationDryRun      = "meridian.automation_dry_run/v1"
-	SchemaAutomationApproval    = "meridian.automation_approval/v1"
-	SchemaApprovalDecision      = "meridian.approval_decision/v1"
-	SchemaOpsSettings           = "meridian.ops_settings/v1"
-	SchemaAlert                 = "meridian.alert/v1"
-	SchemaAlertPage             = "meridian.alert_page/v1"
-	SchemaNotification          = "meridian.notification/v1"
-	SchemaNotificationInbox     = "meridian.notification_inbox/v1"
-	SchemaNotificationRead      = "meridian.notification_read/v1"
-	SchemaAlertPreferences      = "meridian.alert_preferences/v1"
+	SchemaJob                   = "eridian.job/v1"
+	SchemaJobPage               = "eridian.job_page/v1"
+	SchemaAutomationRule        = "eridian.automation_rule/v1"
+	SchemaAutomationRuleRequest = "eridian.automation_rule_request/v1"
+	SchemaAutomationDryRun      = "eridian.automation_dry_run/v1"
+	SchemaAutomationApproval    = "eridian.automation_approval/v1"
+	SchemaApprovalDecision      = "eridian.approval_decision/v1"
+	SchemaOpsSettings           = "eridian.ops_settings/v1"
+	SchemaAlert                 = "eridian.alert/v1"
+	SchemaAlertPage             = "eridian.alert_page/v1"
+	SchemaNotification          = "eridian.notification/v1"
+	SchemaNotificationInbox     = "eridian.notification_inbox/v1"
+	SchemaNotificationRead      = "eridian.notification_read/v1"
+	SchemaAlertPreferences      = "eridian.alert_preferences/v1"
 )
 
 // Resource kinds and audit subjects.
@@ -67,7 +67,7 @@ const (
 	JobCanceled  = "canceled"
 )
 
-// Job is one durable background job (meridian.job/v1). Payload is shown
+// Job is one durable background job (eridian.job/v1). Payload is shown
 // redacted. Subject names the resource the job works on when it can be
 // derived (navigation from the job to the affected resource). Retryable
 // and Cancelable say whether POST .../retry and .../cancel apply here;
@@ -103,7 +103,7 @@ type JobCounts struct {
 	Canceled  int `json:"canceled"`
 }
 
-// JobPage lists jobs newest first (meridian.job_page/v1).
+// JobPage lists jobs newest first (eridian.job_page/v1).
 type JobPage struct {
 	Schema     string    `json:"schema"`
 	Items      []Job     `json:"items"`
@@ -284,7 +284,7 @@ type AutomationRuleSpec struct {
 	DurationSeconds int `json:"duration_seconds,omitempty"`
 }
 
-// AutomationRule is a stored rule (meridian.automation_rule/v1).
+// AutomationRule is a stored rule (eridian.automation_rule/v1).
 type AutomationRule struct {
 	Schema   string `json:"schema"`
 	ID       string `json:"id"`
@@ -296,7 +296,7 @@ type AutomationRule struct {
 }
 
 // AutomationRuleRequest creates or replaces a rule
-// (meridian.automation_rule_request/v1). Zero numeric fields take the
+// (eridian.automation_rule_request/v1). Zero numeric fields take the
 // defaults (Normalize).
 type AutomationRuleRequest struct {
 	Schema string `json:"schema"`
@@ -511,7 +511,7 @@ type AutomationMatch struct {
 }
 
 // AutomationDryRun answers what a rule would do against the current fleet
-// state (meridian.automation_dry_run/v1). Nothing is written.
+// state (eridian.automation_dry_run/v1). Nothing is written.
 type AutomationDryRun struct {
 	Schema      string             `json:"schema"`
 	RuleID      string             `json:"rule_id,omitempty"`
@@ -539,7 +539,7 @@ const (
 )
 
 // AutomationApproval is an action waiting for (or decided by) an operator
-// (meridian.automation_approval/v1).
+// (eridian.automation_approval/v1).
 type AutomationApproval struct {
 	Schema  string           `json:"schema"`
 	ID      string           `json:"id"`
@@ -560,7 +560,7 @@ type AutomationApproval struct {
 	JobID       string     `json:"job_id,omitempty"`
 }
 
-// ApprovalDecision approves or rejects (meridian.approval_decision/v1).
+// ApprovalDecision approves or rejects (eridian.approval_decision/v1).
 type ApprovalDecision struct {
 	Schema string `json:"schema"`
 	Note   string `json:"note,omitempty"`
@@ -590,7 +590,7 @@ type HeartbeatAlerts struct {
 }
 
 // OpsSettings are the cluster-wide alert and automation settings
-// (meridian.ops_settings/v1; resource ops_settings/main, revision 0 =
+// (eridian.ops_settings/v1; resource ops_settings/main, revision 0 =
 // defaults never changed).
 type OpsSettings struct {
 	Schema           string          `json:"schema"`
@@ -658,7 +658,7 @@ const (
 	AlertSourceRule      = "rule"      // an automation rule
 )
 
-// Alert is one condition on one target (meridian.alert/v1). At most one
+// Alert is one condition on one target (eridian.alert/v1). At most one
 // alert per key is open: repeated detections raise occurrences and
 // last_seen_at instead of new alerts or notifications (deduplication).
 type Alert struct {
@@ -690,7 +690,7 @@ type AlertCounts struct {
 	Resolved int `json:"resolved"`
 }
 
-// AlertPage lists alerts newest first (meridian.alert_page/v1).
+// AlertPage lists alerts newest first (eridian.alert_page/v1).
 type AlertPage struct {
 	Schema     string      `json:"schema"`
 	Items      []Alert     `json:"items"`
@@ -717,7 +717,7 @@ const (
 	EmailSuppressed = "suppressed" // hourly email limit reached
 )
 
-// Notification is one in-app inbox entry (meridian.notification/v1).
+// Notification is one in-app inbox entry (eridian.notification/v1).
 // Read is per signed-in user.
 type Notification struct {
 	Schema    string    `json:"schema"`
@@ -734,7 +734,7 @@ type Notification struct {
 }
 
 // NotificationInbox is the caller's inbox, newest first
-// (meridian.notification_inbox/v1).
+// (eridian.notification_inbox/v1).
 type NotificationInbox struct {
 	Schema     string         `json:"schema"`
 	Items      []Notification `json:"items"`
@@ -743,7 +743,7 @@ type NotificationInbox struct {
 }
 
 // NotificationRead marks notifications read for the caller
-// (meridian.notification_read/v1): the listed IDs, or every one with all.
+// (eridian.notification_read/v1): the listed IDs, or every one with all.
 type NotificationRead struct {
 	Schema string   `json:"schema"`
 	IDs    []string `json:"ids,omitempty"`
@@ -762,7 +762,7 @@ func (n *NotificationRead) Validate() error {
 }
 
 // AlertPreferences are the caller's own alert preferences
-// (meridian.alert_preferences/v1): email opt-in and the lowest severity
+// (eridian.alert_preferences/v1): email opt-in and the lowest severity
 // emailed.
 type AlertPreferences struct {
 	Schema      string     `json:"schema"`

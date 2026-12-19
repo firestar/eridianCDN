@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
 )
 
 // sshDriver installs a signed Linux package over SSH. The host key must
@@ -262,7 +262,7 @@ func installError(code int, stderr string) error {
 	case code == exitInstallFailed:
 		return apiv1.Errorf(apiv1.CodeUnavailable, "package installation failed: %s", msg)
 	case code == exitEnrollFailed:
-		return apiv1.Errorf(apiv1.CodeUnavailable, "meridian enroll failed: %s", msg)
+		return apiv1.Errorf(apiv1.CodeUnavailable, "eridian enroll failed: %s", msg)
 	case code == exitServiceFailed:
 		return apiv1.Errorf(apiv1.CodeUnavailable, "service did not start: %s", msg)
 	}

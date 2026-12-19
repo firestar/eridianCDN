@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"meridian/internal/cloud"
+	"eridian/internal/cloud"
 )
 
 // mockGCP is an in-process stand-in for the OAuth token endpoint and the
@@ -32,8 +32,8 @@ import (
 // injects rate limits, lost responses, quota and capacity errors, denied
 // permissions and disabled APIs. Nothing reaches Google.
 const (
-	mockProject = "meridian-test-1"
-	mockEmail   = "meridian@meridian-test-1.iam.gserviceaccount.com"
+	mockProject = "eridian-test-1"
+	mockEmail   = "eridian@eridian-test-1.iam.gserviceaccount.com"
 	mockKeyID   = "0123456789abcdef0123456789abcdef01234567"
 )
 
@@ -359,9 +359,9 @@ var (
 			"licenses":          []string{"https://www.googleapis.com/compute/v1/projects/windows-cloud/global/licenses/windows-server-2022-dc"},
 			"guestOsFeatures":   []map[string]string{{"type": "WINDOWS"}, {"type": "UEFI_COMPATIBLE"}},
 			"creationTimestamp": "2024-11-12T00:00:00.000-08:00"},
-		mockProject + "/meridian-agent-v3": {"architecture": "X86_64", "diskSizeGb": "20", "labels": map[string]string{ImageLabel: "1"},
-			"description": "Meridian agent", "creationTimestamp": "2024-12-01T00:00:00.000-08:00"},
-		mockProject + "/meridian-agent-v2": {"architecture": "X86_64", "diskSizeGb": "20", "labels": map[string]string{ImageLabel: "1"},
+		mockProject + "/eridian-agent-v3": {"architecture": "X86_64", "diskSizeGb": "20", "labels": map[string]string{ImageLabel: "1"},
+			"description": "Eridian agent", "creationTimestamp": "2024-12-01T00:00:00.000-08:00"},
+		mockProject + "/eridian-agent-v2": {"architecture": "X86_64", "diskSizeGb": "20", "labels": map[string]string{ImageLabel: "1"},
 			"deprecated": map[string]string{"state": "OBSOLETE"}, "creationTimestamp": "2024-10-01T00:00:00.000-08:00"},
 		mockProject + "/scratch-image": {"architecture": "X86_64", "diskSizeGb": "10", "creationTimestamp": "2024-09-01T00:00:00.000-08:00"},
 	}
@@ -372,7 +372,7 @@ var (
 			{"name": "proxy-only", "network": "default", "ipCidrRange": "10.129.0.0/23", "purpose": "REGIONAL_MANAGED_PROXY",
 				"region": "https://www.googleapis.com/compute/v1/projects/" + mockProject + "/regions/us-central1"},
 		},
-		"regions/europe-west4": {{"name": "edge-eu", "network": "projects/" + mockProject + "/global/networks/meridian",
+		"regions/europe-west4": {{"name": "edge-eu", "network": "projects/" + mockProject + "/global/networks/eridian",
 			"ipCidrRange": "10.164.0.0/20", "region": "projects/" + mockProject + "/regions/europe-west4"}},
 		"regions/us-east1": {{"name": "default", "network": "default", "ipCidrRange": "10.142.0.0/20",
 			"region": "projects/" + mockProject + "/regions/us-east1"}},

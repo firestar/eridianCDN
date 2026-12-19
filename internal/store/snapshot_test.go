@@ -9,11 +9,11 @@ import (
 	"sync"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestSnapshotWhileWriting copies the database while another goroutine
-// keeps committing: the copy is a consistent, complete Meridian database.
+// keeps committing: the copy is a consistent, complete Eridian database.
 func TestSnapshotWhileWriting(t *testing.T) {
 	ctx := context.Background()
 	path := dbPath(t)

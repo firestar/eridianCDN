@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
 )
 
 // DefaultRecheck is how often a node re-validates its share folders (an
@@ -248,7 +248,7 @@ func (n *Node) evaluateLocked() bool {
 	type taken struct{ path, what string }
 	var used []taken
 	if n.DataDir != "" {
-		used = append(used, taken{resolve(n.DataDir), "the Meridian data directory"})
+		used = append(used, taken{resolve(n.DataDir), "the Eridian data directory"})
 	}
 	roots := slices.Clone(n.Static)
 	for _, r := range n.Static {

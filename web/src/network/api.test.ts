@@ -15,7 +15,7 @@ describe("network helpers", () => {
       ...({ revision: 3, updated_by: "user_x" } as object),
     });
     expect(body).toEqual({
-      schema: "meridian.transport_settings/v1",
+      schema: "eridian.transport_settings/v1",
       concurrency: 8,
       poll_interval_seconds: 20,
       handshake_timeout_seconds: 15,

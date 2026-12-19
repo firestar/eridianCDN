@@ -43,7 +43,7 @@ const node = (id: string, over: Partial<PlacementNode> = {}): PlacementNode => (
 });
 
 const status = (nodes: PlacementNode[], over: Partial<PlacementStatus> = {}): PlacementStatus => ({
-  schema: "meridian.share_placement/v1",
+  schema: "eridian.share_placement/v1",
   share_id: "share_x",
   mode: "full",
   placement: { copies: 0 },
@@ -172,7 +172,7 @@ describe("validation hints", () => {
     expect(validShareName("web-assets_2")).toBe(true);
     expect(validShareName("2web")).toBe(false);
     expect(pathHint("linux", "/srv/x")).toBeUndefined();
-    expect(pathHint("linux", "srv/x")).toBeTruthy();
+    expect(pathHint("linux", "srv/x")).toContain("/srv/eridian/");
     expect(pathHint("windows", "D:\\Sync\\x")).toBeUndefined();
     expect(pathHint("windows", "\\\\server\\x")).toBeTruthy();
   });
@@ -180,7 +180,7 @@ describe("validation hints", () => {
 
 describe("bulk path changes", () => {
   const mem = (node_id: string, os: string, path: string, revision = 3): ShareMember => ({
-    schema: "meridian.share_member/v1",
+    schema: "eridian.share_member/v1",
     share_id: "share_1",
     node_id,
     role: "read_write",
@@ -228,7 +228,7 @@ describe("share API client", () => {
     const calls: { url: string; init: RequestInit }[] = [];
     const fetch = async (url: RequestInfo | URL, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
-      const schema = String(url).endsWith("/plan") ? "meridian.share_placement/v1" : "meridian.share/v1";
+      const schema = String(url).endsWith("/plan") ? "eridian.share_placement/v1" : "eridian.share/v1";
       return new Response(JSON.stringify({ schema }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const c = shareApi(new ApiClient({ fetch: fetch as typeof globalThis.fetch }));
@@ -237,9 +237,9 @@ describe("share API client", () => {
     await c.plan("share_1", null);
     expect(calls[0]!.init.method).toBe("PUT");
     expect((calls[0]!.init.headers as Record<string, string>)["If-Match"]).toBe('"4"');
-    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({ schema: "meridian.share_request/v1", name: "web" });
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ schema: "meridian.placement_plan_request/v1", placement: { copies: 2 } });
-    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ schema: "meridian.placement_plan_request/v1" });
+    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({ schema: "eridian.share_request/v1", name: "web" });
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ schema: "eridian.placement_plan_request/v1", placement: { copies: 2 } });
+    expect(JSON.parse(String(calls[2]!.init.body))).toEqual({ schema: "eridian.placement_plan_request/v1" });
   });
 
 describe("bulk folder PUT", () => {
@@ -249,7 +249,7 @@ describe("bulk folder PUT", () => {
       const im = (init?.headers as Record<string, string>)["If-Match"];
       seen.push(im);
       if (im === '"2"') return new Response(JSON.stringify({ code: "revision_mismatch", message: "stale" }), { status: 412, headers: { "Content-Type": "application/json" } });
-      return new Response(JSON.stringify({ schema: "meridian.share_member/v1" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ schema: "eridian.share_member/v1" }), { status: 200, headers: { "Content-Type": "application/json" } });
     };
     const c = shareApi(new ApiClient({ fetch: fetch as typeof globalThis.fetch }));
     const res = await settleLimited([{ n: "node_a", r: 5 }, { n: "node_b", r: 2 }], 4, (x) => c.putMember("share_1", x.n, x.r, { role: "read_write", path: "/x" }));

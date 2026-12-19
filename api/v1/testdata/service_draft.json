@@ -1,10 +1,10 @@
 {
-  "schema": "meridian.service_draft/v1",
+  "schema": "eridian.service_draft/v1",
   "id": "sdr_0w00000000000000000000000w",
   "service_id": "svc_10000000000000000000000010",
   "base_revision": 2,
   "spec": {
-    "schema": "meridian.service_request/v1",
+    "schema": "eridian.service_request/v1",
     "name": "media",
     "domains": [
       "media.example.com"

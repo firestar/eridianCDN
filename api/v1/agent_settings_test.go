@@ -55,7 +55,7 @@ func TestAgentSettingsValidate(t *testing.T) {
 		"report high": func(s *AgentSettings) { s.ReportIntervalSeconds = ip(MaxControlWait + 1) },
 		"scan":        func(s *AgentSettings) { s.ScanIntervalMinutes = ip(1441) },
 		"group":       func(s *AgentSettings) { s.DefaultsGroupID = "site_x" },
-		"schema":      func(s *AgentSettings) { s.Schema = "meridian.other/v1" },
+		"schema":      func(s *AgentSettings) { s.Schema = "eridian.other/v1" },
 	} {
 		s := *sampleAgentSettings()
 		mut(&s)

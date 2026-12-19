@@ -9,7 +9,7 @@ import (
 	"log/slog"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // migration is one forward-only schema step. Versions are contiguous from 1.
@@ -36,7 +36,86 @@ var migrations = []migration{
 	{7, "ops", schemaV7Ops},
 	{8, "ops_peer_actions", schemaV8OpsPeer},
 	{9, "control_peer_sets", schemaV9PeerSets},
+	{10, "api_credentials", schemaV10APICredentials},
+	{11, "mcp_oauth", schemaV11MCPOAuth},
 }
+
+// schemaV11MCPOAuth holds the remote MCP endpoint's OAuth state
+// (internal/mcpremote, card MCP5):
+//   - mcp_oauth_keys: the access-token signing key (ES256, PKCS#8 DER,
+//     base64). The newest row signs; older rows still verify.
+//   - mcp_oauth_clients: dynamically registered public clients (RFC 7591);
+//     redirect_uris is a JSON array. Pre-registered clients live in the
+//     config file.
+//   - mcp_oauth_grants: one row per approved client authorization. Only
+//     the SHA-256 of the current and the previous refresh token is stored
+//     (prev_refresh_hash detects reuse of a rotated token, which revokes
+//     the grant). scopes is a JSON array of permission names; requests
+//     intersect it with the user's current permissions. Authorization
+//     codes are short-lived and kept in memory only.
+const schemaV11MCPOAuth = `
+CREATE TABLE mcp_oauth_keys (
+	kid         TEXT    PRIMARY KEY,
+	private_key TEXT    NOT NULL,
+	created_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE mcp_oauth_clients (
+	id            TEXT    PRIMARY KEY,
+	name          TEXT    NOT NULL,
+	redirect_uris TEXT    NOT NULL DEFAULT '[]',
+	created_at    INTEGER NOT NULL,
+	client_ip     TEXT    NOT NULL DEFAULT '',
+	last_used_at  INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+
+CREATE TABLE mcp_oauth_grants (
+	id                TEXT    PRIMARY KEY,
+	user_id           TEXT    NOT NULL,
+	client_id         TEXT    NOT NULL,
+	client_name       TEXT    NOT NULL,
+	client_kind       TEXT    NOT NULL,
+	redirect_host     TEXT    NOT NULL DEFAULT '',
+	scopes            TEXT    NOT NULL DEFAULT '[]',
+	resource          TEXT    NOT NULL,
+	refresh_hash      TEXT    NOT NULL UNIQUE,
+	prev_refresh_hash TEXT    NOT NULL DEFAULT '',
+	created_at        INTEGER NOT NULL,
+	expires_at        INTEGER NOT NULL,
+	refreshed_at      INTEGER NOT NULL DEFAULT 0,
+	last_used_at      INTEGER NOT NULL DEFAULT 0,
+	last_used_ip      TEXT    NOT NULL DEFAULT '',
+	revoked_at        INTEGER NOT NULL DEFAULT 0,
+	revoke_reason     TEXT    NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE INDEX mcp_oauth_grants_user ON mcp_oauth_grants (user_id, created_at);
+CREATE INDEX mcp_oauth_grants_prev ON mcp_oauth_grants (prev_refresh_hash) WHERE prev_refresh_hash != '';
+`
+
+// schemaV10APICredentials holds internal/auth API credentials (card MCP1).
+// Only the SHA-256 of each secret is stored; hint is its last 4
+// characters for recognition. permissions is the JSON array of grants;
+// requests intersect it with the owner's current permissions.
+// last_used_* are refreshed at most once a minute. Rows are kept for
+// audit lookups for a while after expiry or revocation, then pruned.
+const schemaV10APICredentials = `
+CREATE TABLE auth_api_credentials (
+	id            TEXT    PRIMARY KEY,
+	token_hash    TEXT    NOT NULL UNIQUE,
+	user_id       TEXT    NOT NULL,
+	name          TEXT    NOT NULL,
+	permissions   TEXT    NOT NULL DEFAULT '[]',
+	hint          TEXT    NOT NULL DEFAULT '',
+	created_at    INTEGER NOT NULL,
+	expires_at    INTEGER NOT NULL,
+	rotated_at    INTEGER NOT NULL DEFAULT 0,
+	last_used_at  INTEGER NOT NULL DEFAULT 0,
+	last_used_ip  TEXT    NOT NULL DEFAULT '',
+	revoked_at    INTEGER NOT NULL DEFAULT 0,
+	revoke_reason TEXT    NOT NULL DEFAULT ''
+) WITHOUT ROWID;
+CREATE INDEX auth_api_credentials_user ON auth_api_credentials (user_id, created_at);
+`
 
 // schemaV9PeerSets (card 40 follow-up 2) persists internal/control's
 // share peer sets so their epoch, revision and recent change log survive
@@ -445,7 +524,7 @@ func migrate(ctx context.Context, db *sql.DB, ms []migration, now func() time.Ti
 
 	if current > len(ms) {
 		return 0, apiv1.Errorf(apiv1.CodeFailedPrecondition,
-			"controller database schema version %d is newer than this build supports (%d); upgrade meridian or restore a backup", current, len(ms)).
+			"controller database schema version %d is newer than this build supports (%d); upgrade eridian or restore a backup", current, len(ms)).
 			WithDetail("schema_version", fmt.Sprint(current)).WithDetail("supported_version", fmt.Sprint(len(ms)))
 	}
 	for v := 1; v <= current; v++ {

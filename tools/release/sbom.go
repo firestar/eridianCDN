@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// SPDX 2.3 JSON, the subset Meridian emits.
+// SPDX 2.3 JSON, the subset Eridian emits.
 type spdxDoc struct {
 	SPDXVersion       string        `json:"spdxVersion"`
 	DataLicense       string        `json:"dataLicense"`
@@ -166,10 +166,10 @@ func buildSBOM(version, lockPath string, epoch int64, artifacts []string) (*spdx
 		SPDXVersion: "SPDX-2.3",
 		DataLicense: "CC0-1.0",
 		SPDXID:      "SPDXRef-DOCUMENT",
-		Name:        "meridian-" + version,
+		Name:        "eridian-" + version,
 		CreationInfo: spdxCreation{
 			Created:  time.Unix(epoch, 0).UTC().Format(time.RFC3339),
-			Creators: []string{"Tool: meridian-tools-release", "Organization: Meridian maintainers"},
+			Creators: []string{"Tool: eridian-tools-release", "Organization: Eridian maintainers"},
 		},
 	}
 	var npm []spdxPackage
@@ -273,6 +273,6 @@ func buildSBOM(version, lockPath string, epoch int64, artifacts []string) (*spdx
 		return a.Related < b.Related
 	})
 	doc.Relationships = rels
-	doc.DocumentNamespace = "https://meridian.invalid/spdx/meridian-" + version + "-" + hex.EncodeToString(digest.Sum(nil))[:16]
+	doc.DocumentNamespace = "https://eridian.invalid/spdx/eridian-" + version + "-" + hex.EncodeToString(digest.Sum(nil))[:16]
 	return doc, nil
 }

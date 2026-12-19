@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/store"
 )
 
 // clock is real time plus an adjustable offset, so the run loop can use
@@ -328,7 +328,7 @@ func TestInvitationSingleUseExpiryAndRevocation(t *testing.T) {
 	tok.Secret = strings.Repeat("A", 43)
 	_, err = f.client("e").Enroll(f.ctx, tok.String(), info("node-e"))
 	wantCode(t, err, apiv1.CodePermissionDenied)
-	_, err = f.client("f").Enroll(f.ctx, "mrdn1.nope", info("node-f"))
+	_, err = f.client("f").Enroll(f.ctx, "erdn1.nope", info("node-f"))
 	wantCode(t, err, apiv1.CodeInvalidArgument)
 
 	reasons := map[string]bool{}
@@ -637,7 +637,7 @@ func TestTokenFormat(t *testing.T) {
 	if err != nil || got != tok {
 		t.Fatalf("round trip: %+v %v", got, err)
 	}
-	for _, bad := range []string{"", "mrdn1", "mrdn2." + sec + "." + strings.Repeat("ab", 32), "mrdn1." + sec + ".zz", "mrdn1.short." + strings.Repeat("ab", 32)} {
+	for _, bad := range []string{"", "erdn1", "erdn2." + sec + "." + strings.Repeat("ab", 32), "erdn1." + sec + ".zz", "erdn1.short." + strings.Repeat("ab", 32)} {
 		if _, err := ParseToken(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		} else if strings.Contains(err.Error(), sec) {

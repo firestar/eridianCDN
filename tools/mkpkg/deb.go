@@ -56,9 +56,14 @@ func BuildDeb(s *Spec) ([]byte, error) {
 		}
 	}
 	desc := strings.ReplaceAll(strings.TrimSpace(s.Description), "\n", "\n ")
+	rel := ""
+	if len(s.Supersedes) > 0 {
+		list := strings.Join(s.Supersedes, ", ")
+		rel = "Conflicts: " + list + "\nReplaces: " + list + "\n"
+	}
 	control := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nMaintainer: %s\nInstalled-Size: %d\n"+
-		"Depends: passwd\nSection: admin\nPriority: optional\nHomepage: %s\nDescription: %s\n %s\n",
-		s.Name, s.debVersion(), a.deb, s.Maintainer, (s.installedSize()+1023)/1024, s.URL, s.Summary, desc)
+		"Depends: passwd\n%sSection: admin\nPriority: optional\nHomepage: %s\nDescription: %s\n %s\n",
+		s.Name, s.debVersion(), a.deb, s.Maintainer, (s.installedSize()+1023)/1024, rel, s.URL, s.Summary, desc)
 
 	var ctl bytes.Buffer
 	{

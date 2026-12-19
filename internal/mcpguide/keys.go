@@ -1,0 +1,639 @@
+package mcpguide
+
+import (
+	"errors"
+	"strings"
+
+	apiv1 "eridian/api/v1"
+)
+
+// Scope says where a setting lives and how far it reaches.
+type Scope string
+
+const (
+	// ScopeFile: the process configuration file (eridian.json) on one
+	// host; read by that host's eridian process only.
+	ScopeFile Scope = "file"
+	// ScopeCluster: one versioned document stored by the controller and
+	// delivered to every approved node (console, API).
+	ScopeCluster Scope = "cluster"
+	// ScopeGroupNode: a record per server group or per server stored by
+	// the controller; a server's own record overrides its group's.
+	ScopeGroupNode Scope = "group_node"
+	// ScopeEnv: an environment variable of a eridian command.
+	ScopeEnv Scope = "env"
+	// ScopeInstaller: an environment variable read by the Linux package
+	// installer only, when it writes the first configuration file.
+	ScopeInstaller Scope = "installer"
+	// ScopeFlag: a command-line flag.
+	ScopeFlag Scope = "flag"
+)
+
+// Scopes lists the scopes in display order.
+func Scopes() []Scope {
+	return []Scope{ScopeFile, ScopeCluster, ScopeGroupNode, ScopeEnv, ScopeInstaller, ScopeFlag}
+}
+
+// Valid reports whether s is a known scope.
+func (s Scope) Valid() bool {
+	for _, k := range Scopes() {
+		if s == k {
+			return true
+		}
+	}
+	return false
+}
+
+// Apply says when a change takes effect.
+type Apply string
+
+const (
+	// ApplyRestart: read when the process starts; restart the service
+	// (systemctl restart eridian, or restart the EridianNode service on
+	// Windows) after changing it. There is no configuration reload signal.
+	ApplyRestart Apply = "restart"
+	// ApplyLive: delivered to running nodes in their next cluster snapshot;
+	// no restart.
+	ApplyLive Apply = "live"
+	// ApplyReload: the referenced file's content is re-read automatically
+	// when it changes; changing the key itself still needs a restart.
+	ApplyReload Apply = "reload"
+	// ApplyPerUse: the referenced file is read each time it is used, so
+	// rotating its content needs no restart; changing the key itself does.
+	ApplyPerUse Apply = "per_use"
+	// ApplyInstall: read once by the package installer.
+	ApplyInstall Apply = "install"
+	// ApplyInvocation: read by each command run.
+	ApplyInvocation Apply = "invocation"
+)
+
+// Valid reports whether a is a known apply mode.
+func (a Apply) Valid() bool {
+	switch a {
+	case ApplyRestart, ApplyLive, ApplyReload, ApplyPerUse, ApplyInstall, ApplyInvocation:
+		return true
+	}
+	return false
+}
+
+// ConfigKey documents one setting. File keys use the JSON path with "[]"
+// for list elements ("agent.roots[].path"); cluster keys start with
+// "transport.", group/server keys with "agent_settings.", environment
+// variables with "env." and flags with "flag.".
+type ConfigKey struct {
+	Key     string `json:"key"`
+	Scope   Scope  `json:"scope"`
+	Type    string `json:"type"` // string, integer, boolean, duration, host:port, url, path, enum, list, object
+	Summary string `json:"summary"`
+	// Values describes valid values (ranges, formats).
+	Values string   `json:"values,omitempty"`
+	Enum   []string `json:"enum,omitempty"`
+	// Default is the built-in value used when the key is unset, written as
+	// it would appear in the configuration ("" = no built-in value).
+	Default string `json:"default,omitempty"`
+	// DefaultNote explains derived or absent defaults and what
+	// `eridian config example` and the installers write.
+	DefaultNote string `json:"default_note,omitempty"`
+	Unit        string `json:"unit,omitempty"`
+	// Required says when the key must be set ("" = optional).
+	Required string `json:"required,omitempty"`
+	// Roles that read the key (empty: every role / not role-specific).
+	Roles []apiv1.Role `json:"roles,omitempty"`
+	// Precedence explains which other settings override or are
+	// overridden by this one.
+	Precedence string `json:"precedence,omitempty"`
+	// OverriddenBy lists keys that replace this key's value when set.
+	OverriddenBy []string `json:"overridden_by,omitempty"`
+	Interactions string   `json:"interactions,omitempty"`
+	Apply        Apply    `json:"apply"`
+	ApplyNote    string   `json:"apply_note,omitempty"`
+	// Availability: platforms, roles and prerequisites.
+	Availability string `json:"availability,omitempty"`
+	// SecretRef marks keys whose value names secret material (a key or
+	// password file) or is itself a secret (tokens, passphrases). The
+	// guide never reads such files or variables and never echoes their
+	// values.
+	SecretRef bool     `json:"secret_ref,omitempty"`
+	Example   string   `json:"example,omitempty"`
+	Related   []string `json:"related,omitempty"`
+	Sources   []string `json:"sources"`
+}
+
+func (k ConfigKey) check() error {
+	switch {
+	case k.Key == "" || NormalizeKey(k.Key) != k.Key:
+		return errors.New("key must be normalized")
+	case !k.Scope.Valid():
+		return errors.New("unknown scope")
+	case k.Type == "" || strings.TrimSpace(k.Summary) == "":
+		return errors.New("type and summary are required")
+	case !k.Apply.Valid():
+		return errors.New("unknown apply mode")
+	case len(k.Sources) == 0:
+		return errors.New("at least one source required")
+	case len(k.Enum) > 0 && k.Type != "enum" && k.Type != "list":
+		return errors.New("enum values need type enum or list")
+	}
+	return nil
+}
+
+func (k ConfigKey) clone() ConfigKey {
+	k.Enum = append([]string(nil), k.Enum...)
+	k.Roles = append([]apiv1.Role(nil), k.Roles...)
+	k.OverriddenBy = append([]string(nil), k.OverriddenBy...)
+	k.Related = append([]string(nil), k.Related...)
+	k.Sources = append([]string(nil), k.Sources...)
+	return k
+}
+
+// Source files the keys were checked against.
+const (
+	srcConfig      = "internal/config/config.go"
+	srcExample     = "internal/config/example.go"
+	srcRemote      = "internal/config/remote.go"
+	srcCloud       = "internal/config/cloud.go"
+	srcTLS         = "internal/config/tls.go"
+	srcSMTP        = "internal/config/smtp.go"
+	srcGuide       = "docs/operator-guide.md"
+	srcArch        = "docs/architecture.md"
+	srcCLI         = "internal/cli/cli.go"
+	srcTransport   = "api/v1/transport.go"
+	srcAgentSet    = "api/v1/agent_settings.go"
+	srcReplicator  = "internal/transfer/replicator.go"
+	srcPostinst    = "packaging/linux/postinst.sh"
+	srcPackaging   = "packaging/linux/README.md"
+	srcBackupKeys  = "internal/backup/keys.go"
+	srcEdgeRole    = "internal/roles/edge/edge.go"
+	srcRoutingEdg  = "internal/routing/edge.go"
+	srcOriginNet   = "internal/publish/originnet.go"
+	srcMCP         = "internal/config/mcp.go"
+	srcMCPDoc      = "docs/mcp-remote.md"
+	srcMCPServer   = "internal/mcpserver/credential.go"
+	srcMCPStdio    = "internal/mcpserver/stdio.go"
+	srcMCPDocLocal = "docs/mcp.md"
+)
+
+var (
+	roleController = []apiv1.Role{apiv1.RoleController}
+	roleAgent      = []apiv1.Role{apiv1.RoleAgent}
+	roleLookup     = []apiv1.Role{apiv1.RoleLookup}
+	roleEdge       = []apiv1.Role{apiv1.RoleEdge}
+	roleNodes      = []apiv1.Role{apiv1.RoleAgent, apiv1.RoleLookup, apiv1.RoleEdge}
+)
+
+const (
+	listenValues  = "host:port; empty host or 0.0.0.0/:: binds every interface; port 0-65535 (0 = ephemeral); must not bind the same port as another listener on an overlapping interface"
+	absPath       = "absolute path"
+	credNameRule  = "1-63 lowercase letters, digits, '.', '_' or '-'; unique"
+	credFileApply = "The path is read at start; the file's content is read each time it is used, so rotating the content needs no restart."
+	certReload    = "Certificate files are re-read about every 10 s when they change; adding or removing entries needs a restart."
+	controllerOS  = "Controller role: Linux amd64/arm64 only."
+	nodeOS        = "Linux amd64/arm64 and Windows x64."
+)
+
+// configKeys is the catalog. Order: file keys in document order, then
+// cluster, group/server, environment, installer and flag settings.
+func configKeys() []ConfigKey {
+	return []ConfigKey{
+		// --- top level ---
+		{Key: "schema", Scope: ScopeFile, Type: "string", Summary: "Configuration format identifier.",
+			Values: `exactly "eridian.config/v1"`, Required: "always", Apply: ApplyRestart,
+			Example: `"eridian.config/v1"`, Related: []string{"config-file"}, Sources: []string{srcConfig}},
+		{Key: "roles", Scope: ScopeFile, Type: "list", Summary: "Roles this process runs. One process may run several (single-host setups run all four).",
+			Enum: []string{"controller", "agent", "lookup", "edge"}, Values: "at least one, no duplicates",
+			Required: "always", Precedence: "`eridian run --role` (flag.--role) replaces the list for that invocation.",
+			OverriddenBy: []string{"flag.--role"}, Apply: ApplyRestart,
+			DefaultNote:  "No built-in value. The Linux package writes controller unless ERIDIAN_ROLES says otherwise.",
+			Availability: controllerOS + " Node roles: " + nodeOS, Example: `["agent", "lookup", "edge"]`,
+			Related: []string{"architecture", "env.ERIDIAN_ROLES"}, Sources: []string{srcConfig, srcGuide}},
+		{Key: "data_dir", Scope: ScopeFile, Type: "path", Summary: "State directory: <data_dir>/controller (controller database, CA, backups) and <data_dir>/node (identity, inventory.db, routing.db); the edge cache lives in <data_dir>/edge/cache.",
+			Values: absPath + "; agent share roots must not overlap it", Required: "always", Apply: ApplyRestart,
+			DefaultNote:  `No built-in value. config example and the installers write /var/lib/eridian (Linux) or C:\ProgramData\Eridian (Windows).`,
+			Interactions: "Moving it loses node identity and controller state unless the content moves too; take a backup first.",
+			Example:      `"/var/lib/eridian"`, Related: []string{"storage-layout", "workflow-backup-upgrade"}, Sources: []string{srcConfig, srcExample, srcGuide}},
+		{Key: "controller_url", Scope: ScopeFile, Type: "url", Summary: "https URL of the controller's node listener (controller.node_listen) that this node enrolls with and connects to.",
+			Values: "absolute https URL without credentials (the node listener always uses TLS)", Roles: roleNodes,
+			Required:   "for agent, lookup and edge roles unless the controller runs in the same process",
+			Precedence: "When the controller role runs in-process and this is unset, the node side uses controller.node_listen on loopback.",
+			Apply:      ApplyRestart, Example: `"https://ctl.example.net:7404"`,
+			Related: []string{"controller.node_listen", "workflow-enroll-node", "env.ERIDIAN_CONTROLLER_URL"}, Sources: []string{srcConfig, srcArch}},
+		{Key: "shutdown_timeout", Scope: ScopeFile, Type: "duration", Summary: "How long a graceful stop waits for services (stopped in reverse role order) before giving up.",
+			Values: "Go duration string, 1s-10m", Default: "30s", Unit: "duration", Apply: ApplyRestart,
+			Example: `"30s"`, Sources: []string{srcConfig, srcArch}},
+		{Key: "log", Scope: ScopeFile, Type: "object", Summary: "Structured logging to stderr (journald under systemd).", Apply: ApplyRestart,
+			Sources: []string{srcConfig}},
+		{Key: "log.level", Scope: ScopeFile, Type: "enum", Summary: "Minimum log level.", Enum: []string{"debug", "info", "warn", "error"},
+			Default: "info", Apply: ApplyRestart, Example: `"info"`, Related: []string{"troubleshoot-config"}, Sources: []string{srcConfig}},
+		{Key: "log.format", Scope: ScopeFile, Type: "enum", Summary: "Log line format.", Enum: []string{"text", "json"},
+			Default: "text", Apply: ApplyRestart, Example: `"json"`, Sources: []string{srcConfig}},
+
+		// --- controller ---
+		{Key: "controller", Scope: ScopeFile, Type: "object", Summary: "Controller role settings. The controller never serves published content.",
+			Required: "when the controller role is enabled", Roles: roleController, Apply: ApplyRestart, Availability: controllerOS,
+			Related: []string{"architecture"}, Sources: []string{srcConfig}},
+		{Key: "controller.listen", Scope: ScopeFile, Type: "host:port", Summary: "Console and API listener (plain HTTP).",
+			Values: listenValues, Required: "when the controller role is enabled", Roles: roleController, Apply: ApplyRestart,
+			DefaultNote:  "No built-in value. config example and the Linux package write 127.0.0.1:7400 (loopback; reach it through an SSH tunnel or a TLS reverse proxy). ERIDIAN_LISTEN sets it at install.",
+			Interactions: "Plain HTTP: put it behind a TLS reverse proxy and set controller.public_url to the https address.",
+			Example:      `"127.0.0.1:7400"`, Related: []string{"ports", "controller.public_url", "env.ERIDIAN_LISTEN"}, Sources: []string{srcConfig, srcExample, srcGuide}},
+		{Key: "controller.public_url", Scope: ScopeFile, Type: "url", Summary: "Externally reachable console base URL used for setup and invitation links.",
+			Values: "absolute http(s) URL without credentials", Roles: roleController, Apply: ApplyRestart,
+			DefaultNote:  "Unset: links use the listener address (see eridian setup-url).",
+			Interactions: "An https URL makes the session cookie __Host-eridian_session with Secure.",
+			Example:      `"https://console.example.net"`, Related: []string{"controller.listen", "accounts-access"}, Sources: []string{srcConfig, srcGuide}},
+		{Key: "controller.node_listen", Scope: ScopeFile, Type: "host:port", Summary: "Mutual-TLS listener nodes enroll and connect to. Without it no node can enroll.",
+			Values: listenValues, Roles: roleController, Apply: ApplyRestart,
+			DefaultNote:  "No built-in value. config example writes :7404.",
+			Interactions: "Nodes reach it through controller_url; remote_enroll.callback_url and cloud.callback_url must point at it as reachable from new hosts.",
+			Example:      `"0.0.0.0:7404"`, Related: []string{"controller_url", "ports", "workflow-enroll-node"}, Sources: []string{srcConfig, srcExample, srcGuide}},
+
+		// remote enrollment
+		{Key: "controller.remote_enroll", Scope: ScopeFile, Type: "object", Summary: "Eridian-initiated enrollment over SSH, WinRM or to preinstalled agents. Only listed targets can be enrolled; the API starts enrollments by target name and never accepts an address.",
+			Roles: roleController, Apply: ApplyRestart, Related: []string{"remote-enrollment"}, Sources: []string{srcRemote, srcArch}},
+		{Key: "controller.remote_enroll.callback_url", Scope: ScopeFile, Type: "url", Summary: "https URL of controller.node_listen as reachable from the targets; installed agents enroll through it.",
+			Values: "absolute https URL", Required: "for ssh and winrm targets", Roles: roleController, Apply: ApplyRestart,
+			Example: `"https://ctl.example.net:7404"`, Related: []string{"controller.node_listen", "remote-enrollment"}, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.package_dir", Scope: ScopeFile, Type: "path", Summary: "Directory of signed agent packages: <name> plus <name>.sig.",
+			Values: absPath, Required: "for ssh and winrm targets", Roles: roleController, Apply: ApplyRestart,
+			Related: []string{"remote-enrollment"}, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.trusted_keys", Scope: ScopeFile, Type: "list", Summary: "Ed25519 package-signing public keys; a package must verify against one of them.",
+			Values: `"ed25519:<base64 of 32 bytes>"`, Required: "at least one for ssh and winrm targets", Roles: roleController, Apply: ApplyRestart,
+			Related: []string{"remote-enrollment"}, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.concurrency", Scope: ScopeFile, Type: "integer", Summary: "Simultaneous enrollment attempts.",
+			Values: "1-64 (0 = default)", Default: "4", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials", Scope: ScopeFile, Type: "list", Summary: "Named credential references (files on the controller; read when an attempt runs, never stored or returned).",
+			Roles: roleController, Apply: ApplyPerUse, ApplyNote: credFileApply, Related: []string{"remote-enrollment"}, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials[].name", Scope: ScopeFile, Type: "string", Summary: "Credential name targets refer to.",
+			Values: credNameRule, Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials[].kind", Scope: ScopeFile, Type: "enum", Summary: "Credential kind: ssh_key (user + key_file, optional passphrase_file), ssh_password (user + password_file), winrm_basic (user + password_file, HTTPS only).",
+			Enum: []string{"ssh_key", "ssh_password", "winrm_basic"}, Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials[].user", Scope: ScopeFile, Type: "string", Summary: "Login user on the target.",
+			Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials[].key_file", Scope: ScopeFile, Type: "path", Summary: "SSH private key file, readable only by the controller's user.",
+			Values: absPath, Required: "for kind ssh_key; not used with other kinds", Roles: roleController, Apply: ApplyPerUse, ApplyNote: credFileApply,
+			SecretRef: true, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials[].passphrase_file", Scope: ScopeFile, Type: "path", Summary: "File holding the SSH key's passphrase.",
+			Values: absPath, Required: "only for kind ssh_key with an encrypted key", Roles: roleController, Apply: ApplyPerUse, ApplyNote: credFileApply,
+			SecretRef: true, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.credentials[].password_file", Scope: ScopeFile, Type: "path", Summary: "File holding the SSH or WinRM password.",
+			Values: absPath, Required: "for kinds ssh_password and winrm_basic", Roles: roleController, Apply: ApplyPerUse, ApplyNote: credFileApply,
+			SecretRef: true, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets", Scope: ScopeFile, Type: "list", Summary: "Authorized hosts.",
+			Roles: roleController, Apply: ApplyRestart, Related: []string{"remote-enrollment"}, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].name", Scope: ScopeFile, Type: "string", Summary: "Target name used to start an enrollment.",
+			Values: credNameRule, Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].transport", Scope: ScopeFile, Type: "enum", Summary: "How the controller reaches the host: ssh installs a .deb/.rpm, winrm installs the MSI, agent pushes an invitation to a preinstalled agent's accept_enrollment listener.",
+			Enum: []string{"agent", "ssh", "winrm"}, Required: "always", Roles: roleController, Apply: ApplyRestart,
+			Related: []string{"accept_enrollment"}, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].address", Scope: ScopeFile, Type: "host:port", Summary: "Target address.",
+			Values: "host:port, port not 0", Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].host_key", Scope: ScopeFile, Type: "string", Summary: "Pins the host identity.",
+			Values:   `ssh: OpenSSH fingerprint "SHA256:<base64>" (ssh-keyscan | ssh-keygen -lf -); winrm: "sha256:<hex>" of the HTTPS certificate; agent: the node key fingerprint "sha256:<hex>" printed by eridian identity`,
+			Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].credential", Scope: ScopeFile, Type: "string", Summary: "Name of a remote_enroll credential.",
+			Values:   "ssh targets: an ssh_key or ssh_password credential; winrm targets: winrm_basic; agent targets: none",
+			Required: "for ssh and winrm targets", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].os", Scope: ScopeFile, Type: "enum", Summary: "Expected platform OS, checked on the host.",
+			Enum: []string{"linux", "windows"}, Values: "set together with arch; ssh targets: linux; winrm targets: windows",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].arch", Scope: ScopeFile, Type: "enum", Summary: "Expected platform architecture, checked on the host.",
+			Enum: []string{"amd64", "arm64"}, Values: "set together with os; must be a supported platform (windows: amd64)",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote, srcGuide}},
+		{Key: "controller.remote_enroll.targets[].package", Scope: ScopeFile, Type: "string", Summary: "Plain file name of a signed package in package_dir.",
+			Values: "ssh: .deb or .rpm; winrm: .msi; agent targets: none", Required: "for ssh and winrm targets",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].roles", Scope: ScopeFile, Type: "list", Summary: "Roles installed on the host.",
+			Enum: []string{"agent", "lookup", "edge"}, Default: `["agent"]`, Values: "ssh and winrm targets only",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].become", Scope: ScopeFile, Type: "enum", Summary: "Run the installer through non-interactive sudo when the SSH user is not root.",
+			Enum: []string{"sudo"}, Values: "ssh targets only", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+
+		// proxy origins on the controller
+		{Key: "controller.allow_origin_networks", Scope: ScopeFile, Type: "list", Summary: "Non-public networks proxy service endpoints may name by IP literal.",
+			Values: "CIDR prefixes", DefaultNote: "None: only public addresses.", Roles: roleController, Apply: ApplyRestart,
+			Interactions: "Edges enforce their own edge.allow_origin_networks when they connect; both must allow a private origin.",
+			Example:      `["10.20.0.0/16"]`, Related: []string{"edge.allow_origin_networks", "proxy-origins"}, Sources: []string{srcConfig}},
+		{Key: "controller.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Binds proxy object-storage credential_ref names (the edges' edge.origin_credentials) to the customers whose services may use them. Names only; key files stay on the edges.",
+			DefaultNote: "Unlisted names, or names with no customers, are operator credentials usable only by unowned services.",
+			Roles:       roleController, Apply: ApplyRestart, Related: []string{"edge.origin_credentials", "proxy-origins"}, Sources: []string{srcConfig}},
+		{Key: "controller.origin_credentials[].name", Scope: ScopeFile, Type: "string", Summary: "credential_ref name.",
+			Values: "1-64 lowercase letters, digits, '.', '_' or '-'; unique", Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcConfig}},
+		{Key: "controller.origin_credentials[].customers", Scope: ScopeFile, Type: "list", Summary: "Customer IDs allowed to use the credential.",
+			Values: "customer IDs (cust_...)", Roles: roleController, Apply: ApplyRestart, Related: []string{"accounts-access"}, Sources: []string{srcConfig}},
+
+		// cloud
+		{Key: "controller.cloud", Scope: ScopeFile, Type: "object", Summary: "Cloud accounts and provisioning (AWS, Azure, GCP). Provisioning creates real, billed servers.",
+			Roles: roleController, Apply: ApplyRestart, Related: []string{"cloud-provisioning"}, Sources: []string{srcCloud, srcGuide}},
+		{Key: "controller.cloud.callback_url", Scope: ScopeFile, Type: "url", Summary: "https URL of controller.node_listen as reachable from new instances; their agents enroll through it.",
+			Values: "absolute https URL", Required: "to provision", Roles: roleController, Apply: ApplyRestart,
+			Example: `"https://ctl.example.net:7404"`, Related: []string{"controller.node_listen"}, Sources: []string{srcCloud, srcGuide}},
+		{Key: "controller.cloud.concurrency", Scope: ScopeFile, Type: "integer", Summary: "Provisions worked on at once.",
+			Values: "1-64 (0 = default)", Default: "4", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.enroll_timeout", Scope: ScopeFile, Type: "duration", Summary: "How long a new server may take to boot and enroll before it counts as failed and is cleaned up.",
+			Values: "Go duration string, 5m-24h (unset = default)", Default: "30m", Unit: "duration", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud, srcGuide}},
+		{Key: "controller.cloud.credentials", Scope: ScopeFile, Type: "list", Summary: "Named provider credential files (format per provider adapter), readable only by the controller's user; never stored in the database, API or events.",
+			Roles: roleController, Apply: ApplyPerUse, ApplyNote: "The file is read when the provider is called.", Sources: []string{srcCloud, srcGuide}},
+		{Key: "controller.cloud.credentials[].name", Scope: ScopeFile, Type: "string", Summary: "Name a cloud account refers to (credential_ref).",
+			Values: credNameRule, Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.credentials[].provider", Scope: ScopeFile, Type: "string", Summary: "Provider adapter.",
+			Values: "provider name such as aws, azure or gcp", Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.credentials[].file", Scope: ScopeFile, Type: "path", Summary: "Provider credential file.",
+			Values: absPath + " (at most 64 KiB)", Required: "always", Roles: roleController, Apply: ApplyPerUse, ApplyNote: "Read when the provider is called.",
+			SecretRef: true, Sources: []string{srcCloud, srcGuide}},
+		{Key: "controller.cloud.packages", Scope: ScopeFile, Type: "list", Summary: "Eridian packages new instances install on first boot when their image does not include Eridian; fetched over https and verified by sha256.",
+			Values: "at most one per os/arch/format", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.packages[].os", Scope: ScopeFile, Type: "enum", Summary: "Package OS.", Enum: []string{"linux", "windows"},
+			Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.packages[].arch", Scope: ScopeFile, Type: "enum", Summary: "Package architecture.", Enum: []string{"amd64", "arm64"},
+			Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.packages[].url", Scope: ScopeFile, Type: "url", Summary: "Package download URL.",
+			Values: "https URL naming a .deb or .rpm (linux) or .msi (windows) file", Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+		{Key: "controller.cloud.packages[].sha256", Scope: ScopeFile, Type: "string", Summary: "Expected package digest.",
+			Values: "64 lowercase hex characters", Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
+
+		// ACME
+		{Key: "controller.acme", Scope: ScopeFile, Type: "object", Summary: "Managed certificates: the controller orders certificates with HTTP-01 validation answered by the edges on their HTTP listeners.",
+			Roles: roleController, Apply: ApplyRestart, Related: []string{"certificates"}, Sources: []string{srcTLS, srcGuide}},
+		{Key: "controller.acme.directory_url", Scope: ScopeFile, Type: "url", Summary: "The CA's ACME directory.",
+			Values: "https URL without query or fragment (http only on loopback for local test CAs)", Required: "when controller.acme is set",
+			Roles: roleController, Apply: ApplyRestart,
+			Example: `"https://acme-staging-v02.api.letsencrypt.org/directory"`, Related: []string{"certificates"}, Sources: []string{srcTLS, srcGuide}},
+		{Key: "controller.acme.email", Scope: ScopeFile, Type: "string", Summary: "ACME account contact (optional, recommended).",
+			Values: "an address such as ops@example.com", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcTLS}},
+		{Key: "controller.acme.accept_terms", Scope: ScopeFile, Type: "boolean", Summary: "Confirms the operator accepts the CA's terms of service.",
+			Values: "must be true", Required: "when controller.acme is set", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcTLS}},
+		{Key: "controller.acme.ca_file", Scope: ScopeFile, Type: "path", Summary: "PEM file of extra roots to trust for the directory (private ACME CAs).",
+			Values: absPath, Roles: roleController, Apply: ApplyRestart, Sources: []string{srcTLS}},
+
+		// SMTP
+		{Key: "controller.smtp", Scope: ScopeFile, Type: "object", Summary: "Email notifications for alerts.",
+			Roles: roleController, Apply: ApplyRestart, Related: []string{"alerts-email"}, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.host", Scope: ScopeFile, Type: "string", Summary: "SMTP server.", Values: "host name or IP address",
+			Required: "when controller.smtp is set", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.port", Scope: ScopeFile, Type: "integer", Summary: "SMTP port.", Values: "1-65535 (0 = default for security)",
+			DefaultNote: "Derived from security: 587 for starttls, 465 for tls, 25 for none.", Roles: roleController, Apply: ApplyRestart,
+			Related: []string{"controller.smtp.security"}, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.security", Scope: ScopeFile, Type: "enum", Summary: "Transport security: starttls (upgrade or fail), tls (implicit TLS) or none (plain).",
+			Enum: []string{"starttls", "tls", "none"}, Default: "starttls", Roles: roleController, Apply: ApplyRestart,
+			Interactions: "none with a username is refused unless host is a loopback relay (the password would travel in clear text). Changes the default port.",
+			Sources:      []string{srcSMTP}},
+		{Key: "controller.smtp.from", Scope: ScopeFile, Type: "string", Summary: "Sender address.", Values: `RFC 5322 address, e.g. "Eridian <alerts@example.com>"`,
+			Required: "when controller.smtp is set", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.username", Scope: ScopeFile, Type: "string", Summary: "SMTP login user.", Values: "set together with password_file",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.password_file", Scope: ScopeFile, Type: "path", Summary: "File holding the SMTP password (trailing newline ignored), readable only by the controller's user; never stored or returned.",
+			Values: absPath + "; set together with username", Roles: roleController, Apply: ApplyPerUse, ApplyNote: "Read when a message is sent.",
+			SecretRef: true, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.hello_name", Scope: ScopeFile, Type: "string", Summary: "EHLO name.", Values: "host name", Default: "localhost",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.ca_file", Scope: ScopeFile, Type: "path", Summary: "PEM file of extra roots to trust for the server's certificate.",
+			Values: absPath, Roles: roleController, Apply: ApplyRestart, Sources: []string{srcSMTP}},
+		{Key: "controller.smtp.timeout", Scope: ScopeFile, Type: "duration", Summary: "Bound on one delivery.",
+			Values: "Go duration string, 1s-5m (unset = default)", Default: "30s", Unit: "duration", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcSMTP}},
+
+		// Remote MCP (card MCP5)
+		{Key: "controller.mcp", Scope: ScopeFile, Type: "object", Summary: "Remote MCP endpoint (Streamable HTTP at <public_url>/mcp) with the controller as its OAuth 2.1 authorization server.",
+			Roles: roleController, Apply: ApplyRestart, Availability: "off unless controller.mcp.enabled is true",
+			Related: []string{"controller.public_url"}, Sources: []string{srcMCP, srcMCPDoc}},
+		{Key: "controller.mcp.enabled", Scope: ScopeFile, Type: "boolean", Summary: "Turns the remote MCP endpoint, its OAuth endpoints and the consent page on.",
+			Default: "false", Roles: roleController, Apply: ApplyRestart,
+			Interactions: "Requires controller.public_url: https (http only to a loopback host), without a path. It is the OAuth issuer; the MCP resource is <public_url>/mcp.",
+			Related:      []string{"controller.public_url"}, Sources: []string{srcMCP, srcMCPDoc}},
+		{Key: "controller.mcp.allowed_origins", Scope: ScopeFile, Type: "list", Summary: "Extra browser origins allowed to call /mcp and the OAuth token endpoints; any other Origin header is refused with 403.",
+			Values: "origins such as https://app.example.com (https, or http to a loopback host)", DefaultNote: "Only public_url's origin; requests without an Origin header (non-browser clients) pass.",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+		{Key: "controller.mcp.access_token_ttl", Scope: ScopeFile, Type: "duration", Summary: "Lifetime of MCP access tokens.",
+			Values: "Go duration string, 5m-24h (unset = default)", Default: "1h", Unit: "duration", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+		{Key: "controller.mcp.refresh_token_ttl", Scope: ScopeFile, Type: "duration", Summary: "How long an unused MCP authorization stays valid; each refresh extends it.",
+			Values: "Go duration string, 1h-2160h, not shorter than access_token_ttl", Default: "720h", Unit: "duration", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+		{Key: "controller.mcp.dynamic_registration", Scope: ScopeFile, Type: "boolean", Summary: "Allows OAuth dynamic client registration (RFC 7591) at /oauth/register.",
+			Default: "true", Roles: roleController, Apply: ApplyRestart, Interactions: "With false only controller.mcp.clients can connect.", Sources: []string{srcMCP}},
+		{Key: "controller.mcp.clients", Scope: ScopeFile, Type: "list", Summary: "Pre-registered public OAuth clients (no secret; PKCE).",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+		{Key: "controller.mcp.clients[].id", Scope: ScopeFile, Type: "string", Summary: "client_id the MCP client sends.",
+			Values: "3-64 of a-z 0-9 . _ - starting with a letter or digit; unique; not mcpc_...", Required: "for each client", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+		{Key: "controller.mcp.clients[].name", Scope: ScopeFile, Type: "string", Summary: "Name shown on the consent page.",
+			Values: "1-100 characters", Required: "for each client", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+		{Key: "controller.mcp.clients[].redirect_uris", Scope: ScopeFile, Type: "list", Summary: "Exact redirect URIs the client may use.",
+			Values: "1-10 URLs: https, or http to a loopback host; no fragment", Required: "for each client", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcMCP}},
+
+		// --- agent ---
+		{Key: "agent", Scope: ScopeFile, Type: "object", Summary: "Agent role: share folders, inventory and node-to-node replication.",
+			Required: "when the agent role is enabled", Roles: roleAgent, Apply: ApplyRestart, Availability: nodeOS,
+			Related: []string{"shares-replication"}, Sources: []string{srcConfig}},
+		{Key: "agent.listen", Scope: ScopeFile, Type: "host:port", Summary: "Peer listener (mutual TLS): share peers download content from it and lookups read edge status and indexes through it.",
+			Values: listenValues, Roles: roleAgent, Apply: ApplyRestart,
+			DefaultNote:  "No built-in value (no peer listener). config example writes :7401.",
+			Interactions: "Needed for this node to send content to peers and for lookups to route to its edge role.",
+			Example:      `"0.0.0.0:7401"`, Related: []string{"agent.advertise", "ports", "shares-replication"}, Sources: []string{srcConfig, srcExample, srcArch}},
+		{Key: "agent.roots", Scope: ScopeFile, Type: "list", Summary: "Static share roots indexed on this node. Most shares are placed from the console instead; console memberships may not reuse these share IDs or overlap these paths.",
+			Values: "paths absolute, clean, non-overlapping and outside data_dir", Roles: roleAgent, Apply: ApplyRestart,
+			Related: []string{"shares-replication", "data_dir"}, Sources: []string{srcConfig, srcArch}},
+		{Key: "agent.roots[].share_id", Scope: ScopeFile, Type: "string", Summary: "Share ID.", Values: "share ID (share_...), unique",
+			Required: "always", Roles: roleAgent, Apply: ApplyRestart, Sources: []string{srcConfig}},
+		{Key: "agent.roots[].path", Scope: ScopeFile, Type: "path", Summary: "Local folder for the share.",
+			Values:   "absolute, clean (no trailing separator, '.' or '..'), not overlapping data_dir or another root",
+			Required: "always", Roles: roleAgent, Apply: ApplyRestart,
+			Interactions: "Under systemd only /var/lib/eridian and /srv/eridian are writable; add ReadWritePaths= for other folders.",
+			Sources:      []string{srcConfig, srcGuide}},
+		{Key: "agent.scan_interval", Scope: ScopeFile, Type: "duration", Summary: "Period of the full inventory reconcile; change notifications still apply at once.",
+			Values: "Go duration string, 10s-24h", Default: "10m", Unit: "duration", Roles: roleAgent,
+			Precedence:   "agent_settings.scan_interval_minutes (server override, then its defaults group) replaces it while set; clearing it restores this value.",
+			OverriddenBy: []string{"agent_settings.scan_interval_minutes"}, Apply: ApplyRestart,
+			Related: []string{"agent-settings"}, Sources: []string{srcConfig, srcArch}},
+		{Key: "agent.advertise", Scope: ScopeFile, Type: "host:port", Summary: "Address share peers reach the peer listener at.",
+			Values: "host:port", Required: "", Roles: roleAgent, Apply: ApplyRestart,
+			DefaultNote:  "Derived: agent.listen when its host is specific, otherwise the listen port on the address this node connects to the controller from.",
+			Interactions: "Requires agent.listen. Set it behind NAT or port forwarding.",
+			Example:      `"sfo1.cdn.example.net:7401"`, Related: []string{"agent.listen"}, Sources: []string{srcConfig, srcArch}},
+		{Key: "agent.transfer", Scope: ScopeFile, Type: "object", Summary: "Local tuning of replication downloads.", Roles: roleAgent, Apply: ApplyRestart,
+			Sources: []string{srcConfig}},
+		{Key: "agent.transfer.concurrency", Scope: ScopeFile, Type: "integer", Summary: "Files downloaded at once.",
+			Values: "1-64 (0 = default)", Default: "4", Roles: roleAgent,
+			Precedence:   "Once the cluster transport settings have been saved, transport.concurrency (delivered in the cluster snapshot) replaces this value on every approved node; this value applies only while no cluster settings are delivered or the delivered copy is invalid.",
+			OverriddenBy: []string{"transport.concurrency"}, Apply: ApplyRestart,
+			Related: []string{"transport-settings"}, Sources: []string{srcConfig, srcReplicator}},
+		{Key: "agent.transfer.min_free_bytes", Scope: ScopeFile, Type: "integer", Summary: "Disk space a download must leave free on the share's volume.",
+			Default: "268435456", DefaultNote: "256 MiB.", Unit: "bytes", Roles: roleAgent, Apply: ApplyRestart,
+			Related: []string{"troubleshoot-replication"}, Sources: []string{srcConfig, srcReplicator}},
+
+		// --- lookup ---
+		{Key: "lookup", Scope: ScopeFile, Type: "object", Summary: "Lookup role: answers zone requests with a redirect to a healthy edge.",
+			Required: "when the lookup role is enabled", Roles: roleLookup, Apply: ApplyRestart, Availability: nodeOS,
+			Related: []string{"zones-routing"}, Sources: []string{srcConfig}},
+		{Key: "lookup.listen", Scope: ScopeFile, Type: "host:port", Summary: "Plain HTTP zone request listener.",
+			Values: listenValues, Required: "unless lookup.tls_listen is set", Roles: roleLookup, Apply: ApplyRestart,
+			DefaultNote: "No built-in value. config example writes :7402.",
+			Example:     `"0.0.0.0:7402"`, Related: []string{"ports", "zones-routing"}, Sources: []string{srcConfig, srcExample}},
+		{Key: "lookup.tls_listen", Scope: ScopeFile, Type: "host:port", Summary: "HTTPS zone request listener; SNI must be a zone hostname routed by this lookup whose service binds https.",
+			Values: listenValues, Roles: roleLookup, Apply: ApplyRestart,
+			Interactions: "The route service's certificate must cover the zone hostname, or use lookup.certificates.",
+			Related:      []string{"lookup.certificates", "certificates"}, Sources: []string{srcConfig, srcArch}},
+		{Key: "lookup.certificates", Scope: ScopeFile, Type: "list", Summary: "Local PEM certificate files for lookup.tls_listen.",
+			Values: "requires lookup.tls_listen", Roles: roleLookup, Apply: ApplyReload, ApplyNote: certReload, Sources: []string{srcConfig, srcArch}},
+		{Key: "lookup.certificates[].cert_file", Scope: ScopeFile, Type: "path", Summary: "PEM certificate chain, leaf first.", Values: absPath,
+			Required: "always", Roles: roleLookup, Apply: ApplyReload, ApplyNote: certReload, Sources: []string{srcConfig}},
+		{Key: "lookup.certificates[].key_file", Scope: ScopeFile, Type: "path", Summary: "PEM private key.", Values: absPath,
+			Required: "always", Roles: roleLookup, Apply: ApplyReload, ApplyNote: certReload, SecretRef: true, Sources: []string{srcConfig}},
+
+		// --- edge ---
+		{Key: "edge", Scope: ScopeFile, Type: "object", Summary: "Edge role: serves published services to clients.",
+			Required: "when the edge role is enabled", Roles: roleEdge, Apply: ApplyRestart, Availability: nodeOS + " Serves share content only with the agent role in the same process; otherwise only proxy services.",
+			Related: []string{"publishing"}, Sources: []string{srcConfig, srcEdgeRole}},
+		{Key: "edge.listen", Scope: ScopeFile, Type: "host:port", Summary: "Plain HTTP content listener (services bound to the http listener; ACME HTTP-01 answers).",
+			Values: listenValues, Required: "unless edge.tls_listen is set", Roles: roleEdge, Apply: ApplyRestart,
+			DefaultNote:  "No built-in value. config example writes :7403.",
+			Interactions: "Managed certificates need public port 80 forwarded here.",
+			Example:      `"0.0.0.0:7403"`, Related: []string{"ports", "certificates"}, Sources: []string{srcConfig, srcExample, srcGuide}},
+		{Key: "edge.tls_listen", Scope: ScopeFile, Type: "host:port", Summary: "HTTPS content listener; the certificate whose DNS names cover the SNI name is used (local files or controller-delivered).",
+			Values: listenValues, Required: "when edge.certificates or edge.quic_listen is set", Roles: roleEdge, Apply: ApplyRestart,
+			Example: `"0.0.0.0:7443"`, Related: []string{"edge.public_https_port", "certificates"}, Sources: []string{srcConfig, srcGuide}},
+		{Key: "edge.certificates", Scope: ScopeFile, Type: "list", Summary: "Local PEM certificate files for edge.tls_listen (optional; managed and imported certificates come from the controller).",
+			Values: "requires edge.tls_listen", Roles: roleEdge, Apply: ApplyReload, ApplyNote: certReload, Related: []string{"certificates"}, Sources: []string{srcConfig, srcGuide}},
+		{Key: "edge.certificates[].cert_file", Scope: ScopeFile, Type: "path", Summary: "PEM certificate chain, leaf first.", Values: absPath,
+			Required: "always", Roles: roleEdge, Apply: ApplyReload, ApplyNote: certReload, Sources: []string{srcConfig}},
+		{Key: "edge.certificates[].key_file", Scope: ScopeFile, Type: "path", Summary: "PEM private key.", Values: absPath,
+			Required: "always", Roles: roleEdge, Apply: ApplyReload, ApplyNote: certReload, SecretRef: true, Sources: []string{srcConfig}},
+		{Key: "edge.quic_listen", Scope: ScopeFile, Type: "host:port", Summary: "UDP listener for HTTP/3 (services with tls.http3).",
+			Values: listenValues + " (UDP; may share tls_listen's port)", Roles: roleEdge, Apply: ApplyRestart,
+			Interactions: "Requires edge.tls_listen; HTTP/3 is advertised with Alt-Svc from HTTPS responses.",
+			Related:      []string{"edge.tls_listen", "edge.public_https_port"}, Sources: []string{srcConfig, srcTLS}},
+		{Key: "edge.public_https_port", Scope: ScopeFile, Type: "integer", Summary: "Port clients reach tls_listen (and quic_listen) on, used in redirects and Alt-Svc.",
+			Values: "1-65535 (0 = default)", DefaultNote: "0: the listeners' own ports. Set 443 when the firewall forwards 443 to tls_listen.",
+			Roles: roleEdge, Apply: ApplyRestart, Example: "443", Related: []string{"ports"}, Sources: []string{srcConfig, srcTLS, srcGuide}},
+		{Key: "edge.capacity_bytes_per_second", Scope: ScopeFile, Type: "integer", Summary: "Outbound capacity reported to lookups: utilization and round-robin weights follow it.",
+			Values: ">= 0 (0 = default)", Default: "125000000", DefaultNote: "1 Gbit/s.", Unit: "bytes per second", Roles: roleEdge, Apply: ApplyRestart,
+			Example: "125000000", Related: []string{"zones-routing"}, Sources: []string{srcConfig, srcRoutingEdg}},
+		{Key: "edge.allow_origin_networks", Scope: ScopeFile, Type: "list", Summary: "Non-public networks this edge may connect to for proxy origins; public addresses are always allowed, loopback/private/link-local only when listed.",
+			Values: "CIDR prefixes", DefaultNote: "None.", Roles: roleEdge, Apply: ApplyRestart,
+			Related: []string{"controller.allow_origin_networks", "proxy-origins"}, Sources: []string{srcConfig}},
+		{Key: "edge.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Resolve object-storage credential_ref names to local key files. Secrets never go to the controller.",
+			Roles: roleEdge, Apply: ApplyPerUse, ApplyNote: "Key files are re-read when they change (rotation needs no restart).",
+			Related: []string{"controller.origin_credentials", "proxy-origins"}, Sources: []string{srcConfig, srcOriginNet}},
+		{Key: "edge.origin_credentials[].name", Scope: ScopeFile, Type: "string", Summary: "credential_ref name.",
+			Values: "1-64 lowercase letters, digits, '.', '_' or '-'; unique", Required: "always", Roles: roleEdge, Apply: ApplyRestart, Sources: []string{srcConfig}},
+		{Key: "edge.origin_credentials[].file", Scope: ScopeFile, Type: "path", Summary: "JSON key file with access_key_id, secret_access_key and optional session_token.",
+			Values: absPath, Required: "always", Roles: roleEdge, Apply: ApplyPerUse, ApplyNote: "Re-read when it changes.",
+			SecretRef: true, Sources: []string{srcConfig, srcOriginNet}},
+		{Key: "edge.cache_max_bytes", Scope: ScopeFile, Type: "integer", Summary: "Bound on the proxy cache under <data_dir>/edge/cache.",
+			Values: "0 (default) or at least 16777216 (16 MiB)", Default: "10737418240", DefaultNote: "10 GiB.", Unit: "bytes",
+			Roles: roleEdge, Apply: ApplyRestart, Related: []string{"proxy-origins", "storage-layout"}, Sources: []string{srcConfig, srcGuide}},
+
+		// --- accept_enrollment ---
+		{Key: "accept_enrollment", Scope: ScopeFile, Type: "object", Summary: "Lets a preinstalled, not yet enrolled node accept an enrollment pushed by the controller (remote_enroll target transport agent).",
+			Roles: roleNodes, Required: "", Apply: ApplyRestart, Availability: "Needs a node role (agent, lookup or edge).",
+			Related: []string{"remote-enrollment"}, Sources: []string{srcRemote}},
+		{Key: "accept_enrollment.listen", Scope: ScopeFile, Type: "host:port", Summary: "Mutual-TLS listener the controller pushes the invitation to.",
+			Values: listenValues, Required: "when accept_enrollment is set", Roles: roleNodes, Apply: ApplyRestart,
+			Example: `"0.0.0.0:7405"`, Related: []string{"ports"}, Sources: []string{srcRemote, srcGuide}},
+		{Key: "accept_enrollment.controller_ca", Scope: ScopeFile, Type: "string", Summary: "Pins the cluster CA; only that controller can push an invitation.",
+			Values: `"sha256:<hex>" (the last part of an invitation token)`, Required: "when accept_enrollment is set", Roles: roleNodes, Apply: ApplyRestart,
+			Sources: []string{srcRemote}},
+
+		// --- cluster transport settings ---
+		transportKey("concurrency", "File transfers one node runs at once.", "1-64", "4", "",
+			"Replaces agent.transfer.concurrency on every approved node once saved. Warning above 16 (can saturate small links and disks).",
+			"Takes effect at once."),
+		transportKey("poll_interval_seconds", "How often a receiver checks each sending peer's inventory (jittered).", "2-3600", "10", "seconds",
+			"Warning above 300 (receivers learn of changes late) and when idle_timeout_seconds is below it.",
+			"Takes effect at once."),
+		transportKey("handshake_timeout_seconds", "Bound on the mutual-TLS handshake with a peer.", "1-120", "15", "seconds",
+			"Warning when response_timeout_seconds is not above it.", "Applies to new peer connections."),
+		transportKey("response_timeout_seconds", "Bound on the wait for a peer's response headers.", "5-600", "60", "seconds",
+			"Warning when not above handshake_timeout_seconds.", "Applies to new peer connections."),
+		transportKey("idle_timeout_seconds", "Closes pooled peer connections unused this long.", "5-3600", "90", "seconds",
+			"Warning when below poll_interval_seconds (every poll repeats the TLS handshake).", "Applies to new peer connections; idle ones are closed."),
+		transportKey("max_idle_per_peer", "Pooled idle connections per peer.", "1-64", "4", "connections",
+			"Warning above concurrency + 1 (the extra idle connections are never reused).", "Applies to new peer connections."),
+		{Key: "transport.note", Scope: ScopeCluster, Type: "string", Summary: "Why a transport change was made; recorded in the history (up to 20 earlier versions kept for rollback).",
+			Values: "at most 256 printable characters", Apply: ApplyLive, Related: []string{"transport-settings"}, Sources: []string{srcTransport}},
+
+		// --- agent settings per group / server ---
+		agentKey("transfer_cap_mib_per_second", "Caps each incoming file transfer on the server; the lower of it and the share's per-transfer bandwidth applies.",
+			"1-10000 (empty = inherit)", "MiB per second (1 MiB = 1048576 bytes)",
+			"Unset everywhere: no agent-level cap.", "Applies from each transfer's next chunk."),
+		agentKey("report_interval_seconds", "How long the server waits between status reports (heartbeats) while nothing changes; the controller's own heartbeat bounds it.",
+			"2-60 (empty = inherit)", "seconds",
+			"Unset everywhere: the controller heartbeat. Warnings: above the controller heartbeat (no effect), below 5 s.", "Applies to the next heartbeat wait."),
+		agentKey("scan_interval_minutes", "Period of the full inventory reconcile.",
+			"1-1440 (empty = inherit)", "minutes",
+			"Unset everywhere: agent.scan_interval from the server's configuration file. Warning below 5 min.", "Re-arms each running share from its last full scan (overdue: now)."),
+		{Key: "agent_settings.defaults_group_id", Scope: ScopeGroupNode, Type: "string", Summary: "Server records only: which of the server's groups supplies its inherited values.",
+			Values:      "group ID (grp_...) of a group the server belongs to",
+			DefaultNote: "Empty: the first of the server's groups with settings, by name then ID. One group supplies every inherited value (no per-field mixing).",
+			Precedence:  "server override → defaults group → server configuration file.",
+			Apply:       ApplyLive, Roles: roleAgent, Related: []string{"agent-settings"}, Sources: []string{srcAgentSet, srcArch}},
+
+		// --- environment ---
+		{Key: "env.ERIDIAN_CONFIG", Scope: ScopeEnv, Type: "path", Summary: "Configuration file path for every eridian command.",
+			Precedence:   "--config flag, else $ERIDIAN_CONFIG, else /etc/eridian/eridian.json (Linux) or C:\\ProgramData\\Eridian\\eridian.json (Windows).",
+			OverriddenBy: []string{"flag.--config"}, Apply: ApplyInvocation, Related: []string{"config-file"}, Sources: []string{srcCLI}},
+		{Key: "env.ERIDIAN_ENROLL_TOKEN", Scope: ScopeEnv, Type: "string", Summary: "Invitation token for eridian enroll without putting it on the command line.",
+			Precedence: "--token, else --token-file, else $ERIDIAN_ENROLL_TOKEN. Prefer the variable or --token-file: --token lands in shell history.",
+			Apply:      ApplyInvocation, SecretRef: true, Roles: roleNodes, Related: []string{"workflow-enroll-node"}, Sources: []string{srcCLI, srcGuide}},
+		{Key: "env.ERIDIAN_BACKUP_PASSPHRASE", Scope: ScopeEnv, Type: "string", Summary: "Passphrase protecting the CA key in backups (backup create, verify, restore).",
+			Precedence: "--passphrase-file, else $ERIDIAN_BACKUP_PASSPHRASE.", Apply: ApplyInvocation, SecretRef: true, Roles: roleController,
+			Related: []string{"workflow-backup-upgrade"}, Sources: []string{srcBackupKeys, "internal/cli/backup.go"}},
+		{Key: "env.ERIDIAN_API_URL", Scope: ScopeEnv, Type: "url", Summary: "Controller console/API base URL for eridian mcp stdio.",
+			Values:     "https://host[:port][/prefix], or http:// only to a loopback address (127.0.0.1, ::1, localhost); no user info, query or fragment",
+			Required:   "for eridian mcp stdio unless --url is given",
+			Precedence: "--url, else $ERIDIAN_API_URL.", Apply: ApplyInvocation, Example: `"https://eridian.example.net"`,
+			Availability: "eridian mcp stdio on any platform the binary runs on.",
+			Related:      []string{"mcp-stdio-setup"}, Sources: []string{srcMCPServer, srcMCPStdio}},
+		{Key: "env.ERIDIAN_API_CREDENTIAL_FILE", Scope: ScopeEnv, Type: "path", Summary: "File holding the API credential (erdk1_...) eridian mcp stdio acts with.",
+			Values:     "regular file; on Unix no group or other access (chmod 600)",
+			Precedence: "--credential-file, else $ERIDIAN_API_CREDENTIAL_FILE, else $ERIDIAN_API_CREDENTIAL; setting the file and the variable together is refused.",
+			Apply:      ApplyInvocation, ApplyNote: "Read when the server starts; restart the client's server after rotating the credential.",
+			SecretRef: true, Related: []string{"mcp-stdio-setup", "env.ERIDIAN_API_CREDENTIAL"}, Sources: []string{srcMCPServer, srcMCPDocLocal}},
+		{Key: "env.ERIDIAN_API_CREDENTIAL", Scope: ScopeEnv, Type: "string", Summary: "The API credential secret itself, for MCP clients that keep secrets in their own store.",
+			Precedence: "Used only when no credential file is set; removed from the process environment after it is read.",
+			Apply:      ApplyInvocation, SecretRef: true, Related: []string{"mcp-stdio-setup", "env.ERIDIAN_API_CREDENTIAL_FILE"},
+			Sources: []string{srcMCPServer, srcMCPDocLocal}},
+		{Key: "env.ERIDIAN_API_CA_FILE", Scope: ScopeEnv, Type: "path", Summary: "PEM bundle replacing the system roots when eridian mcp stdio verifies the controller's certificate (private CA).",
+			Precedence: "--ca-file, else $ERIDIAN_API_CA_FILE, else the system roots. TLS is always verified.",
+			Apply:      ApplyInvocation, Related: []string{"mcp-stdio-setup"}, Sources: []string{srcMCPServer, srcMCPStdio}},
+		{Key: "env.ERIDIAN_ROLES", Scope: ScopeInstaller, Type: "list", Summary: "Roles for the configuration the Linux package writes on a fresh install.",
+			Enum: []string{"controller", "agent", "lookup", "edge"}, Values: "comma-separated", Default: "controller",
+			Precedence: "Read only when /etc/eridian/eridian.json does not exist; an existing file always wins.",
+			Apply:      ApplyInstall, Availability: "Linux .deb/.rpm packages.", Related: []string{"roles", "workflow-first-install"}, Sources: []string{srcPostinst, srcPackaging}},
+		{Key: "env.ERIDIAN_LISTEN", Scope: ScopeInstaller, Type: "host:port", Summary: "controller.listen for the configuration the Linux package writes.",
+			Precedence: "Read only when the configuration file does not exist.", Apply: ApplyInstall, Availability: "Linux .deb/.rpm packages.",
+			Related: []string{"controller.listen"}, Sources: []string{srcPostinst, srcPackaging}},
+		{Key: "env.ERIDIAN_CONTROLLER_URL", Scope: ScopeInstaller, Type: "url", Summary: "controller_url for node-only roles in the configuration the Linux package writes.",
+			Precedence: "Read only when the configuration file does not exist. A fresh node-only install without it is enabled but not started.",
+			Apply:      ApplyInstall, Availability: "Linux .deb/.rpm packages.", Related: []string{"controller_url"}, Sources: []string{srcPostinst, srcPackaging}},
+		{Key: "env.ERIDIAN_NO_START", Scope: ScopeInstaller, Type: "string", Summary: "Set (for example to 1) to install and enable the service without starting it.",
+			Apply: ApplyInstall, Availability: "Linux .deb/.rpm packages.", Related: []string{"workflow-first-install"}, Sources: []string{srcPostinst, srcPackaging}},
+
+		// --- flags ---
+		{Key: "flag.--config", Scope: ScopeFlag, Type: "path", Summary: "Configuration file for this command.",
+			Precedence: "Wins over $ERIDIAN_CONFIG and the platform default.", Apply: ApplyInvocation,
+			Related: []string{"env.ERIDIAN_CONFIG", "config-file"}, Sources: []string{srcCLI}},
+		{Key: "flag.--role", Scope: ScopeFlag, Type: "list", Summary: "Replaces the file's roles for run, enroll and config validate (repeatable or comma-separated).",
+			Enum: []string{"controller", "agent", "lookup", "edge"}, Precedence: "Wins over the file's roles list.", Apply: ApplyInvocation,
+			Related: []string{"roles"}, Sources: []string{srcCLI}},
+	}
+}
+
+func transportKey(name, summary, values, def, unit, interactions, applyNote string) ConfigKey {
+	k := ConfigKey{Key: "transport." + name, Scope: ScopeCluster, Type: "integer", Summary: summary,
+		Values: values, Default: def, Unit: unit, Roles: roleAgent,
+		DefaultNote:  "Built-in value used until the cluster transport settings are first saved (revision 0).",
+		Precedence:   "One cluster-wide value; replaces the replicator's local defaults on every approved node.",
+		Interactions: interactions, Apply: ApplyLive, ApplyNote: applyNote,
+		Availability: "Console Network → Protocols; API GET/PUT /api/v1/transport (cluster.read / cluster.edit, If-Match).",
+		Related:      []string{"transport-settings"}, Sources: []string{srcTransport, srcArch, srcReplicator}}
+	if name == "concurrency" {
+		k.Related = append(k.Related, "agent.transfer.concurrency")
+	}
+	return k
+}
+
+func agentKey(name, summary, values, unit, defNote, applyNote string) ConfigKey {
+	return ConfigKey{Key: "agent_settings." + name, Scope: ScopeGroupNode, Type: "integer", Summary: summary,
+		Values: values, Unit: unit, Roles: roleAgent, DefaultNote: defNote,
+		Precedence: "server override → its defaults group → the server's configuration file (built-in defaults).",
+		Apply:      ApplyLive, ApplyNote: applyNote,
+		Availability: "Console server detail → Agent settings, and Sites and groups → Agent defaults; API /api/v1/{groups|nodes}/{id}/agent-settings (cluster.read / cluster.edit, If-Match). Approved servers only.",
+		Related:      []string{"agent-settings"}, Sources: []string{srcAgentSet, srcArch}}
+}

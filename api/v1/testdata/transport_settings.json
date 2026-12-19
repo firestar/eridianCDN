@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.transport_settings/v1",
+  "schema": "eridian.transport_settings/v1",
   "revision": 3,
   "concurrency": 8,
   "poll_interval_seconds": 20,

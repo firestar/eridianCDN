@@ -8,10 +8,10 @@ import (
 	"os"
 	"time"
 
-	"meridian/internal/certs"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
+	"eridian/internal/certs"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
 )
 
 // CertOptions wires the certificate service (card 27): writes rebuild

@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
 )
 
 var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
@@ -104,7 +104,7 @@ func newFixture(t *testing.T) *fixture {
 	write(t, filepath.Join(f.dirA, "site", "secret.key"), "excluded")
 	write(t, filepath.Join(f.dirA, "site", "drafts", "x.txt"), "excluded dir")
 	write(t, filepath.Join(f.dirA, "site", inventory.PartialPrefix+"big.bin"), "partial")
-	write(t, filepath.Join(f.dirA, "site", ".meridian-state"), "internal")
+	write(t, filepath.Join(f.dirA, "site", ".eridian-state"), "internal")
 	write(t, filepath.Join(f.dirA, "root-only.txt"), "outside origin")
 	write(t, filepath.Join(f.dirB, "data.bin"), "0123456789abcdef")
 	write(t, filepath.Join(root, "c", "c.txt"), "unpublished")
@@ -222,7 +222,7 @@ func TestEdgeIsolationAndConfinement(t *testing.T) {
 		{"a.example.test", "/secret.key"},                             // share exclusion
 		{"a.example.test", "/drafts/x.txt"},                           // excluded directory
 		{"a.example.test", "/" + inventory.PartialPrefix + "big.bin"}, // transfer in progress
-		{"a.example.test", "/.meridian-state"},
+		{"a.example.test", "/.eridian-state"},
 		{"a.example.test", "/files/data.bin"}, // share B's path on A's host
 		{"b.example.test", "/files/../../a/site/index.html"},
 		{"b.example.test", "/index.html"}, // outside B's prefix

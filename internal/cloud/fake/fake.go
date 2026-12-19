@@ -11,8 +11,8 @@ import (
 	"sort"
 	"sync"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Credential is the fake credential file format.
@@ -38,6 +38,10 @@ type Provider struct {
 	Secret string
 	// Missing are permissions Validate reports as not granted.
 	Missing []string
+	// Accept, when set, also accepts credential files in another format
+	// (for example the AWS/Azure/GCP files the console writes) and returns
+	// the provider-side account they reach.
+	Accept func(data []byte) (account string, ok bool)
 
 	mu sync.Mutex
 	// Injected failures. CreateFailures fails that many Create calls
@@ -113,10 +117,15 @@ func (p *Provider) Name() apiv1.CloudProvider {
 
 func (p *Provider) auth(cred cloud.Credential) (Credential, error) {
 	var c Credential
-	if json.Unmarshal(cred.Data, &c) != nil || c.Secret == "" || c.Secret != p.Secret {
-		return c, cloud.Permanent(apiv1.NewError(apiv1.CodePermissionDenied, "fake provider rejected the credentials"))
+	if json.Unmarshal(cred.Data, &c) == nil && c.Secret != "" && c.Secret == p.Secret {
+		return c, nil
 	}
-	return c, nil
+	if p.Accept != nil {
+		if acct, ok := p.Accept(cred.Data); ok {
+			return Credential{Account: acct, Secret: p.Secret}, nil
+		}
+	}
+	return c, cloud.Permanent(apiv1.NewError(apiv1.CodePermissionDenied, "fake provider rejected the credentials"))
 }
 
 func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.Access, error) {

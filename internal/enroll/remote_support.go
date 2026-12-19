@@ -10,11 +10,11 @@ import (
 	"os"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
-// Hooks for Meridian-initiated enrollment (card 22, internal/enroll/remote).
+// Hooks for Eridian-initiated enrollment (card 22, internal/enroll/remote).
 
 // Invitation returns one invitation (never its token).
 func (s *Service) Invitation(ctx context.Context, id string) (apiv1.Invitation, error) {
@@ -76,7 +76,7 @@ func VerifyController(chain []*x509.Certificate, pin string, now time.Time) erro
 
 // EnsureKey creates the node key if none exists yet and returns its
 // fingerprint, so an operator can pin a preinstalled agent before it
-// enrolls (`meridian identity`). Enroll later reuses the same key.
+// enrolls (`eridian identity`). Enroll later reuses the same key.
 func (c *Client) EnsureKey() (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

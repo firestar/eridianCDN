@@ -5,6 +5,8 @@
 
 import {
   Schemas,
+  type APICredential,
+  type APICredentialSecret,
   type Customer,
   type CustomerRequest,
   type CustomerUsage,
@@ -21,7 +23,7 @@ import {
   type Health,
   type Invitation,
   type InvitationRequest,
-  type MeridianEvent,
+  type EridianEvent,
   type MFASetup,
   type MFAStatus,
   type NodeHealth,
@@ -272,13 +274,13 @@ export class ApiClient {
     return (await this.request<T>("GET", path, opts)).data;
   }
 
-  /** GET /api/v1/version (meridian.version/v1). */
+  /** GET /api/v1/version (eridian.version/v1). */
   version(signal?: AbortSignal): Promise<VersionInfo> {
     return this.get<VersionInfo>("/api/v1/version", { schema: Schemas.version, ...(signal ? { signal } : {}) });
   }
 
   /**
-   * GET /healthz (meridian.health/v1). A 503 while starting or draining is a
+   * GET /healthz (eridian.health/v1). A 503 while starting or draining is a
    * valid answer, not a failure, so its body is returned.
    */
   health(signal?: AbortSignal): Promise<Health> {
@@ -616,8 +618,8 @@ export class ApiClient {
     q: { subject_kind?: string; subject_id?: string; type?: string; user?: string },
     before?: string,
     signal?: AbortSignal,
-  ): Promise<Page<MeridianEvent>> {
-    return this.get<Page<MeridianEvent>>("/api/v1/events", { query: { ...q, order: "desc", limit: 50, before }, ...(signal ? { signal } : {}) });
+  ): Promise<Page<EridianEvent>> {
+    return this.get<Page<EridianEvent>>("/api/v1/events", { query: { ...q, order: "desc", limit: 50, before }, ...(signal ? { signal } : {}) });
   }
 
   customerUsage(id: string, period?: string, signal?: AbortSignal): Promise<CustomerUsage> {
@@ -686,8 +688,8 @@ export class ApiClient {
   }
 
   /** Newest-first access history of a member (audit.read). */
-  userActivity(id: string, before?: string, signal?: AbortSignal): Promise<Page<MeridianEvent>> {
-    return this.get<Page<MeridianEvent>>(`/api/v1/users/${encodeURIComponent(id)}/activity`, {
+  userActivity(id: string, before?: string, signal?: AbortSignal): Promise<Page<EridianEvent>> {
+    return this.get<Page<EridianEvent>>(`/api/v1/users/${encodeURIComponent(id)}/activity`, {
       query: { limit: 50, before },
       ...(signal ? { signal } : {}),
     });
@@ -753,8 +755,8 @@ export class ApiClient {
     return this.get<EffectivePermissions>("/api/v1/me/permissions", { schema: Schemas.effectivePermissions, ...(signal ? { signal } : {}) });
   }
 
-  myActivity(before?: string, signal?: AbortSignal): Promise<Page<MeridianEvent>> {
-    return this.get<Page<MeridianEvent>>("/api/v1/me/activity", { query: { limit: 50, before }, ...(signal ? { signal } : {}) });
+  myActivity(before?: string, signal?: AbortSignal): Promise<Page<EridianEvent>> {
+    return this.get<Page<EridianEvent>>("/api/v1/me/activity", { query: { limit: 50, before }, ...(signal ? { signal } : {}) });
   }
 
   async mySessions(signal?: AbortSignal): Promise<SessionInfo[]> {
@@ -792,6 +794,51 @@ export class ApiClient {
 
   regenerateRecoveryCodes(password: string, code: string): Promise<RecoveryCodes> {
     return this.mfaPost("recovery-codes", { schema: Schemas.mfaChallenge, password, code }, Schemas.recoveryCodes);
+  }
+
+  // ---- API credentials (card MCP1, docs/api-credentials.md) ----
+
+  async myAPICredentials(signal?: AbortSignal): Promise<APICredential[]> {
+    return (await this.get<Page<APICredential>>("/api/v1/me/api-credentials", signal ? { signal } : {})).items;
+  }
+
+  /** Issues a credential; the reply carries the secret, shown once. */
+  async createAPICredential(req: {
+    name: string;
+    permissions: string[];
+    expires_in_days: number;
+    password: string;
+    code?: string;
+  }): Promise<APICredentialSecret> {
+    return (
+      await this.request<APICredentialSecret>("POST", "/api/v1/me/api-credentials", {
+        body: { schema: Schemas.apiCredentialRequest, ...req },
+        schema: Schemas.apiCredentialSecret,
+      })
+    ).data;
+  }
+
+  async rotateAPICredential(id: string, req: { expires_in_days: number; password: string; code?: string }): Promise<APICredentialSecret> {
+    return (
+      await this.request<APICredentialSecret>("POST", `/api/v1/me/api-credentials/${encodeURIComponent(id)}/rotate`, {
+        body: { schema: Schemas.apiCredentialRotate, ...req },
+        schema: Schemas.apiCredentialSecret,
+      })
+    ).data;
+  }
+
+  async revokeAPICredential(id: string): Promise<void> {
+    await this.request("DELETE", `/api/v1/me/api-credentials/${encodeURIComponent(id)}`);
+  }
+
+  /** A member's credentials (team.manage, card MCP3). Never the secrets. */
+  async userAPICredentials(userID: string, signal?: AbortSignal): Promise<APICredential[]> {
+    return (await this.get<Page<APICredential>>(`/api/v1/users/${encodeURIComponent(userID)}/api-credentials`, signal ? { signal } : {})).items;
+  }
+
+  /** Revokes a member's credential (team.manage); reason revoked_by_admin. */
+  async revokeUserAPICredential(userID: string, id: string): Promise<void> {
+    await this.request("DELETE", `/api/v1/users/${encodeURIComponent(userID)}/api-credentials/${encodeURIComponent(id)}`);
   }
 }
 

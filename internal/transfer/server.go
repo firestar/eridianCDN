@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
+	"eridian/internal/inventory"
 )
 
 // ShareState is the node's applied share memberships (shares.Node).
@@ -47,8 +47,8 @@ func sourceChanged(format string, a ...any) error {
 // Server serves this node's share content to authenticated share peers on
 // the agent peer listener (mutual TLS, ServerTLS):
 //
-//	GET /peer/v1/shares/{share}/inventory?base=N   meridian.inventory/v1 (304 when current)
-//	GET /peer/v1/shares/{share}/manifest?path=&hash=  meridian.file_manifest/v1
+//	GET /peer/v1/shares/{share}/inventory?base=N   eridian.inventory/v1 (304 when current)
+//	GET /peer/v1/shares/{share}/manifest?path=&hash=  eridian.file_manifest/v1
 //	GET /peer/v1/shares/{share}/chunk?path=&hash=&index=  raw chunk bytes
 //
 // A request is served only when the caller's certificate is a cluster

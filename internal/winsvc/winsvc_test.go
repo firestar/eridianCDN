@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
 )
 
 func TestRotatingFile(t *testing.T) {
@@ -40,7 +40,7 @@ func TestRotatingFile(t *testing.T) {
 func TestConfigure(t *testing.T) {
 	dir := t.TempDir()
 	o := ConfigureOptions{
-		Path: filepath.Join(dir, "meridian.json"), DataDir: filepath.Join(dir, "data"),
+		Path: filepath.Join(dir, "eridian.json"), DataDir: filepath.Join(dir, "data"),
 		Roles:         []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge},
 		ControllerURL: "https://ctl.example.internal:7404", EdgeListen: ":9000",
 	}
@@ -75,7 +75,7 @@ func TestConfigure(t *testing.T) {
 }
 func TestConfigureRollbackCreated(t *testing.T) {
 	dir := t.TempDir()
-	p := filepath.Join(dir, "meridian.json")
+	p := filepath.Join(dir, "eridian.json")
 	marker := p + CreatedMarkerSuffix
 	exists := func(f string) bool { _, err := os.Stat(f); return err == nil }
 	o := ConfigureOptions{Path: p, DataDir: filepath.Join(dir, "data"), Roles: []apiv1.Role{apiv1.RoleAgent}, ControllerURL: "https://typo.invalid:7404"}
@@ -127,7 +127,6 @@ func TestConfigureRollbackCreated(t *testing.T) {
 		t.Fatalf("rollback overwritten: %v %v cfg=%v", rm, err, exists(p))
 	}
 }
-
 
 func TestConfigureRejects(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "m.json")

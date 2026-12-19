@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.session/v1",
+  "schema": "eridian.session/v1",
   "id": "ses_0w00000000000000000000000w",
   "user": {
-    "schema": "meridian.user/v1",
+    "schema": "eridian.user/v1",
     "id": "usr_0m00000000000000000000000m",
     "email": "owner@example.com",
     "display_name": "Ops Owner",

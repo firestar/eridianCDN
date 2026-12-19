@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/store"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/store"
+	"eridian/internal/tenancy"
 )
 
 // Card 41 security regressions: tenant boundaries around origin
@@ -267,9 +267,9 @@ func TestInvitationNeedsActiveInviter(t *testing.T) {
 // TestEventRedactsNodeInvitationTokens: node invitation tokens are
 // redacted from audit data even under innocent keys and inside commands.
 func TestEventRedactsNodeInvitationTokens(t *testing.T) {
-	data := `{"hint":"run it","cmd":"meridian join --token mrdn1.c2VjcmV0.0123abcd","list":["mrdn1.x.y"]}`
+	data := `{"hint":"run it","cmd":"eridian join --token erdn1.c2VjcmV0.0123abcd","list":["erdn1.x.y"]}`
 	out, changed, err := store.Redact([]byte(data))
-	if err != nil || !changed || strings.Contains(string(out), "mrdn1.") || !strings.Contains(string(out), "run it") {
+	if err != nil || !changed || strings.Contains(string(out), "erdn1.") || !strings.Contains(string(out), "run it") {
 		t.Fatalf("redact: %s %v %v", out, changed, err)
 	}
 }

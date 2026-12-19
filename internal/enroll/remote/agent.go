@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
 )
 
 // AgentEnrollPath is the preinstalled agent's enrollment endpoint.

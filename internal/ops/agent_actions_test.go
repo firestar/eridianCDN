@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/ops"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/ops"
 )
 
 func (f *fakeControl) callLog() []string {

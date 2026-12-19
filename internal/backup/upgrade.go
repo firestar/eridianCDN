@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
-	"meridian/internal/enroll"
-	"meridian/internal/inventory"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
+	"eridian/internal/enroll"
+	"eridian/internal/inventory"
+	"eridian/internal/store"
 )
 
 // KeepPreUpgrade is how many automatic pre-upgrade archives are kept.

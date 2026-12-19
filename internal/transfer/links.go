@@ -8,7 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // linkBook keeps what this node observed pulling from each peer (card 35):

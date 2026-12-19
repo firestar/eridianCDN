@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/linkpolicy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/linkpolicy"
 )
 
 // TestLinkPoliciesEndToEnd (card 42c) wires the controller like Services:

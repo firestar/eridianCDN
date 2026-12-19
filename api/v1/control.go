@@ -98,7 +98,7 @@ func validateChecks(checks []HealthCheck, field string) error {
 }
 
 // Heartbeat is sent by an agent on every control request
-// (meridian.heartbeat/v1). It carries liveness, health and the
+// (eridian.heartbeat/v1). It carries liveness, health and the
 // acknowledgment of the snapshot revision the node has applied.
 type Heartbeat struct {
 	Schema string `json:"schema"`
@@ -235,7 +235,7 @@ func (h *Heartbeat) Validate() error {
 	return nil
 }
 
-// ControlResponse answers a Heartbeat (meridian.control/v1).
+// ControlResponse answers a Heartbeat (eridian.control/v1).
 type ControlResponse struct {
 	Schema         string    `json:"schema"`
 	NodeID         string    `json:"node_id"`
@@ -294,7 +294,7 @@ func (c *ControlResponse) Validate() error {
 }
 
 // ClusterSnapshot is the versioned cluster state one node needs
-// (meridian.cluster_snapshot/v1): its own identity with membership,
+// (eridian.cluster_snapshot/v1): its own identity with membership,
 // delivery and maintenance, its site and groups. Revision increases every
 // time the content changes for this node. Later cards add fields
 // (shares, services) additively.
@@ -395,17 +395,62 @@ func (s *ClusterSnapshot) Validate() error {
 	return validateNodeRoutes(s.Routes)
 }
 
-// Site is a location nodes belong to (meridian.site/v1, resource "site").
+// Site is a location nodes belong to (eridian.site/v1, resource "site").
 // A node is in at most one site.
 type Site struct {
 	Schema      string `json:"schema"`
 	ID          string `json:"id"` // site_...
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
-	Revision    uint64 `json:"revision"`
+	// City, Latitude and Longitude (v25 console map) are the operator's
+	// override when stored; responses fill them from the built-in table
+	// (LookupSiteLocation) otherwise. LocationSource says which.
+	City           string   `json:"city,omitempty"`
+	Latitude       *float64 `json:"latitude,omitempty"`
+	Longitude      *float64 `json:"longitude,omitempty"`
+	LocationSource string   `json:"location_source,omitempty"` // "override" | "builtin"; responses only
+	// SharesAffected (responses only) counts distinct shares with a
+	// membership on a stale or offline node of the site.
+	SharesAffected int    `json:"shares_affected,omitempty"`
+	Revision       uint64 `json:"revision"`
 }
 
-// Group is an operator-defined set of nodes (meridian.group/v1, resource
+// WithLocation returns s with its location resolved for a response: the
+// stored override, else the built-in table for its name.
+func (s Site) WithLocation() Site {
+	switch {
+	case s.Latitude != nil && s.Longitude != nil, s.City != "":
+		s.LocationSource = "override"
+		if s.Latitude == nil || s.Longitude == nil {
+			if loc, ok := LookupSiteLocation(s.Name); ok {
+				s.Latitude, s.Longitude = &loc.Latitude, &loc.Longitude
+			}
+		}
+	default:
+		if loc, ok := LookupSiteLocation(s.Name); ok {
+			s.City, s.Latitude, s.Longitude, s.LocationSource = loc.City, &loc.Latitude, &loc.Longitude, "builtin"
+		}
+	}
+	return s
+}
+
+func validateLocation(city string, lat, lon *float64) error {
+	if !validText(city, 128) {
+		return NewError(CodeInvalidArgument, "city must be at most 128 printable characters").WithField("city")
+	}
+	if (lat == nil) != (lon == nil) {
+		return NewError(CodeInvalidArgument, "set both latitude and longitude, or neither").WithField("latitude")
+	}
+	if lat != nil && !(*lat >= -90 && *lat <= 90) {
+		return NewError(CodeInvalidArgument, "latitude must be between -90 and 90").WithField("latitude")
+	}
+	if lon != nil && !(*lon >= -180 && *lon <= 180) {
+		return NewError(CodeInvalidArgument, "longitude must be between -180 and 180").WithField("longitude")
+	}
+	return nil
+}
+
+// Group is an operator-defined set of nodes (eridian.group/v1, resource
 // "group"). A node may be in any number of groups.
 type Group struct {
 	Schema      string `json:"schema"`
@@ -433,6 +478,9 @@ func (s *Site) Validate() error {
 	if err := ValidateID(s.ID, PrefixSite); err != nil {
 		return err.(*Error).WithField("id")
 	}
+	if err := validateLocation(s.City, s.Latitude, s.Longitude); err != nil {
+		return err
+	}
 	return validateNamed(s.Name, s.Description)
 }
 
@@ -447,11 +495,15 @@ func (g *Group) Validate() error {
 	return validateNamed(g.Name, g.Description)
 }
 
-// SiteRequest creates or replaces a site (meridian.site_request/v1).
+// SiteRequest creates or replaces a site (eridian.site_request/v1).
+// City, Latitude and Longitude optionally override the built-in location.
 type SiteRequest struct {
-	Schema      string `json:"schema"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	Schema      string   `json:"schema"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	City        string   `json:"city,omitempty"`
+	Latitude    *float64 `json:"latitude,omitempty"`
+	Longitude   *float64 `json:"longitude,omitempty"`
 }
 
 // Validate checks SiteRequest invariants.
@@ -459,10 +511,13 @@ func (r *SiteRequest) Validate() error {
 	if err := CheckSchema(r.Schema, SchemaSiteRequest); err != nil {
 		return err
 	}
+	if err := validateLocation(r.City, r.Latitude, r.Longitude); err != nil {
+		return err
+	}
 	return validateNamed(r.Name, r.Description)
 }
 
-// GroupRequest creates or replaces a group (meridian.group_request/v1).
+// GroupRequest creates or replaces a group (eridian.group_request/v1).
 type GroupRequest struct {
 	Schema      string `json:"schema"`
 	Name        string `json:"name"`
@@ -477,7 +532,7 @@ func (r *GroupRequest) Validate() error {
 	return validateNamed(r.Name, r.Description)
 }
 
-// NodeAssignment sets a node's site and groups (meridian.node_assignment/v1).
+// NodeAssignment sets a node's site and groups (eridian.node_assignment/v1).
 // Empty site_id removes the node from its site.
 type NodeAssignment struct {
 	Schema   string   `json:"schema"`
@@ -511,7 +566,7 @@ func (a *NodeAssignment) Validate() error {
 	return nil
 }
 
-// NodeMaintenance switches maintenance mode (meridian.node_maintenance/v1).
+// NodeMaintenance switches maintenance mode (eridian.node_maintenance/v1).
 // A node in maintenance keeps replicating but is never selected by lookups.
 type NodeMaintenance struct {
 	Schema      string `json:"schema"`
@@ -530,7 +585,7 @@ func (m *NodeMaintenance) Validate() error {
 	return nil
 }
 
-// NodeDelivery changes a node's delivery state (meridian.node_delivery/v1):
+// NodeDelivery changes a node's delivery state (eridian.node_delivery/v1):
 // "active" releases an approved node to serve, "draining" stops new
 // selections while in-flight requests finish, "held" stops serving.
 type NodeDelivery struct {
@@ -556,7 +611,7 @@ func (d *NodeDelivery) Validate() error {
 }
 
 // NodeHealth is the controller's live view of one node
-// (meridian.node_health/v1, GET /api/v1/nodes/{id}/health).
+// (eridian.node_health/v1, GET /api/v1/nodes/{id}/health).
 type NodeHealth struct {
 	Schema       string          `json:"schema"`
 	NodeID       string          `json:"node_id"`
@@ -587,6 +642,10 @@ type NodeHealth struct {
 	// Eligible: lookups may select this node now (approved, active, not in
 	// maintenance, online, not failing).
 	Eligible bool `json:"eligible"`
+	// CPURatio and MemRatio are the host gauges (0-1) of the last
+	// heartbeat that carried them (v25 console); nil: never reported.
+	CPURatio *float64 `json:"cpu_ratio,omitempty"`
+	MemRatio *float64 `json:"mem_ratio,omitempty"`
 }
 
 // Validate checks NodeHealth invariants.

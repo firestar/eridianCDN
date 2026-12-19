@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func remoteConfig(t *testing.T) *Config {
@@ -29,9 +29,9 @@ func remoteConfig(t *testing.T) *Config {
 		},
 		Targets: []RemoteTarget{
 			{Name: "sfo-07", Transport: apiv1.RemoteSSH, Address: "10.0.7.7:22", HostKey: "SHA256:" + strings.Repeat("A", 43),
-				Credential: "deploy", OS: "linux", Arch: "amd64", Package: "meridian_1.0.0_amd64.deb", Become: "sudo"},
+				Credential: "deploy", OS: "linux", Arch: "amd64", Package: "eridian_1.0.0_amd64.deb", Become: "sudo"},
 			{Name: "win-01", Transport: apiv1.RemoteWinRM, Address: "10.0.8.1:5986", HostKey: "sha256:" + strings.Repeat("ab", 32),
-				Credential: "win", Package: "Meridian-Node-1.0.0-x64.msi", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}},
+				Credential: "win", Package: "Eridian-Node-1.0.0-x64.msi", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}},
 			{Name: "edge-pre", Transport: apiv1.RemoteAgent, Address: "edge.example:7405", HostKey: "sha256:" + strings.Repeat("cd", 32)},
 		},
 	}

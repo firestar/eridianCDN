@@ -16,8 +16,8 @@ var (
 )
 
 // matchDataOwner gives every entry under dir the owner of the data
-// directory ref. `meridian enroll` is often run as root (sudo, the remote
-// install script) while meridian.service runs as User=meridian, which must
+// directory ref. `eridian enroll` is often run as root (sudo, the remote
+// install script) while eridian.service runs as User=eridian, which must
 // be able to read node/identity/node.key. Without root, or when dir does not
 // exist, nothing changes. Like internal/backup matchOwner.
 func matchDataOwner(dir, ref string) error {

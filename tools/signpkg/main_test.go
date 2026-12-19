@@ -9,7 +9,7 @@ import (
 func TestGenkeySignVerify(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "signing.key")
-	pkg := filepath.Join(dir, "meridian_1.0.0_amd64.deb")
+	pkg := filepath.Join(dir, "eridian_1.0.0_amd64.deb")
 	if err := os.WriteFile(pkg, []byte("package"), 0o644); err != nil {
 		t.Fatal(err)
 	}

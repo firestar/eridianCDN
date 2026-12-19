@@ -7,11 +7,11 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/tenancy"
 )
 
 // TestRolloutCustomerScope: a customer-scoped operator sees and changes

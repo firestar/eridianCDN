@@ -32,9 +32,9 @@ import (
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cli"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cli"
 )
 
 var (
@@ -55,7 +55,7 @@ func main() {
 	must(os.MkdirAll(abs, 0o700))
 	data := filepath.Join(abs, "data")
 	cfg := map[string]any{
-		"schema": "meridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
+		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
 		"log":        map[string]string{"level": "warn"},
 		"controller": map[string]any{"listen": *listen, "node_listen": *nodeAddr, "public_url": "http://" + *listen},
 	}

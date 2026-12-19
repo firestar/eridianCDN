@@ -7,20 +7,20 @@ import { api, type ApiClient, type RequestOptions } from "./client";
 import type { MemberState, Page, Share, ShareMember, ShareRole } from "./types";
 
 export const ShareSchemas = {
-  share: "meridian.share/v1",
-  shareRequest: "meridian.share_request/v1",
-  sharePause: "meridian.share_pause/v1",
-  shareMember: "meridian.share_member/v1",
-  shareMemberRequest: "meridian.share_member_request/v1",
-  shareAssignment: "meridian.share_assignment/v1",
-  shareAssignmentResult: "meridian.share_assignment_result/v1",
-  placement: "meridian.share_placement/v1",
-  placementPlanRequest: "meridian.placement_plan_request/v1",
-  conflicts: "meridian.share_conflicts/v1",
-  versions: "meridian.share_versions/v1",
-  action: "meridian.share_action/v1",
-  actionRequest: "meridian.share_action_request/v1",
-  actionList: "meridian.share_action_list/v1",
+  share: "eridian.share/v1",
+  shareRequest: "eridian.share_request/v1",
+  sharePause: "eridian.share_pause/v1",
+  shareMember: "eridian.share_member/v1",
+  shareMemberRequest: "eridian.share_member_request/v1",
+  shareAssignment: "eridian.share_assignment/v1",
+  shareAssignmentResult: "eridian.share_assignment_result/v1",
+  placement: "eridian.share_placement/v1",
+  placementPlanRequest: "eridian.placement_plan_request/v1",
+  conflicts: "eridian.share_conflicts/v1",
+  versions: "eridian.share_versions/v1",
+  action: "eridian.share_action/v1",
+  actionRequest: "eridian.share_action_request/v1",
+  actionList: "eridian.share_action_list/v1",
 } as const;
 
 // ---- share.go ----

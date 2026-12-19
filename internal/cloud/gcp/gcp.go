@@ -32,13 +32,13 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Credential is the credential file format (controller.cloud.credentials
 // file for provider "gcp"): a service account key file as downloaded from
-// Google Cloud, optionally with the Meridian fields below added. Readable
+// Google Cloud, optionally with the Eridian fields below added. Readable
 // only by the controller's user.
 type Credential struct {
 	Type         string `json:"type"` // "service_account"
@@ -422,7 +422,7 @@ func labelKey(s string) string {
 	return k
 }
 
-const tokenLabel = "meridian-token"
+const tokenLabel = "eridian-token"
 
 func invalid(field, format string, a ...any) error {
 	return cloud.Permanent(apiv1.Errorf(apiv1.CodeInvalidArgument, format, a...).WithField(field))
@@ -524,7 +524,7 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		labels[labelKey(k)] = labelValue(v)
 	}
 	if req.Name != "" {
-		labels["meridian-name"] = labelValue(req.Name)
+		labels["eridian-name"] = labelValue(req.Name)
 	}
 	nic := networkIface{Subnetwork: "regions/" + netRegion + "/subnetworks/" + subnet}
 	if !a.NoExternalIP {
@@ -550,7 +550,7 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		case inst == nil:
 			return cloud.Instance{}, apiv1.NewError(apiv1.CodeUnavailable, "gcp compute: instance "+name+" is being replaced; retrying")
 		case inst.Labels[tokenLabel] != labelValue(req.Token):
-			return cloud.Instance{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "gcp compute: instance name %s is taken by an instance Meridian did not create", name))
+			return cloud.Instance{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "gcp compute: instance name %s is taken by an instance Eridian did not create", name))
 		}
 		return inst.instance(), nil
 	}

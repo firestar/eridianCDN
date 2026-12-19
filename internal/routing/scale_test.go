@@ -19,20 +19,21 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
-	"meridian/internal/transfer"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/inventory"
+	"eridian/internal/transfer"
 )
 
 // ---- scale fixtures (card 40) ----
 
-// scaleNodes is the edge count of the scale tests: MERIDIAN_SCALE_NODES,
-// else 500 with MERIDIAN_SCALE=1, else small so the suite stays fast.
+// scaleNodes is the edge count of the scale tests: ERIDIAN_SCALE_NODES,
+// else 500 with ERIDIAN_SCALE=1, else small so the suite stays fast.
 func scaleNodes(small int) int {
-	if v, err := strconv.Atoi(os.Getenv("MERIDIAN_SCALE_NODES")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(config.Env(nil, "SCALE_NODES")); err == nil && v > 0 {
 		return v
 	}
-	if os.Getenv("MERIDIAN_SCALE") != "" {
+	if config.Env(nil, "SCALE") != "" {
 		return 500
 	}
 	return small
@@ -40,7 +41,7 @@ func scaleNodes(small int) int {
 
 func writeEvidence(t *testing.T, name string, v any) {
 	t.Helper()
-	dir := os.Getenv("MERIDIAN_EVIDENCE_DIR")
+	dir := config.Env(nil, "EVIDENCE_DIR")
 	if dir == "" {
 		return
 	}
@@ -422,7 +423,7 @@ func TestLookupProbeCapacity(t *testing.T) {
 	}
 	n := scaleNodes(39)
 	delay := 200 * time.Millisecond
-	if v, err := time.ParseDuration(os.Getenv("MERIDIAN_SCALE_EDGE_RTT")); err == nil {
+	if v, err := time.ParseDuration(config.Env(nil, "SCALE_EDGE_RTT")); err == nil {
 		delay = v
 	}
 	w := newScaleWorld(t, n, 5, 1, delay)

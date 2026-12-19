@@ -6,21 +6,21 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 const sizesExtra = `,"vm_sizes":["Standard_B2s","Standard_D2s_v5","Standard_D2ps_v5","Standard_D4s_v5","Standard_F2s_v2","Standard_D2_v5"]`
 
 func bootstrap() cloud.Bootstrap {
-	return cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: "mrdn1.mock-invitation-token-0001",
+	return cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: "erdn1.mock-invitation-token-0001",
 		NodeName: "we-cloud-1", Roles: []apiv1.Role{apiv1.RoleAgent}}
 }
 
 func createReq(token string) cloud.CreateRequest {
 	return cloud.CreateRequest{Token: token, Name: "we-cloud-1", Region: "westeurope", Image: ubuntuURN,
 		Size: "Standard_D2s_v5@westeurope", Network: netWE, DiskGiB: 40,
-		Tags:      map[string]string{"meridian-provision": "cprv_test", "meridian-server": "we-cloud-1", "meridian-account": "cacct_test"},
+		Tags:      map[string]string{"eridian-provision": "cprv_test", "eridian-server": "we-cloud-1", "eridian-account": "cacct_test"},
 		Bootstrap: bootstrap()}
 }
 
@@ -108,7 +108,7 @@ func TestCatalog(t *testing.T) {
 	for _, im := range c.Images {
 		images[im.Regions[0]] = append(images[im.Regions[0]], im.ID+"/"+im.OS+"/"+im.Arch)
 	}
-	if strings.Join(images["westeurope"], " ") != ubuntuURN+"/linux/amd64 "+armURN+"/linux/arm64 "+windowsURN+"/windows/amd64 image:golden:meridian-ubuntu-v3/linux/amd64" ||
+	if strings.Join(images["westeurope"], " ") != ubuntuURN+"/linux/amd64 "+armURN+"/linux/arm64 "+windowsURN+"/windows/amd64 image:golden:eridian-ubuntu-v3/linux/amd64" ||
 		strings.Join(images["eastus"], " ") != ubuntuURN+"/linux/amd64 "+windowsURN+"/windows/amd64" {
 		t.Fatalf("images: %v", images)
 	}
@@ -205,7 +205,7 @@ func TestCreateFollowDelete(t *testing.T) {
 		t.Fatalf("create: %+v %v", inst, err)
 	}
 	d := m.deployment(name)
-	if d == nil || d.Tags["meridian-token"] != token1 || d.Tags["meridian-provision"] != "cprv_test" {
+	if d == nil || d.Tags["eridian-token"] != token1 || d.Tags["eridian-provision"] != "cprv_test" {
 		t.Fatalf("deployment: %+v", d)
 	}
 	res := template(t, d)
@@ -230,7 +230,7 @@ func TestCreateFollowDelete(t *testing.T) {
 	}
 	// The token sits only in the secure custom data parameter.
 	b, _ := json.Marshal(d.Body["properties"].(map[string]any)["template"])
-	if !strings.HasPrefix(d.CustomData, "#!/bin/sh") || !strings.Contains(d.CustomData, "mrdn1.mock-invitation-token-0001") || strings.Contains(string(b), "mrdn1.") {
+	if !strings.HasPrefix(d.CustomData, "#!/bin/sh") || !strings.Contains(d.CustomData, "erdn1.mock-invitation-token-0001") || strings.Contains(string(b), "erdn1.") {
 		t.Fatalf("custom data placement")
 	}
 	// Asynchronous: pending while the deployment runs, then running.
@@ -254,7 +254,7 @@ func TestCreateFollowDelete(t *testing.T) {
 		t.Fatalf("find other: %+v %v", f, err)
 	}
 	retry := createReq(token1)
-	retry.Bootstrap.Token = "mrdn1.mock-invitation-token-0002"
+	retry.Bootstrap.Token = "erdn1.mock-invitation-token-0002"
 	if again, err := p.Create(ctx, cred, retry); err != nil || again.ID != name || m.count("PUT deployment") != 1 {
 		t.Fatalf("idempotent create: %+v %v (%d PUTs)", again, err, m.count("PUT deployment"))
 	}
@@ -442,7 +442,7 @@ func TestCreateValidation(t *testing.T) {
 	}
 	// Managed image: its location and size floor apply.
 	r := createReq(token1)
-	r.Image, r.DiskGiB = "image:golden:meridian-ubuntu-v3", 32
+	r.Image, r.DiskGiB = "image:golden:eridian-ubuntu-v3", 32
 	if _, err := p.Create(ctx, cred, r); apiv1.CodeOf(err) != apiv1.CodeInvalidArgument {
 		t.Fatalf("managed image disk floor: %v", err)
 	}
@@ -451,7 +451,7 @@ func TestCreateValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := template(t, m.deployment("mrd-cprv-0000000000000000000000000g-1"))["Microsoft.Compute/virtualMachines"]["properties"].(map[string]any)["storageProfile"].(map[string]any)["imageReference"]
-	if ref.(map[string]any)["id"] != "/subscriptions/"+mockSub+"/resourceGroups/golden/providers/Microsoft.Compute/images/meridian-ubuntu-v3" {
+	if ref.(map[string]any)["id"] != "/subscriptions/"+mockSub+"/resourceGroups/golden/providers/Microsoft.Compute/images/eridian-ubuntu-v3" {
 		t.Fatalf("image reference: %v", ref)
 	}
 }
@@ -476,7 +476,7 @@ func TestCreateWindows(t *testing.T) {
 		t.Fatal("no bootstrap extension")
 	}
 	cmd := ext["properties"].(map[string]any)["protectedSettings"].(map[string]any)["commandToExecute"].(string)
-	if !strings.Contains(cmd, `C:\AzureData\CustomData.bin`) || strings.Contains(cmd, "mrdn1.") {
+	if !strings.Contains(cmd, `C:\AzureData\CustomData.bin`) || strings.Contains(cmd, "erdn1.") {
 		t.Fatalf("command: %s", cmd)
 	}
 	os := res["Microsoft.Compute/virtualMachines"]["properties"].(map[string]any)["osProfile"].(map[string]any)
@@ -488,7 +488,7 @@ func TestCreateWindows(t *testing.T) {
 	if params["adminPassword"].(map[string]any)["type"] != "secureString" || params["customData"].(map[string]any)["type"] != "secureString" {
 		t.Fatalf("parameters: %v", params)
 	}
-	if strings.Contains(d.CustomData, "<powershell>") || !strings.Contains(d.CustomData, "meridian:cloud-bootstrap") {
+	if strings.Contains(d.CustomData, "<powershell>") || !strings.Contains(d.CustomData, "eridian:cloud-bootstrap") {
 		t.Fatalf("windows custom data")
 	}
 }

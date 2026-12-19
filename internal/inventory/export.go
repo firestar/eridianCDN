@@ -10,7 +10,7 @@ import (
 	"io"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // ErrUpToDate is returned for a delta whose base is the current generation.

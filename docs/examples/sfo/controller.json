@@ -1,7 +1,7 @@
 {
-  "schema": "meridian.config/v1",
+  "schema": "eridian.config/v1",
   "roles": ["controller"],
-  "data_dir": "/var/lib/meridian",
+  "data_dir": "/var/lib/eridian",
   "shutdown_timeout": "30s",
   "log": { "level": "info", "format": "text" },
   "controller": {

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/store"
 )
 
 // note is a notification to create.

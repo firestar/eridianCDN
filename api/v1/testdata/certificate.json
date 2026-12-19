@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.certificate/v1",
+  "schema": "eridian.certificate/v1",
   "id": "crt_04000000000000000000000004",
   "name": "cdn-managed",
   "source": "managed",

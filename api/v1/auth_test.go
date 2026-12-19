@@ -33,7 +33,7 @@ func TestAuthDocumentValidation(t *testing.T) {
 		t.Fatal("empty password accepted")
 	}
 	// Owner setup documents never appear in goldens: they carry secrets.
-	if err := Decode([]byte(`{"schema":"meridian.owner_setup/v2"}`), SchemaOwnerSetup, &OwnerSetup{}); CodeOf(err) != CodeUnsupportedSchema {
+	if err := Decode([]byte(`{"schema":"eridian.owner_setup/v2"}`), SchemaOwnerSetup, &OwnerSetup{}); CodeOf(err) != CodeUnsupportedSchema {
 		t.Fatalf("future schema: %v", err)
 	}
 	s := sampleSession()

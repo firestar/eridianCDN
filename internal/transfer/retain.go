@@ -13,8 +13,8 @@ import (
 	"runtime"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
 )
 
 // RetainDir is the per-share folder (inside the share root, so retaining

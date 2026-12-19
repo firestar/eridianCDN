@@ -4,6 +4,11 @@
 
 import { splitList, type CachePolicy, type CacheQuery, type EndpointKind, type ListenerKind, type OriginKind, type ServiceRequest } from "./api";
 
+export const DELIVERY = "/delivery";
+export const ZONES = "/zones";
+/** A draft opened on the Rollouts tab. */
+export const rolloutsHref = (draftId: string) => `/delivery?draft=${encodeURIComponent(draftId)}#rollouts`;
+
 export interface EndpointRow {
   key: number;
   name: string;
@@ -230,9 +235,69 @@ export function originSummary(req: Pick<ServiceRequest, "origin">, shareName: (i
   return `Share ${o.share_id ? shareName(o.share_id) : "—"}${o.path ? ` / ${o.path}` : ""}`;
 }
 
-/** Deep link to one service in Delivery: its row on Services, or its zone routes. */
+/** Deep link to one service: its detail on Delivery, or its zone routes on the Zones page. */
 export function serviceHref(id: string, tab: "services" | "zones" = "services"): string {
-  return `/delivery?service=${encodeURIComponent(id)}#${tab}`;
+  return tab === "zones" ? `/zones?service=${encodeURIComponent(id)}#zones` : `/delivery?service=${encodeURIComponent(id)}#services`;
+}
+
+/** Test a URL on the Zones page, preselecting a zone (and path). */
+export function zoneTestHref(zoneId = "", path = ""): string {
+  const q = new URLSearchParams();
+  if (zoneId) q.set("zone", zoneId);
+  if (path) q.set("path", path);
+  const s = q.toString();
+  return `/zones${s ? `?${s}` : ""}#test`;
+}
+
+/** "HTTP → HTTPS", "HTTP + HTTPS", "HTTPS" or "HTTP". */
+export function listenerText(s: Pick<ServiceRequest, "listeners" | "tls">): string {
+  const http = s.listeners.includes("http");
+  const https = s.listeners.includes("https");
+  if (http && https) return s.tls?.redirect_http ? "HTTP → HTTPS" : "HTTP + HTTPS";
+  return https ? "HTTPS" : http ? "HTTP" : "No listener";
+}
+
+/** "5 min", "1 h", "45 s": a cache or policy lifetime. */
+export function ttlText(seconds: number): string {
+  if (seconds <= 0) return "0 s";
+  if (seconds % 86400 === 0) return `${seconds / 86400} d`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}
+
+export type StatusTone = "good" | "warn" | "bad" | "muted";
+
+/** Service state from where it is served (undefined: not resolved yet). */
+export function serviceStatus(res: { serving: number; targets: unknown[]; suspended?: string } | undefined): { text: string; tone: StatusTone } {
+  if (!res) return { text: "Checking", tone: "muted" };
+  if (res.suspended) return { text: "Suspended", tone: "bad" };
+  if (res.targets.length === 0) return { text: "No targets", tone: "warn" };
+  if (res.serving === 0) return { text: "Not serving", tone: "bad" };
+  if (res.serving < res.targets.length) return { text: "Partly serving", tone: "warn" };
+  return { text: "Serving", tone: "good" };
+}
+
+/** Lookup redundancy of a zone: assigned hosts against how many are healthy (null: health unknown). */
+export function lookupState(assigned: number, healthy: number | null): { text: string; tone: StatusTone; weak: boolean } {
+  if (assigned === 0) return { text: "No lookup", tone: "bad", weak: true };
+  if (healthy === 0) return { text: "All lookups down", tone: "bad", weak: true };
+  if (assigned === 1) return { text: "Single lookup", tone: "warn", weak: true };
+  if (healthy !== null && healthy < assigned) return { text: `${assigned - healthy} down`, tone: "warn", weak: healthy < 2 };
+  return { text: "", tone: "good", weak: false };
+}
+
+/** The zone and request path a full URL addresses; null when it is not an http(s) URL of a known zone hostname. */
+export function parseTestUrl<Z extends { id: string; hostname: string }>(text: string, zones: readonly Z[]): { zone: Z; path: string } | null {
+  let u: URL;
+  try {
+    u = new URL(text.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const zone = zones.find((z) => z.hostname.toLowerCase() === u.hostname.toLowerCase());
+  return zone ? { zone, path: `${u.pathname}${u.search}` } : null;
 }
 
 /** Services that publish a share (share origin), by name. Replication alone never appears here. */

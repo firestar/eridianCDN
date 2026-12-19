@@ -1,19 +1,21 @@
 // Cloud accounts and provisioning API (cards 30, 34). Wire types mirror
-// api/v1/cloud.go. Credentials never reach the console: an account names a
-// credential_ref configured on the controller (controller.cloud.credentials).
+// api/v1/cloud.go. An account names a credential_ref: either a file
+// configured on the controller (controller.cloud.credentials) or a stored
+// credential entered in the console (v25, generic /api/v1/credentials with
+// kind cloud.aws|azure|gcp; see credentialsApi.ts), never returned by any API.
 
 import { api } from "../api/client";
 import type { DeliveryState, MembershipState, Page, Role, ShareRole } from "../api/types";
 
 export const CloudSchemas = {
-  provider: "meridian.cloud_provider/v1",
-  account: "meridian.cloud_account/v1",
-  accountRequest: "meridian.cloud_account_request/v1",
-  catalog: "meridian.cloud_catalog/v1",
-  provisionRequest: "meridian.cloud_provision_request/v1",
-  estimate: "meridian.cloud_estimate/v1",
-  provision: "meridian.cloud_provision/v1",
-  server: "meridian.cloud_server/v1",
+  provider: "eridian.cloud_provider/v1",
+  account: "eridian.cloud_account/v1",
+  accountRequest: "eridian.cloud_account_request/v1",
+  catalog: "eridian.cloud_catalog/v1",
+  provisionRequest: "eridian.cloud_provision_request/v1",
+  estimate: "eridian.cloud_estimate/v1",
+  provision: "eridian.cloud_provision/v1",
+  server: "eridian.cloud_server/v1",
 } as const;
 
 export interface CloudProviderInfo {
@@ -22,6 +24,32 @@ export interface CloudProviderInfo {
   available: boolean;
   credential_refs: string[];
 }
+
+export type CredentialSource = "config" | "console";
+
+/** Provider secret data for stored-credential kinds cloud.aws|azure|gcp (write-only; never returned). */
+export interface AwsSecretData {
+  access_key_id: string;
+  secret_access_key: string;
+  session_token?: string;
+  regions?: string[];
+}
+export interface AzureSecretData {
+  tenant_id: string;
+  client_id: string;
+  client_secret: string;
+  subscription_id?: string;
+  resource_group: string;
+  locations?: string[];
+}
+export interface GcpSecretData {
+  service_account_key: string;
+  zones?: string[];
+}
+export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData;
+
+/** Stored-credential kind of a provider (api/v1 CloudCredentialKind). */
+export const credentialKind = (provider: string) => `cloud.${provider}`;
 
 export type AccountStatus = "connected" | "error" | "disconnected";
 
@@ -41,6 +69,8 @@ export interface CloudAccount {
   provider: string;
   name: string;
   credential_ref: string;
+  /** "config": controller.cloud.credentials; "console": entered in the console and stored on the controller. */
+  credential_source?: CredentialSource;
   status: AccountStatus;
   last_check?: AccessCheck;
   dependent_servers: number;

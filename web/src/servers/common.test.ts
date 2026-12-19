@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionInfo, ago, inventoryLink, normFingerprint, parseQuery, queryString, type Sel } from "./common";
+import { actionInfo, addServerLink, ago, inventoryLink, nodeStatus, normFingerprint, parseQuery, queryString, type Sel } from "./common";
 
 const node = (over: Partial<Sel> = {}): Sel => ({
   id: "node_x",
@@ -22,6 +22,29 @@ describe("fleet filters", () => {
     expect(inventoryLink({ membership: "pending" })).toBe("/servers?membership=pending#inventory");
   });
 });
+describe("server status", () => {
+  it("shows one status: membership first, then connectivity", () => {
+    expect(nodeStatus(node({ membership: "pending" }), { connectivity: "online" })).toEqual({ main: { label: "Awaiting approval", tone: "warn" }, extra: null });
+    expect(nodeStatus(node({ membership: "revoked" }), { connectivity: "online" }).main).toEqual({ label: "Revoked", tone: "bad" });
+    expect(nodeStatus(node({ delivery: "active" }), { connectivity: "online", status: "ok" })).toEqual({ main: { label: "Online", tone: "good" }, extra: null });
+    expect(nodeStatus(node({ delivery: "active" }), { connectivity: "offline" }).main).toEqual({ label: "Offline", tone: "bad" });
+    expect(nodeStatus(node({ delivery: "active" }), { connectivity: "unknown" }).main).toEqual({ label: "Never connected", tone: "warn" });
+  });
+
+  it("adds at most one qualifier, the most urgent", () => {
+    expect(nodeStatus(node({ maintenance: true, delivery: "draining" }), { connectivity: "online", status: "failing" }).extra?.label).toBe("Maintenance");
+    expect(nodeStatus(node({ delivery: "draining" }), { connectivity: "online", status: "failing" }).extra?.label).toBe("Draining");
+    expect(nodeStatus(node({ delivery: "active" }), { connectivity: "online", status: "failing" }).extra).toEqual({ label: "Failing checks", tone: "bad" });
+    expect(nodeStatus(node(), { connectivity: "online", status: "ok" }).extra).toEqual({ label: "Delivery held", tone: "muted" });
+  });
+
+  it("links to the Add server page and its resumable steps", () => {
+    expect(addServerLink()).toBe("/servers#enrollment");
+    expect(addServerLink("incoming")).toBe("/servers?add=incoming#enrollment");
+    expect(addServerLink("outgoing", { job: "renr_1" })).toBe("/servers?add=outgoing&job=renr_1#enrollment");
+  });
+});
+
 
 describe("bulk action eligibility", () => {
   it("previews the server's rules", () => {

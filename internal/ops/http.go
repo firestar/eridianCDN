@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/store"
 )
 
 const maxBody = 32 << 10
@@ -81,28 +81,28 @@ func noStore(w http.ResponseWriter, status int, v any) {
 // changes cluster.edit; the inbox, read marks and alert preferences are
 // the caller's own.
 //
-//	GET    /api/v1/jobs?state=&type=&before=&limit=     meridian.job_page/v1 (type exact or "prefix.")
-//	GET    /api/v1/jobs/{id}                            meridian.job/v1 with timeline
+//	GET    /api/v1/jobs?state=&type=&before=&limit=     eridian.job_page/v1 (type exact or "prefix.")
+//	GET    /api/v1/jobs/{id}                            eridian.job/v1 with timeline
 //	POST   /api/v1/jobs/{id}/retry|cancel               ops jobs only
-//	GET    /api/v1/automation/rules                     Page[meridian.automation_rule/v1]
-//	POST   /api/v1/automation/rules                     meridian.automation_rule_request/v1 -> 201 rule
+//	GET    /api/v1/automation/rules                     Page[eridian.automation_rule/v1]
+//	POST   /api/v1/automation/rules                     eridian.automation_rule_request/v1 -> 201 rule
 //	GET    /api/v1/automation/rules/{id}                rule + ETag
 //	PUT    /api/v1/automation/rules/{id}                If-Match + request -> rule
 //	DELETE /api/v1/automation/rules/{id}                If-Match -> 204
-//	POST   /api/v1/automation/dry-run                   request -> meridian.automation_dry_run/v1 (writes nothing)
+//	POST   /api/v1/automation/dry-run                   request -> eridian.automation_dry_run/v1 (writes nothing)
 //	POST   /api/v1/automation/rules/{id}/dry-run        stored rule with live state -> dry run
 //	GET    /api/v1/automation/approvals?state=&before=&limit=
-//	POST   /api/v1/automation/approvals/{id}/approve|reject  meridian.approval_decision/v1
-//	GET    /api/v1/ops/settings                         meridian.ops_settings/v1 + ETag
+//	POST   /api/v1/automation/approvals/{id}/approve|reject  eridian.approval_decision/v1
+//	GET    /api/v1/ops/settings                         eridian.ops_settings/v1 + ETag
 //	PUT    /api/v1/ops/settings                         If-Match (omit only before the first write)
 //	POST   /api/v1/ops/test-email                       queue a test email to the caller -> job
-//	GET    /api/v1/alerts?state=&node=&rule=&source=&before=&limit=   meridian.alert_page/v1
+//	GET    /api/v1/alerts?state=&node=&rule=&source=&before=&limit=   eridian.alert_page/v1
 //	GET    /api/v1/alerts/{id}
 //	POST   /api/v1/alerts/{id}/acknowledge
-//	GET    /api/v1/notifications?unread=true&before=&limit=  meridian.notification_inbox/v1
-//	POST   /api/v1/notifications/read                   meridian.notification_read/v1 -> 204
-//	GET    /api/v1/me/alert-preferences                 meridian.alert_preferences/v1
-//	PUT    /api/v1/me/alert-preferences                 meridian.alert_preferences/v1
+//	GET    /api/v1/notifications?unread=true&before=&limit=  eridian.notification_inbox/v1
+//	POST   /api/v1/notifications/read                   eridian.notification_read/v1 -> 204
+//	GET    /api/v1/me/alert-preferences                 eridian.alert_preferences/v1
+//	PUT    /api/v1/me/alert-preferences                 eridian.alert_preferences/v1
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	handle := func(perm auth.Permission, f func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error) http.Handler {
 		return a.Require(perm, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

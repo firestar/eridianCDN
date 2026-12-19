@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
 )
 
 // WinRM (WS-Management) client for the remote shell protocol, HTTPS only.

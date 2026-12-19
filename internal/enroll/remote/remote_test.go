@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // ---- preinstalled agent ----
@@ -153,11 +153,11 @@ type sshSetup struct {
 func newSSHSetup(t *testing.T, mutate func(*config.RemoteTarget, *config.RemoteCredential)) *sshSetup {
 	f := newFixture(t)
 	srv, keyPEM := newFakeSSH(t, f)
-	pkg := bytes.Repeat([]byte("meridian-deb\x00"), 20000) // ~260 KB
-	f.writePackage("meridian_1.0.0_amd64.deb", pkg, nil)
+	pkg := bytes.Repeat([]byte("eridian-deb\x00"), 20000) // ~260 KB
+	f.writePackage("eridian_1.0.0_amd64.deb", pkg, nil)
 	cred := config.RemoteCredential{Name: "deploy-key", Kind: config.CredSSHKey, User: srv.user, KeyFile: f.secretFile("id_ed25519", keyPEM, 0o600)}
 	tgt := config.RemoteTarget{Name: "sfo-07", Transport: apiv1.RemoteSSH, Address: srv.addr, HostKey: srv.hostKey,
-		Credential: cred.Name, OS: "linux", Arch: "amd64", Package: "meridian_1.0.0_amd64.deb", Become: "sudo"}
+		Credential: cred.Name, OS: "linux", Arch: "amd64", Package: "eridian_1.0.0_amd64.deb", Become: "sudo"}
 	if mutate != nil {
 		mutate(&tgt, &cred)
 	}
@@ -172,7 +172,7 @@ func TestSSHInstallsSignedPackageAndEnrolls(t *testing.T) {
 	f.start()
 	e := f.create("sfo-07", "SFO 07", 0)
 	e = f.waitState(e.ID, apiv1.RemoteAwaitingApproval)
-	if e.HostKey != s.srv.hostKey || e.Package == nil || e.Package.Name != "meridian_1.0.0_amd64.deb" || e.Cleanup != "done" {
+	if e.HostKey != s.srv.hostKey || e.Package == nil || e.Package.Name != "eridian_1.0.0_amd64.deb" || e.Cleanup != "done" {
 		t.Fatalf("enrollment: %+v", e)
 	}
 	n := f.node(e.NodeID)
@@ -188,7 +188,7 @@ func TestSSHInstallsSignedPackageAndEnrolls(t *testing.T) {
 		t.Fatalf("install must run through sudo -n: %v", s.srv.commands)
 	}
 	for _, c := range s.srv.commands {
-		if strings.Contains(c, "mrdn1.") {
+		if strings.Contains(c, "erdn1.") {
 			t.Fatalf("token on a command line: %s", c)
 		}
 	}
@@ -311,7 +311,7 @@ func TestRevokingEnrolledNodeRejectsEnrollment(t *testing.T) {
 func TestUntrustedPackageIsNeverUploaded(t *testing.T) {
 	s := newSSHSetup(t, nil)
 	_, other, _ := ed25519.GenerateKey(rand.Reader)
-	s.f.writePackage("meridian_1.0.0_amd64.deb", s.pkg, other) // re-sign with an untrusted key
+	s.f.writePackage("eridian_1.0.0_amd64.deb", s.pkg, other) // re-sign with an untrusted key
 	s.f.start()
 	e := s.f.create("sfo-07", "", 3)
 	e = s.f.waitState(e.ID, apiv1.RemoteFailed)
@@ -330,7 +330,7 @@ func TestUntrustedPackageIsNeverUploaded(t *testing.T) {
 
 func TestTamperedPackageAfterSigningIsRejected(t *testing.T) {
 	s := newSSHSetup(t, nil)
-	path := filepath.Join(s.f.cfg.PackageDir, "meridian_1.0.0_amd64.deb")
+	path := filepath.Join(s.f.cfg.PackageDir, "eridian_1.0.0_amd64.deb")
 	if err := os.WriteFile(path, append(s.pkg, 'x'), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -433,12 +433,12 @@ func TestShutdownMidAttemptResumesAfterRestart(t *testing.T) {
 func newWinRMSetup(t *testing.T) (*fixture, *fakeWinRM) {
 	f := newFixture(t)
 	w := newFakeWinRM(t, f)
-	f.writePackage("Meridian-Node-1.0.0-x64.msi", bytes.Repeat([]byte("msi\x01"), 30000), nil)
+	f.writePackage("Eridian-Node-1.0.0-x64.msi", bytes.Repeat([]byte("msi\x01"), 30000), nil)
 	cred := config.RemoteCredential{Name: "win-admin", Kind: config.CredWinRMBasic, User: w.user,
 		PasswordFile: f.secretFile("win.pass", []byte(w.pass+"\n"), 0o600)}
 	f.cfg.Credentials = []config.RemoteCredential{cred}
 	f.cfg.Targets = []config.RemoteTarget{{Name: "win-01", Transport: apiv1.RemoteWinRM, Address: w.addr, HostKey: w.pin,
-		Credential: cred.Name, OS: "windows", Arch: "amd64", Package: "Meridian-Node-1.0.0-x64.msi", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}}}
+		Credential: cred.Name, OS: "windows", Arch: "amd64", Package: "Eridian-Node-1.0.0-x64.msi", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}}}
 	return f, w
 }
 
@@ -455,7 +455,7 @@ func TestWinRMInstallsMSIAndEnrolls(t *testing.T) {
 	if len(w.removed) != 1 || len(w.files) != 0 || len(w.shells) != 0 {
 		t.Fatalf("left behind: removed=%v files=%d shells=%d", w.removed, len(w.files), len(w.shells))
 	}
-	if !strings.Contains(w.scripts[0], "'ROLES=agent,edge'") || strings.Contains(w.scripts[0], "mrdn1.") {
+	if !strings.Contains(w.scripts[0], "'ROLES=agent,edge'") || strings.Contains(w.scripts[0], "erdn1.") {
 		t.Fatalf("install script: %s", w.scripts[0])
 	}
 	f.assertNoSecrets(w.pass)

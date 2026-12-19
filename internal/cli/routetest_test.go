@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestRouteTestEndToEnd (card 17) runs a controller, an agent+edge node
-// and a lookup-only node as `meridian run` processes, publishes a share
+// and a lookup-only node as `eridian run` processes, publishes a share
 // through the API, assigns the lookup to a zone and runs a route test:
 // the controller reaches the lookup at the listener address it reported,
 // gets the signed trace (selected edge, reasons), follows the 307 to the
@@ -41,12 +41,12 @@ func TestRouteTestEndToEnd(t *testing.T) {
 		os.WriteFile(p, []byte(body), 0o600)
 		return p
 	}
-	ctlCfg := write("ctl", fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,
+	ctlCfg := write("ctl", fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller":{"listen":%q,"node_listen":%q}}`, filepath.Join(dir, "controller"), apiAddr, nodeAddr))
-	edgeCfg := write("edge", fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent","edge"],"data_dir":%q,
+	edgeCfg := write("edge", fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent","edge"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller_url":"https://%s","agent":{"listen":%q,"scan_interval":"10s"},"edge":{"listen":%q}}`,
 		filepath.Join(dir, "edge"), nodeAddr, peerAddr, edgeAddr))
-	lookupCfg := write("lookup", fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["lookup"],"data_dir":%q,
+	lookupCfg := write("lookup", fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["lookup"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller_url":"https://%s","lookup":{"listen":%q}}`, filepath.Join(dir, "lookup"), nodeAddr, lookupAddr))
 
 	type proc struct {

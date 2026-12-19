@@ -11,9 +11,9 @@ import (
 	"sort"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/inventory"
-	"meridian/internal/placement"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/inventory"
+	"eridian/internal/placement"
 )
 
 // Placement defaults (card 12).
@@ -441,7 +441,9 @@ func (r *Replicator) Reports(base func() []apiv1.ShareReport) func() []apiv1.Sha
 			if s, ok := r.shareStats[out[i].ShareID]; ok {
 				out[i].Files, out[i].Bytes, out[i].FreeBytes, out[i].Pending, out[i].Surplus = s.files, s.bytes, s.free, s.pending, s.surplus
 			}
-			r.addVersionReport(&out[i]) // conflicts and retention (card 24)
+			r.addVersionReport(&out[i])                // conflicts and retention (card 24)
+			v := r.stats.shareReceived(out[i].ShareID) // transfer rate (v25 console)
+			out[i].ReceivedBytes = &v
 		}
 		return out
 	}

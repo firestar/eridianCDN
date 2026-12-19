@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error {
@@ -39,12 +39,12 @@ func writeDoc(w http.ResponseWriter, status int, e apiv1.RemoteEnrollment) {
 // Routes registers the operator API (session + CSRF, behind
 // auth.Service.Protect):
 //
-//	GET  /api/v1/remote-targets                    Page[meridian.remote_target/v1] (configured targets, no secrets)
-//	POST /api/v1/remote-enrollments                meridian.remote_enrollment_request/v1 -> 201 meridian.remote_enrollment/v1
-//	GET  /api/v1/remote-enrollments                Page[meridian.remote_enrollment/v1] (after, limit)
-//	GET  /api/v1/remote-enrollments/{id}           meridian.remote_enrollment/v1 + ETag
-//	POST /api/v1/remote-enrollments/{id}/cancel    If-Match -> meridian.remote_enrollment/v1
-//	POST /api/v1/remote-enrollments/{id}/retry     If-Match -> meridian.remote_enrollment/v1
+//	GET  /api/v1/remote-targets                    Page[eridian.remote_target/v1] (configured targets, no secrets)
+//	POST /api/v1/remote-enrollments                eridian.remote_enrollment_request/v1 -> 201 eridian.remote_enrollment/v1
+//	GET  /api/v1/remote-enrollments                Page[eridian.remote_enrollment/v1] (after, limit)
+//	GET  /api/v1/remote-enrollments/{id}           eridian.remote_enrollment/v1 + ETag
+//	POST /api/v1/remote-enrollments/{id}/cancel    If-Match -> eridian.remote_enrollment/v1
+//	POST /api/v1/remote-enrollments/{id}/retry     If-Match -> eridian.remote_enrollment/v1
 //
 // Approving the enrolled node stays POST /api/v1/nodes/{id}/approve with the
 // fingerprint shown on the enrollment.

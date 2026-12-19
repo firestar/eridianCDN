@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.service_drift/v1",
+  "schema": "eridian.service_drift/v1",
   "service_id": "svc_10000000000000000000000010",
   "revision": 3,
   "nodes": [

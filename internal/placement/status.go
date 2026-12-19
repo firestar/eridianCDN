@@ -3,7 +3,7 @@ package placement
 import (
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // StatusMember is a member with what the controller knows about it live.

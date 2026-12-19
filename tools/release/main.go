@@ -1,11 +1,11 @@
-// Command release assembles and verifies Meridian release candidates.
+// Command release assembles and verifies Eridian release candidates.
 // Local only: it never uploads, tags or deploys anything.
 //
 //	go run ./tools/release sbom -version V -lock web/package-lock.json -out sbom.spdx.json ARTIFACT...
 //	go run ./tools/release manifest -dir DIR -version V -pub ed25519:... -key-kind test -checks checks.tsv [-notes FILE]
 //	go run ./tools/release verify -dir DIR -pub ed25519:...
 //
-// manifest writes DIR/release-manifest.json (meridian.release_manifest/v1)
+// manifest writes DIR/release-manifest.json (eridian.release_manifest/v1)
 // and DIR/RELEASE-NOTES.md. verify checks SHA256SUMS, every detached .sig
 // and that the manifest still says publication "withheld". See
 // docs/release.md for the whole workflow (scripts/release-candidate.sh).
@@ -24,8 +24,8 @@ import (
 	"strconv"
 	"strings"
 
-	"meridian/internal/config"
-	"meridian/internal/enroll/remote"
+	"eridian/internal/config"
+	"eridian/internal/enroll/remote"
 )
 
 func main() {
@@ -89,11 +89,15 @@ func run(args []string, stdout io.Writer) error {
 		keyKind := fs.String("key-kind", "test", "test or release")
 		checksFile := fs.String("checks", "", "check results (<id>TAB<pass|fail|skip>TAB<detail>)")
 		notes := fs.String("notes", "", "hand-written release notes (Markdown) to include")
+		approve := fs.Bool("approve-publication", false, "release owner approved public release: write publication \"published\" (needs -key-kind release)")
 		if err := fs.Parse(args[1:]); err != nil || *dir == "" || *version == "" || *pubArg == "" || fs.NArg() != 0 {
-			return errors.New("manifest -dir DIR -version V -pub ed25519:... [-key-kind test|release] [-checks FILE] [-notes FILE]")
+			return errors.New("manifest -dir DIR -version V -pub ed25519:... [-key-kind test|release] [-checks FILE] [-notes FILE] [-approve-publication]")
 		}
 		if *keyKind != "test" && *keyKind != "release" {
 			return fmt.Errorf("-key-kind %q (want test or release)", *keyKind)
+		}
+		if *approve && *keyKind != "release" {
+			return errors.New("-approve-publication needs -key-kind release")
 		}
 		pub, err := config.ParseTrustedKey(*pubArg)
 		if err != nil {
@@ -110,6 +114,10 @@ func run(args []string, stdout io.Writer) error {
 		m, err := buildManifest(*dir, *version, *commit, epoch, *pubArg, *keyKind, pub, checks)
 		if err != nil {
 			return err
+		}
+		if *approve {
+			m.Publication = PublicationPublished
+			m.Gaps = gaps(m)
 		}
 		hand := ""
 		if *notes != "" {
@@ -132,18 +140,23 @@ func run(args []string, stdout io.Writer) error {
 	case "verify":
 		dir := fs.String("dir", "", "candidate directory")
 		pubArg := fs.String("pub", "", "trusted key ed25519:<base64>")
+		published := fs.Bool("published", false, "expect an approved, release-key-signed published manifest instead of a withheld candidate")
 		if err := fs.Parse(args[1:]); err != nil || *dir == "" || *pubArg == "" || fs.NArg() != 0 {
-			return errors.New("verify -dir DIR -pub ed25519:...")
+			return errors.New("verify -dir DIR -pub ed25519:... [-published]")
 		}
 		pub, err := config.ParseTrustedKey(*pubArg)
 		if err != nil {
 			return err
 		}
-		n, err := verifyDir(*dir, pub)
+		n, err := verifyDir(*dir, pub, *published)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "verified %d files, SHA256SUMS signature and manifest (publication withheld)\n", n)
+		state := "publication withheld"
+		if *published {
+			state = "published, release key"
+		}
+		fmt.Fprintf(stdout, "verified %d files, SHA256SUMS signature and manifest (%s)\n", n, state)
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", args[0])
@@ -151,8 +164,9 @@ func run(args []string, stdout io.Writer) error {
 
 // verifyDir checks that SHA256SUMS is signed, every file it lists matches
 // its digest and has a valid .sig, every artifact in the directory is
-// listed, and the manifest agrees and still withholds publication.
-func verifyDir(dir string, pub ed25519.PublicKey) (int, error) {
+// listed, and the manifest agrees and still withholds publication (or, with
+// published, is an approved release signed with a release key).
+func verifyDir(dir string, pub ed25519.PublicKey, published bool) (int, error) {
 	sums := filepath.Join(dir, "SHA256SUMS")
 	if err := remote.VerifyPackageFile(sums, pub); err != nil {
 		return 0, fmt.Errorf("SHA256SUMS: %w", err)
@@ -195,6 +209,14 @@ func verifyDir(dir string, pub ed25519.PublicKey) (int, error) {
 	}
 	for _, e := range ents {
 		n := e.Name()
+		// files.json is the download-site index, written after SHA256SUMS (it lists
+		// SHA256SUMS itself), so it cannot be listed there; it must carry its own .sig.
+		if n == "files.json" {
+			if err := remote.VerifyPackageFile(filepath.Join(dir, n), pub); err != nil {
+				problems = append(problems, n+": "+err.Error())
+			}
+			continue
+		}
 		if e.IsDir() || strings.HasPrefix(n, ".") || strings.HasSuffix(n, remote.SigSuffix) || n == "SHA256SUMS" || n == "checks.tsv" {
 			continue
 		}
@@ -211,7 +233,11 @@ func verifyDir(dir string, pub ed25519.PublicKey) (int, error) {
 		if m.Schema != ManifestSchema {
 			problems = append(problems, "release-manifest.json: schema "+m.Schema)
 		}
-		if m.Publication != PublicationWithheld || m.ProductionRollout != RolloutNotApproved {
+		if published {
+			if m.Publication != PublicationPublished || m.Signing.KeyKind != "release" || m.ProductionRollout != RolloutNotApproved {
+				problems = append(problems, "release-manifest.json: -published needs publication published, key_kind release")
+			}
+		} else if m.Publication != PublicationWithheld || m.ProductionRollout != RolloutNotApproved {
 			problems = append(problems, "release-manifest.json: candidate must stay withheld / not approved")
 		}
 		if m.Signing.Fingerprint != remote.KeyFingerprint(pub) {

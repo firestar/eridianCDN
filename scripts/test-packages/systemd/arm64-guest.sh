@@ -3,7 +3,7 @@
 # arm64-vm.sh): host-test.sh and/or host-upgrade.sh against the native arm64
 # kernel/systemd, output to the virtio console, then power off so qemu exits.
 # Each suite starts with a "SUITE <name>" line so run.sh can split the log.
-out=/dev/virtio-ports/meridian.result
+out=/dev/virtio-ports/eridian.result
 for _ in $(seq 100); do [ -e $out ] && break; sleep 0.3; done
 [ -e $out ] || out=/dev/ttyAMA0
 exec >$out 2>&1
@@ -29,15 +29,14 @@ for s in $suites; do
 		echo "diag: $(rpm -q dnf5 rpm)"
 		awk '/Open http|setup token/ {print "diag dnf5.log: " $0}' /var/log/dnf5.log* 2>/dev/null | tail -n 3
 	fi
-	# Next suite needs a host without Meridian.
-	systemctl stop meridian >/dev/null 2>&1
+	# Next suite needs a host without Eridian.
+	systemctl stop eridian >/dev/null 2>&1
 	case $kind in
-	rpm) rpm -e meridian >/dev/null 2>&1 ;;
-	deb) DEBIAN_FRONTEND=noninteractive apt-get -y -q purge meridian >/dev/null 2>&1 ;;
+	rpm) rpm -e eridian >/dev/null 2>&1 ;;
+	deb) DEBIAN_FRONTEND=noninteractive apt-get -y -q purge eridian >/dev/null 2>&1 ;;
 	esac
-	rm -rf /etc/meridian /var/lib/meridian
-	userdel meridian >/dev/null 2>&1
-	groupdel meridian >/dev/null 2>&1
+	rm -rf /etc/eridian /var/lib/eridian
+	userdel eridian >/dev/null 2>&1; groupdel eridian >/dev/null 2>&1
 done
 echo "RESULT rc=$rc"
 sync

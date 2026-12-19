@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.backup_manifest/v1",
+  "schema": "eridian.backup_manifest/v1",
   "kind": "full",
   "created_at": "2026-12-01T12:00:00Z",
-  "meridian_version": "1.0.0",
+  "eridian_version": "1.0.0",
   "schema_version": 2,
   "migrations": [
     {
@@ -25,7 +25,7 @@
   },
   "files": [
     {
-      "path": "controller/meridian.db",
+      "path": "controller/eridian.db",
       "size": 4096,
       "sha256": "sha256:abababababababababababababababababababababababababababababababab"
     },

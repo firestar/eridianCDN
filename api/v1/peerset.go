@@ -20,7 +20,7 @@ import (
 // the revision the agent acknowledged (Heartbeat.PeerSets). A liveness
 // change bumps one peer-set revision per share and sends each member a
 // one-entry delta; no snapshot revision moves. Agents without the
-// capability keep getting inline peers (meridian.cluster_snapshot/v1 is
+// capability keep getting inline peers (eridian.cluster_snapshot/v1 is
 // unchanged for them).
 
 // Agent capabilities sent in Heartbeat.Capabilities.

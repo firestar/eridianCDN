@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"meridian/internal/cloud"
+	"eridian/internal/cloud"
 )
 
 // mockAzure is an in-process stand-in for Entra ID sign-in, Azure Resource
@@ -31,7 +31,7 @@ const (
 	mockSecret = "mock-client-secret-do-not-use-0001"
 	mockSub    = "00000000-1111-2222-3333-444444444444"
 	mockSub2   = "99999999-1111-2222-3333-444444444444"
-	mockRG     = "meridian-nodes"
+	mockRG     = "eridian-nodes"
 	mockAccess = "mock-access-token-0001"
 	ubuntuURN  = "Canonical:ubuntu-24_04-lts:server:latest"
 	armURN     = "Canonical:ubuntu-24_04-lts:server-arm64:latest"
@@ -100,7 +100,7 @@ func newMock(t *testing.T) *mockAzure {
 }
 
 var testKey = func() ssh.PublicKey {
-	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFvVXxSFnUjOXdvFB8I1pSW7Hy2Pr7dgUiEZFJ6aPgp meridian-test"))
+	k, _, _, _, err := ssh.ParseAuthorizedKey([]byte("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFvVXxSFnUjOXdvFB8I1pSW7Hy2Pr7dgUiEZFJ6aPgp eridian-test"))
 	if err != nil {
 		panic(err)
 	}
@@ -265,7 +265,7 @@ func (m *mockAzure) arm(w http.ResponseWriter, r *http.Request, path string, bod
 	case r.Method == http.MethodGet && lp == "/subscriptions":
 		var v []any
 		for _, s := range m.subs {
-			v = append(v, map[string]any{"subscriptionId": s, "state": "Enabled", "displayName": "Meridian Dev"})
+			v = append(v, map[string]any{"subscriptionId": s, "state": "Enabled", "displayName": "Eridian Dev"})
 		}
 		v = append(v, map[string]any{"subscriptionId": "77777777-1111-2222-3333-444444444444", "state": "Disabled"})
 		writeJSON(w, 200, map[string]any{"value": v})
@@ -304,7 +304,7 @@ func (m *mockAzure) arm(w http.ResponseWriter, r *http.Request, path string, bod
 			"id": "/subscriptions/" + mockSub + "/resourceGroups/golden/providers/Microsoft.Compute/images/scratch", "name": "scratch",
 			"location": "westeurope", "properties": map[string]any{"provisioningState": "Succeeded"}}}})
 	case r.Method == http.MethodGet && imageGetRe.MatchString(lp):
-		if g := imageGetRe.FindStringSubmatch(lp); g[1] == "golden" && g[2] == "meridian-ubuntu-v3" {
+		if g := imageGetRe.FindStringSubmatch(lp); g[1] == "golden" && g[2] == "eridian-ubuntu-v3" {
 			writeJSON(w, 200, goldenImage())
 			return
 		}
@@ -339,8 +339,8 @@ func (m *mockAzure) arm(w http.ResponseWriter, r *http.Request, path string, bod
 }
 
 func goldenImage() map[string]any {
-	return map[string]any{"id": "/subscriptions/" + mockSub + "/resourceGroups/golden/providers/Microsoft.Compute/images/meridian-ubuntu-v3",
-		"name": "meridian-ubuntu-v3", "location": "westeurope", "tags": map[string]any{"meridian-image": "1"},
+	return map[string]any{"id": "/subscriptions/" + mockSub + "/resourceGroups/golden/providers/Microsoft.Compute/images/eridian-ubuntu-v3",
+		"name": "eridian-ubuntu-v3", "location": "westeurope", "tags": map[string]any{"eridian-image": "1"},
 		"properties": map[string]any{"provisioningState": "Succeeded", "hyperVGeneration": "V2",
 			"storageProfile": map[string]any{"osDisk": map[string]any{"osType": "Linux", "diskSizeGB": 40}}}}
 }

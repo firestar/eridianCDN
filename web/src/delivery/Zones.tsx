@@ -1,38 +1,44 @@
 // Zones (card 13 API, cards 17 and 29 console): a zone hostname answered
 // by the lookup hosts of one site, redirecting to that site's edges
-// (explicit fallback site only). Every field is editable; the redundancy
-// check asks each lookup host separately, so a dead or lagging lookup
-// shows before clients notice.
+// (explicit fallback site only). One table row per site: hostname, lookup
+// hosts with their health, strategy, fallback and ready replicas. Routes are
+// edited in a dialog with a review step; the redundancy check asks each
+// lookup host separately, so a dead or lagging lookup shows before clients
+// notice.
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import type { ApiError } from "../api/client";
-import type { FleetNode, Session } from "../api/types";
+import type { FleetNode, Session, Site } from "../api/types";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { Empty, Loading } from "../components/States";
 import { linkHandler, navigate } from "../router";
 import { canEdit, ConfirmButton, ConnLabel, nodePath, type Labels } from "../servers/common";
+import { sharePath } from "../shares/model";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { delivery, STRATEGIES, type RouteTest, type RoutingStrategy, type ZoneRequest, type ZoneRoute } from "./api";
+import { Card, DataTable, Dialog, ReviewDialog, StatusBadge, useToast, type Column, type ReviewChange } from "../ui";
+import { delivery, STRATEGIES, type DeliveryService, type RouteTest, type RoutingStrategy, type ZoneRequest, type ZoneRoute } from "./api";
 import type { DeliveryData } from "./DeliveryPage";
 import { MultiPick } from "./MultiPick";
-import { serviceHref } from "./serviceModel";
+import { useEdges } from "./ServiceForm";
+import { useResolutions } from "./Services";
+import { lookupState, serviceHref, ZONES, zoneTestHref } from "./serviceModel";
 
 const MAX_LOOKUPS = 16;
 
-/** Lookup-role servers of site, for the lookup host picker. */
-export function useLookups(site: string): { nodes: FleetNode[]; error: ApiError | null; loading: boolean; reload: () => void } {
-  const [state, setState] = useState<{ nodes: FleetNode[]; error: ApiError | null; loading: boolean }>({ nodes: [], error: null, loading: false });
+/** Lookup-role servers of site ("*": every site), for pickers and health. */
+export function useLookups(site: string): { nodes: FleetNode[]; error: ApiError | null; loading: boolean; loaded: boolean; reload: () => void } {
+  const [state, setState] = useState<{ nodes: FleetNode[]; error: ApiError | null; loading: boolean; loaded: boolean }>({ nodes: [], error: null, loading: false, loaded: false });
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     if (!site) {
-      setState({ nodes: [], error: null, loading: false });
+      setState({ nodes: [], error: null, loading: false, loaded: false });
       return;
     }
     const ctl = new AbortController();
     setState((s) => ({ ...s, loading: true }));
-    delivery.nodesWithRole("lookup", site, ctl.signal).then(
-      (nodes) => !ctl.signal.aborted && setState({ nodes, error: null, loading: false }),
-      (e: unknown) => !ctl.signal.aborted && setState({ nodes: [], error: toApiError(e), loading: false }),
+    delivery.nodesWithRole("lookup", site === "*" ? undefined : site, ctl.signal).then(
+      (nodes) => !ctl.signal.aborted && setState({ nodes, error: null, loading: false, loaded: true }),
+      (e: unknown) => !ctl.signal.aborted && setState({ nodes: [], error: toApiError(e), loading: false, loaded: false }),
     );
     return () => ctl.abort();
   }, [site, nonce]);
@@ -45,132 +51,267 @@ function lookupOptions(nodes: FleetNode[]): ComboOption[] {
     .map((f) => ({ value: f.node.id, label: f.node.name, hint: `${f.node.hostname} · ${f.health.connectivity}` }));
 }
 
-export function ZonesView({ session, labels, data, serviceId = "" }: { session: Session; labels: Labels; data: DeliveryData; serviceId?: string }) {
-  const edit = canEdit(session);
-  // ?service=… narrows the list to one service's zones (preview "Zone routing" per service).
-  const shown = serviceId ? data.zones.filter((z) => z.service_id === serviceId) : data.zones;
-  const serviceOptions: ComboOption[] = [
-    { value: "", label: "All services" },
-    ...data.services.map((s) => ({ value: s.id, label: s.name, hint: `${s.domains.join(", ")}${s.path_prefix}` })),
-  ];
-  return (
-    <div className="stack wide">
-      <h2 id="area-zones" tabIndex={-1}>
-        Zones
-      </h2>
-      <p className="muted">
-        DNS points a zone hostname at its lookup hosts. Each lookup answers with a 307 redirect to a ready edge of the site that holds the
-        file; it never proxies content. Two or more lookup hosts avoid a single point of failure.
-      </p>
-      {edit ? (
-        <section className="panel stack" aria-labelledby="zone-form-h">
-          <h3 id="zone-form-h">Route a service through a zone</h3>
-          <ZoneForm labels={labels} data={data} />
-        </section>
-      ) : null}
-      <section className="panel stack wide" aria-labelledby="zones-list-h">
-        <h3 id="zones-list-h">
-          Zone routes{" "}
-          <span className="muted small">
-            ({serviceId ? `${shown.length} of ${data.zones.length}` : data.zones.length})
-          </span>
-        </h3>
-        {data.services.length > 1 ? (
-          <div className="filters">
-            <Field label="Service">
-              {(p) => (
-                <Combobox
-                  id={p.id}
-                  value={serviceId}
-                  options={serviceOptions}
-                  placeholder="Find service"
-                  onChange={(v) => navigate(v ? serviceHref(v, "zones") : "/delivery#zones", { replace: true })}
-                />
-              )}
-            </Field>
-          </div>
-        ) : null}
-        {!data.loaded ? <Loading label="Loading zones" /> : null}
-        {data.loaded && data.zones.length === 0 ? <Empty title="No zones yet">Route a published service through lookup hosts above.</Empty> : null}
-        {data.loaded && data.zones.length > 0 && shown.length === 0 ? (
-          <Empty title={`No zones route ${data.serviceName(serviceId)}`}>Route it through lookup hosts above.</Empty>
-        ) : null}
-        {shown.length ? (
-          <ul className="service-list">
-            {shown.map((z) => (
-              <ZoneRow key={z.id} z={z} labels={labels} data={data} edit={edit} />
-            ))}
-          </ul>
-        ) : null}
-      </section>
-    </div>
-  );
+const strategyLabel = (s: string) => STRATEGIES.find((x) => x.value === s)?.label ?? s;
+const serviceUrl = (s: DeliveryService) => `${s.domains[0] ?? ""}${s.path_prefix}`;
+/** City of a site, when the controller knows it. */
+const cityOf = (s: Site | undefined) => (s as { city?: string } | undefined)?.city ?? "";
+
+interface Row {
+  key: string;
+  siteId: string;
+  service: DeliveryService | undefined;
+  /** Absent: the service targets the site but no route answers for it yet. */
+  zone?: ZoneRoute;
 }
 
-function ZoneRow({ z, labels, data, edit }: { z: ZoneRoute; labels: Labels; data: DeliveryData; edit: boolean }) {
-  const [editing, setEditing] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [busy, setBusy] = useState(false);
-  const testHref = `/delivery?zone=${encodeURIComponent(z.id)}#test`;
-  const del = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await delivery.deleteZone(z.id, z.revision);
-      data.reload();
-    } catch (e) {
-      setError(toApiError(e));
-    } finally {
-      setBusy(false);
-    }
+type Editing = { zone: ZoneRoute } | { serviceId: string; siteId: string };
+
+export function ZonesView({ session, labels, data, serviceId = "" }: { session: Session; labels: Labels; data: DeliveryData; serviceId?: string }) {
+  const edit = canEdit(session);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [checking, setChecking] = useState<ZoneRoute | null>(null);
+  const lookups = useLookups("*");
+  const edges = useEdges();
+  const svc = data.services.find((s) => s.id === serviceId);
+  // ?service=… narrows the table to one service's zones.
+  const shown = serviceId ? data.zones.filter((z) => z.service_id === serviceId) : data.zones;
+  const res = useResolutions(useMemo(() => [...new Set((serviceId ? [serviceId] : data.zones.map((z) => z.service_id)).filter((id) => data.services.some((s) => s.id === id)))], [serviceId, data.zones, data.services]));
+  const siteOfEdge = useMemo(() => new Map(edges.nodes.map((n) => [n.node.id, n.node.site_id ?? ""])), [edges.nodes]);
+  const lookupById = useMemo(() => new Map(lookups.nodes.map((n) => [n.node.id, n])), [lookups.nodes]);
+
+  /** Edges of the site that serve the service now; null while unknown. */
+  const ready = (sid: string, siteId: string): number | null => {
+    const r = res[sid];
+    if (!r || edges.error || siteOfEdge.size === 0) return null;
+    return r.targets.filter((t) => t.state === "serving" && siteOfEdge.get(t.node_id) === siteId).length;
   };
-  return (
-    <li className="service-row">
-      <div className="service-main">
-        <div>
-          <strong className="mono">{z.hostname}</strong>
-          <div className="muted small">
-            {data.serviceName(z.service_id)} · site {labels.siteName(z.site_id)}
-            {z.fallback_site_id ? ` · fallback ${labels.siteName(z.fallback_site_id)}` : " · no fallback"} ·{" "}
-            {STRATEGIES.find((s) => s.value === z.strategy)?.label ?? z.strategy} · edges *.{z.edge_domain}
+  const healthy = (z: ZoneRoute): number | null =>
+    lookups.loaded ? z.lookup_node_ids.filter((id) => lookupById.get(id)?.node.membership === "approved" && lookupById.get(id)?.health.connectivity === "online").length : null;
+
+  const rows: Row[] = shown.map((z) => ({ key: z.id, siteId: z.site_id, service: data.services.find((s) => s.id === z.service_id), zone: z }));
+  if (svc) {
+    // Sites the service is placed on (chosen sites, and sites of its resolved targets) without a route.
+    const sites = new Set<string>(svc.targets.site_ids ?? []);
+    for (const t of res[svc.id]?.targets ?? []) {
+      const s = siteOfEdge.get(t.node_id);
+      if (s && t.state !== "excluded") sites.add(s);
+    }
+    for (const siteId of sites) if (!shown.some((z) => z.site_id === siteId)) rows.push({ key: `new-${siteId}`, siteId, service: svc });
+  }
+  rows.sort((a, b) => labels.siteName(a.siteId).localeCompare(labels.siteName(b.siteId)) || (a.zone?.hostname ?? "").localeCompare(b.zone?.hostname ?? ""));
+  const weak = shown.filter((z) => lookupState(z.lookup_node_ids.length, healthy(z)).weak).length;
+
+  const serviceOptions: ComboOption[] = [
+    { value: "", label: "All services" },
+    ...data.services.map((s) => ({ value: s.id, label: serviceUrl(s), hint: s.name })),
+  ];
+
+  const columns: Column<Row>[] = [
+    {
+      id: "zone",
+      header: "Zone",
+      rowHeader: true,
+      cell: (r) => {
+        const city = cityOf(labels.sites.find((s) => s.id === r.siteId));
+        return (
+          <div className="dl-zone">
+            <b>{labels.siteName(r.siteId)}</b>
+            {city ? <small>{city}</small> : null}
           </div>
-          <div className="small">
-            {z.lookup_node_ids.length} lookup host{z.lookup_node_ids.length === 1 ? "" : "s"}
-            {z.lookup_node_ids.length < 2 ? <span className="badge badge-warn"> single point of failure</span> : null}
-          </div>
-        </div>
-        <div className="actions">
-          <a className="button primary" href={testHref} onClick={linkHandler(testHref)} aria-label={`Test a URL on ${z.hostname}`}>
-            Test a URL
-          </a>
-          <button type="button" aria-expanded={checking} onClick={() => setChecking(!checking)} aria-label={`Lookup redundancy of ${z.hostname}`}>
-            Redundancy
-          </button>
-          {edit ? (
-            <>
-              <button type="button" aria-expanded={editing} onClick={() => setEditing(!editing)} aria-label={`Edit zone ${z.hostname}`}>
+        );
+      },
+    },
+    ...(serviceId
+      ? []
+      : ([
+          {
+            id: "service",
+            header: "Service",
+            optional: true,
+            cell: (r) => (r.service ? serviceUrl(r.service) : <span className="muted">Unknown service</span>),
+          },
+        ] satisfies Column<Row>[])),
+    { id: "hostname", header: "Hostname", cell: (r) => (r.zone ? <span className="mono dl-nowrap">{r.zone.hostname}</span> : <StatusBadge tone="warn">Not routed</StatusBadge>) },
+    {
+      id: "lookups",
+      header: "Lookup servers",
+      cell: (r) => {
+        if (!r.zone) return <span className="muted">—</span>;
+        const ids = r.zone.lookup_node_ids;
+        const st = lookupState(ids.length, healthy(r.zone));
+        return (
+          <span className="dl-lookups">
+            <span>{ids.map((id) => lookupById.get(id)?.node.name ?? id).join(", ") || "—"}</span>
+            {st.text ? <StatusBadge tone={st.tone}>{st.text}</StatusBadge> : null}
+          </span>
+        );
+      },
+    },
+    { id: "strategy", header: "Strategy", optional: true, cell: (r) => (r.zone ? strategyLabel(r.zone.strategy) : <span className="muted">—</span>) },
+    {
+      id: "fallback",
+      header: "Fallback",
+      optional: true,
+      cell: (r) => (r.zone ? (r.zone.fallback_site_id ? labels.siteName(r.zone.fallback_site_id) : "Local only") : <span className="muted">—</span>),
+    },
+    {
+      id: "ready",
+      header: "Ready replicas",
+      cell: (r) => {
+        const n = r.service ? ready(r.service.id, r.siteId) : null;
+        if (n === null) return <span className="muted">—</span>;
+        return n ? n : <StatusBadge tone="warn">0</StatusBadge>;
+      },
+    },
+    {
+      id: "actions",
+      header: <span className="dl-sr">Actions</span>,
+      cell: (r) => {
+        const z = r.zone;
+        const name = z?.hostname ?? labels.siteName(r.siteId);
+        if (!z)
+          return edit && r.service ? (
+            <div className="actions dl-row-actions">
+              <button type="button" className="small-btn" onClick={() => setEditing({ serviceId: r.service!.id, siteId: r.siteId })} aria-label={`Add a route for ${name}`}>
+                Add route
+              </button>
+            </div>
+          ) : null;
+        const test = zoneTestHref(z.id);
+        return (
+          <div className="actions dl-row-actions">
+            <a className="button small-btn" href={test} onClick={linkHandler(test)} aria-label={`Test a URL on ${name}`}>
+              Test
+            </a>
+            <button type="button" className="small-btn" onClick={() => setChecking(z)} aria-label={`Check the lookups of ${name}`}>
+              Check
+            </button>
+            {edit ? (
+              <button type="button" className="small-btn" onClick={() => setEditing({ zone: z })} aria-label={`Edit zone ${name}`}>
                 Edit
               </button>
-              <ConfirmButton label="Delete" name={`Delete zone ${z.hostname}`} message={`Stop answering ${z.hostname}?`} disabled={busy} onConfirm={del} />
-            </>
+            ) : null}
+          </div>
+        );
+      },
+    },
+  ];
+
+  const suspended = svc ? res[svc.id]?.suspended : undefined;
+  const shareTo = svc && svc.origin.kind !== "proxy" && svc.origin.share_id ? sharePath(svc.origin.share_id, "placement") : "";
+  const serviceTo = svc ? serviceHref(svc.id) : "";
+  return (
+    <div className="stack wide">
+      {data.services.length ? (
+        <div className="dl-bar">
+          <Field label="Service">
+            {(p) => (
+              <Combobox
+                id={p.id}
+                value={serviceId}
+                options={serviceOptions}
+                placeholder="Find service"
+                onChange={(v) => navigate(v ? serviceHref(v, "zones") : `${ZONES}#zones`, { replace: true })}
+              />
+            )}
+          </Field>
+          {shareTo ? (
+            <a href={shareTo} onClick={linkHandler(shareTo)}>
+              View share
+            </a>
+          ) : null}
+          {serviceTo ? (
+            <a href={serviceTo} onClick={linkHandler(serviceTo)}>
+              View service
+            </a>
           ) : null}
         </div>
-      </div>
-      <InlineError error={error} />
+      ) : null}
+      <Card
+        title={`Zone routing · ${svc ? serviceUrl(svc) : "All services"}`}
+        titleId="area-zones"
+        actions={suspended ? <StatusBadge tone="bad">Customer suspended</StatusBadge> : <StatusBadge tone="good">HTTP 307 · Path preserved</StatusBadge>}
+      >
+        <p>
+          DNS points each zone hostname at its lookup servers. A lookup picks an eligible replica in the same zone, rechecks it, then redirects; it never
+          proxies content. Other zones are used only through an explicit fallback.
+        </p>
+        {weak ? (
+          <p className="tone-warn dl-warn">
+            {weak} zone{weak === 1 ? "" : "s"} with fewer than two healthy lookup servers · Single point of failure
+          </p>
+        ) : null}
+        <InlineError error={lookups.error ?? edges.error} />
+      </Card>
+      <Card
+        title="Zones"
+        level={3}
+        meta={data.loaded ? (serviceId ? `${shown.length} of ${data.zones.length} routed` : `${data.zones.length} routed`) : undefined}
+        flush
+        actions={
+          edit && data.services.length ? (
+            <button type="button" className="primary" onClick={() => setEditing({ serviceId, siteId: "" })}>
+              + Add zone route
+            </button>
+          ) : undefined
+        }
+      >
+        {!data.loaded ? (
+          <div className="ui-card-body">
+            <Loading label="Loading zones" />
+          </div>
+        ) : (
+          <DataTable
+            caption="Zone routes by site"
+            rows={rows}
+            rowKey={(r) => r.key}
+            columns={columns}
+            empty={
+              <div className="ui-card-body">
+                {data.services.length === 0 ? (
+                  <Empty
+                    title="No services to route"
+                    action={
+                      <a className="button" href="/delivery#services" onClick={linkHandler("/delivery#services")}>
+                        Open Delivery
+                      </a>
+                    }
+                  >
+                    Publish a service in Delivery before configuring zone routing.
+                  </Empty>
+                ) : svc ? (
+                  <Empty title={`No zone is targeted by ${svc.name}`}>Add a zone route, or update the service placement first.</Empty>
+                ) : (
+                  <Empty title="No zones yet">Add a zone route to send a zone hostname through lookup servers to a published service.</Empty>
+                )}
+              </div>
+            }
+          />
+        )}
+      </Card>
       {editing ? (
-        <ZoneForm
+        <ZoneDialog
+          key={"zone" in editing ? editing.zone.id : `new-${editing.serviceId}-${editing.siteId}`}
           labels={labels}
           data={data}
-          existing={z}
-          onSaved={() => {
-            setEditing(false);
-            data.reload();
-          }}
+          {...("zone" in editing ? { existing: editing.zone } : { preset: editing })}
+          onClose={() => setEditing(null)}
         />
       ) : null}
-      {checking ? <Redundancy z={z} data={data} /> : null}
-    </li>
+      <Dialog
+        open={!!checking}
+        title={checking ? `Lookup redundancy · ${checking.hostname}` : "Lookup redundancy"}
+        onClose={() => setChecking(null)}
+        size="lg"
+        footer={
+          <button type="button" onClick={() => setChecking(null)}>
+            Close
+          </button>
+        }
+      >
+        {checking ? <Redundancy key={checking.id} z={checking} data={data} /> : null}
+      </Dialog>
+    </div>
   );
 }
 
@@ -194,7 +335,7 @@ function Redundancy({ z, data }: { z: ZoneRoute; data: DeliveryData }) {
   };
   const answering = Object.values(results).filter((r) => typeof r === "object" && "outcome" in r && r.outcome !== "lookup_unreachable").length;
   return (
-    <div className="stack" aria-live="polite">
+    <div className="stack wide" aria-live="polite">
       <form
         className="form-grid"
         onSubmit={(e: FormEvent) => {
@@ -274,18 +415,32 @@ function Redundancy({ z, data }: { z: ZoneRoute; data: DeliveryData }) {
     </div>
   );
 }
-
-function ZoneForm({ labels, data, existing, onSaved }: { labels: Labels; data: DeliveryData; existing?: ZoneRoute; onSaved?: () => void }) {
-  const [service, setService] = useState(existing?.service_id ?? "");
-  const [site, setSite] = useState(existing?.site_id ?? "");
+/** Create or edit a zone route: the form, then a review of what changes before it is saved. */
+function ZoneDialog({
+  labels,
+  data,
+  existing,
+  preset,
+  onClose,
+}: {
+  labels: Labels;
+  data: DeliveryData;
+  existing?: ZoneRoute;
+  preset?: { serviceId: string; siteId: string };
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  const presetSvc = data.services.find((s) => s.id === preset?.serviceId);
+  const [service, setService] = useState(existing?.service_id ?? preset?.serviceId ?? "");
+  const [site, setSite] = useState(existing?.site_id ?? preset?.siteId ?? "");
   const [hostname, setHostname] = useState(existing?.hostname ?? "");
-  const [edgeDomain, setEdgeDomain] = useState(existing?.edge_domain ?? "");
+  const [edgeDomain, setEdgeDomain] = useState(existing?.edge_domain ?? presetSvc?.domains[0] ?? "");
   const [ids, setIds] = useState<string[]>(existing?.lookup_node_ids ?? []);
   const [strategy, setStrategy] = useState<RoutingStrategy>(existing?.strategy ?? "least_utilization");
   const [fallback, setFallback] = useState(existing?.fallback_site_id ?? "");
+  const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
-  const [done, setDone] = useState<ZoneRoute | null>(null);
   const lookups = useLookups(site);
   const [siteSeen, setSiteSeen] = useState(site);
   if (site !== siteSeen) {
@@ -294,130 +449,191 @@ function ZoneForm({ labels, data, existing, onSaved }: { labels: Labels; data: D
     setIds([]);
   }
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const req: ZoneRequest = {
+    service_id: service,
+    site_id: site,
+    hostname: hostname.trim().toLowerCase(),
+    edge_domain: edgeDomain.trim(),
+    lookup_node_ids: ids,
+    strategy,
+    ...(fallback ? { fallback_site_id: fallback } : {}),
+  };
+  const done = (title: string) => {
+    toast({ tone: "good", title });
+    data.reload();
+    onClose();
+  };
+  const save = async () => {
     setBusy(true);
     setError(null);
-    setDone(null);
     try {
-      const req: ZoneRequest = {
-        service_id: service,
-        site_id: site,
-        hostname: hostname.trim(),
-        edge_domain: edgeDomain.trim(),
-        lookup_node_ids: ids,
-        strategy,
-        ...(fallback ? { fallback_site_id: fallback } : {}),
-      };
-      if (existing) {
-        await delivery.updateZone(existing.id, existing.revision, req);
-        onSaved?.();
-      } else {
-        setDone(await delivery.createZone(req));
-        setHostname("");
-        data.reload();
-      }
+      if (existing) await delivery.updateZone(existing.id, existing.revision, req);
+      else await delivery.createZone(req);
+      done(`${existing ? "Saved" : "Created"} zone ${req.hostname}`);
+    } catch (err) {
+      const e = toApiError(err);
+      setError(e);
+      // Field errors are shown next to the field.
+      if (e.field) setReview(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const del = async () => {
+    if (!existing) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await delivery.deleteZone(existing.id, existing.revision);
+      done(`Deleted zone ${existing.hostname}`);
     } catch (err) {
       setError(toApiError(err));
     } finally {
       setBusy(false);
     }
   };
+
   const fe = (f: string) => fieldError(error, f);
-  const siteOpts = labels.sites.map((s) => ({ value: s.id, label: s.name, hint: s.id }));
+  const siteOpts = labels.sites.map((s) => ({ value: s.id, label: s.name, hint: cityOf(s) || s.id }));
   const opts = lookupOptions(lookups.nodes);
   // Keep assigned IDs nameable even if they left the site.
   for (const id of ids) if (!opts.some((o) => o.value === id)) opts.push({ value: id, label: id, hint: "not a lookup of this site" });
-  const ready = service && site && hostname.trim() && edgeDomain.trim() && ids.length;
-  const testHref = done ? `/delivery?zone=${encodeURIComponent(done.id)}#test` : "";
-  const label = existing ? `Edit zone ${existing.hostname}` : "Create zone";
+  const lookupName = (id: string) => opts.find((o) => o.value === id)?.label ?? id;
+  const ready = !!(service && site && hostname.trim() && edgeDomain.trim());
+  const title = existing ? `Zone routing · ${labels.siteName(existing.site_id)}` : "Add zone route";
+
+  const names = (list: string[]) => list.map(lookupName).join(", ") || "None";
+  const fb = (id?: string) => (id ? labels.siteName(id) : "Local only");
+  const all: (ReviewChange & { changed: boolean })[] = [
+    { label: "Service", after: data.serviceName(service), before: existing ? data.serviceName(existing.service_id) : undefined, changed: existing?.service_id !== service },
+    { label: "Site", after: labels.siteName(site), before: existing ? labels.siteName(existing.site_id) : undefined, changed: existing?.site_id !== site },
+    { label: "Zone hostname", after: req.hostname, before: existing?.hostname, changed: existing?.hostname !== req.hostname },
+    { label: "Edge domain", after: req.edge_domain, before: existing?.edge_domain, changed: existing?.edge_domain !== req.edge_domain },
+    { label: "Lookup servers", after: names(ids), before: existing ? names(existing.lookup_node_ids) : undefined, changed: !existing || existing.lookup_node_ids.join() !== ids.join() },
+    { label: "Strategy", after: strategyLabel(strategy), before: existing ? strategyLabel(existing.strategy) : undefined, changed: existing?.strategy !== strategy },
+    { label: "Fallback", after: fb(fallback), before: existing ? fb(existing.fallback_site_id) : undefined, changed: (existing?.fallback_site_id ?? "") !== fallback },
+  ];
+  const changes: ReviewChange[] = all.filter((c) => c.changed).map(({ changed: _c, ...c }) => c);
+
   return (
     <>
-      <form className="form-grid" onSubmit={submit} aria-label={label}>
-        <Field label="Service" error={fe("service_id")}>
-          {(p) => (
-            <Combobox
-              id={p.id}
-              value={service}
-              onChange={(v) => {
-                setService(v);
-                const sv = data.services.find((s) => s.id === v);
-                if (sv && !edgeDomain && sv.domains[0]) setEdgeDomain(sv.domains[0]);
-              }}
-              placeholder="Search services…"
-              options={data.services.map((s) => ({ value: s.id, label: s.name, hint: s.domains.join(", ") }))}
-            />
-          )}
-        </Field>
-        <Field label="Site" hint="Lookups and edges of this site answer the zone." error={fe("site_id")}>
-          {(p) => <Combobox id={p.id} value={site} onChange={setSite} placeholder="Search sites…" options={siteOpts} />}
-        </Field>
-        <Field label="Zone hostname" hint="DNS name pointed at the lookup hosts, e.g. sfo.cdn.example.com." error={fe("hostname")}>
-          {(p) => <input {...p} value={hostname} required spellCheck={false} onChange={(e) => setHostname(e.target.value)} />}
-        </Field>
-        <Field label="Edge domain" hint="Clients are redirected to <edge name>.<edge domain>." error={fe("edge_domain")}>
-          {(p) => <input {...p} value={edgeDomain} required spellCheck={false} onChange={(e) => setEdgeDomain(e.target.value)} />}
-        </Field>
-        <Field
-          label="Lookup hosts"
-          hint={
-            site
-              ? lookups.loading
-                ? "Loading lookup servers…"
-                : `${lookups.nodes.length} lookup server(s) in this site. ${ids.length < 2 ? "Assign two or more for redundancy." : `${ids.length} assigned.`}`
-              : "Choose a site first."
-          }
-          error={fe("lookup_node_ids") ?? (lookups.error?.message || undefined)}
+      <Dialog
+        open={!review}
+        title={title}
+        onClose={onClose}
+        size="lg"
+        dismissible={!busy}
+        footer={
+          <>
+            {existing ? <ConfirmButton label="Delete" name={`Delete zone ${existing.hostname}`} message={`Stop answering ${existing.hostname}?`} disabled={busy} onConfirm={() => void del()} /> : null}
+            <button type="button" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" form="zone-route-form" className="primary" disabled={busy || !ready}>
+              Review routing
+            </button>
+          </>
+        }
+      >
+        <p className="muted">Lookup servers answer this hostname and redirect to a ready replica of the site.</p>
+        <form
+          id="zone-route-form"
+          className="form-grid"
+          aria-label={existing ? `Edit zone ${existing.hostname}` : "Create zone"}
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            setError(null);
+            setReview(true);
+          }}
         >
-          {(p) => (
-            <MultiPick
-              id={p.id}
-              label="lookup hosts"
-              values={ids}
-              onChange={setIds}
-              options={opts}
-              max={MAX_LOOKUPS}
-              {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
-            />
-          )}
-        </Field>
-        <Field label="Strategy" hint="How a lookup chooses among ready edges holding the file." error={fe("strategy")}>
-          {(p) => (
-            <select {...p} value={strategy} onChange={(e) => setStrategy(e.target.value as RoutingStrategy)}>
-              {STRATEGIES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-        <Field label="Fallback site" hint="Used only when no local edge can serve; never chains further." error={fe("fallback_site_id")}>
-          {(p) => (
-            <Combobox
-              id={p.id}
-              value={fallback}
-              onChange={setFallback}
-              placeholder="None (local only)"
-              options={[{ value: "", label: "None (local only)" }, ...siteOpts.filter((o) => o.value !== site)]}
-            />
-          )}
-        </Field>
-        <div className="form-actions">
-          <button type="submit" className="primary" disabled={busy || !ready}>
-            {busy ? "Saving…" : existing ? "Save zone" : "Create zone"}
-          </button>
-        </div>
-      </form>
-      <InlineError error={error} />
-      {done ? (
-        <p className="form-ok" role="status">
-          Zone {done.hostname} created.{" "}
-          <a href={testHref} onClick={linkHandler(testHref)}>
-            Test a URL
-          </a>
-        </p>
-      ) : null}
+          <Field label="Service" error={fe("service_id")}>
+            {(p) => (
+              <Combobox
+                id={p.id}
+                value={service}
+                onChange={(v) => {
+                  setService(v);
+                  const sv = data.services.find((s) => s.id === v);
+                  if (sv && !edgeDomain && sv.domains[0]) setEdgeDomain(sv.domains[0]);
+                }}
+                placeholder="Search services…"
+                options={data.services.map((s) => ({ value: s.id, label: s.name, hint: s.domains.join(", ") }))}
+              />
+            )}
+          </Field>
+          <Field label="Site" hint="Lookups and edges of this site answer the zone." error={fe("site_id")}>
+            {(p) => <Combobox id={p.id} value={site} onChange={setSite} placeholder="Search sites…" options={siteOpts} />}
+          </Field>
+          <Field label="Zone hostname" hint="DNS name pointed at the lookup servers, e.g. sfo.cdn.example.com." error={fe("hostname")}>
+            {(p) => <input {...p} value={hostname} required maxLength={253} spellCheck={false} data-autofocus="" onChange={(e) => setHostname(e.target.value)} />}
+          </Field>
+          <Field label="Edge domain" hint="Clients are redirected to <edge name>.<edge domain>." error={fe("edge_domain")}>
+            {(p) => <input {...p} value={edgeDomain} required spellCheck={false} onChange={(e) => setEdgeDomain(e.target.value)} />}
+          </Field>
+          <Field
+            label="Lookup servers"
+            hint={site ? (lookups.loading ? "Loading lookup servers…" : `${lookups.nodes.length} lookup server(s) in this site.`) : "Choose a site first."}
+            error={fe("lookup_node_ids") ?? (lookups.error?.message || undefined)}
+          >
+            {(p) => (
+              <MultiPick
+                id={p.id}
+                label="lookup servers"
+                values={ids}
+                onChange={setIds}
+                options={opts}
+                max={MAX_LOOKUPS}
+                {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+              />
+            )}
+          </Field>
+          <Field label="Strategy" hint="How a lookup chooses among ready edges holding the file." error={fe("strategy")}>
+            {(p) => (
+              <select {...p} value={strategy} onChange={(e) => setStrategy(e.target.value as RoutingStrategy)}>
+                {STRATEGIES.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <Field label="Fallback zone" hint="Used only when no local replica is eligible; never chains to a third zone." error={fe("fallback_site_id")}>
+            {(p) => (
+              <Combobox
+                id={p.id}
+                value={fallback}
+                onChange={setFallback}
+                placeholder="Local only"
+                options={[{ value: "", label: "Local only" }, ...siteOpts.filter((o) => o.value !== site)]}
+              />
+            )}
+          </Field>
+        </form>
+        {site && ids.length < 2 ? (
+          <p className="tone-warn dl-warn">{ids.length ? "Single lookup server · Add a second for redundancy" : "No lookup server assigned · The zone hostname will not answer"}</p>
+        ) : null}
+        <InlineError error={error} />
+      </Dialog>
+      <ReviewDialog
+        open={review}
+        title={`Route ${labels.siteName(site)} · ${req.hostname}`}
+        changes={changes}
+        impact={
+          ids.length > 1
+            ? "Lookup servers pick up the route with their next snapshot. Point the zone hostname at them in DNS."
+            : ids.length
+              ? "Single lookup server: the zone hostname fails when it is down."
+              : "No lookup server: the zone hostname will not answer."
+        }
+        confirmLabel={existing ? "Save zone" : "Create zone"}
+        busy={busy}
+        error={error?.message}
+        onConfirm={() => void save()}
+        onClose={() => {
+          if (!busy) setReview(false);
+        }}
+      />
     </>
   );
 }

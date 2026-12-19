@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestChooseFailFast (card 18b): an edge whose latest status probe failed

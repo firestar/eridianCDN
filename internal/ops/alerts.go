@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 const alertColumns = `id, key, source, rule_id, condition, severity, state, subject_kind, subject_id, from_node, to_node,

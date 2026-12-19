@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/store"
 )
 
 // Conflicts, retained versions and operator actions (card 24). Content
@@ -302,11 +302,11 @@ func (s *Service) Versions(ctx context.Context, shareID, nodeID, path string) (a
 
 // conflictRoutes registers the card 24 endpoints (see Routes):
 //
-//	GET  /api/v1/shares/{id}/conflicts             meridian.share_conflicts/v1
-//	GET  /api/v1/shares/{id}/versions              meridian.share_versions/v1 (node_id, path)
-//	GET  /api/v1/shares/{id}/actions               meridian.share_action_list/v1
-//	POST /api/v1/shares/{id}/actions               meridian.share_action_request/v1 -> 201 meridian.share_action/v1
-//	GET  /api/v1/shares/{id}/actions/{action}      meridian.share_action/v1
+//	GET  /api/v1/shares/{id}/conflicts             eridian.share_conflicts/v1
+//	GET  /api/v1/shares/{id}/versions              eridian.share_versions/v1 (node_id, path)
+//	GET  /api/v1/shares/{id}/actions               eridian.share_action_list/v1
+//	POST /api/v1/shares/{id}/actions               eridian.share_action_request/v1 -> 201 eridian.share_action/v1
+//	GET  /api/v1/shares/{id}/actions/{action}      eridian.share_action/v1
 func (s *Service) conflictRoutes(mux *http.ServeMux, a *auth.Service) {
 	read := func(f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
 		return a.Require(auth.PermClusterRead, handler(f))

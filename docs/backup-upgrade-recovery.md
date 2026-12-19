@@ -1,16 +1,16 @@
 # Backup, upgrade and recovery
 
-Tools: `meridian backup create|verify|restore`, `meridian upgrade check`
+Tools: `eridian backup create|verify|restore`, `eridian upgrade check`
 (package `internal/backup`). Everything is local files; nothing is uploaded.
 
 ## What a backup holds
 
-`meridian backup create` writes one archive (`.mbak`, gzip tar, mode 0600):
+`eridian backup create` writes one archive (`.mbak`, gzip tar, mode 0600):
 
 | Member | Content |
 | --- | --- |
-| `manifest.json` | `meridian.backup_manifest/v1`: kind, time, build, schema version, migration checksums, cluster CA pin, SHA-256 of every member |
-| `controller/meridian.db` | consistent copy of the controller database (`VACUUM INTO`, one read transaction; safe while the controller runs) |
+| `manifest.json` | `eridian.backup_manifest/v1`: kind, time, build, schema version, migration checksums, cluster CA pin, SHA-256 of every member |
+| `controller/<database file>` | consistent copy of the controller database (`VACUUM INTO`, one read transaction; safe while the controller runs) |
 | `controller/ca/ca.crt` | cluster CA certificate |
 | `controller/ca/ca.key.enc` | cluster CA private key, AES-256-GCM, key from PBKDF2-SHA256 (600k iterations) of your passphrase, bound to the CA pin |
 
@@ -21,7 +21,7 @@ cannot be recovered. `--no-keys` leaves the key out. You can restore such an
 archive only onto a controller that still has the same CA, for example an
 in-place rollback.
 
-Not in the backup: `/etc/meridian/meridian.json` (back it up separately),
+Not in the backup: `/etc/eridian/eridian.json` (back it up separately),
 node-local state (identity keys, inventories and share content stay on the
 nodes), logs, and the first-boot token.
 
@@ -31,14 +31,14 @@ database. No plaintext secrets are stored. Keep the archive private anyway.
 ## Routine backup
 
 ```
-# as root or the meridian user; the controller may keep running
-printf '%s\n' 'long backup passphrase' > /root/meridian-backup.pass; chmod 600 /root/meridian-backup.pass
-meridian backup create --out /var/backups/meridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
-    --passphrase-file /root/meridian-backup.pass
-meridian backup verify --in /var/backups/meridian-<time>.mbak --passphrase-file /root/meridian-backup.pass
+# as root or the eridian user; the controller may keep running
+printf '%s\n' 'long backup passphrase' > /root/eridian-backup.pass; chmod 600 /root/eridian-backup.pass
+eridian backup create --out /var/backups/eridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
+    --passphrase-file /root/eridian-backup.pass
+eridian backup verify --in /var/backups/eridian-<time>.mbak --passphrase-file /root/eridian-backup.pass
 ```
 
-The passphrase can also come from `$MERIDIAN_BACKUP_PASSPHRASE`. Do not put it
+The passphrase can also come from `$ERIDIAN_BACKUP_PASSPHRASE`. Do not put it
 on the command line. `create` never overwrites a file. It refuses a database
 that fails the integrity check, or one whose schema is newer than the binary.
 Schedule it with a systemd timer or cron, and copy the archives off the host.
@@ -56,7 +56,7 @@ this build can restore the archive.
 
 ## Upgrade
 
-1. `meridian upgrade check` (exit 0 = compatible, 1 = not). It reads only.
+1. `eridian upgrade check` (exit 0 = compatible, 1 = not). It reads only.
    It shows:
    - the database schema against the schema this build supports
    - pending migrations
@@ -66,7 +66,7 @@ this build can restore the archive.
    - the node identity and index versions
 
    Run it with the **new** binary before you restart onto it.
-2. Upgrade the package (`apt install ./meridian_<new>.deb`, `dnf install …`,
+2. Upgrade the package (`apt install ./eridian_<new>.deb`, `dnf install …`,
    MSI major upgrade). Configuration and data are kept.
 3. On first start the controller writes a keyless `pre_upgrade` archive to
    `<data_dir>/controller/backups/pre-upgrade-v<from>-to-v<to>-<time>.mbak`
@@ -83,7 +83,7 @@ The pre-upgrade archive is already on disk. To recover:
 
 1. Reinstall the previous package. It opens the untouched database.
 2. Or, if the database itself is suspect, restore the pre-upgrade archive:
-   `meridian backup restore --in <data_dir>/controller/backups/pre-upgrade-….mbak --force`
+   `eridian backup restore --in <data_dir>/controller/backups/pre-upgrade-….mbak --force`
    (no passphrase is needed; the CA in place is reused).
 
 ### Rollback after a successful upgrade
@@ -100,12 +100,12 @@ Changes made after the upgrade are lost.
 ## Controller replacement (host lost)
 
 1. On the new host install the package, then stop the service
-   (`systemctl stop meridian`). Use the same `controller.node_listen` address,
+   (`systemctl stop eridian`). Use the same `controller.node_listen` address,
    or point the nodes' `controller_url` / DNS at the new host. Nodes verify
-   the CA and the name `meridian-controller`, not the hostname.
-2. `meridian backup verify --in <archive> --passphrase-file <file>`
-3. `meridian backup restore --in <archive> --passphrase-file <file> [--force]`
-4. `systemctl start meridian`
+   the CA and the controller's fixed certificate name, not the hostname.
+2. `eridian backup verify --in <archive> --passphrase-file <file>`
+3. `eridian backup restore --in <archive> --passphrase-file <file> [--force]`
+4. `systemctl start eridian`
 
 `restore` refuses to run while a controller holds the database lock.
 Without `--force` it also refuses to replace existing state. It validates
@@ -115,8 +115,8 @@ everything first, then:
 - moves any existing `<data_dir>/controller` to `controller.replaced-<time>`
   (never deleted) and carries over pre-upgrade archives
 - installs the staged state with the data directory's owner, so files stay
-  `meridian`-owned when run as root
-- writes `restore.json` (`meridian.restore_record/v1`)
+  `eridian`-owned when run as root
+- writes `restore.json` (`eridian.restore_record/v1`)
 - revokes every sign-in session from the backup, so users sign in again
 
 After a restore:
@@ -131,7 +131,7 @@ After a restore:
   certificate cannot displace a newer one.
 - **Nodes enrolled after the backup** are unknown. Discard their identity and
   enroll them again:
-  `meridian enroll --force --token-file <new invitation>`.
+  `eridian enroll --force --token-file <new invitation>`.
   They then wait in held state for approval as usual.
 - **Changes after the backup are lost.** This covers approvals, revocations,
   holds, sites and groups. Review the node list. Revoke again any node that
@@ -141,11 +141,11 @@ After a restore:
 
 | Platform | Remove | Data |
 | --- | --- | --- |
-| Debian/RPM | `apt remove` / `apt purge` / `dnf remove` | `/etc/meridian`, `/var/lib/meridian` and the `meridian` user are **kept** on remove and purge |
-| Windows MSI | uninstall | `%ProgramData%\Meridian` (config, identity, indexes, logs) kept unless `REMOVE_DATA=1` |
+| Debian/RPM | `apt remove` / `apt purge` / `dnf remove` | `/etc/eridian`, `/var/lib/eridian` and the `eridian` user are **kept** on remove and purge |
+| Windows MSI | uninstall | `%ProgramData%\Eridian` (config, identity, indexes, logs) kept unless `REMOVE_DATA=1` |
 
 Reinstalling resumes the same cluster identity, database and node identities.
-`meridian upgrade check` confirms that the retained state is usable by the
+`eridian upgrade check` confirms that the retained state is usable by the
 installed build. To discard everything, take a backup first, then delete the
 directories by hand. `scripts/test-packages/container-test.sh` exercises remove,
 reinstall, upgrade check, backup, verify and restore (as root) on retained
@@ -156,12 +156,12 @@ state.
 | Item | Rule |
 | --- | --- |
 | Controller database | Forward-only migrations (`internal/store/migrate.go`), checksummed. A build opens any older schema (pending migrations applied after the pre-upgrade backup), refuses a newer one, and refuses edited history. Downgrade = restore a backup taken at the older schema |
-| Backup archive | `meridian.backup_manifest/v1`. Restorable by a build whose schema is ≥ the archive's with identical checksums for the shared migrations; newer migrations are applied on first start. A `v2` manifest is refused by v1 readers (`unsupported_schema`) |
+| Backup archive | `eridian.backup_manifest/v1`. Restorable by a build whose schema is ≥ the archive's with identical checksums for the shared migrations; newer migrations are applied on first start. A `v2` manifest is refused by v1 readers (`unsupported_schema`) |
 | Wire API | `api/v1`, additive only: mixed controller/node versions within v1 interoperate. Upgrade the controller first, then nodes |
 | Node identity | `<data_dir>/node/identity` format is stable across v1 builds |
 | Node inventory index | SQLite `user_version` (currently 1). It is a cache: a newer index is reported by `upgrade check`; delete `inventory.db` to rebuild by rescanning |
 
-Current controller schema history (`meridian upgrade check --json` lists the
+Current controller schema history (`eridian upgrade check --json` lists the
 exact checksums):
 
 | Version | Name | Added by |

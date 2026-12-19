@@ -22,8 +22,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
 )
 
 // Agent-side layout and defaults.

@@ -6,15 +6,15 @@ import (
 	"path/filepath"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/roles"
-	"meridian/internal/roles/agent"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/roles"
+	"eridian/internal/roles/agent"
 )
 
-// NodeStatus is `meridian node status --json`: the node's local view of
+// NodeStatus is `eridian node status --json`: the node's local view of
 // its enrollment, read from <data_dir>/node without contacting anyone.
 type NodeStatus struct {
 	Ready         bool                  `json:"ready"` // approved with a valid certificate
@@ -38,7 +38,7 @@ func nodeStatus(cfg *config.Config, c *enroll.Client) (NodeStatus, error) {
 	out.ControllerURL = agent.ControllerURL(cfg)
 	st, ok := c.State()
 	if !ok {
-		out.Next = "not enrolled: run `meridian enroll --token <invitation token>` with an invitation from the console"
+		out.Next = "not enrolled: run `eridian enroll --token <invitation token>` with an invitation from the console"
 		return out, nil
 	}
 	out.Enrolled, out.NodeID, out.Membership, out.Delivery = true, st.NodeID, st.Membership, st.Delivery
@@ -59,11 +59,11 @@ func nodeStatus(cfg *config.Config, c *enroll.Client) (NodeStatus, error) {
 	case st.Membership == apiv1.MembershipPending:
 		out.Next = "awaiting approval: confirm fingerprint " + st.Fingerprint + " in the console; the running service collects its certificate within 15s"
 	case st.Membership == apiv1.MembershipRevoked || st.Membership == apiv1.MembershipDecommissioned:
-		out.Next = "identity " + string(st.Membership) + ": enroll again with `meridian enroll --force --token <new invitation>`"
+		out.Next = "identity " + string(st.Membership) + ": enroll again with `eridian enroll --force --token <new invitation>`"
 	case cert == nil:
-		out.Next = "approved, no certificate yet: start (or restart) the meridian service; it fetches one from the controller"
+		out.Next = "approved, no certificate yet: start (or restart) the eridian service; it fetches one from the controller"
 	case !time.Now().Before(cert.NotAfter):
-		out.Next = "certificate expired: start the meridian service; it renews by proving its key to the controller"
+		out.Next = "certificate expired: start the eridian service; it renews by proving its key to the controller"
 	default:
 		out.Ready = true
 		if out.Snapshot == 0 {
@@ -73,11 +73,11 @@ func nodeStatus(cfg *config.Config, c *enroll.Client) (NodeStatus, error) {
 	return out, nil
 }
 
-// cmdNode implements `meridian node status`. Exit 0 when the node is
+// cmdNode implements `eridian node status`. Exit 0 when the node is
 // approved with a valid certificate, 1 otherwise.
 func (a *App) cmdNode(args []string) int {
 	if len(args) == 0 || args[0] != "status" {
-		fmt.Fprintln(a.Stderr, "meridian node: want status")
+		fmt.Fprintln(a.Stderr, "eridian node: want status")
 		return ExitUsage
 	}
 	fs := a.newFlags("node status")
@@ -92,12 +92,12 @@ func (a *App) cmdNode(args []string) int {
 		return ExitConfig
 	}
 	if !(cfg.Has(apiv1.RoleAgent) || cfg.Has(apiv1.RoleLookup) || cfg.Has(apiv1.RoleEdge)) {
-		fmt.Fprintln(a.Stderr, "meridian node status: configuration has no node role (agent, lookup or edge)")
+		fmt.Fprintln(a.Stderr, "eridian node status: configuration has no node role (agent, lookup or edge)")
 		return ExitConfig
 	}
 	ns, err := nodeStatus(cfg, agent.Enrollment(cfg, newLogger(a.Stderr, cfg.Log)))
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "meridian node status: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian node status: %v\n", err)
 		return ExitError
 	}
 	if *asJSON {

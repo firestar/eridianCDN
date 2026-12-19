@@ -14,20 +14,20 @@ jobs:
         with: { go-version-file: go.mod }
       - name: Test Windows packages
         run: go test ./internal/winsvc ./internal/cli ./internal/inventory
-      - name: Build meridian.exe
+      - name: Build eridian.exe
         shell: bash
         run: |
           mkdir -p dist
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X meridian/internal/buildinfo.version=0.0.1" -o dist/meridian.exe ./cmd/meridian
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X eridian/internal/buildinfo.version=0.0.1" -o dist/eridian.exe ./cmd/eridian
       - name: Install WiX
         # Pinned: WiX 6+ needs an OSMF EULA acceptance; 5.0.2 is what the MSI was verified with.
         run: |
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.UI.wixext/5.0.2
       - name: Build MSI
-        run: ./installer/windows/build-msi.ps1 -Exe dist/meridian.exe -Version 0.0.1
+        run: ./installer/windows/build-msi.ps1 -Exe dist/eridian.exe -Version 0.0.1
       - name: Verify install, enroll, repair, uninstall
-        run: ./installer/windows/test-msi.ps1 -Msi dist/Meridian-Node-0.0.1-x64.msi -FixtureExe dist/meridian.exe
+        run: ./installer/windows/test-msi.ps1 -Msi dist/Eridian-Node-0.0.1-x64.msi -FixtureExe dist/eridian.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: msi, path: dist/*.msi* }

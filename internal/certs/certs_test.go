@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/certs/acmetest"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/certs/acmetest"
+	"eridian/internal/store"
 )
 
 var actor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "test"}
@@ -56,7 +56,7 @@ var testKey = bytes.Repeat([]byte{7}, 32)
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, ctx: context.Background(), clk: &clock{t: time.Now().UTC()}, ca: acmetest.NewCA(t, "Local Test CA"), acks: &fakeAcks{edges: 1}}
-	st, err := store.Open(f.ctx, filepath.Join(t.TempDir(), "meridian.db"), store.Options{Now: f.clk.now})
+	st, err := store.Open(f.ctx, filepath.Join(t.TempDir(), "eridian.db"), store.Options{Now: f.clk.now})
 	if err != nil {
 		t.Fatal(err)
 	}

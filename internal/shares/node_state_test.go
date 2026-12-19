@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestNodeStatePersists: after an agent restart a receiving share whose

@@ -26,8 +26,8 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Credential is the credential file format (controller.cloud.credentials
@@ -229,7 +229,7 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 		{"ec2:RunInstances", url.Values{"Action": {"RunInstances"}, "ImageId": {image}, "InstanceType": {"t3.micro"},
 			"MinCount": {"1"}, "MaxCount": {"1"}}},
 		{"ec2:CreateTags", url.Values{"Action": {"CreateTags"}, "ResourceId.1": {"i-00000000000000000"},
-			"Tag.1.Key": {"meridian-check"}, "Tag.1.Value": {"1"}}},
+			"Tag.1.Key": {"eridian-check"}, "Tag.1.Value": {"1"}}},
 		{"ec2:TerminateInstances", url.Values{"Action": {"TerminateInstances"}, "InstanceId.1": {"i-00000000000000000"}}},
 	}
 	for _, pr := range probes {
@@ -347,7 +347,7 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		"MetadataOptions.HttpTokens":                   {"required"},
 		"MetadataOptions.HttpEndpoint":                 {"enabled"},
 	}
-	tags := map[string]string{"Name": req.Name, "meridian-token": req.Token}
+	tags := map[string]string{"Name": req.Name, "eridian-token": req.Token}
 	for key, val := range req.Tags {
 		tags[key] = val
 	}

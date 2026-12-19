@@ -1,9 +1,9 @@
 {
-  "name": "meridian-console",
+  "name": "eridian-console",
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "Meridian Graphite console. Built assets are embedded into the Go binary (internal/console/dist).",
+  "description": "Eridian Graphite console. Built assets are embedded into the Go binary (internal/console/dist).",
   "engines": {
     "node": ">=20.19"
   },

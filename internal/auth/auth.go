@@ -11,10 +11,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // TokenFileName is the bootstrap token file inside <data_dir>/controller.
@@ -118,7 +119,7 @@ func New(src StoreSource, opts Options) *Service {
 	}
 	s.ipLim = newLimiter(s.now, ipMaxFailures, failureWindow)
 	s.acctLim = newLimiter(s.now, accountMaxFailures, failureWindow)
-	dummy, err := opts.Hasher.Hash("meridian-timing-equalizer")
+	dummy, err := opts.Hasher.Hash("eridian-timing-equalizer")
 	if err != nil {
 		panic(err) // only fails if the system random source fails
 	}
@@ -723,15 +724,42 @@ func (s *Service) sessionDoc(id string, u apiv1.User, token string, created, las
 	}
 }
 
-// Principal is an authenticated caller.
+// Principal is an authenticated caller: a browser session or, when cred is
+// set, an API credential acting for its owner.
 type Principal struct {
 	User    apiv1.User
 	Session apiv1.Session
 	token   string
+	cred    *credential
+	// gated is set once Require admitted a credential principal; only then
+	// does PrincipalFrom hand it to handlers, so a route registered without
+	// a permission gate is unreachable with a credential.
+	gated atomic.Bool
 }
 
-// Actor is the principal as an audit actor.
-func (p *Principal) Actor() apiv1.Actor { return userActor(p.User.ID) }
+// Actor is the principal as an audit actor. API credential requests act
+// as their owner.
+func (p *Principal) Actor() apiv1.Actor {
+	if p == nil {
+		return anonymousActor
+	}
+	return userActor(p.User.ID)
+}
+
+// CredentialID returns the API credential behind the request ("" for a
+// browser session).
+func (p *Principal) CredentialID() string {
+	if p == nil || p.cred == nil {
+		return ""
+	}
+	return p.cred.id
+}
+
+// allowed is Allowed for the principal: an API credential also needs the
+// permission among its grants.
+func (p *Principal) allowed(perm Permission) bool {
+	return Allowed(p.User, perm) && (p.cred == nil || p.cred.grants[perm])
+}
 
 var errNoSession = apiv1.NewError(apiv1.CodeUnauthenticated, "sign in required")
 
@@ -812,15 +840,19 @@ func (s *Service) Logout(ctx context.Context, p *Principal, c ClientInfo) error 
 	})
 }
 
-// pruneSessions deletes session rows that ended long ago.
+// pruneSessions deletes session and API credential rows that ended long
+// ago.
 func (s *Service) pruneSessions(ctx context.Context) error {
 	st, err := s.Store()
 	if err != nil {
 		return err
 	}
 	cutoff := store.Nanos(s.now().Add(-sessionRetention))
+	credCutoff := store.Nanos(s.now().Add(-credentialRetention))
 	return st.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM auth_sessions WHERE expires_at < ? OR (revoked_at != 0 AND revoked_at < ?)`, cutoff, cutoff)
-		return err
+		if _, err := tx.Exec(`DELETE FROM auth_sessions WHERE expires_at < ? OR (revoked_at != 0 AND revoked_at < ?)`, cutoff, cutoff); err != nil {
+			return err
+		}
+		return pruneCredentials(tx, credCutoff)
 	})
 }

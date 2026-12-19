@@ -1,4 +1,4 @@
-// Package e2e holds cross-role milestone tests that drive real `meridian`
+// Package e2e holds cross-role milestone tests that drive real `eridian`
 // processes. See docs/milestone-18.md.
 package e2e
 
@@ -26,22 +26,26 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cli"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cli"
+	"eridian/internal/config"
 )
 
-// execEnv makes the test binary act as the `meridian` executable, so every
+// execEnv makes the test binary act as the `eridian` executable, so every
 // host below is a separate OS process even without a prebuilt binary.
-const execEnv = "MERIDIAN_E2E_EXEC"
+const execEnv = "ERIDIAN_E2E_EXEC"
+
+// testEnv reads ERIDIAN_<suffix>.
+func testEnv(suffix string) string { return config.Env(nil, suffix) }
 
 func TestMain(m *testing.M) {
-	if os.Getenv(execEnv) == "1" {
+	if testEnv("E2E_EXEC") == "1" {
 		os.Exit(cli.Main(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }
 
-// evidence is written to $MERIDIAN_EVIDENCE_DIR/evidence.json.
+// evidence is written to $ERIDIAN_EVIDENCE_DIR/evidence.json.
 type evidence struct {
 	Schema    string            `json:"schema"`
 	StartedAt time.Time         `json:"started_at"`
@@ -105,7 +109,7 @@ func (h *host) command(ctx context.Context, args ...string) *exec.Cmd {
 	return c
 }
 
-// cli runs one meridian command on this host and waits for it.
+// cli runs one eridian command on this host and waits for it.
 func (h *host) cli(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -120,7 +124,7 @@ func (h *host) cli(t *testing.T, args ...string) (int, string, string) {
 	case errors.As(err, &ee):
 		code = ee.ExitCode()
 	case err != nil:
-		t.Fatalf("%s: meridian %v: %v", h.name, args, err)
+		t.Fatalf("%s: eridian %v: %v", h.name, args, err)
 	}
 	return code, out.String(), errb.String()
 }
@@ -384,7 +388,7 @@ func waitFor(t *testing.T, what string, d time.Duration, f func() (bool, string)
 
 // TestInstallToDeliveryMilestone (card 18) is the install-to-delivery
 // milestone on isolated installs: one controller and two nodes (agent,
-// lookup and edge roles each), every one a separate `meridian` process
+// lookup and edge roles each), every one a separate `eridian` process
 // with its own configuration, data directory and HOME, configured with the
 // installer commands (`config example`, `configure`, `config validate`).
 //
@@ -407,8 +411,8 @@ func waitFor(t *testing.T, what string, d time.Duration, f func() (bool, string)
 //  6. Rejoin: the killed node restarts from its own data directory without
 //     re-enrolling and serves again.
 //
-// Set MERIDIAN_BIN to test a built or packaged binary; otherwise the test
-// binary re-executes itself as `meridian`. Set MERIDIAN_EVIDENCE_DIR to keep
+// Set ERIDIAN_BIN to test a built or packaged binary; otherwise the test
+// binary re-executes itself as `eridian`. Set ERIDIAN_EVIDENCE_DIR to keep
 // evidence.json and every host's log.
 func TestInstallToDeliveryMilestone(t *testing.T) {
 	if testing.Short() {
@@ -418,35 +422,35 @@ func TestInstallToDeliveryMilestone(t *testing.T) {
 		t.Skip("controller is Linux-only and graceful stop needs SIGTERM; see docs/milestone-18.md platform gaps")
 	}
 	rec := &recorder{t: t, start: time.Now(), last: time.Now(),
-		ev: evidence{Schema: "meridian.milestone_evidence/v1", StartedAt: time.Now().UTC(),
+		ev: evidence{Schema: "eridian.milestone_evidence/v1", StartedAt: time.Now().UTC(),
 			Platform: runtime.GOOS + "/" + runtime.GOARCH, Metrics: map[string]any{}, Hosts: map[string]string{}}}
 
 	root := t.TempDir()
-	evDir := os.Getenv("MERIDIAN_EVIDENCE_DIR")
-	bin, extraEnv := os.Getenv("MERIDIAN_BIN"), []string(nil)
+	evDir := testEnv("EVIDENCE_DIR")
+	bin, extraEnv := testEnv("BIN"), []string(nil)
 	if bin == "" {
 		self, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
 		}
 		bin, extraEnv = self, []string{execEnv + "=1"}
-		rec.ev.Binary = "test binary re-executed as meridian (cli.Main)"
+		rec.ev.Binary = "test binary re-executed as eridian (cli.Main)"
 	} else {
 		if bin, _ = filepath.Abs(bin); bin == "" {
-			t.Fatal("bad MERIDIAN_BIN")
+			t.Fatal("bad ERIDIAN_BIN")
 		}
 		rec.ev.Binary = bin
 	}
 	newHost := func(name string) *host {
 		hd := filepath.Join(root, "hosts", name)
 		h := &host{name: name, bin: bin,
-			cfg:     filepath.Join(hd, "etc", "meridian", "meridian.json"),
-			data:    filepath.Join(hd, "var", "lib", "meridian"),
+			cfg:     filepath.Join(hd, "etc", "eridian", "eridian.json"),
+			data:    filepath.Join(hd, "var", "lib", "eridian"),
 			share:   filepath.Join(hd, "srv", "web"),
 			logPath: filepath.Join(root, name+".log")}
 		os.MkdirAll(filepath.Dir(h.cfg), 0o755)
 		os.MkdirAll(filepath.Join(hd, "home"), 0o700)
-		// Only what a service manager would pass; no inherited MERIDIAN_*.
+		// Only what a service manager would pass; no inherited ERIDIAN_*.
 		h.env = append([]string{"HOME=" + filepath.Join(hd, "home"), "PATH=" + os.Getenv("PATH"),
 			"TMPDIR=" + os.TempDir()}, extraEnv...)
 		if runtime.GOOS == "windows" {
@@ -559,7 +563,7 @@ func TestInstallToDeliveryMilestone(t *testing.T) {
 		}
 		rec.ev.Hosts[n.name] = fmt.Sprintf("roles=agent,lookup,edge peer=%s lookup=%s edge=%s", na.peer, na.lookup, na.edge)
 	}
-	rec.step("nodes-installed", "both nodes configured with `meridian configure --roles agent,lookup,edge`, validated, `node status` = not enrolled (exit 1)")
+	rec.step("nodes-installed", "both nodes configured with `eridian configure --roles agent,lookup,edge`, validated, `node status` = not enrolled (exit 1)")
 
 	// ---- Enrollment ------------------------------------------------------
 	var site apiv1.Site
@@ -612,7 +616,7 @@ func TestInstallToDeliveryMilestone(t *testing.T) {
 	rec.step("nodes-enrolled", "invitations single use (replay rejected); nodes pending+held until fingerprint approval; both online, in sync, `node status` ready; delivery still held")
 
 	// ---- Replication -----------------------------------------------------
-	page := []byte("<!doctype html><h1>Meridian milestone 18</h1>\n")
+	page := []byte("<!doctype html><h1>Eridian milestone 18</h1>\n")
 	big := make([]byte, 6<<20+12345) // > one chunk, odd tail
 	for i := range big {
 		big[i] = byte((i*7919 + i/4096) % 251)

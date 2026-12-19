@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/agentsettings"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/agentsettings"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
 )
 
 func intp(v int) *int { return &v }
@@ -188,7 +188,12 @@ func TestAgentSettingsEndToEnd(t *testing.T) {
 	}
 	want := apiv1.AgentEffective{TransferCapMiB: 100, ReportIntervalSeconds: 10, ScanIntervalMinutes: 30}
 	v = waitNode("core applied", id1, func(v apiv1.NodeAgentSettings) bool { return v.State == apiv1.AgentApplied && v.Effective == want })
-	if v.DefaultsGroup != core || v.Sources != (apiv1.AgentSources{apiv1.AgentSourceGroup, apiv1.AgentSourceGroup, apiv1.AgentSourceGroup}) {
+	wantSources := apiv1.AgentSources{
+		TransferCapMiB:        apiv1.AgentSourceGroup,
+		ReportIntervalSeconds: apiv1.AgentSourceGroup,
+		ScanIntervalMinutes:   apiv1.AgentSourceGroup,
+	}
+	if v.DefaultsGroup != core || v.Sources != wantSources {
 		t.Fatalf("after core %+v", v)
 	}
 	waitNode("core on node 2", id2, func(v apiv1.NodeAgentSettings) bool { return v.State == apiv1.AgentApplied && v.Effective == want })

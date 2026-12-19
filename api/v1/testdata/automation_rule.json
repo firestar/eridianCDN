@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.automation_rule/v1",
+  "schema": "eridian.automation_rule/v1",
   "id": "arule_04000000000000000000000004",
   "revision": 2,
   "name": "Drain senders on failing links",

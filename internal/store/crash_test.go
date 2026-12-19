@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Crash tests run a copy of the test binary that writes to the store and
@@ -16,7 +16,7 @@ import (
 // checkpoint), the closest portable stand-in for kill -9 or power loss of
 // the process. The parent then reopens the same files.
 
-const crashEnv = "MERIDIAN_STORE_CRASH_HELPER"
+const crashEnv = "ERIDIAN_STORE_CRASH_HELPER"
 
 func TestCrashHelper(t *testing.T) {
 	mode := os.Getenv(crashEnv)

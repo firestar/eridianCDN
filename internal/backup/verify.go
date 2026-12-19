@@ -2,15 +2,16 @@ package backup
 
 import (
 	"context"
+	"crypto/cipher"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // Check is one restore-validation step.
@@ -30,7 +31,10 @@ type Report struct {
 	Pending      []apiv1.SchemaMigration `json:"pending,omitempty"`
 	KeysIncluded bool                    `json:"keys_included"`
 	KeysVerified bool                    `json:"keys_verified"`
-	OK           bool                    `json:"ok"`
+	// StoredCredentials counts sealed stored credentials (v25); known
+	// only when the passphrase was given.
+	StoredCredentials int  `json:"stored_credentials,omitempty"`
+	OK                bool `json:"ok"`
 }
 
 func (r *Report) add(name string, ok bool, format string, args ...any) {
@@ -62,7 +66,7 @@ type VerifyOptions struct {
 // certificate pin and (with the passphrase) the CA key. It returns the
 // report and, when any check failed, a failed_precondition error.
 func Verify(ctx context.Context, archive string, opts VerifyOptions) (*Report, error) {
-	tmp, err := os.MkdirTemp(opts.TempDir, "meridian-verify-")
+	tmp, err := os.MkdirTemp(opts.TempDir, "eridian-verify-")
 	if err != nil {
 		return nil, apiv1.Wrap(apiv1.CodeInternal, err, "create verify directory")
 	}
@@ -74,14 +78,22 @@ func Verify(ctx context.Context, archive string, opts VerifyOptions) (*Report, e
 	return r, r.failure()
 }
 
+// unpacked holds decrypted archive secrets.
+type unpacked struct {
+	keyPEM  []byte
+	secrets *secretsBundle // stored credentials, nil if none
+}
+
 // unpack extracts archive into dir and validates it. On success it returns
-// the decrypted CA key PEM when the archive carries keys and pass is set.
-func unpack(ctx context.Context, archive, dir, pass string) (*Report, []byte, error) {
+// the decrypted CA key PEM and console cloud credentials when the archive
+// carries keys and pass is set.
+func unpack(ctx context.Context, archive, dir, pass string) (*Report, *unpacked, error) {
 	r := &Report{Archive: archive}
+	out := &unpacked{}
 	m, err := extract(ctx, archive, dir)
 	r.Manifest = m
 	if err != nil {
-		return r, nil, err
+		return r, out, err
 	}
 	r.add("archive", true, "%d members, digests match", len(m.Files)+1)
 	r.KeysIncluded = m.Keys != nil
@@ -89,7 +101,7 @@ func unpack(ctx context.Context, archive, dir, pass string) (*Report, []byte, er
 	st, err := store.Inspect(ctx, filepath.Join(dir, store.FileName))
 	if err != nil {
 		r.add("database", false, "%v", err)
-		return r, nil, nil
+		return r, out, nil
 	}
 	r.add("database", st.Integrity == "ok", "integrity %s, schema version %d", st.Integrity, st.Version)
 	sameHistory := st.Version == m.SchemaVersion && slices.Equal(st.Applied, m.Migrations)
@@ -103,8 +115,7 @@ func unpack(ctx context.Context, archive, dir, pass string) (*Report, []byte, er
 	default:
 		r.add("compatibility", true, "schema %d matches this build", st.Version)
 	}
-
-	var keyPEM []byte
+	var gcm cipher.AEAD
 	if m.ClusterCA != "" {
 		certPEM, err := os.ReadFile(filepath.Join(dir, caDir, enroll.CACertFile))
 		var pin string
@@ -121,14 +132,19 @@ func unpack(ctx context.Context, archive, dir, pass string) (*Report, []byte, er
 			case pass == "":
 				r.add("CA key", true, "encrypted (%s, %d iterations); supply the passphrase to verify it", k.KDF, k.Iterations)
 			default:
-				pt, err := openKey(pass, k, blob, m.ClusterCA)
+				var pt []byte
+				gcm, err = openGCM(pass, k)
+				if err == nil {
+					pt, err = openBlob(gcm, blob, keyAAD(m.ClusterCA))
+				}
 				if err == nil {
 					_, err = enroll.ParseCA(pt, certPEM)
 				}
 				if err != nil {
+					gcm = nil
 					r.add("CA key", false, "%v", err)
 				} else {
-					keyPEM, r.KeysVerified = pt, true
+					out.keyPEM, r.KeysVerified = pt, true
 					r.add("CA key", true, "decrypts and matches the CA certificate")
 				}
 			}
@@ -138,6 +154,37 @@ func unpack(ctx context.Context, archive, dir, pass string) (*Report, []byte, er
 	} else {
 		r.add("cluster CA", true, "none in backup (controller had not created one)")
 	}
+	if hasMember(m, memberSecrets) {
+		switch blob, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(memberSecrets, "controller/")))); {
+		case err != nil:
+			r.add("stored credentials", false, "%v", err)
+		case pass == "":
+			r.add("stored credentials", true, "encrypted; supply the passphrase to verify them")
+		case gcm == nil:
+			r.add("stored credentials", false, "cannot decrypt without the CA key")
+		default:
+			pt, err := openBlob(gcm, blob, secretsAAD(m.ClusterCA))
+			var sb *secretsBundle
+			if err == nil {
+				sb, err = decodeSecrets(pt)
+			}
+			if err != nil {
+				r.add("stored credentials", false, "%v", err)
+			} else {
+				out.secrets, r.StoredCredentials = sb, len(sb.Files)
+				r.add("stored credentials", true, "master key and %d stored credentials decrypt", len(sb.Files))
+			}
+		}
+	}
 	r.OK = r.failure() == nil
-	return r, keyPEM, nil
+	return r, out, nil
+}
+
+func hasMember(m apiv1.BackupManifest, name string) bool {
+	for _, f := range m.Files {
+		if f.Path == name {
+			return true
+		}
+	}
+	return false
 }

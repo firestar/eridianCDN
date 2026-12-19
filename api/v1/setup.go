@@ -21,8 +21,8 @@ const (
 	// SetupSingleHost enrolls the agent running in the controller's own
 	// process; the invitation never leaves the controller.
 	SetupSingleHost SetupMode = "single_host"
-	// SetupInvitation issues an invitation for `meridian enroll` on another
-	// host (incoming: the agent connects to Meridian).
+	// SetupInvitation issues an invitation for `eridian enroll` on another
+	// host (incoming: the agent connects to Eridian).
 	SetupInvitation SetupMode = "invitation"
 )
 
@@ -41,7 +41,7 @@ type ClusterSetup struct {
 	CompletedBy    string     `json:"completed_by,omitempty"` // usr_...
 }
 
-// Cluster is the cluster-wide settings document (meridian.cluster/v1,
+// Cluster is the cluster-wide settings document (eridian.cluster/v1,
 // resource "cluster", ID "main").
 type Cluster struct {
 	Schema    string       `json:"schema"`
@@ -99,7 +99,7 @@ func (c *Cluster) Validate() error {
 }
 
 // ClusterRequest names the cluster (PUT /api/v1/setup/cluster,
-// meridian.cluster_request/v1).
+// eridian.cluster_request/v1).
 type ClusterRequest struct {
 	Schema string `json:"schema"`
 	Name   string `json:"name"`
@@ -114,7 +114,7 @@ func (r *ClusterRequest) Validate() error {
 }
 
 // SetupJoinRequest starts (or restarts) the join step (POST
-// /api/v1/setup/join, meridian.setup_join_request/v1). Repeating it issues
+// /api/v1/setup/join, eridian.setup_join_request/v1). Repeating it issues
 // a new invitation and revokes the previous unused one.
 type SetupJoinRequest struct {
 	Schema string    `json:"schema"`
@@ -143,7 +143,7 @@ func (r *SetupJoinRequest) Validate() error {
 }
 
 // SetupShareRequest creates the first share and places it on the first
-// server (POST /api/v1/setup/share, meridian.setup_share_request/v1).
+// server (POST /api/v1/setup/share, eridian.setup_share_request/v1).
 // Repeating it after a partial failure reuses the share created before.
 type SetupShareRequest struct {
 	Schema string    `json:"schema"`
@@ -170,7 +170,7 @@ func (r *SetupShareRequest) Validate() error {
 }
 
 // SetupComplete finishes setup (POST /api/v1/setup/complete,
-// meridian.setup_complete/v1). Without SkipServers the first server must be
+// eridian.setup_complete/v1). Without SkipServers the first server must be
 // approved and hold the first share.
 type SetupComplete struct {
 	Schema      string `json:"schema"`
@@ -230,7 +230,7 @@ type SetupLocalNode struct {
 }
 
 // SetupWizard is the wizard's state (GET /api/v1/setup/wizard,
-// meridian.setup_wizard/v1), derived on every read.
+// eridian.setup_wizard/v1), derived on every read.
 type SetupWizard struct {
 	Schema    string      `json:"schema"`
 	Completed bool        `json:"completed"`
@@ -252,7 +252,7 @@ type SetupWizard struct {
 	Commands      []SetupCommand `json:"commands"`
 }
 
-// SetupJoin answers POST /api/v1/setup/join (meridian.setup_join/v1). For
+// SetupJoin answers POST /api/v1/setup/join (eridian.setup_join/v1). For
 // invitation mode Token and the enroll Commands carry the secret; show
 // them once.
 type SetupJoin struct {

@@ -1,35 +1,36 @@
-# Meridian production source — layout and contracts
+# Eridian source layout and contracts
 
-Single Go executable `meridian` (module `meridian`, Go 1.26). Third-party
+Single Go executable `eridian` (Go module path `eridian`, Go 1.26). Third-party
 dependencies: `modernc.org/sqlite` (pure-Go SQLite, keeps `CGO_ENABLED=0`),
 `golang.org/x/sys` (Windows service), `golang.org/x/crypto/ssh`
-(Meridian-initiated enrollment over SSH, card 22), `golang.org/x/crypto/acme`
-(managed certificates, card 27) and `github.com/quic-go/quic-go/http3`
-(pure-Go HTTP/3 edge listener, card 27).
+(controller-initiated enrollment over SSH), `golang.org/x/crypto/acme`
+(managed certificates), `github.com/quic-go/quic-go/http3`
+(pure-Go HTTP/3 edge listener) and the official MCP SDK
+`github.com/modelcontextprotocol/go-sdk` (with `github.com/google/jsonschema-go`;
+`eridian mcp stdio`, see `docs/mcp.md`).
 Roles: `controller`, `agent`, `lookup`, `edge`. One process runs one or more
-roles (single-host setups run all four). Previews in `previews/` are
-reference only and stay untouched.
+roles (single-host setups run all four).
 
 ## Build and run
 
 ```
-go build -trimpath -ldflags "-X meridian/internal/buildinfo.version=X.Y.Z \
-  -X meridian/internal/buildinfo.commit=<sha> -X meridian/internal/buildinfo.date=<RFC3339>" \
-  -o bin/meridian ./cmd/meridian
-meridian version [--json]
-meridian config example --role controller > meridian.json
-meridian config validate --config meridian.json [--json]
-meridian run --config meridian.json [--role agent,edge]
+go build -trimpath -ldflags "-X eridian/internal/buildinfo.version=X.Y.Z \
+  -X eridian/internal/buildinfo.commit=<sha> -X eridian/internal/buildinfo.date=<RFC3339>" \
+  -o bin/eridian ./cmd/eridian
+eridian version [--json]
+eridian config example --role controller > eridian.json
+eridian config validate --config eridian.json [--json]
+eridian run --config eridian.json [--role agent,edge]
 go test -race ./...            # go test ./api/v1 -args -update rewrites golden files
 ```
 
 Targets: linux/amd64, linux/arm64, windows/amd64 (`CGO_ENABLED=0`).
-Config path: `--config`, else `$MERIDIAN_CONFIG`, else
-`/etc/meridian/meridian.json` / `C:\ProgramData\Meridian\meridian.json`.
+Config path: `--config`, else `$ERIDIAN_CONFIG`, else
+`/etc/eridian/eridian.json` / `C:\ProgramData\Eridian\eridian.json`.
 
 Exit codes: 0 ok, 1 runtime error, 2 usage, 3 invalid configuration.
 
-## Configuration (`meridian.config/v1`, JSON)
+## Configuration (`eridian.config/v1`, JSON)
 
 Strict: unknown fields rejected, all problems reported together with field
 paths. Role sections may be present for disabled roles (packages ship one file,
@@ -42,22 +43,22 @@ the controller node listener (always TLS); no URL credentials.
 Data layout: `<data_dir>/controller` (controller state), `<data_dir>/node`
 (node identity, indexes). Created 0700 at start.
 
-Agent share roots (card 05): `agent.roots: [{"share_id", "path"}]` (absolute,
+Agent share roots: `agent.roots: [{"share_id", "path"}]` (absolute,
 clean, non-overlapping, outside `data_dir`), `agent.scan_interval` 10s–24h
 (default 10m, full reconcile period).
-Replication (card 10): `agent.advertise` (host:port peers reach `agent.listen`
+Replication: `agent.advertise` (host:port peers reach `agent.listen`
 at; default `listen` when its host is specific, else `:port` completed by the
 controller with the node's source address), `agent.transfer.concurrency`
 (1–64, default 4), `agent.transfer.min_free_bytes` (default 256 MiB).
-Edge listeners (card 11): `edge.listen` (plain HTTP) and/or `edge.tls_listen`
+Edge listeners: `edge.listen` (plain HTTP) and/or `edge.tls_listen`
 (HTTPS; optional `edge.certificates: [{"cert_file", "key_file"}]`, absolute
 PEM paths, loaded when `edge.https` starts and re-read every 10s when they
-change; managed/imported certificates come from the controller, card 27).
+change; managed/imported certificates come from the controller).
 `edge.quic_listen` (UDP host:port, needs `tls_listen`) runs HTTP/3;
 `edge.public_https_port` overrides the port used in redirects and Alt-Svc.
 Controller `controller.acme {directory_url, email, accept_terms, ca_file}`
-enables managed certificates (card 27).
-`edge.capacity_bytes_per_second` (card 13, ≥0, 0 = 1 Gbit/s) is reported to
+enables managed certificates.
+`edge.capacity_bytes_per_second` (≥0, 0 = 1 Gbit/s) is reported to
 lookups for utilization and round robin weights.
 
 ## Node inventory (`internal/inventory`)
@@ -67,13 +68,13 @@ Index `<data_dir>/node/inventory.db` (modernc.org/sqlite, pure Go, WAL).
 directories on inotify / ReadDirectoryChangesW hints, retries unsettled files
 after `Settle` (2s), and fully reconciles every `scan_interval`. Each committed
 batch with a visible change is one generation; `Index.Inventory` /
-`Index.WriteInventory` (streaming) export full or delta `meridian.inventory/v1`
+`Index.WriteInventory` (streaming) export full or delta `eridian.inventory/v1`
 documents (`ErrUpToDate`, `failed_precondition` below the tombstone floor or
 ahead of current, `unavailable` before the first full scan).
 `Index.Subscribe` delivers per-generation change hints. Excluded paths
 (unportable names, case collisions, escaping symlinks, special files,
 unreadable) are listed by `Index.Issues`. Writers of in-progress files use the
-`inventory.PartialPrefix` (`.meridian-partial-`) name prefix; such names are
+`inventory.PartialPrefix` (`.eridian-partial-`) name prefix; such names are
 never indexed. Unavailable roots fail the scan without tombstoning.
 
 `internal/lifecycle.Group` starts services in role order controller → agent →
@@ -85,9 +86,9 @@ stops the rest and exits 1. HTTP listeners (`internal/httpapi.Server`) report
 
 ## Controller store (`internal/store`)
 
-One SQLite file `<data_dir>/controller/meridian.db` (`store.Path`), WAL,
-`synchronous=FULL`, file 0600, `application_id` "MRDN". Single owner:
-`meridian.db.lock` holds an exclusive SQLite lock for the process lifetime
+One SQLite file `<data_dir>/controller/eridian.db` (`store.Path`), WAL,
+`synchronous=FULL`, file 0600, `application_id` "ERDN". Single owner:
+`eridian.db.lock` holds an exclusive SQLite lock for the process lifetime
 (`store.ErrLocked`, code `unavailable`); the OS frees it on crash.
 Service `controller.store` runs first in the controller (opens, migrates,
 `RecoverJobs`, stops last); others wait on `Service.Ready()` then
@@ -129,7 +130,7 @@ opens its listener only once the store is ready.
   (256-bit, only its SHA-256 stored in `auth_bootstrap`), written 0600 to
   `<data_dir>/controller/bootstrap-token` after commit and logged by path
   (never by value) with the setup URL. Valid 24h; expired or lost tokens are
-  rotated within a minute. `POST /api/v1/setup/owner` (`meridian.owner_setup/v1`)
+  rotated within a minute. `POST /api/v1/setup/owner` (`eridian.owner_setup/v1`)
   checks the token before hashing, then in one transaction re-checks it,
   creates the `user` resource (role `owner`), credential and session and
   marks the token used — concurrent or replayed calls get `conflict`,
@@ -139,14 +140,14 @@ opens its listener only once the store is ready.
   `pbkdf2-sha256$iter$salt$key` (stdlib, no new dependency); weaker hashes
   are upgraded on sign-in. Policy 12 chars – 1024 bytes. Hashing is bounded by
   a CPU-sized semaphore; unknown emails verify a dummy hash.
-- Sign-in: `POST /api/v1/session` (`meridian.login/v1`). Same error for
+- Sign-in: `POST /api/v1/session` (`eridian.login/v1`). Same error for
   unknown user / bad password / disabled. Throttle (in memory): 5 failures per
   client IP+email or 20 per IP in 15m → `resource_exhausted` + `Retry-After`.
-- Sessions: 256-bit cookie `meridian_session` (`__Host-meridian_session`
+- Sessions: 256-bit cookie `eridian_session` (`__Host-eridian_session`
   + Secure when served over TLS or `public_url` is https), HttpOnly,
   SameSite=Strict, Path=/. Only SHA-256 stored (`auth_sessions`, `ses_` IDs).
   Idle 12h (last-seen written at most once a minute), absolute 7d, revoked
-  rows kept 30d. `GET /api/v1/session` → `meridian.session/v1`;
+  rows kept 30d. `GET /api/v1/session` → `eridian.session/v1`;
   `DELETE /api/v1/session` revokes (logout). Disabled users lose sessions on
   next request.
 - CSRF: every non-GET/HEAD/OPTIONS `/api` request is refused if
@@ -161,20 +162,20 @@ opens its listener only once the store is ready.
   (including unknown paths) is 401 without a session. Handlers gate with
   `auth.Require(Permission, h)`. Denials are audited `access.denied`.
   `GET /api/v1/events` (`audit.read`) pages the audit log (`after`,
-  `limit`, `type`, `subject_kind`, `subject_id`; card 21 adds `user=<usr_>`
+  `limit`, `type`, `subject_kind`, `subject_id`, and `user=<usr_>`
   — events the user caused or that are about them — and `order=desc` with
   `before=<seq>` paging; next_cursor is then the `before` value).
-- Accounts views (card 21): `POST /api/v1/users/{id}/permissions/preview`
-  (`team.manage`, body `meridian.user_update/v1`) and
+- Accounts views: `POST /api/v1/users/{id}/permissions/preview`
+  (`team.manage`, body `eridian.user_update/v1`) and
   `POST /api/v1/team/invitations/preview` (`team.manage`, body
-  `meridian.team_invitation_request/v1`) return
-  `meridian.effective_permissions/v1` without storing anything; the member
+  `eridian.team_invitation_request/v1`) return
+  `eridian.effective_permissions/v1` without storing anything; the member
   preview runs the same customer and last-owner checks as the write.
   `GET /api/v1/users/{id}/activity` (`audit.read`) and
   `GET /api/v1/me/activity` (every signed-in user, own events only) return
   newest-first access history (`before`, `limit`). The user filter has no
   index: a reverse scan stops after `limit` matches.
-- Effective permission (card 20, `authorize.go`) = active status ∧ role
+- Effective permission (`authorize.go`) = active status ∧ role
   grant (`rolePermissions`; owners hold all) ∧ scope. Users have scope
   `infrastructure` (default; owners always) or `customers` + `customer_ids`.
   Customer-scoped users keep only the scopable grants `customer.read|edit`,
@@ -184,7 +185,7 @@ opens its listener only once the store is ready.
   Everything else (`cluster.*`, `audit.read`, `team.*`, `customer.manage`,
   `setup.manage`) needs infrastructure scope; creating/deleting customers
   and changing their domains/share links/quota need `customer.manage` with
-  infrastructure scope (`a.RequireInfrastructure`). Card 41 adds two more
+  infrastructure scope (`a.RequireInfrastructure`). Two more
   infrastructure-only changes: lifting or rewording a customer suspension
   (scoped members may only suspend; If-Match must match the revision the
   handler checked), and setting or redirecting a proxy endpoint's
@@ -196,7 +197,7 @@ opens its listener only once the store is ready.
   sessions at the next request (Authenticate reloads the user).
   `Session.permissions` lists effective permissions for the console
   (`web/src/access.ts` hides sections and controls; the API still enforces).
-- Team (card 20, `team.go`, `me.go`, `mfa.go`, `team_http.go`; migration 6
+- Team (`team.go`, `me.go`, `mfa.go`, `team_http.go`; migration 6
   `team`): invitations (`tinv_`, token hash only, default 7 d, max 30 d,
   one pending per email, single use in the accept transaction; console link
   `/invite#token=…`; an invitation also dies once its creator is removed,
@@ -216,12 +217,34 @@ opens its listener only once the store is ready.
   (not their own). Routes listed in `team_http.go`. Browser fixture:
   `go run ./tools/teamfixture` (127.0.0.1:7490, TOTP helper :7491).
 - Audit events: `setup.token_issued|rejected|completed`, `user.created|
-  updated|deleted`, `session.created|login_failed|revoked`, `access.denied`,
+- API credentials (`credentials.go`, `credentials_http.go`;
+  migration 10 `api_credentials`): per-user bearer secrets
+  `erdk1_<43 base64url>` (`apic_` IDs, SHA-256 only in
+  `auth_api_credentials`, last 4 chars kept as hint) for scripts and the MCP
+  bridge. `Protect` authenticates any request carrying `Authorization`
+  by credential (cookie ignored, no CSRF; Origin checks still apply) and
+  refuses `/api/v1/session*`, `/api/v1/me*`, `/api/v1/setup*`,
+  invitation lookup/accept and every `/api-credentials` route. Effective
+  permission = credential grants ∩ owner's current `Allowed` (role, status,
+  scope), re-evaluated per request through `Principal.allowed` in
+  `Require`, `CheckCustomer` and `RequireInfrastructure`; customer reach is
+  the owner's scope. `PrincipalFrom` hides a credential principal from
+  handlers not behind `Require`, so ungated routes stay session-only.
+  Default grants are the read set the owner holds; `team.manage` and
+  `setup.manage` are never grantable. Create/rotate need a browser session,
+  CSRF, current password and (MFA on) a TOTP/recovery code. Expiry 1–365 d
+  (default 90), max 25 live per user, rotation keeps ID/grants and kills
+  the old secret at once, disable/removal of the owner revokes (removal
+  deletes rows), password change and logout do not. Ended rows are pruned
+  after 30 d. Event redaction also catches `erdk1_` anywhere in values.
+  Full contract: `docs/api-credentials.md`.
+- Audit events: `setup.token_issued|rejected|completed`, `user.created|
+  updated|deleted`, `session.created|login_failed|revoked`, `access.denied`
+  (credential requests add `via=api_credential`, `via_id=apic_…`),
   `team.invitation_created|accepted|revoked|rejected`,
   `user.password_changed|mfa_setup_started|recovery_codes_regenerated|
-  reauth_failed` — with client IP and user agent, never passwords, tokens,
-  MFA seeds or recovery codes.
-
+  reauth_failed`, `api_credential.created|rotated|revoked` — with client IP
+  and user agent, never passwords, tokens, MFA seeds or recovery codes.
 ## Node enrollment and identity (`internal/enroll`)
 
 Controller listener `controller.node_listen` (optional config; without it no
@@ -229,17 +252,17 @@ node can enroll) serves only `/healthz` and `/node/v1/*` over TLS 1.3 with a
 mandatory client certificate. Cluster CA: ECDSA P-256, 20 years,
 `<data_dir>/controller/ca/{ca.key (0600), ca.crt}`; created on first start,
 never silently replaced (a half-present CA refuses to start). The controller
-certificate is issued in memory by the CA for DNS name `meridian-controller`
+certificate is issued in memory by the CA for DNS name `eridian-controller`
 (ServerAuth only) and renewed after 2/3 of its life. Agents verify it
 against the pinned CA and that name, not the URL host.
 
 - Invitations (`enroll_invitations`, migration 3): single use, expiring
   (default 1h, 5m–7d), only SHA-256 of the 256-bit secret stored. Token
-  `mrdn1.<secret>.<CA SPKI sha256 hex>`; the pin lets the agent authenticate
+  `erdn1.<secret>.<CA SPKI sha256 hex>`; the pin lets the agent authenticate
   the controller before sending the token. API (session + CSRF):
   `POST/GET /api/v1/invitations` (`cluster.edit`/`cluster.read`),
   `DELETE /api/v1/invitations/{id}` (unused only).
-- Enroll: `meridian enroll --token|--token-file|$MERIDIAN_ENROLL_TOKEN`
+- Enroll: `eridian enroll --token|--token-file|$ERIDIAN_ENROLL_TOKEN`
   generates an ECDSA key in `<data_dir>/node/identity/node.key` (0600) and
   presents it as a self-signed client certificate; the TLS handshake proves
   possession. `POST /node/v1/enroll` creates `node` resource pending/held and
@@ -251,8 +274,8 @@ against the pinned CA and that name, not the URL host.
   revoked_identity|wrong_cluster|malformed_token`) and throttled per IP
   (30/15m).
 - Approve: `POST /api/v1/nodes/{id}/approve` with `If-Match` and
-  `meridian.node_approval/v1` repeating the fingerprint printed by
-  `meridian enroll` (identity confirmation; mismatch → `failed_precondition`
+  `eridian.node_approval/v1` repeating the fingerprint printed by
+  `eridian enroll` (identity confirmation; mismatch → `failed_precondition`
   + `node.approval_rejected`). Only pending nodes; delivery stays held.
   `GET /api/v1/nodes[?membership=]`, `GET /api/v1/nodes/{id}` (ETag).
 - Certificates: `GET /node/v1/enrollment` returns status; an approved node
@@ -267,7 +290,7 @@ against the pinned CA and that name, not the URL host.
   revoked, delivery held, all certificates revoked at once. Node-listener
   calls check revocation per request (`AuthenticateNode`/`RequireNode` for
   later endpoints; long-lived streams must re-check). The agent sees
-  `revoked`, deletes its certificate and `meridian enroll` with a new
+  `revoked`, deletes its certificate and `eridian enroll` with a new
   invitation discards the identity and enrolls a new node.
 - Agent loop `node.enroll` (any node role): polls 15s while pending, checks
   status every 5m, retries an unreachable controller with backoff ≤1m; never
@@ -277,9 +300,9 @@ against the pinned CA and that name, not the URL host.
   approval_rejected|revoked|certificate_issued|certificate_rotated`,
   `enroll.rejected`, plus `node.created|updated`. Never secrets or PEM.
 
-## Meridian-initiated enrollment (`internal/enroll/remote`, card 22)
+## Controller-initiated enrollment (`internal/enroll/remote`)
 
-Direction is relative to Meridian: the controller connects out to a target
+Direction is relative to Eridian: the controller connects out to a target
 listed in `controller.remote_enroll.targets` (the API names targets, never
 addresses, so it cannot be used to reach arbitrary hosts), verifies the
 host identity against the pinned `host_key` before sending credentials or
@@ -291,47 +314,47 @@ fingerprint the enrollment shows (callback approval).
 ```json
 "controller": { "node_listen": "0.0.0.0:7404", "remote_enroll": {
   "callback_url": "https://ctl.example.internal:7404",
-  "package_dir": "/var/lib/meridian/packages",
+  "package_dir": "/var/lib/eridian/packages",
   "trusted_keys": ["ed25519:<base64>"],
   "credentials": [
-    {"name": "deploy", "kind": "ssh_key", "user": "deploy", "key_file": "/etc/meridian/creds/deploy_ed25519"},
-    {"name": "win", "kind": "winrm_basic", "user": "Administrator", "password_file": "/etc/meridian/creds/win.pass"}],
+    {"name": "deploy", "kind": "ssh_key", "user": "deploy", "key_file": "/etc/eridian/creds/deploy_ed25519"},
+    {"name": "win", "kind": "winrm_basic", "user": "Administrator", "password_file": "/etc/eridian/creds/win.pass"}],
   "targets": [
     {"name": "sfo-07", "transport": "ssh", "address": "10.0.7.7:22", "host_key": "SHA256:<ssh-keygen -lf>",
-     "credential": "deploy", "become": "sudo", "os": "linux", "arch": "amd64", "package": "meridian_1.2.3_amd64.deb"},
+     "credential": "deploy", "become": "sudo", "os": "linux", "arch": "amd64", "package": "eridian_1.2.3_amd64.deb"},
     {"name": "win-01", "transport": "winrm", "address": "10.0.8.1:5986", "host_key": "sha256:<cert sha256>",
-     "credential": "win", "package": "Meridian-Node-1.2.3-x64.msi", "roles": ["agent", "edge"]},
-    {"name": "edge-pre", "transport": "agent", "address": "edge.example:7405", "host_key": "sha256:<meridian identity>"}]}}
+     "credential": "win", "package": "Eridian-Node-1.2.3-x64.msi", "roles": ["agent", "edge"]},
+    {"name": "edge-pre", "transport": "agent", "address": "edge.example:7405", "host_key": "sha256:<eridian identity>"}]}}
 ```
 Preinstalled node: `"accept_enrollment": {"listen": "0.0.0.0:7405", "controller_ca": "sha256:<CA pin>"}`
 (the CA pin is the last part of any invitation token). `concurrency` bounds
 simultaneous attempts (default 4, ≤64).
 - Transports: `agent` — a preinstalled node with `accept_enrollment
   {listen, controller_ca}` serves `POST /agent/v1/enroll`
-  (`meridian.agent_enroll_request/v1`, service `node.accept_enroll`) with a
+  (`eridian.agent_enroll_request/v1`, service `node.accept_enroll`) with a
   self-signed certificate of its node key; the controller pins that key
-  (`meridian identity` prints it, created on demand) and presents its
+  (`eridian identity` prints it, created on demand) and presents its
   CA-issued controller certificate, which the node checks against the
   pinned cluster CA (and the token's CA pin). `ssh` — OpenSSH
   `SHA256:` host key pin (no TOFU/known_hosts), key or password credential,
   optional `become: sudo` (`sudo -n`), installs a signed `.deb`/`.rpm`.
   `winrm` — HTTPS only, SHA-256 pin of the listener certificate, Basic
   auth (local admin; enable Basic on the HTTPS listener), installs the
-  signed MSI (`START_SERVICE=0`, then `meridian enroll`, `meridian service
+  signed MSI (`START_SERVICE=0`, then `eridian enroll`, `eridian service
   start`). NTLM/Kerberos are not implemented.
 - Packages: `package_dir/<name>` + `<name>.sig` = base64 Ed25519 signature
-  of `meridian.package/v1\n<name>\nsha256:<hex>\n`, checked against
+  of `eridian.package/v1\n<name>\nsha256:<hex>\n`, checked against
   `trusted_keys` (`ed25519:<base64>`) before connecting; the hash the host
   computes after upload must match before install. `tools/signpkg`
   (`genkey|sign|verify`) makes test keys and signatures.
 - Secrets: credentials are file references (`key_file`, `passphrase_file`,
   `password_file`, owner-only permissions enforced on Unix) read per
   attempt. The token travels only on stdin into a 0600 file inside a
-  private `mktemp` directory, is deleted right after `meridian enroll`, and
+  private `mktemp` directory, is deleted right after `eridian enroll`, and
   the directory is removed after every attempt (also on cancel/shutdown;
   result in `cleanup`). Nothing secret reaches the resource, job payload
   or events.
-- State: resource `remote_enrollment` (`renr_`, `meridian.remote_enrollment/v1`)
+- State: resource `remote_enrollment` (`renr_`, `eridian.remote_enrollment/v1`)
   driven by durable jobs `enroll.remote` (lease 2m, heartbeat; dedupe key per
   target, so one run per target). States `queued → connecting → installing →
   enrolling → awaiting_approval`, derived `approved`/`rejected` from the node,
@@ -377,7 +400,7 @@ with the wire `code`, revisions travel as `If-Match`/`ETag`, and responses are
 schema-checked like `v1.CheckSchema`. Feature views add sections/areas in
 `web/src/nav.ts` (also feeds search).
 
-Accounts and My account (card 21, `web/src/accounts/`): `/accounts#customers|
+Accounts and My account (`web/src/accounts/`): `/accounts#customers|
 team|cloud` (tabs follow `Session.permissions`; customer-scoped members see
 Customers only, listed by the API's scope), details at
 `/accounts/customers/{id}` (ownership/quota edit with an impact review that
@@ -396,14 +419,14 @@ Service `controller.control` (after `controller.enroll`) and node service
 `node.control` (every node process, after `node.enroll`). One outbound
 HTTPS long poll per node on the mutual-TLS node listener:
 `POST /node/v1/control` (`enroll.RequireNode`, re-authenticated per
-request, so revocation is immediate) with `meridian.heartbeat/v1` →
-`meridian.control/v1`. The controller answers at once when the node's
+request, so revocation is immediate) with `eridian.heartbeat/v1` →
+`eridian.control/v1`. The controller answers at once when the node's
 desired snapshot revision differs from `applied_revision` (snapshot
 included) or the agent has not seen this controller boot yet, otherwise
 holds the request up to `heartbeat_seconds` (25s) and wakes it on change.
 The next request is heartbeat, acknowledgment and poll at once.
 
-- Snapshots (`meridian.cluster_snapshot/v1`): per node — its
+- Snapshots (`eridian.cluster_snapshot/v1`): per node — its
   `NodeIdentity` (membership, delivery, maintenance), site and groups.
   Rebuilt whenever the event log's `LastSeq` advances (checked every 1s,
   and synchronously after this package's own writes); a node's revision
@@ -413,8 +436,8 @@ The next request is heartbeat, acknowledgment and poll at once.
   controller) and persist it in `<data_dir>/node/control/snapshot.json`;
   the last known state stays in force through partitions and restarts.
   Feature cards add snapshot fields additively in `control.build`.
-  Feature cards add snapshot fields additively in `control.build`.
-  Rebuilds (card 40) build every node's snapshot in parallel and outside
+  Features add snapshot fields additively in `control.build`.
+  Rebuilds build every node's snapshot in parallel and outside
   the node-state lock, so heartbeats and health reads keep flowing; this
   package's writes call `reconcileCovering`, which returns once any
   rebuild that read the log after the write finished (concurrent writers
@@ -423,7 +446,7 @@ The next request is heartbeat, acknowledgment and poll at once.
   nodes that were online get 60s from the restart before they are flagged.
   Heartbeat details are flushed every 30s; transitions are written at once.
 - Agent loop: waits for an approved identity with a certificate; capped,
-  jittered backoff 1s→10s forever (card 40: was 1m, which let reconnects
+  jittered backoff 1s→10s forever (a longer cap let reconnects
   after a restart or healed partition run past the 60s stale grace); ≥1s between requests unless
   acknowledging; `Nudge()` sends a heartbeat now; probes (`AddProbe`,
   e.g. inventory) give `status`/`checks`; `InFlight` drives drain.
@@ -446,10 +469,10 @@ The next request is heartbeat, acknowledgment and poll at once.
   `site.*`, `group.*`.
 ## Backup, upgrade and recovery (`internal/backup`)
 
-Operator guide: `docs/backup-upgrade-recovery.md`. `meridian backup
-create|verify|restore`, `meridian upgrade check`.
+Operator guide: `docs/backup-upgrade-recovery.md`. `eridian backup
+create|verify|restore`, `eridian upgrade check`.
 
-- Archives: gzip tar, `manifest.json` first, then `controller/meridian.db`
+- Archives: gzip tar, `manifest.json` first, then `controller/eridian.db`
   (`store.SnapshotFile` = `VACUUM INTO`, one read transaction, online-safe),
   `controller/ca/ca.crt`, `controller/ca/ca.key.enc` (passphrase ≥ 12 chars,
   PBKDF2-SHA256 600k, AES-256-GCM, AAD bound to CA pin). Verify/Restore
@@ -476,7 +499,7 @@ create|verify|restore`, `meridian upgrade check`.
 
 Replication only: no share or membership write touches node delivery,
 creates services or emits anything but `share.*` / `share_member.*` events
-(publication is card 11). Controller `shares.Service` (routes only, no
+(publication is separate, see below). Controller `shares.Service` (routes only, no
 lifecycle service; `Options.Reports` = `control.Service.ShareReports`,
 `Changed` = `control.Service.Notify`). Session + CSRF, `cluster.read` /
 `cluster.edit`:
@@ -502,7 +525,7 @@ lifecycle service; `Options.Reports` = `control.Service.ShareReports`,
   membership rejects static `agent.roots` share IDs and overlaps with the data
   dir, static roots or earlier-accepted shares (symlinks resolved, checked
   before any write), then requires a listable folder, writable (temp
-  `.meridian-partial-probe-*`) for receiving roles. A missing folder is
+  `.eridian-partial-probe-*`) for receiving roles. A missing folder is
   created (leaf only, parent must exist) only for a receiving membership never
   accepted at that path. Accepted folders persist in
   `<data_dir>/node/shares.json`; one that later vanishes stays a root as
@@ -510,12 +533,12 @@ lifecycle service; `Options.Reports` = `control.Service.ShareReports`,
   `heartbeat.shares` (controller audits `share_member.state_changed`) and the
   `shares` health check (degraded on rejected/unavailable).
   `Node.TransfersAllowed` (accepted ∧ ¬paused ∧ schedule) and `Node.Share`
-  (policy incl. bandwidth) are the hooks for card 10.
+  (policy incl. bandwidth) are the hooks for replication.
 - Inventory: `inventory.Service.Source` supervises roots at run time (removed
   root → index entries dropped, files untouched; path or exclusion change →
   full rescan); `Options.Exclude` skips excluded paths (tombstones indexed
   ones, never descends excluded dirs).
-## Replication between nodes (`internal/transfer`, card 10)
+## Replication between nodes (`internal/transfer`)
 
 Content moves node↔node only; the controller just tells members who their
 peers are. Agents report `heartbeat.peer_address` (`agent.PeerAddress`);
@@ -524,7 +547,7 @@ the controller stores it as `node.peer_address` (audit
 of a share on an approved node in `snapshot.shares[].peers` (`SharePeer`:
 node, role, address). A revoked node drops out with the next snapshot.
 
-**Share peer sets (card 40 follow-up).** Agents that send
+**Share peer sets.** Agents that send
 `heartbeat.capabilities: ["peer_sets"]` get memberships with
 `snapshot.shares[].peer_set: true` and no inline `peers`; each share's
 members are one shared document (`internal/control/peerset.go`) with its
@@ -543,7 +566,7 @@ Change log 4096 entries per share (older acks, other epochs, or deltas ≥
 half the set get the full set; an ack whose hash matches the current set
 only moves epoch/revision). Each set's epoch, revision, member entry
 fingerprints and last 512 log entries are persisted in
-`control_peer_sets` (migration 9, follow-up 2) in the rebuild's
+`control_peer_sets` (migration 9) in the rebuild's
 transaction, before any agent is sent the revision; a restarted
 controller (also after SIGKILL) keeps the epoch, diffs the rebuilt sets
 against the fingerprints (changes while down become one more revision)
@@ -564,9 +587,9 @@ change triggers one rebuild.
   (`read_write`/`receive_only`), this member sends (`read_write`/
   `send_only`) and `shares.Node.TransfersAllowed` (active, unpaused,
   schedule); else `permission_denied` / `unavailable`.
-- `GET /peer/v1/shares/{share}/inventory?base=N` → `meridian.inventory/v1`
+- `GET /peer/v1/shares/{share}/inventory?base=N` → `eridian.inventory/v1`
   (streamed; 304 when current; `failed_precondition` → full resync).
-  `GET .../manifest?path=&hash=` → `meridian.file_manifest/v1` (SHA-256 per
+  `GET .../manifest?path=&hash=` → `eridian.file_manifest/v1` (SHA-256 per
   chunk; chunk size = `ChunkSize(size)`, 4 MiB doubling so ≤16384 chunks;
   LRU-cached). `GET .../chunk?path=&hash=&index=` → raw bytes. Only the
   indexed version is served; a file whose size/mtime moved since indexing,
@@ -579,10 +602,10 @@ change triggers one rebuild.
   `remote`, `pending`; deltas must start at the held generation, whole
   document in one transaction). Changed paths become durable `pending`
   work, re-planned hourly (repairs lost files). Version choice: version
-  vectors, conflicts, deletions and retention (card 24, section below).
+  vectors, conflicts, deletions and retention (section below).
   Symlinks are not replicated; directories are created.
 - Download (`agent.transfer.concurrency` at once): staging in
-  `<share root>/.meridian-partial-staging/<hex>.part` + `.manifest` (never
+  `<share root>/.eridian-partial-staging/<hex>.part` + `.manifest` (never
   indexed; same volume, so promotion is a rename). Resume re-verifies the
   existing prefix chunk by chunk and keeps the longest valid prefix (torn
   writes discarded). Each chunk is verified before the next; a bad chunk
@@ -606,9 +629,9 @@ change triggers one rebuild.
   (disk full, unreachable, corrupt, conflict). Staging files of versions no
   longer pending are swept after 24h.
 - Limits: every receiver polls every sending peer's inventory (placement,
-  card 12, decides what it fetches and prefers local sources); NAT
+  decides what it fetches and prefers local sources); NAT
   traversal not handled (peers need a reachable address).
-## Replica placement and repair (`internal/placement`, card 12)
+## Replica placement and repair (`internal/placement`)
 
 Replication only (no effect on publication). `share.policy.placement`
 (`SharePlacement`, nil = full replication on every receiving member):
@@ -640,11 +663,11 @@ Replication only (no effect on publication). `share.policy.placement`
   `ReplanGap` (1m) per share; hourly replan still repairs local losses.
   Under hashed placement it also polls the receiving peers of its own
   zone, and a receiving member serves its inventory, manifests and chunks
-  to the share's receivers. Card 12b: receiving peers whose inventory
+  to the share's receivers. Receiving peers whose inventory
   (confirmed within 5m) lists exactly the version senders decided (same
   hash and size) are fallback sources ranked after available senders and
   before lost ones, so copies are repaired when every sender is lost.
-  They never take part in version decisions (card 24).
+  They never take part in version decisions.
 - Surplus and eviction (prior copies kept until verified): every
   `EvictInterval` (30s) a batch of ≤2000 local files is classified; copies
   this eligible node no longer holds are marked in `transfer.db` table
@@ -655,13 +678,13 @@ Replication only (no effect on publication). `share.policy.placement`
   another available sending member with this version, and the file still
   matches its index row. ≤64 removals per pass. Each is recorded in
   `evicted` first; such tombstones are not user deletions (a later
-  reassignment fetches the version again; card 24 must not propagate
+  reassignment fetches the version again; conflict handling must not propagate
   them). State schema v2 adds both tables.
 - Bounded repairs: only the lost member's paths move; downloads share
   `agent.transfer.concurrency`; replans rate-limited; eviction batches
   bounded. Disk pressure: existing free-space check (`resource_exhausted`,
   retry 1m, health degraded) per receiver; others continue.
-- Local loss (card 40, `Replicator.repairLocal`): each step compares the
+- Local loss (`Replicator.repairLocal`): each step compares the
   share's local index generation with the last one seen; deletions in
   that local delta that some peer holds are queued at once
   (`state.markPaths`), so a file removed locally is fetched again within
@@ -672,8 +695,8 @@ Replication only (no effect on publication). `share.policy.placement`
   `free_bytes` (folder volume), `pending`, `surplus` (refreshed every
   10s; `Replicator.Reports` wraps `shares.Node.Reports`).
 - API (session, `cluster.read`): `GET /api/v1/shares/{id}/placement` and
-  `POST /api/v1/shares/{id}/placement/plan` (`meridian.placement_plan_request/v1`,
-  dry run, nothing written) → `meridian.share_placement/v1`: mode, logical
+  `POST /api/v1/shares/{id}/placement/plan` (`eridian.placement_plan_request/v1`,
+  dry run, nothing written) → `eridian.share_placement/v1`: mode, logical
   bytes/files (largest member report), full vs planned bytes, per zone
   members/eligible/available/lost, copies vs effective copies,
   `insufficient`, planned bytes, per node expected bytes (logical × copies
@@ -681,7 +704,7 @@ Replication only (no effect on publication). `share.policy.placement`
   `over_capacity` (bytes still to place > free), lost reason; summary
   `under_replicated`, `insufficient_zones`, `over_capacity_nodes`. Only
   members on approved nodes count.
-## Conflicts, tombstones, retention and restore (`internal/transfer`, card 24)
+## Conflicts, tombstones, retention and restore (`internal/transfer`)
 
 Multi-writer shares order versions by **version vector**, never by clock,
 so clock skew and members rejoining after an outage cannot replace content
@@ -722,11 +745,11 @@ they have not seen.
 - Retention (`policy.retention`, days + versions, zero keeps none): a file
   replaced by a peer version, removed by a peer deletion, or replaced by a
   restore/resolution is first hard-linked (copied where links fail) into
-  `<share root>/.meridian-partial-versions/<id>` (never indexed, served or
+  `<share root>/.eridian-partial-versions/<id>` (never indexed, served or
   replicated) and recorded in `retained`. Every `MaintainInterval` (30s)
   versions older than `days` or beyond the newest `versions` per path are
   deleted; unrecorded files there are swept after 1h.
-- Operator actions (`meridian.share_action_request/v1`, controller only
+- Operator actions (`eridian.share_action_request/v1`, controller only
   stores and delivers; content stays on members): `restore` (retained
   version ID) and `resolve` (conflict ID; `keep_both` | `keep_current`:
   copy retained then deleted | `keep_copy`: verified copy replaces the
@@ -745,20 +768,20 @@ they have not seen.
   first), `conflict_count`, `versions` (≤200), `version_count`,
   `retained_bytes`. Conflicts whose copy was deleted are settled
   automatically. API (session): `GET /api/v1/shares/{id}/conflicts`
-  (`meridian.share_conflicts/v1`), `GET …/versions?node_id=&path=`
-  (`meridian.share_versions/v1`), `GET|POST …/actions`, `GET
-  …/actions/{action}` (`meridian.share_action/v1`; POST needs
+  (`eridian.share_conflicts/v1`), `GET …/versions?node_id=&path=`
+  (`eridian.share_versions/v1`), `GET|POST …/actions`, `GET
+  …/actions/{action}` (`eridian.share_action/v1`; POST needs
   `cluster.edit`).
 - Limits: deletions and edits made by users while a member is offline are
   only detected once it rescans; folders are deleted only once empty
   (retried); a conflict copy name collision with a user file reuses the
-  existing file. Console views are card 25.
+  existing file. Console views are described below.
 
-## Share management and placement views (console Shares, card 25)
+## Share management and placement views (console Shares)
 
 - Code: `web/src/shares/` (`SharesPage`, `ShareDetail`, `Members`,
   `Placement`, `Conflicts`, pure helpers in `model.ts`) and
-  `web/src/api/shares.ts` (wire types and calls for the card 09/12/24
+  `web/src/api/shares.ts` (wire types and calls for the
   endpoints; kept apart from `api/client.ts`). No new server API.
 - `/shares`: list with search, state filter (active, paused, no members,
   under-replicated, open conflicts) and per-share health from
@@ -780,7 +803,7 @@ they have not seen.
   to full puts every file on both, no service exists and nodes stay held.
   `tools/fleetfixture` agents report placement figures, conflicts,
   versions and action results for browser checks.
-## Published services and edge serving (`internal/publish`, card 11)
+## Published services and edge serving (`internal/publish`)
 
 Publication is explicit and separate from replication: content leaves only
 through a service. Controller `publish.Service` (routes only; `Changed` =
@@ -789,7 +812,7 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
 
 - `GET/POST /api/v1/services`, `GET/PUT/DELETE /api/v1/services/{id}`
   (If-Match; identical PUT makes no revision; DELETE = unpublish),
-  `GET /api/v1/services/{id}/targets` (`meridian.service_resolution/v1`).
+  `GET /api/v1/services/{id}/targets` (`eridian.service_resolution/v1`).
 - Checks: origin share, sites, groups and node IDs exist
   (`failed_precondition`); name unique; a (domain, path prefix, listener)
   binding belongs to one service (`already_exists`). Shares refuse deletion
@@ -813,7 +836,7 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
 - Files: request rest must be a canonical portable path; served through
   `os.Root` at `<member folder>/<origin path>` (no `..`, no escapes);
   every component must not be a symlink (links refused, fail closed);
-  `.meridian-partial-*`/`.meridian*` names, share exclusions (also
+  `.eridian-partial-*` names, share exclusions (also
   lowercase on Windows) and non-regular files are 404; directories serve
   `index_document` or 404 (never listings; missing slash → 301).
   `http.ServeContent`: Range/multi-range/If-Range, If-None-Match (ETag =
@@ -822,14 +845,14 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
 - TLS: `publish.TLSConfig` picks the certificate whose DNS names cover the
   SNI name (exact or one-label wildcard); unknown names and no-SNI
   handshakes fail (no default certificate). TLS 1.2+. Managed/imported
-  certificates, renewals, HTTP/2/3 and redirects: card 27 below.
+  certificates, renewals, HTTP/2/3 and redirects: see the certificates section below.
 
-## Proxy and object-storage origins, edge cache (`internal/publish`, card 26)
+## Proxy and object-storage origins, edge cache (`internal/publish`)
 
 Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
 `service_cache.json`, `cache_purge_request.json`).
 
-- Origin kinds: `origin.kind` empty/`share` = share folder (card 11);
+- Origin kinds: `origin.kind` empty/`share` = share folder;
   `proxy` = ordered `origin.endpoints` (max 8): `upstream` (http/https base
   URL, optional `host_header`) or `object` (S3-compatible, path-style
   `<url>/<bucket>/<key_prefix>/<path>`, SigV4 via `credential_ref`, or
@@ -853,7 +876,7 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   `access_key_id`, `secret_access_key`, `session_token`; re-read on
   mtime/size change; never sent to or stored by the controller; unknown ref
   fails the endpoint (502).
-- Credential owners (card 26b): `controller.origin_credentials[] {name,
+- Credential owners: `controller.origin_credentials[] {name,
   customers[]}` binds ref names to customer IDs (names only). An owned
   service may use only refs listing its customer; an unowned service only
   refs bound to no customer (unlisted or empty `customers`). Otherwise
@@ -862,7 +885,7 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   in the write transaction via `checkOwner`), audited as
   `service.credential_refused`. Customer-scoped members may pick any ref
   bound to their customer; other refs need infrastructure scope
-  (`scope.go`). Delivery re-check (card 26c): every snapshot rebuild runs
+  (`scope.go`). Delivery re-check: every snapshot rebuild runs
   the same check on stored services and active rollouts' previous specs
   against the current registry (`publish.HoldRefusedCredentials`, from
   `control.readState` via `control.Options.OriginCredentials`). Refused
@@ -906,8 +929,8 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   REVALIDATED/BYPASS, `Age`.
 - Purge API (`purge.go`, scoped like services: `service.read`/
   `service.edit` + `CheckCustomer`, out of scope = 404 + audit):
-  `GET|POST /api/v1/services/{id}/purges` (`meridian.cache_purge_request/v1`
-  paths exact / prefixes / all → 202 `meridian.cache_purge/v1`). Seq per
+  `GET|POST /api/v1/services/{id}/purges` (`eridian.cache_purge_request/v1`
+  paths exact / prefixes / all → 202 `eridian.cache_purge/v1`). Seq per
   service; last 64 retained, older fold into `floor`; `all` sets floor =
   seq−1. Entry with mark m (purge seq at fetch) is invalid if m < floor,
   m > seq (controller state went back) or a retained purge > m matches its
@@ -916,10 +939,10 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   no longer delivered). Partitioned edges stop serving at policy TTL.
   Deleting a service deletes its `service_cache`.
 - Not done here: HTTP/2-specific tuning, negative caching, per-edge origin
-  health in heartbeats/console (cards 29/35), lookup routing of proxy
-  services (card 13 routes by replica index).
+  health in heartbeats/console, lookup routing of proxy
+  services (zone routing reads the replica index).
 
-## Domains, certificates and listeners (`internal/certs`, card 27)
+## Domains, certificates and listeners (`internal/certs`)
 
 Contract `api/v1/certificate.go` (goldens `certificate.json`,
 `certificate_request.json`, `service_tls.json`). Resource `certificate`
@@ -980,9 +1003,9 @@ events.
   local CA), `internal/publish/tls_test.go` (SNI choice, rotation, file
   reload, h2, HTTP/3, redirect, challenge), `roles/controller`
   `TestManagedCertificateEndToEnd` (real control stream + edge).
-- Not here: console UI (card 29), DNS-01/wildcard issuance, OCSP stapling,
+- Not here: console UI, DNS-01/wildcard issuance, OCSP stapling,
   lookup-role HTTPS (13b), certificates for zone edge host names.
-## Service revisions and staged rollout (`internal/publish`, card 28)
+## Service revisions and staged rollout (`internal/publish`)
 
 Contract `api/v1/rollout.go` (goldens `service_draft.json`,
 `service_draft_request.json`, `service_preview.json`, `rollout_request.json`,
@@ -1052,14 +1075,14 @@ Contract `api/v1/rollout.go` (goldens `service_draft.json`,
   `roles/controller` `TestRolloutEndToEnd` (3 real agents: canary stage,
   disconnected node, reconnect, rollback, redeliver) and
   `TestRolloutCustomerScope`.
-- Not here: console UI (card 29); per-service apply results from edges
+- Not here: console UI; per-service apply results from edges
   (acks are per snapshot); lookup route fields switching per edge
   mid-rollout.
-## First-install wizard (`internal/setup`, card 14)
+## First-install wizard (`internal/setup`)
 
 After the owner exists, the console (`/setup`, the auth `SetupURL`) walks
 owner → cluster name → join first server → approve identity → first share →
-finish. Progress lives in resource `cluster`/`main` (`meridian.cluster/v1`,
+finish. Progress lives in resource `cluster`/`main` (`eridian.cluster/v1`,
 `setup` block: mode, invitation, node, share, completed); invitation, node
 and member state are always re-read from `enroll`/`shares`, so reloads,
 restarts and partial failures resume (node derived from the invitation's
@@ -1071,15 +1094,15 @@ with detail `reason=setup_completed` (other reasons: `cluster_unnamed`,
 `server_joined`, `no_local_agent`, `no_node_listener`,
 `server_not_approved`, `steps_incomplete`).
 
-- `GET /api/v1/setup/wizard` (`cluster.read`) → `meridian.setup_wizard/v1`
+- `GET /api/v1/setup/wizard` (`cluster.read`) → `eridian.setup_wizard/v1`
   + ETag: steps (done/current/pending/skipped), cluster, invitation (never
   the token), node, share, member, suggested `controller_url` (node_listen
   host, else public_url host, else the request host — sanitized because it
   lands in shell commands), `local_node`, copyable `commands`
   (enroll/validate/recovery, linux/windows, token as `<invitation-token>`).
-- `PUT /api/v1/setup/cluster` (`meridian.cluster_request/v1`).
-- `POST /api/v1/setup/join` (`meridian.setup_join_request/v1`, mode
-  `single_host|invitation`, `expires_in`) → `meridian.setup_join/v1`.
+- `PUT /api/v1/setup/cluster` (`eridian.cluster_request/v1`).
+- `POST /api/v1/setup/join` (`eridian.setup_join_request/v1`, mode
+  `single_host|invitation`, `expires_in`) → `eridian.setup_join/v1`.
   Always issues a new invitation and revokes the previous unused one
   (lost-token recovery). `invitation`: the token and enroll commands appear
   only in this response. `single_host`: the controller hands the token to
@@ -1088,24 +1111,24 @@ with detail `reason=setup_completed` (other reasons: `cluster_unnamed`,
   leaves the process. An in-process identity already enrolled with this
   CA is adopted instead. Refused while a first server is pending/approved.
 - Approval stays `POST /api/v1/nodes/{id}/approve` (fingerprint).
-- `POST /api/v1/setup/share` (`meridian.setup_share_request/v1`) creates the
+- `POST /api/v1/setup/share` (`eridian.setup_share_request/v1`) creates the
   share and places it on the approved node (role default `read_write`); the
   step is done only while the node has not rejected the folder.
-- `POST /api/v1/setup/complete` (`meridian.setup_complete/v1`,
+- `POST /api/v1/setup/complete` (`eridian.setup_complete/v1`,
   `skip_servers`) — without skip the node must be approved with a share;
   skipping revokes an unused invitation.
 - Audit: `setup.cluster_named|join_started|share_created|finished` plus
   `cluster.created|updated`. No token in any event.
-- CLI: `meridian node status [--json]` reads `<data_dir>/node` only and
+- CLI: `eridian node status [--json]` reads `<data_dir>/node` only and
   exits 0 when approved with a valid certificate, else 1 with a `Next:`
   hint. Linux commands run node CLI as the service user
-  (`sudo -u meridian meridian enroll …`) so identity files stay readable by
+  (`sudo -u eridian eridian enroll …`) so identity files stay readable by
   the service.
 - Console: `web/src/setup.tsx` (owner creation, sign-in, wizard); `App`
   gates the shell on `GET /api/v1/setup` + `GET /api/v1/session`, sends
   `X-CSRF-Token` on writes, and shows a "Continue setup" banner until the
   wizard is finished.
-## Zone routing and lookups (`internal/routing`, card 13)
+## Zone routing and lookups (`internal/routing`)
 
 Zone routes (`/api/v1/zones`, cluster.read/edit, If-Match) bind one
 service in one site to a zone hostname answered by that site's lookup
@@ -1125,7 +1148,7 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   `publish.Edge` like domains — destination authorization: an edge never
   accepts a sibling's host) and `lookup_node_ids`.
 - Edge side (`routing.EdgeServer`, agent peer listener, mutual TLS):
-  `GET /peer/v1/routing/status` (`meridian.edge_status/v1`, gates from
+  `GET /peer/v1/routing/status` (`eridian.edge_status/v1`, gates from
   `publish.Edge.ServiceStatus`, rate over ~30s of `BytesServed`, capacity
   `edge.capacity_bytes_per_second`, default 1 Gbit/s) and
   `GET /peer/v1/routing/shares/{share}/inventory?base=N` (the share
@@ -1146,14 +1169,14 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   connections (reported in_flight + redirects issued since that report),
   smooth weighted round robin (weight = capacity MiB/s), consistent hash
   `Cache-Control: no-store`. No candidate: 503 when any index (even
-  expired) lists the file, no index is fresh yet, or (card 13b) a live
+  expired) lists the file, no index is fresh yet, or a live
   edge — state serving, fresh status serving the service — has an
   unknown/expired index (it may hold the file); else 404. Edges with
   expired health or not serving do not hold back a 404.
 - Bounds: a lookup in a controller outage keeps its snapshot and edge
   views up to the policy TTL. Route configuration UI: console Delivery
-  section (card 17).
-- HTTPS (card 13b): `lookup.tls_listen` (+ optional `lookup.certificates`
+  section below.
+- HTTPS: `lookup.tls_listen` (+ optional `lookup.certificates`
   local PEM files, absolute paths, reloaded on change; `lookup.listen`
   becomes optional when tls_listen is set) runs `lookup.https`
   (`Lookup.ServerTLS` = `publish.EdgeTLS` with `Names: Lookup.TLSNames`):
@@ -1166,21 +1189,21 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   `certs.Delivery.ForRoutes`) when it covers the name, else another
   delivered or local certificate covering it. The service certificate
   must therefore cover the zone hostname (e.g. a wildcard), or local
-  files are needed. Host ≠ SNI → 421. Route tests (card 17) still probe
+  files are needed. Host ≠ SNI → 421. Route tests still probe
   `lookup_http` only; no `lookup_https` heartbeat listener kind yet.
 - Bounds: a lookup in a controller outage keeps its snapshot and edge
   views up to the policy TTL. Lookups listen on plain HTTP only (no TLS
-  listener yet). Route configuration UI: console Delivery section (card 17).
-- Probe pool (card 40): probes and index syncs share a worker pool sized
+  listener yet). Route configuration UI: console Delivery section.
+- Probe pool: probes and index syncs share a worker pool sized
   `probeWorkers(edges + indexes)` = items/4 within [8, 256], resized each
   step, so a lookup covering 500 edges keeps every health fresh at up to
   ~1 s round trip (a fixed 8 expired health at 200 ms). Measurements and
   limits: `docs/fleet-scale.md`.
 
-## Publishing and route tests (console Delivery, card 17)
+## Publishing and route tests (console Delivery)
 
 - Console `web/src/delivery/*`: `/delivery#services` publishes a share
-  (service API, card 11; shows `/services/{id}/targets` resolution),
+  (service API; shows `/services/{id}/targets` resolution),
   `#zones` creates zone routes and assigns lookup hosts (Combobox over
   `GET /api/v1/fleet?role=lookup&site=`), `#test` runs a route test.
   Delivery API helpers live in `web/src/delivery/api.ts`, not client.ts.
@@ -1190,11 +1213,11 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   filled with the connection's source address like peer_address); the
   controller stores them on the node (`node.listeners`,
   `control.Service.SetListeners`, event `node.listeners_changed`).
-- `POST /api/v1/zones/{id}/test` (cluster.read; `meridian.route_test_request/v1`
+- `POST /api/v1/zones/{id}/test` (cluster.read; `eridian.route_test_request/v1`
   {path incl. query, method GET|HEAD, lookup_node_id?} ->
-  `meridian.route_test/v1`): `routing.Service.TestRoute` sends GET to the
+  `eridian.route_test/v1`): `routing.Service.TestRoute` sends GET to the
   lookup's `lookup_http` address with `Host: <zone hostname>` and
-  `Meridian-Trace: <token>`, never follows redirects, then sends the chosen
+  `Eridian-Trace: <token>`, never follows redirects, then sends the chosen
   method to the redirect target's edge listener (node found by
   `EdgeHost(node, edge_domain)`, TLS SNI = edge host) reading at most 1 MiB
   (bytes, sha256, ≤1 KiB text preview). Outcome served | rejected |
@@ -1202,11 +1225,11 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   controller.
 - Trace token (`routing.TraceToken`): `mrt1.<b64 claims {h,u,e}>.<b64 sig>`,
   ECDSA-SHA256 by the cluster CA key (`enroll.CA` implements
-  crypto.Signer) over `meridian-trace/v1\n` + claims, valid 60 s for one
+  crypto.Signer) over `eridian-trace/v1\n` + claims, valid 60 s for one
   host + request URI. Lookups verify against their pinned CA
   (`Creds.PeerCredentials`); invalid or absent tokens change nothing.
 - With a valid token the lookup answers with the normal status and
-  headers but body `meridian.route_trace/v1`: matched route, resolved share
+  headers but body `eridian.route_trace/v1`: matched route, resolved share
   key, strategy, selected node, fallback flag and every candidate edge with
   index/status age, load and reject reason (held, draining, maintenance,
   index_unknown, index_expired, file_not_held, health_unknown,
@@ -1214,7 +1237,7 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   loop, fallback_not_needed). An edge whose latest status probe failed
   (`probe_failed`) is passed over while any other edge of the local or
   fallback site is eligible, and used only as a last resort until its
-  health expires (card 18b); failed probes retry after 1 s, 2 s, 4 s …
+  health expires; failed probes retry after 1 s, 2 s, 4 s …
   capped at the probe interval.
   `Lookup.choose` records these without changing the decision.
 - Browser fixture: `go run ./tools/routefixture -host 127.0.0.2` (controller,
@@ -1222,7 +1245,7 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   web-assets; `-publish` also creates service + zone). Use a distinct
   loopback host per fixture: browser cookies ignore ports.
 
-## Delivery and Zones controls (console Delivery, card 29)
+## Delivery and Zones controls (console Delivery)
 
 - Tabs `#services #origins #domains #rollouts #zones #test` (`web/src/delivery/`).
   `ServiceForm.tsx` + `serviceModel.ts` edit every ServiceRequest field: origin
@@ -1254,10 +1277,10 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   refresh) never shift production balancing.
 - File choices: `GET /api/v1/zones/{id}/files?dir=/prefix/sub/` (cluster.read)
   signs a listing token (`traceClaims.List`); the lookup answers
-  `meridian.route_files/v1` from its replica index (`replicaIndex.children`,
+  `eridian.route_files/v1` from its replica index (`replicaIndex.children`,
   direct children, edge counts, hidden/excluded left out, at most 500).
 
-## Customers, ownership and quotas (`internal/tenancy`, card 19)
+## Customers, ownership and quotas (`internal/tenancy`)
 
 Controller service `controller.tenancy` (after `controller.control`) plus
 routes. Session + CSRF, `customer.read` (operator, viewer) /
@@ -1266,9 +1289,9 @@ routes. Session + CSRF, `customer.read` (operator, viewer) /
 - API: `GET/POST /api/v1/customers`, `GET/PUT/DELETE /api/v1/customers/{id}`
   (If-Match; identical PUT makes no revision; DELETE refused while the
   customer owns services, usage history kept),
-  `POST /api/v1/customers/{id}/suspension` (`meridian.customer_suspension/v1`,
+  `POST /api/v1/customers/{id}/suspension` (`eridian.customer_suspension/v1`,
   If-Match), `GET /api/v1/customers/{id}/usage?period=YYYY-MM`
-  (`meridian.customer_usage/v1`, per-service breakdown). Customer responses
+  (`eridian.customer_usage/v1`, per-service breakdown). Customer responses
   carry live `state` (active/suspended/over_quota) and current `usage`.
 - Ownership (checked in the writer's transaction): a claim `example.com`
   covers itself and subdomains; claims never overlap between customers
@@ -1303,31 +1326,31 @@ routes. Session + CSRF, `customer.read` (operator, viewer) /
   `reason`, `Cache-Control: no-store`, before node gates; the binding stays
   so resuming needs no placement. A partitioned edge that never receives
   the suspension stops at the latest after `policy_ttl_seconds` (503).
-  Lookups (card 13) must apply the same rule. `ServiceResolution.suspended`
+  Lookups must apply the same rule. `ServiceResolution.suspended`
   explains it. Edges older than this build ignore `suspended` — upgrade
   edges with the controller.
-- Restore: all state is in `meridian.db`, so backups carry customers,
+- Restore: all state is in `eridian.db`, so backups carry customers,
   ownership, suspension, usage and quota rows; usage counted after the
   backup is recounted from edges' cumulative counters on their next
   heartbeat (same boot).
 - Audit: `customer.created|updated|deleted|suspended|resumed|quota_exceeded|quota_cleared`.
 
-## Fleet management (`internal/fleet`, card 23)
+## Fleet management (`internal/fleet`)
 
 Owns no state: reads nodes and share memberships from the store and joins
 live health (`control.Service.HealthFor`); every change goes through the
 owning service (enroll: approve/revoke/decommission; control: delivery,
 maintenance, site/groups; shares: memberships), so events stay per node.
 
-- `GET /api/v1/fleet` → `meridian.fleet_page/v1`: filters `q` (name, host,
+- `GET /api/v1/fleet` → `eridian.fleet_page/v1`: filters `q` (name, host,
   ID, fingerprint, peer address), `site` (ID or `none`), `group`, `share`,
   `membership`, `delivery`, `maintenance`, `connectivity`, `role`, `version`,
   `os`; sorted by name then ID; filtered *before* paging (every page but the
   last is full; opaque cursor = name+ID key). Default 50, max 1000. Carries
   `matching`, `total` (excludes decommissioned), fleet `counts`, `versions`.
   Decommissioned nodes are listed only with `membership=decommissioned`.
-- `POST /api/v1/fleet/actions` (`meridian.fleet_action/v1`, ≤1000 nodes,
-  body ≤512 KiB) → `meridian.fleet_action_result/v1`: per-node revision
+- `POST /api/v1/fleet/actions` (`eridian.fleet_action/v1`, ≤1000 nodes,
+  body ≤512 KiB) → `eridian.fleet_action_result/v1`: per-node revision
   checks and results, never all-or-nothing. `approve` requires each node's
   confirmed fingerprint (the console matches fingerprints the operator
   pastes). Snapshots are rebuilt once per request (`control.WithBatch`
@@ -1335,9 +1358,9 @@ maintenance, site/groups; shares: memberships), so events stay per node.
 - `POST /api/v1/nodes/{id}/decommission` (If-Match): only with delivery
   held (drain, then hold); revokes certificates, retires keys, clears the
   peer address, then deletes the node's share memberships (reported in
-  `Meridian-Detail`). Audited `node.decommissioned`.
+  `Eridian-Detail`). Audited `node.decommissioned`.
 - `GET /api/v1/nodes/{id}/services` (`internal/publish/nodes.go`) →
-  `Page[meridian.node_service_placement/v1]`: every service selecting the
+  `Page[eridian.node_service_placement/v1]`: every service selecting the
   node with the state `Resolve` reports for it.
 - Console: `web/src/servers/` — tabs `/servers#inventory|enrollment|sites`,
   filters in the query string, detail at `/servers/nodes/{id}`. Enrollment
@@ -1347,11 +1370,58 @@ maintenance, site/groups; shares: memberships), so events stay per node.
   an isolated controller on 127.0.0.1:7480 with 500 nodes enrolled over
   mTLS, 300 live agents and failing remote targets (owner
   `owner@fleet.test` / `fleet-fixture-password`, fixture only).
-## Cloud accounts and provisioning (`internal/cloud`, card 30)
+## Stored credentials (`internal/secrets`)
+
+Generic controller-side store for secret material entered in the console
+(v25). First consumer: cloud accounts; SMTP passwords, ACME accounts,
+remote-enroll SSH/WinRM, bucket origin keys and MCP config can register
+kinds later without API changes.
+
+- Entry: resource `stored_credential` (`scred_` ID) with `{kind, name,
+  created_by, created_at, rotated_at}`; the secret bytes are write-only.
+  They are sealed with AES-256-GCM (AAD = schema label + ID + kind, so a
+  file cannot be swapped onto another entry) under a 32-byte controller
+  master key and written to `<data_dir>/controller/secrets/<id>.sec`
+  (dir 0700, files and `master.key` 0600, temp + fsync + rename + dir
+  fsync, writes serialized). Group/other-readable files are refused. The
+  master key sits next to the files: this protects database dumps, copied
+  files and backups, not a full read of the controller's data directory.
+  No certificate-key encryption existed to reuse (backups seal the CA key
+  with the passphrase; that sealing is reused for backups below).
+- Kinds (`secrets.Kind`): `Prepare` (validate input, return bytes to
+  store), optional `Check` (Test connection; create/rotate store nothing
+  unless it passes), `BeforeRotate` (veto), `Rotated` (after commit),
+  `UsedBy` (delete refused while > 0), `ReadPerm`/`EditPerm` (default
+  cluster.read/cluster.edit). Consumers read bytes with
+  `Service.Read(ctx, id, kind)` (kind must match).
+- API (session + CSRF; cluster.read baseline, then the kind's grant):
+  `GET /api/v1/credential-kinds`, `GET /api/v1/credentials?kind=`,
+  `GET /api/v1/credentials/{id}` (ETag; `used_by`),
+  `POST /api/v1/credentials/test` (`{kind, data}` → `eridian.credential_check/v1`),
+  `POST /api/v1/credentials` (`{kind, name, data, password, code}` → 201),
+  `POST /api/v1/credentials/{id}/rotate` (If-Match; `{data, password, code}`),
+  `DELETE /api/v1/credentials/{id}` (If-Match; `reason=credential_in_use`).
+  Create and rotate need a fresh re-authentication:
+  `auth.Service.Reauthenticate` checks the current password under the
+  sign-in throttle and, with MFA on, consumes a TOTP/recovery code; API
+  credentials (bearer) are refused. No response, event or log carries data.
+- Audit: `stored_credential.created|updated|deleted` (kind, name, re-auth
+  factor, checked account), `stored_credential.tested|check_failed|
+  rotate_failed`, `user.reauth_failed`. Redaction also covers
+  `service_account_key`.
+- Backups: full archives (passphrase) carry the master key and the sealed
+  files as one member `controller/secrets.enc` sealed with the CA-key
+  passphrase key (AAD `eridian.backup_secrets/v1`; manifest refuses the
+  member without keys); `--no-keys`/pre-upgrade archives omit it and an
+  in-place restore keeps the current files; restore writes them back 0600
+  in a 0700 directory, owned like the rest of the restored state. Older
+  builds reject archives carrying the new member.
+
+## Cloud accounts and provisioning (`internal/cloud`)
 
 Service `controller.cloud` (after `controller.enroll`). Provider-neutral:
 adapters implement `cloud.Provider` (`Validate`, `Catalog`, `Create`
-`cloud.Options.Providers` (AWS card 31, Azure card 32 and GCP card 33
+`cloud.Options.Providers` (AWS, Azure and GCP
 wired in the controller). Sizes may carry `os` (license-included price):
 estimate refuses an image of another OS. Disks may list billing `tiers`
 (`{name, max_gib, monthly_usd_micros}`): the estimate then prices the
@@ -1364,12 +1434,23 @@ tests and fixtures. Nothing contacts a real provider in tests.
 "controller": { "cloud": {
   "callback_url": "https://ctl.example.internal:7404",
   "enroll_timeout": "30m", "concurrency": 4,
-  "credentials": [{"name": "aws-prod", "provider": "aws", "file": "/etc/meridian/cloud/aws-prod.json"}]}}
+  "credentials": [{"name": "aws-prod", "provider": "aws", "file": "/etc/eridian/cloud/aws-prod.json"}]}}
 ```
 - Secrets: an account stores only `credential_ref`; the file (adapter's
   format, owner-only on Unix, ≤64 KiB) is read per provider call. Nothing
   secret reaches resources, job payloads, events or the API; the bootstrap
   invitation token goes only to the instance.
+- Stored credentials (v25): cloud accounts are the first consumer of
+  `internal/secrets` (see "Stored credentials"). Kinds `cloud.aws|azure|gcp`
+  take the provider's fields (`apiv1.CloudAWSSecret|CloudAzureSecret|
+  CloudGCPSecret`, unknown fields refused, shape errors name `data.<field>`
+  only), are checked with the adapter's `Validate` (nothing stored on
+  failure) and stored in the adapter's file format; `credential_ref` = the
+  entry's `scred_` ID (`credential_source: console`), config refs resolved
+  first. `UsedBy` counts accounts; rotation must reach the same
+  `provider_account` as every account using the entry and records the new
+  check on them; deleting the last account using an entry deletes it. AWS
+  role assumption is not supported (access keys, optional session token).
 - Accounts: connect = access check first (credentials accepted, no
   `missing` permissions), nothing stored on failure (`reason=access_denied`).
   `check` moves connected ↔ `error`; `disconnect` blocks new provisioning
@@ -1391,7 +1472,7 @@ tests and fixtures. Nothing contacts a real provider in tests.
   `max_attempts` default 3) issues one invitation per server (ID stored
   before the create call; TTL enroll timeout + 10m), creates the instance
   with `Bootstrap{callback_url, token, node name, roles}` and tags
-  `meridian-provision|server|account`, then waits for the invitation to be
+  `eridian-provision|server|account`, then waits for the invitation to be
   used. Enrolled nodes are pending with delivery held: the engine never
   approves (`POST /api/v1/nodes/{id}/approve` with the server fingerprint).
   Transient errors retry with backoff; `cloud.Permanent` errors (quota,
@@ -1410,11 +1491,13 @@ tests and fixtures. Nothing contacts a real provider in tests.
   (`account_id`, `after`, `limit`), `GET …/{id}`, `POST …/{id}/cancel|retry`,
   `POST …/{id}/servers/{index}/remove` (If-Match; approved nodes must be
   decommissioned first, `reason=node_in_use`). Reasons in `details.reason`.
+  Credentials entered in the console use the generic stored-credential API
+  (see "Stored credentials"); an account names one by its `scred_` ID.
 - Audit: `cloud_account.created|updated|deleted|checked|check_failed|
-  disconnected|reconnected`, `cloud_provision.created|updated|canceled|
+  disconnected|reconnected|credentials_rotated`, `cloud_provision.created|updated|canceled|
   retried|failed|server_created|server_enrolled|server_setup|server_removal|
   server_deleted|cleanup_failed`.
-- Placement and shares (card 34): requests may carry
+- Placement and shares: requests may carry
   `placement {site_id, group_ids}` and `shares [{share_id, role, path}]`
   (≤32 groups, ≤16 shares, absolute paths; referenced resources must exist
   at create, `reason=not_found`). Once a server enrolls, the worker calls
@@ -1424,8 +1507,13 @@ tests and fixtures. Nothing contacts a real provider in tests.
   `failed` + `setup_error` (a failure, e.g. an overlapping folder, never
   fails the provision). Without a `Setup` the request is refused
   (`reason=no_node_setup`). No spend cap beyond per-request review.
-- Console (card 34, `web/src/cloud/`): Accounts → Cloud accounts (status,
-  last check, missing permissions, connect by credential reference,
+- Console (`web/src/cloud/`): Accounts → Cloud accounts (status,
+  last check, missing permissions, **Add cloud account** (stepped: provider
+  → setup steps and minimum permissions → password/JSON-paste credential
+  fields without browser autocomplete → name → Test connection → Save,
+  which needs a passing test of the current values), **Use credentials from
+  controller configuration** (connect by credential reference), rotate
+  credentials (console credentials only),
   check, disconnect after listing dependents, reconnect, delete) and
   `/provisioning` (provider-specific selectors filtered by region, arch
   and OS, live server-side estimate, review with idempotency key and
@@ -1439,17 +1527,17 @@ tests and fixtures. Nothing contacts a real provider in tests.
   after 2 minutes (cancel).
 - First boot (`internal/cloud/bootstrap.go`, shared by adapters):
   `LinuxUserData` (cloud-init `#!/bin/sh`) / `WindowsUserData`
-  (`<powershell>`). Installs Meridian only when the image lacks it, from
+  (`<powershell>`). Installs Eridian only when the image lacks it, from
   `controller.cloud.packages` (`[{os, arch, url (https .deb/.rpm/.msi),
   sha256}]`, verified before install), writes a config with the callback
   URL when none exists, enrolls from a private token file (as the
-  `meridian` user when present), deletes it, starts the service. Logs to
-  `/var/log/meridian-bootstrap.log` / `C:\ProgramData\Meridian-bootstrap.log`
+  `eridian` user when present), deletes it, starts the service. Logs to
+  `/var/log/eridian-bootstrap.log` / `C:\ProgramData\Eridian-bootstrap.log`
   without the token. The token sits in user data (readable on the instance
   via IMDSv2 and by principals allowed `ec2:DescribeInstanceAttribute`);
   it is single-use and expires with the invitation.
 
-### AWS adapter (`internal/cloud/aws`, card 31)
+### AWS adapter (`internal/cloud/aws`)
 
 No SDK: SigV4-signed EC2/STS query API and Price List Query API
 (`api.pricing.us-east-1`) over HTTPS; commercial partition only (no China
@@ -1468,7 +1556,7 @@ or GovCloud). Credential file (provider `aws`, owner-only):
 - Catalog (cached 10 min per credential, prices 24 h): regions = listed
   ones (must be enabled) or every enabled region; images per region =
   latest Canonical Ubuntu 24.04 amd64/arm64, Windows Server 2022 Base, and
-  own AMIs tagged `meridian-image` (≤50); sizes = `instance_types`
+  own AMIs tagged `eridian-image` (≤50); sizes = `instance_types`
   (default `aws.DefaultInstanceTypes`) offered in the region with on-demand
   shared-tenancy list prices × 730 h, rounded up, id
   `<type>@<region>` (Linux) and `<type>@<region>.windows` (license
@@ -1478,7 +1566,7 @@ or GovCloud). Credential file (provider `aws`, owner-only):
 - Create: `DescribeImages` (root device, minimum size, OS must match the
   size), `RunInstances` with `ClientToken` = engine token, subnet, gp3
   encrypted root `DeleteOnTermination`, IMDSv2 required, user data, tags
-  `Name`, `meridian-token`, `meridian-provision|server|account` on
+  `Name`, `eridian-token`, `eridian-provision|server|account` on
   instance and volume. `IdempotentParameterMismatch` (retry with a new
   invitation) returns the instance the token already launched.
 - Find: `DescribeInstances` filter `client-token` (terminated ignored).
@@ -1496,7 +1584,7 @@ or GovCloud). Credential file (provider `aws`, owner-only):
   vector), injects throttling, lost responses, eventual consistency and
   denied actions, and drives the engine end to end; nothing reaches AWS.
 
-### Azure adapter (`internal/cloud/azure`, card 32)
+### Azure adapter (`internal/cloud/azure`)
 
 No SDK: Entra ID client-credentials sign-in (`login.microsoftonline.com`,
 scope Resource Manager), ARM REST (`management.azure.com`) and the public
@@ -1505,7 +1593,7 @@ Credential file (provider `azure`, owner-only):
 
 ```json
 {"tenant_id": "<GUID or domain>", "client_id": "<app GUID>", "client_secret": "…",
- "subscription_id": "optional GUID", "resource_group": "meridian-nodes",
+ "subscription_id": "optional GUID", "resource_group": "eridian-nodes",
  "locations": ["westeurope"], "vm_sizes": ["Standard_D2s_v5"],
  "disk_sku": "Premium_LRS|StandardSSD_LRS", "public_ip": true, "ssh_public_key": "optional"}
 ```
@@ -1522,7 +1610,7 @@ Credential file (provider `azure`, owner-only):
 - Catalog (cached 10 min per credential, prices 24 h): physical locations
   (or listed ones, must exist); images = latest Ubuntu 24.04 amd64/arm64
   and Windows Server 2022 Azure Edition where offered (`<publisher>:<offer>:
-  <sku>:latest`), plus managed images tagged `meridian-image` (value
+  <sku>:latest`), plus managed images tagged `eridian-image` (value
   `arm64` marks Arm; id `image:<rg>:<name>`); sizes = `vm_sizes` (default
   `azure.DefaultVMSizes`) without a location restriction, Gen2, Premium
   IO when `disk_sku` is Premium, priced pay-as-you-go × 730 h rounded up
@@ -1532,15 +1620,15 @@ Credential file (provider `azure`, owner-only):
   disk = tiers P4–P50 / E4–E50 at the highest location price, 30 GiB to
   the largest priced tier (≤4095). No price → catalog fails.
 - Create: one incremental ARM template deployment per server in the
-  resource group, named `mrd-<token>` (VM too; NIC `-nic`, IP `-ip`, disk
+  resource group, named `erd-<token>` (VM too; NIC `-nic`, IP `-ip`, disk
   `-osdisk`): Standard static IP → NIC on the subnet → VM (image checked:
   OS must match size, disk ≥ image size; osDisk/NIC `deleteOption:
-  Delete`, admin `meridianadmin`, Linux SSH key only (throwaway unless
+  Delete`, admin `eridianadmin`, Linux SSH key only (throwaway unless
   `ssh_public_key`), Windows random password never stored) → Windows
   `CustomScriptExtension` that runs and deletes
   `C:\AzureData\CustomData.bin`. Custom data (`LinuxUserData` /
   `WindowsScript`) and the password are `secureString` parameters. Tags
-  `meridian-token`, `meridian-provision|server|account` on the deployment
+  `eridian-token`, `eridian-provision|server|account` on the deployment
   and every resource. Returns pending at once; a running/succeeded
   deployment for the token is returned as is (lost answers →
   `DeploymentActive` = success); a failed one is rolled back (resources
@@ -1562,7 +1650,7 @@ Credential file (provider `azure`, owner-only):
   are only sent to the management host (poll and paging links checked).
 - Limits: a create that fails and whose rollback also fails is retried by
   the engine; if the engine gives up first, a NIC/IP without a VM may stay
-  behind (tagged `meridian-provision`). No availability zones, accelerated
+  behind (tagged `eridian-provision`). No availability zones, accelerated
   networking or spot. Windows Server images only on amd64.
 - Tests: `internal/cloud/azure` runs against an in-process mock of Entra ID,
   ARM (deployments and deletes as asynchronous operations) and Retail
@@ -1570,7 +1658,7 @@ Credential file (provider `azure`, owner-only):
   rejected deployments and denied permissions, and drives the engine end to
   end; nothing reaches Azure.
 
-### GCP adapter (`internal/cloud/gcp`, card 33)
+### GCP adapter (`internal/cloud/gcp`)
 
 No SDK: service-account key → RS256 JWT exchanged at
 `oauth2.googleapis.com/token` (scope `cloud-platform`, token cached until
@@ -1579,11 +1667,11 @@ No SDK: service-account key → RS256 JWT exchanged at
 `testIamPermissions`, Cloud Billing Catalog (`services/6F81-5844-456A/skus`,
 USD). Endpoints are fixed (the key's `token_uri` is ignored). Credential
 file (provider `gcp`, owner-only) = the downloaded key file, optionally
-with Meridian fields:
+with Eridian fields:
 
 ```json
 {"type": "service_account", "project_id": "…", "private_key_id": "…", "private_key": "-----BEGIN PRIVATE KEY-----…",
- "client_email": "meridian@<project>.iam.gserviceaccount.com",
+ "client_email": "eridian@<project>.iam.gserviceaccount.com",
  "project": "optional override", "zones": ["us-central1-a"], "machine_types": ["e2-medium", "t2a-standard-2"],
  "no_external_ip": false}
 ```
@@ -1599,7 +1687,7 @@ with Meridian fields:
   are zones (listed ones, must be UP, or every UP zone), named
   `<zone> · <city>`; images (global) = latest `ubuntu-os-cloud`
   `ubuntu-2404-lts-amd64|arm64` and `windows-cloud` `windows-2022`, plus
-  ≤50 newest own READY images labelled `meridian-image`, id
+  ≤50 newest own READY images labelled `eridian-image`, id
   `<project>:<image>`; sizes = `machine_types` (default
   `gcp.DefaultMachineTypes`, pd-balanced-capable families) from one
   aggregated list filtered by name, id `<type>@<zone>[.windows]`, price =
@@ -1618,15 +1706,15 @@ with Meridian fields:
   `instances.insert` named from the token (`cprv_<id>-<n>[-g<gen>]` →
   `cprv-<id>-<n>[-g<gen>]`; names are unique per zone, so a retry or lost
   answer gets `alreadyExists` and the existing instance is returned when
-  its `meridian-token` label matches, else permanent
+  its `eridian-token` label matches, else permanent
   `failed_precondition`). Boot disk pd-balanced `autoDelete`, subnetwork
   with ephemeral external IP unless `no_external_ip`, no service account,
-  labels `meridian-token|provision|server|account|name` on instance and
+  labels `eridian-token|provision|server|account|name` on instance and
   disk (sanitized to label rules). Metadata `startup-script` /
   `windows-startup-script-ps1`: Compute Engine runs it at every boot, so
   it wraps `LinuxUserData` / `WindowsScript` to run until it succeeds
-  once (marker `/var/lib/meridian-bootstrap.done` /
-  `C:\ProgramData\Meridian-bootstrap.done`; inner script in a private temp
+  once (marker `/var/lib/eridian-bootstrap.done` /
+  `C:\ProgramData\Eridian-bootstrap.done`; inner script in a private temp
   file, deleted after). Waits on the zone operation (≤45 s) so quota and
   capacity errors surface; still running → returns the pending instance.
 - Find: get by token-derived name, label must match (stopped instances
@@ -1655,7 +1743,7 @@ with Meridian fields:
   capacity failures, denied permissions, disabled APIs and revoked tokens,
   and drives the engine end to end; nothing reaches Google.
 
-## Fleet telemetry and directional link health (`internal/telemetry`, card 35)
+## Fleet telemetry and directional link health (`internal/telemetry`)
 
 Contract `api/v1/telemetry.go` (goldens `heartbeat_telemetry.json`,
 `node_telemetry.json`, `link_health_page.json`).
@@ -1708,10 +1796,45 @@ Contract `api/v1/telemetry.go` (goldens `heartbeat_telemetry.json`,
   (`node`, `site`, `state`, `after`, `limit` ≤1000; `counts` over all
   matches), `GET /api/v1/telemetry/links/{from}/{to}`,
   `GET /api/v1/telemetry/site-links[/{from}/{to}]`.
-- Console charts and link explorer: card 36 (below). Not done here:
-  alerting on link state (card 37, `internal/ops`), per-edge origin health in telemetry.
+- Console charts and link explorer: see below. Not done here:
+  alerting on link state (`internal/ops`), per-edge origin health in telemetry.
+### Console data (v25 redesign)
 
-## Overview, network and protocol diagnostics (`internal/transport`, `web/src/network`, card 36)
+Contract: `docs/console-data-contract.md`; types `api/v1/console_data.go`.
+All additive and optional: data a node or controller does not report is
+omitted, never zero.
+
+- p95: edges keep a latency histogram (`publish.Edge.latencyHist`,
+  `apiv1.LatencyBoundsMs` + overflow) sent cumulative as
+  `telemetry.edge.latency_buckets`. The collector stores per-bucket deltas
+  (`nodeBucket.H`), sums them per fleet bucket and per site, and reports
+  `latency_p95_ms` via `apiv1.LatencyQuantile` (linear inside the slot).
+- `range=15m`: a second per-node ring of 60 s buckets (`nodeSeries.fine`,
+  16 slots, memory only — refills 15 minutes after a controller restart).
+- Host gauges: agents sample `internal/hoststat` (Linux `/proc/stat` +
+  `/proc/meminfo`, Windows `GetSystemTimes` + `GlobalMemoryStatusEx`) into
+  `telemetry.host`; shown on node points and `NodeHealth.cpu_ratio/mem_ratio`.
+- Rates: heartbeat `usage[]` (per service) and `shares[].received_bytes`
+  (per share, `transfer.counters.shareBytes`) feed 60 s rate rings;
+  `ServiceRate` / `ShareRate` average the last 5 complete minutes. Wired
+  into `GET /api/v1/services` (`rates`), `/services/{id}/targets` (`rate`),
+  `GET /api/v1/shares` (`stats`, fleet `conflicts` from members' reported
+  `conflict_count`, `shares.Service.ConflictCounts`) and
+  `GET /api/v1/telemetry/services|shares`.
+- Latency incidents: `evalIncidentsLocked` judges each site per complete
+  60 s bucket (p95, else mean, vs `DegradedLatency` and twice it) and keeps
+  open/escalate/recover events in memory (last 1000):
+  `GET /api/v1/telemetry/events`.
+- Elsewhere: site location (`label.City/Latitude/Longitude` override,
+  `apiv1.LookupSiteLocation` built-in table, `shares_affected` in
+  `control.decorateSites`); `User.last_active` derived from session /
+  credential last use (`auth.withLastActive`, no extra writes);
+  `NodeIdentity.enrollment_direction` from the invitation label
+  (`enroll.directionOf`: `remote:` outgoing, `cloud:` cloud);
+  `POST /api/v1/config/retry-reachable` (`control.RetryReachable`:
+  reconcile, wake online out-of-sync polls, audit `config.retry_reachable`).
+
+## Overview, network and protocol diagnostics (`internal/transport`, `web/src/network`)
 
 Contract `api/v1/transport.go` (goldens `transport_settings.json`,
 `transport.json`, `transport_validation.json`, `transport_rollback.json`);
@@ -1762,9 +1885,9 @@ additive `ClusterSnapshot.transport`, `FleetTelemetry.sites`
   failing while FRA → NYC is healthy, TYO → SIN slow, and agents that stop
   after 20 s (their inbound links turn unknown).
 
-## Agent settings per group and server (`internal/agentsettings`, card 42b)
+## Agent settings per group and server (`internal/agentsettings`)
 
-- Knobs (`api/v1/agent_settings.go`, `meridian.agent_settings/v1`):
+- Knobs (`api/v1/agent_settings.go`, `eridian.agent_settings/v1`):
   `transfer_cap_mib_per_second` 1–10000 (MiB/s, 1 MiB = 1048576 B),
   `report_interval_seconds` 2–60, `scan_interval_minutes` 1–1440. Unset =
   inherit. One revisioned record per group or node in resource
@@ -1804,7 +1927,7 @@ additive `ClusterSnapshot.transport`, `FleetTelemetry.sites`
   "Agent defaults" toggles the group panel. Review → validate → Apply
   with If-Match; warnings need an explicit acknowledgement.
 
-## Link policies and the share filter (`internal/linkpolicy`, card 42c)
+## Link policies and the share filter (`internal/linkpolicy`)
 
 Contract `api/v1/linkpolicy.go` (goldens `link_policy.json`,
 `link_policy_request.json`, `link_policy_page.json`); additive
@@ -1829,7 +1952,7 @@ Contract `api/v1/linkpolicy.go` (goldens `link_policy.json`,
   peers are never polled (`maybePoll`) nor sources (`dropDisabled` in
   evaluate); a change of the disabled set re-plans every share so paths
   skipped meanwhile are fetched. The receive cap is one more limiter in
-  `limiters` (with share bandwidth, card 42b transfer cap and card 37b
+  `limiters` (with share bandwidth, the agent transfer cap and the automation
   throttles). `fetchChunk` counts attempts per source: a source that used
   its link's `max_attempts` is dropped from the transfer; the chunk fails
   after as many attempts in all as the most patient source allows
@@ -1848,7 +1971,7 @@ Contract `api/v1/linkpolicy.go` (goldens `link_policy.json`,
   → `/network?share=…#links`. Not ported from the preview: route policy
   / relay, address preference, scheduling priority, fault lab, replay.
 
-## Operations, automation and alerts (`internal/ops`, card 37)
+## Operations, automation and alerts (`internal/ops`)
 
 Contract `api/v1/ops.go` (goldens `automation_rule*.json`, `automation_dry_run.json`,
 `automation_approval.json`, `approval_decision.json`, `ops_settings.json`,
@@ -1879,7 +2002,7 @@ evaluation every 30 s in one transaction, one job worker.
   opens alerts. Rate-limited triggers audit `automation.rate_limited`
   (≤1 per rule per 10 min). Not actable (already in maintenance, not
   active) → no action. Agent-side actions `redial`, `alternate_path`,
-  `throttle`, `rescan`: card 37b below.
+  `throttle`, `rescan`: see agent-side actions below.
 - Execution: `ops.action` jobs (dedupe rule+node+action, 5 attempts,
   backoff); revision mismatch/unavailable retry, failed_precondition
   fails at once; final failure → `automation.action_failed` + critical
@@ -1930,9 +2053,9 @@ evaluation every 30 s in one transaction, one job worker.
   approval_requested|approval_approved|approval_rejected|approval_expired`,
   `notification.created|email_sent|email_failed`,
   `user.alert_preferences_changed`, `job.retried`, plus resource events.
-- Console screens: card 38.
+- Console screens: see the Operations console.
 
-### Agent-side automation actions (card 37b)
+### Agent-side automation actions
 
 Contract `api/v1/node_action.go` (golden `node_action.json`): resource
 `node_action` (`nact_`), `ClusterSnapshot.actions[]` (≤16 pending per
@@ -1965,7 +2088,7 @@ action, peer). All additive, omitempty.
   one never acknowledged is settled failed by the controller 1 h after it
   expired (on the node's next request), freeing its pending slot.
   ≤32 finished records kept per node. `GET /api/v1/nodes/{id}/actions`
-  (`cluster.read`) lists them newest first (`meridian.node_action_list/v1`).
+  (`cluster.read`) lists them newest first (`eridian.node_action_list/v1`).
 - Agent: `agent.actions` (`internal/nodeactions`, after `agent.transfer`,
   waits for replicator and inventory ready) runs each action once,
   persists outcomes + timed effects in `<data_dir>/node/actions.json`,
@@ -1973,7 +2096,7 @@ action, peer). All additive, omitempty.
   nudges a heartbeat. Handlers: `transfer.Replicator.Redial|AvoidPeer|
   ThrottlePeer`, `inventory.Service.Rescan`. Lookup/edge-only nodes do
   not advertise the capability.
-- Console (card 37c): rule editor offers the four actions (select);
+- Console: rule editor offers the four actions (select);
   throttle shows rate (MB/s = 10^6 B/s) + duration, alternate_path
   duration only; link actions force and require `target: to` and a link
   condition (`web/src/ops/model.ts` `ruleFormErrors` mirrors Validate).
@@ -1984,99 +2107,100 @@ action, peer). All additive, omitempty.
   failed) so the flow is browser-testable.
 ## Wire contracts (`api/v1`)
 
-Every document has `"schema": "meridian.<kind>/v1"`. Readers ignore unknown
+Every document has `"schema": "eridian.<kind>/v1"`. Readers ignore unknown
 fields; additive changes only within v1; breaking changes need `api/v2`.
 Golden files in `api/v1/testdata/` pin encodings.
 
 | Schema | Type | Notes |
 |---|---|---|
-| `meridian.node/v1` | `NodeIdentity` | `node_` ID stable across cert rotation; `fingerprint` sha256 of cert key; membership `pending/approved/revoked/decommissioned`; delivery `held/active/draining` (held default; only approved may leave hold); `maintenance` flag; `Serving()` |
-| `meridian.inventory/v1` | `Inventory`, `InventoryEntry` | per (node, share) strictly increasing `generation`; `full` or delta with `base_generation`; tombstones only in deltas; canonical portable paths (`ValidatePath`); `sha256:<hex>` hashes; symlink targets stay inside share |
-| `meridian.revision/v1` | `Revision` | `number` starts at 1, `parent = number-1`; `ETag`/`ParseETag` for If-Match; `CheckRevision` → `revision_mismatch` (412) or `failed_precondition` when no precondition sent |
-| `meridian.event/v1` | `Event` | `evt_` ID for dedupe, controller-assigned global `seq` for resume, dotted `type` (`node.enrolled`), source role/node, actor, subject, optional `data` object; doubles as audit — never secrets |
-| `meridian.error/v1` | `ErrorEnvelope{error: Error}` | stable `code` → HTTP status; `field`, non-secret `details`; wrapped causes never serialized; non-typed errors become `internal` |
-| `meridian.version/v1` | `VersionInfo` | `GET /api/v1/version`, `meridian version --json` |
-| `meridian.health/v1` | `Health` | `GET /healthz` on every listener |
-| `meridian.user/v1` | `User` | resource kind `user`; normalized `email` is the sign-in name; `role` owner/operator/viewer; `status` active/disabled; never carries credentials |
-| `meridian.session/v1` | `Session` | `ses_` ID, `user`, `csrf_token`, `expires_at`, `idle_expires_at`; secret only in the cookie |
-| `meridian.setup_status/v1` | `SetupStatus` | `GET /api/v1/setup` → `bootstrapped` |
-| `meridian.owner_setup/v1`, `meridian.login/v1` | `OwnerSetup`, `Login` | request bodies only (carry secrets, no goldens) |
-| `meridian.invitation/v1` | `Invitation` | `inv_` ID; `state` active/used/expired/revoked (derived); `token` only in the create response |
-| `meridian.enrollment/v1` | `Enrollment` | node-facing status: membership, delivery, CA PEM; `certificate` + `not_after`/`renew_after` only when issued (approved only) |
-| `meridian.invitation_request/v1`, `meridian.enroll_request/v1`, `meridian.cert_request/v1`, `meridian.node_approval/v1` | request bodies | `expires_in` 300–604800 s (default 3600); enroll carries the token (no golden); CSR PEM; approval repeats the fingerprint |
-| `meridian.heartbeat/v1`, `meridian.control/v1` | `Heartbeat`, `ControlResponse` | control long poll: `boot_id`, `seq`, `applied_revision` (ack), `status`/`checks`, `in_flight`, `wait_seconds` ≤60; response `revision`, optional `snapshot`, `controller_boot`, `heartbeat_seconds`, `stale_after_seconds` |
-| `meridian.node_telemetry/v1`, `meridian.fleet_telemetry/v1`, `meridian.link_health_page/v1`, `meridian.link_telemetry/v1` | `NodeTelemetry`, `FleetTelemetry`, `LinkHealthPage`, `LinkTelemetry` | card 35: bucketed history on the controller clock (`points[].missing` = no report, `gap` = delta spans missing time), `clock_offset_ms`/`clock_skewed`; directional links `from -> to` observed by `to`, state healthy/degraded/failing/idle/unknown over `window_seconds`. Heartbeat gains optional `telemetry` (`TelemetryReport`: cumulative edge/cache/replication counters since `boot_id`, disk gauge, ≤1024 `links`) |
-| `meridian.cluster_snapshot/v1` | `ClusterSnapshot` | per-node `revision`, `node`, `site`, `groups` |
-| `meridian.site/v1`, `meridian.group/v1` | `Site`, `Group` | resource kinds `site`, `group`; requests `meridian.site_request/v1`, `meridian.group_request/v1` |
-| `meridian.node_assignment/v1`, `meridian.node_maintenance/v1`, `meridian.node_delivery/v1` | request bodies | site + ≤64 groups; maintenance flag + reason; delivery + reason |
-| `meridian.backup_manifest/v1` | `BackupManifest` | first member of a `.mbak` archive: kind `full`/`pre_upgrade`, schema version + migration checksums, CA pin, `keys` (PBKDF2-SHA256 + AES-256-GCM params) only when the CA key is included, sha256 per member |
-| `meridian.restore_record/v1` | `RestoreRecord` | `<data_dir>/controller/restore.json`; backup time opens the enroll rejoin window |
-| `meridian.upgrade_check/v1` | `UpgradeCheck` | `meridian upgrade check --json`: controller schema vs build, pending migrations, in-use, node identity/index versions, problems |
-| `meridian.node_health/v1` | `NodeHealth` | connectivity `unknown/online/stale/offline`, last report, desired/applied revision, `in_sync`, `drained`, `eligible` |
-| `meridian.remote_target/v1`, `meridian.remote_enrollment/v1` | `RemoteTarget`, `RemoteEnrollment` | configured target (no secrets, credential by name); enrollment `renr_` resource: target, transport, state, step, attempts/max_attempts, job, verified `host_key`, `package` (name, sha256, signer), invitation/node IDs, `fingerprint`, `cleanup`, `error_code`/`error` |
-| `meridian.remote_enrollment_request/v1`, `meridian.agent_enroll_request/v1` | request bodies | target name, node name, `max_attempts`; controller → preinstalled agent: token + name (no golden) |
-| `meridian.share/v1` | `Share` | resource `share`; name `^[A-Za-z][A-Za-z0-9_-]{0,63}$` unique case-insensitive; `paused`; `policy` = schedule (`continuous/manual/windows`, UTC windows), bandwidth (`per_transfer`/`per_node` bytes/s, 0 = unlimited, else 64 KiB/s–100 GiB/s), retention (days ≤3650, versions ≤1000), exclusions (≤256, `ExclusionSet` gitignore-like) |
-| `meridian.share_member/v1` | `ShareMember` | resource `share_member`, ID `ShareMemberID(node, share)` = `<node>.<share>`; role `read_write/receive_only/send_only`; canonical node-local `path` for `os` (`CleanLocalPath`); `paused`; live `status` (pending/active/paused/rejected/unavailable) in responses only |
-| `meridian.share_request/v1`, `meridian.share_pause/v1`, `meridian.share_member_request/v1`, `meridian.share_assignment/v1`, `meridian.share_assignment_result/v1` | request/response bodies | assignment: ≤1000 nodes, all-or-nothing, removals first |
-| `meridian.cluster/v1` | `Cluster` | resource `cluster`, ID `main`; `name` 1–64 printable; `setup` progress (mode, invitation/node/share IDs, `skipped_servers`, `completed_at`/`completed_by`) |
-| `meridian.setup_wizard/v1`, `meridian.setup_join/v1` | `SetupWizard`, `SetupJoin` | derived wizard state (`steps`, `current`, `revision`, `commands`); join response carries the token once |
-| `meridian.cluster_request/v1`, `meridian.setup_join_request/v1`, `meridian.setup_share_request/v1`, `meridian.setup_complete/v1` | request bodies | wizard writes (If-Match) |
+| `eridian.node/v1` | `NodeIdentity` | `node_` ID stable across cert rotation; `fingerprint` sha256 of cert key; membership `pending/approved/revoked/decommissioned`; delivery `held/active/draining` (held default; only approved may leave hold); `maintenance` flag; `Serving()` |
+| `eridian.inventory/v1` | `Inventory`, `InventoryEntry` | per (node, share) strictly increasing `generation`; `full` or delta with `base_generation`; tombstones only in deltas; canonical portable paths (`ValidatePath`); `sha256:<hex>` hashes; symlink targets stay inside share |
+| `eridian.revision/v1` | `Revision` | `number` starts at 1, `parent = number-1`; `ETag`/`ParseETag` for If-Match; `CheckRevision` → `revision_mismatch` (412) or `failed_precondition` when no precondition sent |
+| `eridian.event/v1` | `Event` | `evt_` ID for dedupe, controller-assigned global `seq` for resume, dotted `type` (`node.enrolled`), source role/node, actor, subject, optional `data` object; doubles as audit — never secrets |
+| `eridian.error/v1` | `ErrorEnvelope{error: Error}` | stable `code` → HTTP status; `field`, non-secret `details`; wrapped causes never serialized; non-typed errors become `internal` |
+| `eridian.version/v1` | `VersionInfo` | `GET /api/v1/version`, `eridian version --json` |
+| `eridian.health/v1` | `Health` | `GET /healthz` on every listener |
+| `eridian.user/v1` | `User` | resource kind `user`; normalized `email` is the sign-in name; `role` owner/operator/viewer; `status` active/disabled; never carries credentials |
+| `eridian.session/v1` | `Session` | `ses_` ID, `user`, `csrf_token`, `expires_at`, `idle_expires_at`; secret only in the cookie |
+| `eridian.setup_status/v1` | `SetupStatus` | `GET /api/v1/setup` → `bootstrapped` |
+| `eridian.owner_setup/v1`, `eridian.login/v1` | `OwnerSetup`, `Login` | request bodies only (carry secrets, no goldens) |
+| `eridian.invitation/v1` | `Invitation` | `inv_` ID; `state` active/used/expired/revoked (derived); `token` only in the create response |
+| `eridian.enrollment/v1` | `Enrollment` | node-facing status: membership, delivery, CA PEM; `certificate` + `not_after`/`renew_after` only when issued (approved only) |
+| `eridian.invitation_request/v1`, `eridian.enroll_request/v1`, `eridian.cert_request/v1`, `eridian.node_approval/v1` | request bodies | `expires_in` 300–604800 s (default 3600); enroll carries the token (no golden); CSR PEM; approval repeats the fingerprint |
+| `eridian.heartbeat/v1`, `eridian.control/v1` | `Heartbeat`, `ControlResponse` | control long poll: `boot_id`, `seq`, `applied_revision` (ack), `status`/`checks`, `in_flight`, `wait_seconds` ≤60; response `revision`, optional `snapshot`, `controller_boot`, `heartbeat_seconds`, `stale_after_seconds` |
+| `eridian.node_telemetry/v1`, `eridian.fleet_telemetry/v1`, `eridian.link_health_page/v1`, `eridian.link_telemetry/v1` | `NodeTelemetry`, `FleetTelemetry`, `LinkHealthPage`, `LinkTelemetry` | bucketed history on the controller clock (`points[].missing` = no report, `gap` = delta spans missing time), `clock_offset_ms`/`clock_skewed`; directional links `from -> to` observed by `to`, state healthy/degraded/failing/idle/unknown over `window_seconds`. Heartbeat gains optional `telemetry` (`TelemetryReport`: cumulative edge/cache/replication counters since `boot_id`, disk gauge, ≤1024 `links`) |
+| `eridian.cluster_snapshot/v1` | `ClusterSnapshot` | per-node `revision`, `node`, `site`, `groups` |
+| `eridian.site/v1`, `eridian.group/v1` | `Site`, `Group` | resource kinds `site`, `group`; requests `eridian.site_request/v1`, `eridian.group_request/v1` |
+| `eridian.node_assignment/v1`, `eridian.node_maintenance/v1`, `eridian.node_delivery/v1` | request bodies | site + ≤64 groups; maintenance flag + reason; delivery + reason |
+| `eridian.backup_manifest/v1` | `BackupManifest` | first member of a `.mbak` archive: kind `full`/`pre_upgrade`, schema version + migration checksums, CA pin, `keys` (PBKDF2-SHA256 + AES-256-GCM params) only when the CA key is included, sha256 per member |
+| `eridian.restore_record/v1` | `RestoreRecord` | `<data_dir>/controller/restore.json`; backup time opens the enroll rejoin window |
+| `eridian.upgrade_check/v1` | `UpgradeCheck` | `eridian upgrade check --json`: controller schema vs build, pending migrations, in-use, node identity/index versions, problems |
+| `eridian.node_health/v1` | `NodeHealth` | connectivity `unknown/online/stale/offline`, last report, desired/applied revision, `in_sync`, `drained`, `eligible` |
+| `eridian.remote_target/v1`, `eridian.remote_enrollment/v1` | `RemoteTarget`, `RemoteEnrollment` | configured target (no secrets, credential by name); enrollment `renr_` resource: target, transport, state, step, attempts/max_attempts, job, verified `host_key`, `package` (name, sha256, signer), invitation/node IDs, `fingerprint`, `cleanup`, `error_code`/`error` |
+| `eridian.remote_enrollment_request/v1`, `eridian.agent_enroll_request/v1` | request bodies | target name, node name, `max_attempts`; controller → preinstalled agent: token + name (no golden) |
+| `eridian.share/v1` | `Share` | resource `share`; name `^[A-Za-z][A-Za-z0-9_-]{0,63}$` unique case-insensitive; `paused`; `policy` = schedule (`continuous/manual/windows`, UTC windows), bandwidth (`per_transfer`/`per_node` bytes/s, 0 = unlimited, else 64 KiB/s–100 GiB/s), retention (days ≤3650, versions ≤1000), exclusions (≤256, `ExclusionSet` gitignore-like) |
+| `eridian.share_member/v1` | `ShareMember` | resource `share_member`, ID `ShareMemberID(node, share)` = `<node>.<share>`; role `read_write/receive_only/send_only`; canonical node-local `path` for `os` (`CleanLocalPath`); `paused`; live `status` (pending/active/paused/rejected/unavailable) in responses only |
+| `eridian.share_request/v1`, `eridian.share_pause/v1`, `eridian.share_member_request/v1`, `eridian.share_assignment/v1`, `eridian.share_assignment_result/v1` | request/response bodies | assignment: ≤1000 nodes, all-or-nothing, removals first |
+| `eridian.cluster/v1` | `Cluster` | resource `cluster`, ID `main`; `name` 1–64 printable; `setup` progress (mode, invitation/node/share IDs, `skipped_servers`, `completed_at`/`completed_by`) |
+| `eridian.setup_wizard/v1`, `eridian.setup_join/v1` | `SetupWizard`, `SetupJoin` | derived wizard state (`steps`, `current`, `revision`, `commands`); join response carries the token once |
+| `eridian.cluster_request/v1`, `eridian.setup_join_request/v1`, `eridian.setup_share_request/v1`, `eridian.setup_complete/v1` | request bodies | wizard writes (If-Match) |
 | (snapshot / heartbeat fields) | `NodeShare`, `ShareReport` | `cluster_snapshot.shares` (approved nodes only; effective `paused`), `heartbeat.shares` (node's per-membership state + message) |
-| `meridian.file_manifest/v1` | `FileManifest` | source node, share, path, size, `hash`, mode, mtime, `chunk_size` (= `ChunkSize(size)`), `chunks` sha256 per chunk |
+| `eridian.file_manifest/v1` | `FileManifest` | source node, share, path, size, `hash`, mode, mtime, `chunk_size` (= `ChunkSize(size)`), `chunks` sha256 per chunk |
 | (snapshot / heartbeat / node fields) | `SharePeer`, `peer_address` | `cluster_snapshot.shares[].peers` (other members on approved nodes: node, role, address; ≤1000), `heartbeat.peer_address` (`host:port` or `:port`), `node.peer_address` |
-| (heartbeat / control / snapshot fields, card 40 follow-up) | `PeerSetAck`, `PeerSetUpdate`, `PeerSetHash`, `CapabilityPeerSets` | `heartbeat.capabilities` (≤16, `[a-z][a-z0-9_]*`, unknown allowed), `heartbeat.peer_sets[]` (share, epoch, revision, hash), `control.peer_sets[]` (share, epoch, revision ≥1, hash, `full`, `peers` ≤1001, `removed`), `cluster_snapshot.shares[].peer_set`; all omitempty — older agents and controllers unaffected |
-| `meridian.service/v1`, `meridian.service_request/v1` | `Service`, `ServiceRequest` | resource `service` (`svc_`); lowercase `domains` (≤32, no IP/wildcard/port), `path_prefix` `/` or `/x/`, `listeners` http/https, `origin` share + optional subfolder, `targets` sites/groups/nodes/exclusions, `index_document`, `policy_ttl_seconds`; request normalizes case, empty prefix → `/`, ttl 0 → 3600 |
-| `meridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state`, `delivered`, member `path`; `serving` count |
-| `meridian.share_placement/v1`, `meridian.placement_plan_request/v1` | `SharePlacementStatus`, `PlacementZone`, `PlacementNode`, `PlacementPlanRequest` | card 12 placement status / dry-run plan; policy `SharePlacement` in `share.policy.placement` (copies 0–16, ≤64 site/group IDs) |
+| (heartbeat / control / snapshot fields, peer sets) | `PeerSetAck`, `PeerSetUpdate`, `PeerSetHash`, `CapabilityPeerSets` | `heartbeat.capabilities` (≤16, `[a-z][a-z0-9_]*`, unknown allowed), `heartbeat.peer_sets[]` (share, epoch, revision, hash), `control.peer_sets[]` (share, epoch, revision ≥1, hash, `full`, `peers` ≤1001, `removed`), `cluster_snapshot.shares[].peer_set`; all omitempty — older agents and controllers unaffected |
+| `eridian.service/v1`, `eridian.service_request/v1` | `Service`, `ServiceRequest` | resource `service` (`svc_`); lowercase `domains` (≤32, no IP/wildcard/port), `path_prefix` `/` or `/x/`, `listeners` http/https, `origin` share + optional subfolder, `targets` sites/groups/nodes/exclusions, `index_document`, `policy_ttl_seconds`; request normalizes case, empty prefix → `/`, ttl 0 → 3600 |
+| `eridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state`, `delivered`, member `path`; `serving` count |
+| `eridian.share_placement/v1`, `eridian.placement_plan_request/v1` | `SharePlacementStatus`, `PlacementZone`, `PlacementNode`, `PlacementPlanRequest` | placement status / dry-run plan; policy `SharePlacement` in `share.policy.placement` (copies 0–16, ≤64 site/group IDs) |
 | (snapshot field) | `NodeService` | `cluster_snapshot.services`: binding for this edge; origin share must be in `snapshot.shares` |
-| `meridian.customer/v1`, `meridian.customer_request/v1`, `meridian.customer_suspension/v1` | `Customer`, `CustomerRequest`, `CustomerSuspension` | resource `customer` (`cust_`); `domains` claims (≤256, ≥2 labels, no overlap), `share_ids` (≤256), `quota` requests/bytes per UTC month + action `advisory`/`suspend`; `suspended` + `suspend_reason`; live `state`, `usage` in responses only |
-| `meridian.customer_usage/v1` | `CustomerUsage`, `ServiceUsage` | period `YYYY-MM`, start/end, totals, `exceeded_at`, `services` |
+| `eridian.customer/v1`, `eridian.customer_request/v1`, `eridian.customer_suspension/v1` | `Customer`, `CustomerRequest`, `CustomerSuspension` | resource `customer` (`cust_`); `domains` claims (≤256, ≥2 labels, no overlap), `share_ids` (≤256), `quota` requests/bytes per UTC month + action `advisory`/`suspend`; `suspended` + `suspend_reason`; live `state`, `usage` in responses only |
+| `eridian.customer_usage/v1` | `CustomerUsage`, `ServiceUsage` | period `YYYY-MM`, start/end, totals, `exceeded_at`, `services` |
 | (fields) | `Service.customer_id`, `NodeService.customer_id`/`suspended`, `ServiceResolution.suspended`, `Heartbeat.usage` | owner; suspension reason `customer_suspended`/`quota_exceeded`; edge cumulative counters per boot (≤4096) |
-| `meridian.zone_route/v1`, `meridian.zone_route_request/v1` | `ZoneRoute`, `ZoneRouteRequest` | resource `zone` (`zone_`): service, site, zone `hostname`, `edge_domain`, ≤16 `lookup_node_ids`, `strategy` `least_utilization` (default) / `least_connections` / `weighted_round_robin` / `consistent_hash`, optional `fallback_site_id` (≠ site) |
+| `eridian.zone_route/v1`, `eridian.zone_route_request/v1` | `ZoneRoute`, `ZoneRouteRequest` | resource `zone` (`zone_`): service, site, zone `hostname`, `edge_domain`, ≤16 `lookup_node_ids`, `strategy` `least_utilization` (default) / `least_connections` / `weighted_round_robin` / `consistent_hash`, optional `fallback_site_id` (≠ site) |
 | (snapshot fields) | `NodeRoute`, `RouteEdge`, `NodeService.edge_hosts`/`lookup_node_ids` | `cluster_snapshot.routes` for lookups (binding, exclusions, edges of site + fallback site with host, peer address, state); edges' own hosts and authorized lookups |
-| `meridian.edge_status/v1` | `EdgeStatus`, `EdgeServiceStatus` | edge → lookup `GET /peer/v1/routing/status`: in_flight, bytes/s, capacity, per-service serving + reason |
-| `meridian.cloud_provider/v1`, `meridian.cloud_account/v1`, `meridian.cloud_account_request/v1` | `CloudProviderInfo`, `CloudAccount`, `CloudAccountRequest` | card 30: resource `cloud_account` (`cacct_`): provider, display name (unique per provider), `credential_ref` (name only), `status` connected/error/disconnected, `last_check`; derived `dependent_servers`, `active_provisions` |
-| `meridian.cloud_catalog/v1`, `meridian.cloud_provision_request/v1`, `meridian.cloud_estimate/v1` | `CloudCatalog`, `CloudProvisionRequest`, `CloudEstimate` | prices integer micro-USD/month excl. traffic; optional `disk.tiers` (tier-billed disks; estimate uses the smallest tier holding `disk_gib`); request repeats `confirm_monthly_usd_micros`, optional `idempotency_key` |
-| `meridian.cloud_provision/v1`, `meridian.cloud_server/v1` | `CloudProvision`, `CloudServer` | resource `cloud_provision` (`cprv_`): reviewed `estimate`, state queued/running/awaiting_approval/completed(derived)/failed/canceled, `cleanup`, per-server state, instance, invitation, node, fingerprint, `generation` |
-| `meridian.job/v1`, `meridian.job_page/v1` | `Job`, `JobPage` | card 37: job history newest first; redacted `payload`/`result`, derived `subject`, `retryable`/`cancelable` (ops jobs only), `timeline` (detail only), per-state `counts` |
-| `meridian.automation_rule/v1`, `meridian.automation_rule_request/v1`, `meridian.automation_dry_run/v1` | `AutomationRule`, `AutomationRuleRequest`, `AutomationDryRun` | resource `automation_rule` (`arule_`): condition, action, scope, thresholds, consecutive/recovery samples, cooldown, budget, hourly rate, approval, delivery; dry run lists matches with `outcome` |
-| `meridian.automation_approval/v1`, `meridian.approval_decision/v1` | `AutomationApproval`, `ApprovalDecision` | `appr_`: pending/approved/rejected/expired, `job_id` once approved |
-| `meridian.ops_settings/v1` | `OpsSettings` | resource `ops_settings/main`: `automation_paused`, `heartbeat` (enabled, overdue_seconds, delivery, include_maintenance), hourly action/email limits, approval TTL; `email_configured` in responses |
-| `meridian.alert/v1`, `meridian.alert_page/v1` | `Alert`, `AlertPage` | `alrt_`: one open per `key`, `occurrences`, `actions`, source heartbeat/rule, subject + link ends, ack |
-| `meridian.notification/v1`, `meridian.notification_inbox/v1`, `meridian.notification_read/v1`, `meridian.alert_preferences/v1` | `Notification`, `NotificationInbox`, `NotificationRead`, `AlertPreferences` | `ntf_`: in-app inbox (per-user `read`, `unread`), `email` none/queued/sent/failed/suppressed; caller's email opt-in + min severity |
+| `eridian.edge_status/v1` | `EdgeStatus`, `EdgeServiceStatus` | edge → lookup `GET /peer/v1/routing/status`: in_flight, bytes/s, capacity, per-service serving + reason |
+| `eridian.cloud_provider/v1`, `eridian.cloud_account/v1`, `eridian.cloud_account_request/v1` | `CloudProviderInfo`, `CloudAccount`, `CloudAccountRequest` | resource `cloud_account` (`cacct_`): provider, display name (unique per provider), `credential_ref` (name only), `status` connected/error/disconnected, `last_check`; derived `dependent_servers`, `active_provisions` |
+| `eridian.cloud_catalog/v1`, `eridian.cloud_provision_request/v1`, `eridian.cloud_estimate/v1` | `CloudCatalog`, `CloudProvisionRequest`, `CloudEstimate` | prices integer micro-USD/month excl. traffic; optional `disk.tiers` (tier-billed disks; estimate uses the smallest tier holding `disk_gib`); request repeats `confirm_monthly_usd_micros`, optional `idempotency_key` |
+| `eridian.cloud_provision/v1`, `eridian.cloud_server/v1` | `CloudProvision`, `CloudServer` | resource `cloud_provision` (`cprv_`): reviewed `estimate`, state queued/running/awaiting_approval/completed(derived)/failed/canceled, `cleanup`, per-server state, instance, invitation, node, fingerprint, `generation` |
+| `eridian.job/v1`, `eridian.job_page/v1` | `Job`, `JobPage` | job history newest first; redacted `payload`/`result`, derived `subject`, `retryable`/`cancelable` (ops jobs only), `timeline` (detail only), per-state `counts` |
+| `eridian.automation_rule/v1`, `eridian.automation_rule_request/v1`, `eridian.automation_dry_run/v1` | `AutomationRule`, `AutomationRuleRequest`, `AutomationDryRun` | resource `automation_rule` (`arule_`): condition, action, scope, thresholds, consecutive/recovery samples, cooldown, budget, hourly rate, approval, delivery; dry run lists matches with `outcome` |
+| `eridian.automation_approval/v1`, `eridian.approval_decision/v1` | `AutomationApproval`, `ApprovalDecision` | `appr_`: pending/approved/rejected/expired, `job_id` once approved |
+| `eridian.ops_settings/v1` | `OpsSettings` | resource `ops_settings/main`: `automation_paused`, `heartbeat` (enabled, overdue_seconds, delivery, include_maintenance), hourly action/email limits, approval TTL; `email_configured` in responses |
+| `eridian.alert/v1`, `eridian.alert_page/v1` | `Alert`, `AlertPage` | `alrt_`: one open per `key`, `occurrences`, `actions`, source heartbeat/rule, subject + link ends, ack |
+| `eridian.notification/v1`, `eridian.notification_inbox/v1`, `eridian.notification_read/v1`, `eridian.alert_preferences/v1` | `Notification`, `NotificationInbox`, `NotificationRead`, `AlertPreferences` | `ntf_`: in-app inbox (per-user `read`, `unread`), `email` none/queued/sent/failed/suppressed; caller's email opt-in + min severity |
 
 IDs: `<prefix>_<26 lowercase Crockford base32>` (128 random bits). Prefixes:
 `node site grp share svc zone evt job cust usr inv ses renr tinv crt cacct cprv arule alrt appr ntf`. Use `v1.NewID`,
 `v1.ValidateID`. Typed errors: `v1.NewError/Errorf/Wrap`, `errors.Is(err,
 v1.ErrNotFound)`, `v1.CodeOf(err)`.
 
-## Package ownership
+## Package map
 
-| Package | Owner card |
+| Package | Purpose |
 |---|---|
-| `api/v1`, `internal/{cli,config,lifecycle,httpapi,buildinfo,roles}` | 01 (shared; change via additive edits) |
-| `internal/store` | 03 |
-| `internal/console`, `web/` | 04 |
-| `internal/inventory` | 05 |
-| `internal/auth` | 06, 20 |
-| `internal/enroll` | 07, 22 (`internal/enroll/remote`) |
-| `internal/control` | 08 |
-| `internal/shares` | 09, 24 |
-| `internal/transfer` | 10 |
-| `internal/publish` | 11, 26, 27, 28 (26: `proxy.go`, `cache.go`, `health.go`, `sigv4.go`, `originnet.go`, `purge.go`; 27: `tls.go`, `http3.go`; 28: `draft.go`, `rollout.go`, `rollout_http.go`) |
-| `internal/certs` | 27 (certificates, ACME issuer, delivery; `acmetest` local CA for tests) |
-| `internal/placement` | 12 |
-| `internal/routing` | 13 |
-| `internal/tenancy` | 19 |
-| `internal/cloud` (+ `aws`, `azure`, `gcp`) | 30–33 |
-| `internal/telemetry` | 35 |
-| `internal/ops` | 37 |
-| `internal/backup` | 39 |
-| `internal/agentsettings`, `web/src/servers/AgentSettings.tsx` | 42b |
-| `internal/fleet`, `web/src/servers`, `tools/fleetfixture` | 23 |
-| `internal/setup` | 14 |
-| `internal/e2e` (milestone tests driving real `meridian` processes; `docs/milestone-18.md`) | 18 |
+| `api/v1`, `internal/{cli,config,lifecycle,httpapi,buildinfo,roles}` | shared contracts, CLI, configuration, role wiring (change via additive edits) |
+| `internal/store` | controller SQLite store, migrations, events |
+| `internal/console`, `web/` | embedded console |
+| `internal/inventory` | node file inventory |
+| `internal/auth` | accounts, sessions, team, API credentials |
+| `internal/enroll` | node enrollment (`internal/enroll/remote`: controller-initiated) |
+| `internal/control` | control stream, snapshots |
+| `internal/shares` | shares, conflicts and retention routes |
+| `internal/transfer` | node-to-node replication |
+| `internal/publish` | services, edge serving, proxy origins and cache (`proxy.go`, `cache.go`, `health.go`, `sigv4.go`, `originnet.go`, `purge.go`), TLS and HTTP/3 (`tls.go`, `http3.go`), staged rollout (`draft.go`, `rollout.go`, `rollout_http.go`) |
+| `internal/certs` | certificates, ACME issuer, delivery (`acmetest` local CA for tests) |
+| `internal/placement` | replica placement and repair |
+| `internal/routing` | zone routing and lookups |
+| `internal/tenancy` | customers, ownership, quotas |
+| `internal/cloud` (+ `aws`, `azure`, `gcp`) | cloud accounts and provisioning |
+| `internal/telemetry` | fleet telemetry and link health |
+| `internal/ops` | jobs, automation, alerts |
+| `internal/backup` | backup, restore, upgrade check |
+| `internal/agentsettings`, `web/src/servers/AgentSettings.tsx` | agent settings per group and server |
+| `internal/fleet`, `web/src/servers`, `tools/fleetfixture` | fleet management |
+| `internal/setup` | first-install wizard |
+| `internal/mcp*` | MCP server, remote transport, guide, fleet and delivery tools |
+| `internal/e2e` (end-to-end tests driving real `eridian` processes; `docs/milestone-18.md`) | install-to-delivery and MCP checks |
 
-Role wiring lives in `internal/roles/<role>`; feature cards add services there.
+Role wiring lives in `internal/roles/<role>`; each feature adds its services there.
 The controller never serves published content; content moves edge↔client and
 node↔node only.

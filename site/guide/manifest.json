@@ -1,0 +1,25 @@
+{
+  "schema": "eridian.guide/v1",
+  "chapters": [
+    {
+      "href": "index.html",
+      "title": "Start the tutorial",
+      "summary": "Install Eridian, connect both servers and test delivery through a zone."
+    },
+    {
+      "href": "reference.html",
+      "title": "Usage reference",
+      "summary": "Commands, ports, paths, capacity, transfer monitoring, replica changes, access and recovery."
+    },
+    {
+      "href": "reference.html#troubleshooting",
+      "title": "Troubleshooting",
+      "summary": "Exact messages seen on nodes, edges and lookups, what causes them and how to fix them."
+    },
+    {
+      "href": "mcp.html",
+      "title": "Use Eridian from an AI assistant",
+      "summary": "Connect Claude Desktop, Claude Code or VS Code over MCP. Check server status and review proposed changes before applying them."
+    }
+  ]
+}

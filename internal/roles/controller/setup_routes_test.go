@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/setup"
-	"meridian/internal/shares"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/setup"
+	"eridian/internal/shares"
+	"eridian/internal/store"
 )
 
 // wizardEnv is a controller with real enroll, control, shares and setup
@@ -177,11 +177,11 @@ func TestSetupWizardSingleHost(t *testing.T) {
 
 	// Name the cluster; the same name again makes no revision; a stale
 	// revision is refused.
-	w = wizardDoc(t, o.do("PUT", "/api/v1/setup/cluster", apiv1.ClusterRequest{Schema: apiv1.SchemaClusterRequest, Name: "Meridian West"}, nil))
-	if w.Cluster == nil || w.Cluster.Name != "Meridian West" || w.Revision != 1 || w.Current != apiv1.StepJoin {
+	w = wizardDoc(t, o.do("PUT", "/api/v1/setup/cluster", apiv1.ClusterRequest{Schema: apiv1.SchemaClusterRequest, Name: "Eridian West"}, nil))
+	if w.Cluster == nil || w.Cluster.Name != "Eridian West" || w.Revision != 1 || w.Current != apiv1.StepJoin {
 		t.Fatalf("named: %+v", w)
 	}
-	w = wizardDoc(t, o.do("PUT", "/api/v1/setup/cluster", apiv1.ClusterRequest{Schema: apiv1.SchemaClusterRequest, Name: "Meridian West"}, ifm(1)))
+	w = wizardDoc(t, o.do("PUT", "/api/v1/setup/cluster", apiv1.ClusterRequest{Schema: apiv1.SchemaClusterRequest, Name: "Eridian West"}, ifm(1)))
 	if w.Revision != 1 {
 		t.Fatalf("no-op rename made revision %d", w.Revision)
 	}
@@ -194,7 +194,7 @@ func TestSetupWizardSingleHost(t *testing.T) {
 	j := joinDoc(t, o.do("POST", "/api/v1/setup/join", apiv1.SetupJoinRequest{Schema: apiv1.SchemaSetupJoinRequest,
 		Mode: apiv1.SetupSingleHost, Name: "ctl-01"}, ifm(w.Revision)))
 	w = j.Wizard
-	if j.Token != "" || len(j.Commands) != 0 || strings.Contains(j.Wizard.Invitation.Token, "mrdn1") {
+	if j.Token != "" || len(j.Commands) != 0 || strings.Contains(j.Wizard.Invitation.Token, "erdn1") {
 		t.Fatalf("single-host join leaked a token: %+v", j)
 	}
 	if w.Node == nil || w.Node.Membership != apiv1.MembershipPending || w.Node.Delivery != apiv1.DeliveryHeld ||
@@ -283,7 +283,7 @@ func TestSetupWizardSingleHost(t *testing.T) {
 	var types []string
 	for _, ev := range evs {
 		types = append(types, ev.Type)
-		if strings.Contains(string(ev.Data), "mrdn1.") {
+		if strings.Contains(string(ev.Data), "erdn1.") {
 			t.Fatalf("token in event %s", ev.Type)
 		}
 	}
@@ -312,20 +312,29 @@ func TestSetupWizardInvitation(t *testing.T) {
 			Mode: apiv1.SetupInvitation, ExpiresIn: 600}, ifm(rev)))
 	}
 	j1 := join(w.Revision)
-	if !strings.HasPrefix(j1.Token, "mrdn1.") || j1.Wizard.Invitation == nil || j1.Wizard.Invitation.Token != "" {
+	if !strings.HasPrefix(j1.Token, "erdn1.") || j1.Wizard.Invitation == nil || j1.Wizard.Invitation.Token != "" {
 		t.Fatalf("join 1: %+v", j1)
 	}
-	var enrollCmd string
+	var enrollCmd, winCmd string
 	for _, c := range j1.Commands {
 		if c.Purpose != "enroll" {
 			t.Fatalf("join response carries non-enroll command %+v", c)
 		}
-		if c.ID == "linux-enroll" {
+		switch c.ID {
+		case "linux-enroll":
 			enrollCmd = c.Command
+		case "windows-enroll":
+			winCmd = c.Command
+		}
+		if strings.Contains(c.Command, "--token") {
+			t.Fatalf("copy command passes the token as an argument: %q", c.Command)
 		}
 	}
-	if enrollCmd != "sudo -u meridian meridian enroll --token '"+j1.Token+"'" {
+	if enrollCmd != "sudo -u eridian env ERIDIAN_ENROLL_TOKEN='"+j1.Token+"' eridian enroll" {
 		t.Fatalf("enroll command %q", enrollCmd)
+	}
+	if winCmd != "$env:ERIDIAN_ENROLL_TOKEN='"+j1.Token+"'; & 'C:\\Program Files\\Eridian\\eridian.exe' enroll; Remove-Item Env:ERIDIAN_ENROLL_TOKEN" {
+		t.Fatalf("windows enroll command %q", winCmd)
 	}
 	for _, c := range j1.Wizard.Commands {
 		if strings.Contains(c.Command, j1.Token) {
@@ -375,7 +384,7 @@ func TestSetupWizardInvitation(t *testing.T) {
 }
 
 // TestSetupAdoptsEnrolledLocalNode: a crash after the in-process agent
-// enrolled (or a manual `meridian enroll`) leaves an identity the wizard
+// enrolled (or a manual `eridian enroll`) leaves an identity the wizard
 // adopts instead of discarding it.
 func TestSetupAdoptsEnrolledLocalNode(t *testing.T) {
 	e := newWizardEnv(t, true)

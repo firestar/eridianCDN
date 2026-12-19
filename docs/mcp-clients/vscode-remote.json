@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "eridian": {
+      "type": "http",
+      "url": "https://eridian.example.net/mcp"
+    }
+  }
+}

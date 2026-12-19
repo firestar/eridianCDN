@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Endpoint health (card 26). Every proxied request is a passive check:

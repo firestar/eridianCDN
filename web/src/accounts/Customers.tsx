@@ -5,14 +5,17 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
 import { api, type ApiError } from "../api/client";
-import type { Customer, CustomerRequest, QuotaAction, Service, Session, Share } from "../api/types";
+import type { Customer, CustomerQuota, CustomerRequest, QuotaAction, Service, Session, Share } from "../api/types";
 import { can, customerScoped } from "../access";
 import { Empty, ErrorState, Loading } from "../components/States";
+import { serviceHref } from "../delivery/serviceModel";
 import { useApi } from "../hooks";
-import { PageHeading } from "../pages";
 import { linkHandler, navigate } from "../router";
 import { ConfirmButton } from "../servers/common";
 import { Field, InlineError, fieldError, toApiError } from "../setup";
+import { sharePath } from "../shares/model";
+import { Card, Dialog, Meter, PageHeader, ReviewDialog, StatusBadge, useToast } from "../ui";
+import "./accounts.css";
 import {
   ACCOUNTS,
   customerImpact,
@@ -24,14 +27,14 @@ import {
   ownedBy,
   parseDomains,
   periodLabel,
-  quotaShare,
   quotaText,
   recentPeriods,
   serviceLabel,
   stateInfo,
   suspensionImpact,
+  usageTone,
 } from "./model";
-import { ActivityList, Badge, MultiPicker, Notice } from "./ui";
+import { ActivityList, MultiPicker, Notice } from "./ui";
 
 /** Customers, services and (when readable) shares for names and pickers. */
 function useCustomerData(session: Session) {
@@ -50,27 +53,57 @@ function useCustomerData(session: Session) {
 
 const shareNamer = (shares: Share[]) => (id: string) => shares.find((s) => s.id === id)?.name ?? id;
 
-function UsageCell({ c }: { c: Customer }) {
-  const u = c.usage;
-  if (!u) return <span className="muted">—</span>;
-  const rq = quotaShare(u.requests, c.quota.requests);
-  const bq = quotaShare(u.bytes, c.quota.bytes);
-  const pct = (x: number | null) => (x === null ? "" : ` (${Math.round(x * 100)}%)`);
+/** Requests and transfer against the monthly quota; a plain figure when unlimited. */
+function UsageMeters({ requests, bytes, quota }: { requests: number; bytes: number; quota: CustomerQuota }) {
   return (
-    <span>
-      {formatCount(u.requests)} req{pct(rq)}
-      <br />
-      {formatBytes(u.bytes)}
-      {pct(bq)}
-    </span>
+    <div className="acct-usage">
+      {quota.requests > 0 ? (
+        <Meter
+          label="Requests"
+          value={requests}
+          max={quota.requests}
+          tone={usageTone(requests, quota.requests)}
+          display={`${formatCount(requests)} / ${formatCount(quota.requests)}`}
+        />
+      ) : (
+        <p className="acct-usage-line">
+          <span>Requests</span>
+          <strong>{formatCount(requests)}</strong>
+          <small className="muted">no quota</small>
+        </p>
+      )}
+      {quota.bytes > 0 ? (
+        <Meter label="Transfer" value={bytes} max={quota.bytes} tone={usageTone(bytes, quota.bytes)} display={`${formatBytes(bytes)} / ${formatBytes(quota.bytes)}`} />
+      ) : (
+        <p className="acct-usage-line">
+          <span>Transfer</span>
+          <strong>{formatBytes(bytes)}</strong>
+          <small className="muted">no quota</small>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function StateBadges({ c }: { c: Customer }) {
+  const st = stateInfo(c);
+  return (
+    <div className="badges">
+      <StatusBadge tone={st.tone}>{st.label}</StatusBadge>
+      {overAdvisory(c) ? <StatusBadge tone="warn">Over quota · advisory</StatusBadge> : null}
+    </div>
   );
 }
 
 export function CustomersView({ session }: { session: Session }) {
   const [load, reload] = useCustomerData(session);
+  const toast = useToast();
   const [filter, setFilter] = useState("");
-  const [creating, setCreating] = useState(false);
-  const manage = can(session, "customer.manage") && !customerScoped(session);
+  const [editing, setEditing] = useState<Customer | "new" | null>(null);
+  const [toggling, setToggling] = useState<Customer | null>(null);
+  const scoped = customerScoped(session);
+  const manage = can(session, "customer.manage") && !scoped;
+  const edit = can(session, "customer.edit");
   if (load.state === "loading") return <Loading label="Loading customers" />;
   if (load.state === "error") return <ErrorState error={load.error} onRetry={reload} />;
   const { customers, services, shares } = load.data;
@@ -78,6 +111,7 @@ export function CustomersView({ session }: { session: Session }) {
   const shown = f
     ? customers.filter((c) => [c.name, c.email, c.id, ...c.domains].some((x) => x.toLowerCase().includes(f)))
     : customers;
+  const cur = editing && editing !== "new" ? editing : null;
   return (
     <div className="stack wide">
       <div className="row-between">
@@ -86,93 +120,235 @@ export function CustomersView({ session }: { session: Session }) {
             Customers
           </h2>
           <p className="muted">
-            {customerScoped(session)
+            {scoped
               ? "Customers your access covers. Other customers are not shown."
               : "Customers own services and domain claims and may publish linked shares. Replication is never affected by customer changes."}
           </p>
         </div>
-        {manage && !creating ? (
-          <button type="button" className="primary" onClick={() => setCreating(true)}>
+        {manage ? (
+          <button type="button" className="primary" onClick={() => setEditing("new")}>
             Create customer
           </button>
         ) : null}
       </div>
-      {creating ? (
-        <section className="panel stack" aria-labelledby="new-customer-h">
-          <h3 id="new-customer-h">New customer</h3>
-          <CustomerForm
-            cur={null}
-            owned={[]}
-            shares={shares}
-            ownership
-            onCancel={() => setCreating(false)}
-            onSaved={(c) => {
-              setCreating(false);
-              navigate(customerPath(c.id));
-            }}
-          />
-        </section>
-      ) : null}
       {customers.length > 6 ? (
         <Field label="Find customer" hint="Name, email, ID or claimed domain">
           {(p) => <input {...p} type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />}
         </Field>
       ) : null}
       {!customers.length ? (
-        <Empty title={customerScoped(session) ? "No customers in your scope" : "No customers yet"}>
+        <Empty title={scoped ? "No customers in your scope" : "No customers yet"}>
           {manage ? "Create a customer to claim domains and own services." : null}
         </Empty>
       ) : null}
       {shown.length ? (
-        <div className="table-wrap">
-          <table className="table">
-            <caption className="visually-hidden">Customers</caption>
-            <thead>
-              <tr>
-                <th scope="col">Customer</th>
-                <th scope="col">State</th>
-                <th scope="col">Domains</th>
-                <th scope="col" className="num">
-                  Services
-                </th>
-                <th scope="col">Usage this month</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((c) => {
-                const st = stateInfo(c);
-                return (
-                  <tr key={c.id}>
-                    <td>
-                      <a href={customerPath(c.id)} onClick={linkHandler(customerPath(c.id))}>
-                        <strong>{c.name}</strong>
-                      </a>
-                      <div className="muted small">{c.email}</div>
-                    </td>
-                    <td>
-                      <div className="badges">
-                        <Badge tone={st.tone}>{st.label}</Badge>
-                        {overAdvisory(c) ? <Badge tone="warn">Over quota · advisory</Badge> : null}
-                      </div>
-                    </td>
-                    <td className="small">{c.domains.join(", ") || <span className="muted">None</span>}</td>
-                    <td className="num">{services ? ownedBy(services, c.id).length : "—"}</td>
-                    <td className="small">
-                      <UsageCell c={c} />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="acct-cards">
+          {shown.map((c) => (
+            <CustomerCard
+              key={c.id}
+              c={c}
+              services={services}
+              shares={shares}
+              shareLinks={can(session, "cluster.read")}
+              edit={edit}
+              onEdit={() => setEditing(c)}
+              onToggle={() => setToggling(c)}
+            />
+          ))}
         </div>
       ) : customers.length ? (
         <p className="muted">No customer matches “{filter}”.</p>
+      ) : null}
+      {editing ? (
+        <Dialog open size="lg" title={cur ? `Edit ${cur.name}` : "Create customer"} onClose={() => setEditing(null)}>
+          <div className="acct-dialog">
+            <CustomerForm
+              cur={cur}
+              owned={cur && services ? ownedBy(services, cur.id) : []}
+              shares={shares}
+              ownership={manage}
+              onCancel={() => setEditing(null)}
+              onSaved={(saved) => {
+                setEditing(null);
+                toast({ tone: "good", title: cur ? "Customer saved" : "Customer created", detail: saved.name });
+                reload();
+              }}
+            />
+          </div>
+        </Dialog>
+      ) : null}
+      {toggling ? (
+        <SuspendDialog
+          c={toggling}
+          owned={services ? ownedBy(services, toggling.id) : []}
+          onClose={() => setToggling(null)}
+          onDone={(msg) => {
+            toast({ tone: "good", title: msg, detail: toggling.name });
+            setToggling(null);
+            reload();
+          }}
+        />
       ) : null}
     </div>
   );
 }
 
+function CustomerCard({
+  c,
+  services,
+  shares,
+  shareLinks,
+  edit,
+  onEdit,
+  onToggle,
+}: {
+  c: Customer;
+  /** null: services are not readable with this access. */
+  services: Service[] | null;
+  shares: Share[];
+  /** The Shares page is reachable (cluster.read). */
+  shareLinks: boolean;
+  edit: boolean;
+  onEdit: () => void;
+  onToggle: () => void;
+}) {
+  const owned = services ? ownedBy(services, c.id) : [];
+  const shareName = shareNamer(shares);
+  const detail = customerPath(c.id);
+  // Claims no owned service uses yet, so the list shows every domain once.
+  const unused = c.domains.filter((d) => !owned.some((s) => s.domains.some((x) => x === d || x.endsWith(`.${d}`))));
+  return (
+    <Card
+      level={3}
+      className="acct-customer"
+      title={
+        <a href={detail} onClick={linkHandler(detail)}>
+          {c.name}
+        </a>
+      }
+      meta={c.email}
+      actions={<StateBadges c={c} />}
+    >
+      <div className="acct-customer-grid">
+        <div>
+          <p className="acct-label">Owned services and domains</p>
+          {services === null ? <p className="muted small">Services are not readable with your access.</p> : null}
+          {owned.length || unused.length ? (
+            <ul className="acct-list">
+              {owned.map((s) => {
+                const to = serviceHref(s.id);
+                return (
+                  <li key={s.id}>
+                    <a href={to} onClick={linkHandler(to)}>
+                      {serviceLabel(s)}
+                    </a>
+                  </li>
+                );
+              })}
+              {unused.map((d) => (
+                <li key={d} className="muted">
+                  {d} <span className="small">· claimed, no service</span>
+                </li>
+              ))}
+            </ul>
+          ) : services !== null ? (
+            <p className="muted small">No services or domain claims.</p>
+          ) : null}
+        </div>
+        <div>
+          <p className="acct-label">Linked shares</p>
+          {c.share_ids.length ? (
+            <ul className="acct-list">
+              {c.share_ids.map((id) => {
+                const to = sharePath(id);
+                return (
+                  <li key={id}>
+                    {shareLinks ? (
+                      <a href={to} onClick={linkHandler(to)}>
+                        {shareName(id)}
+                      </a>
+                    ) : (
+                      shareName(id)
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="muted small">None</p>
+          )}
+          <p className="muted small">A link allows publishing the share; replication stays independent.</p>
+        </div>
+        <div>
+          <p className="acct-label">Usage{c.usage ? ` · ${periodLabel(c.usage.period)}` : ""}</p>
+          {c.usage ? <UsageMeters requests={c.usage.requests} bytes={c.usage.bytes} quota={c.quota} /> : <p className="muted small">No usage reported.</p>}
+          {c.suspended && c.suspend_reason ? <p className="muted small">Suspended: {c.suspend_reason}</p> : null}
+        </div>
+      </div>
+      <div className="actions acct-customer-actions">
+        {edit ? (
+          <button type="button" aria-label={`Edit customer ${c.name}`} onClick={onEdit}>
+            Edit customer
+          </button>
+        ) : null}
+        {edit ? (
+          <button type="button" className={c.suspended ? undefined : "danger"} aria-label={`${c.suspended ? "Resume" : "Suspend"} delivery for ${c.name}`} onClick={onToggle}>
+            {c.suspended ? "Resume delivery" : "Suspend delivery"}
+          </button>
+        ) : null}
+        <a className="button" href={detail} onClick={linkHandler(detail)} aria-label={`Usage and history of ${c.name}`}>
+          Usage and history
+        </a>
+      </div>
+    </Card>
+  );
+}
+
+/** Review before suspending or resuming delivery for a customer. */
+function SuspendDialog({ c, owned, onClose, onDone }: { c: Customer; owned: Service[]; onClose: () => void; onDone: (msg: string) => void }) {
+  const suspend = !c.suspended;
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setSuspension(c.id, c.revision, suspend, suspend ? reason.trim() : undefined);
+      onDone(suspend ? "Delivery suspended" : "Delivery resumed");
+    } catch (e) {
+      setError(toApiError(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <ReviewDialog
+      open
+      title={`${suspend ? "Suspend" : "Resume"} delivery · ${c.name}`}
+      changes={[{ label: "Delivery", before: suspend ? stateInfo(c).label : "Suspended", after: suspend ? "Suspended" : "Resumed" }]}
+      impact={
+        <div className="stack acct-dialog">
+          <ul className="acct-impact">
+            {suspensionImpact(c, owned, suspend).map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+          {suspend ? (
+            <Field label="Reason (shown to operators)" hint="Optional, for example billing hold">
+              {(p) => <input {...p} value={reason} maxLength={256} disabled={busy} onChange={(e) => setReason(e.target.value)} />}
+            </Field>
+          ) : null}
+        </div>
+      }
+      confirmLabel={suspend ? "Suspend delivery" : "Resume delivery"}
+      danger={suspend}
+      busy={busy}
+      error={error?.message}
+      onConfirm={() => void run()}
+      onClose={onClose}
+    />
+  );
+}
 // ---- create / edit with impact review ----
 
 const GB = 1e9;
@@ -341,26 +517,18 @@ export function CustomerDetail({ id, session, headingRef }: { id: string; sessio
   }, [id]);
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
-  const back = (
-    <p className="crumbs">
-      <a href={`${ACCOUNTS}#customers`} onClick={linkHandler(`${ACCOUNTS}#customers`)}>
-        ← Customers
-      </a>
-    </p>
-  );
+  const back = { to: `${ACCOUNTS}#customers`, label: "Customers" };
   if (load.state === "loading")
     return (
       <>
-        {back}
-        <PageHeading ref={headingRef} title="Customer" />
+        <PageHeader ref={headingRef} back={back} title="Customer" />
         <Loading label="Loading customer" />
       </>
     );
   if (load.state === "error")
     return (
       <>
-        {back}
-        <PageHeading ref={headingRef} title={load.error.code === "not_found" ? "Customer not found" : "Customer"} />
+        <PageHeader ref={headingRef} back={back} title={load.error.code === "not_found" ? "Customer not found" : "Customer"} />
         {load.error.code === "not_found" ? (
           <Empty title="No such customer in your access">It may have been deleted, or it belongs to a customer your scope does not include.</Empty>
         ) : (
@@ -370,7 +538,6 @@ export function CustomerDetail({ id, session, headingRef }: { id: string; sessio
     );
   const { customer: c, services, shares } = load.data;
   const owned = services ? ownedBy(services, c.id) : [];
-  const st = stateInfo(c);
   const edit = can(session, "customer.edit");
   const ownership = can(session, "customer.manage") && !customerScoped(session);
   const shareName = shareNamer(shares);
@@ -380,12 +547,8 @@ export function CustomerDetail({ id, session, headingRef }: { id: string; sessio
   };
   return (
     <>
-      {back}
-      <PageHeading ref={headingRef} title={c.name} summary={`${c.email} · ${c.id}`} />
-      <div className="badges big">
-        <Badge tone={st.tone}>{st.label}</Badge>
-        {overAdvisory(c) ? <Badge tone="warn">Over quota · advisory</Badge> : null}
-      </div>
+      <PageHeader ref={headingRef} back={back} title={c.name} summary={`${c.email} · ${c.id}`} />
+      <StateBadges c={c} />
       {notice ? <Notice text={notice} /> : null}
       <div className="grid">
         <section className="panel stack" aria-labelledby="own-h">
@@ -485,30 +648,8 @@ function UsagePanel({ c, services }: { c: Customer; services: Service[] }) {
       {usage.state === "error" ? <ErrorState error={usage.error} /> : null}
       {usage.state === "ready" ? (
         <>
-          <dl className="kv">
-            <div>
-              <dt>Requests</dt>
-              <dd>
-                {formatCount(usage.data.requests)}
-                {c.quota.requests ? ` of ${formatCount(c.quota.requests)}` : ""}
-                <Meter used={usage.data.requests} limit={c.quota.requests} label="Requests used" />
-              </dd>
-            </div>
-            <div>
-              <dt>Transfer</dt>
-              <dd>
-                {formatBytes(usage.data.bytes)}
-                {c.quota.bytes ? ` of ${formatBytes(c.quota.bytes)}` : ""}
-                <Meter used={usage.data.bytes} limit={c.quota.bytes} label="Transfer used" />
-              </dd>
-            </div>
-            {usage.data.exceeded_at ? (
-              <div>
-                <dt>Quota exceeded</dt>
-                <dd className="bad-text">{new Date(usage.data.exceeded_at).toLocaleString()}</dd>
-              </div>
-            ) : null}
-          </dl>
+          <UsageMeters requests={usage.data.requests} bytes={usage.data.bytes} quota={c.quota} />
+          {usage.data.exceeded_at ? <p className="bad-text small">Quota exceeded {new Date(usage.data.exceeded_at).toLocaleString()}</p> : null}
           {usage.data.services?.length ? (
             <div className="table-wrap">
               <table className="table compact">
@@ -544,16 +685,6 @@ function UsagePanel({ c, services }: { c: Customer; services: Service[] }) {
   );
 }
 
-function Meter({ used, limit, label }: { used: number; limit: number; label: string }) {
-  if (!limit) return null;
-  const pct = Math.round((used / limit) * 100);
-  return (
-    <meter className="quota-meter" min={0} max={limit} low={limit * 0.8} high={limit * 0.95} optimum={0} value={Math.min(used, limit)} aria-label={`${label}: ${pct}%`}>
-      {pct}%
-    </meter>
-  );
-}
-
 function SuspensionPanel({
   c,
   owned,
@@ -569,26 +700,10 @@ function SuspensionPanel({
   onDone: (msg: string) => void;
   onEdit: () => void;
 }) {
-  const [reason, setReason] = useState("");
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const suspend = !c.suspended;
-  const impact = suspensionImpact(c, owned, suspend);
-  const run = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.setSuspension(c.id, c.revision, suspend, suspend ? reason.trim() : undefined);
-      setAsking(false);
-      setReason("");
-      onDone(suspend ? "Delivery suspended." : "Delivery resumed.");
-    } catch (e) {
-      setError(toApiError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
   const restoreQuota = async () => {
     setBusy(true);
     setError(null);
@@ -639,35 +754,22 @@ function SuspensionPanel({
         )
       ) : null}
       {edit ? (
-        asking ? (
-          <div className="stack" role="group" aria-labelledby="susp-review-h">
-            <h3 id="susp-review-h">{suspend ? "Suspend delivery?" : "Resume delivery?"}</h3>
-            <ul>
-              {impact.map((l) => (
-                <li key={l}>{l}</li>
-              ))}
-            </ul>
-            {suspend ? (
-              <Field label="Reason (shown to operators)" hint="Optional, for example billing hold">
-                {(p) => <input {...p} value={reason} maxLength={256} onChange={(e) => setReason(e.target.value)} />}
-              </Field>
-            ) : null}
-            <div className="actions">
-              <button type="button" className={suspend ? "danger" : "primary"} disabled={busy} onClick={run}>
-                {busy ? "Working…" : suspend ? "Suspend delivery" : "Resume delivery"}
-              </button>
-              <button type="button" onClick={() => setAsking(false)} disabled={busy}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="actions">
-            <button type="button" className={suspend ? "danger" : "primary"} onClick={() => setAsking(true)}>
-              {suspend ? "Suspend delivery…" : "Resume delivery…"}
-            </button>
-          </div>
-        )
+        <div className="actions">
+          <button type="button" className={suspend ? "danger" : "primary"} onClick={() => setAsking(true)}>
+            {suspend ? "Suspend delivery…" : "Resume delivery…"}
+          </button>
+        </div>
+      ) : null}
+      {asking ? (
+        <SuspendDialog
+          c={c}
+          owned={owned}
+          onClose={() => setAsking(false)}
+          onDone={(msg) => {
+            setAsking(false);
+            onDone(`${msg}.`);
+          }}
+        />
       ) : null}
       <InlineError error={error} />
     </section>

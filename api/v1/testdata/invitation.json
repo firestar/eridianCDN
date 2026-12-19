@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.invitation/v1",
+  "schema": "eridian.invitation/v1",
   "id": "inv_10000000000000000000000010",
   "label": "sfo rack 2",
   "state": "used",

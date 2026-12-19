@@ -1,6 +1,6 @@
 // Command fleetfixture starts an isolated controller and fills it with a
 // realistic fleet for browser testing the Servers console (card 23). It
-// uses only real paths: the controller runs as `meridian run`, the owner is
+// uses only real paths: the controller runs as `eridian run`, the owner is
 // bootstrapped through the setup API, every node enrolls over the mutual-TLS
 // node listener with its own key, approvals and placement go through the
 // fleet bulk API, and a subset of nodes runs the real control-stream agent
@@ -33,11 +33,11 @@ import (
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cli"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cli"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
 )
 
 var (
@@ -67,7 +67,7 @@ func main() {
 	data := filepath.Join(abs, "data")
 
 	cfg := map[string]any{
-		"schema": "meridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
+		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
 		"log": map[string]string{"level": "warn"},
 		"controller": map[string]any{
 			"listen": *listen, "node_listen": *nodeAddr, "public_url": "http://" + *listen,
@@ -227,7 +227,7 @@ func main() {
 			if pending[f.id] || f.win || (i+si)%3 == 2 {
 				continue
 			}
-			items = append(items, apiv1.ShareAssignmentItem{NodeID: f.id, Role: apiv1.ShareReceiveOnly, Path: "/srv/meridian/" + sh.Name})
+			items = append(items, apiv1.ShareAssignmentItem{NodeID: f.id, Role: apiv1.ShareReceiveOnly, Path: "/srv/eridian/" + sh.Name})
 		}
 		c.mustDo("POST", "/api/v1/shares/"+sh.ID+"/assignments", apiv1.ShareAssignment{Schema: apiv1.SchemaShareAssignment, Assign: items}, nil)
 	}

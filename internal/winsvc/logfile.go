@@ -1,4 +1,4 @@
-// Package winsvc supports running Meridian node roles as a Windows service:
+// Package winsvc supports running Eridian node roles as a Windows service:
 // service install/uninstall/control, the service control manager entry point,
 // protected directory ACLs, a rotating log file, and installer configuration
 // generation. The portable parts (log file, configuration) build and test on

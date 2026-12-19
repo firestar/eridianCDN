@@ -1,0 +1,187 @@
+{
+  "schema": "eridian.screens/v1",
+  "captured": "2026-12-19",
+  "source": "Eridian console as embedded in `eridian run` (version 0.0.0-dev), captured with headless browser tools. Pixels are cropped and palette-optimized only; nothing is drawn or edited.",
+  "fixtures": {
+    "fleet": {
+      "command": "go run ./tools/fleetfixture -dir .fixture/web2-fleet -n 500 -online 300 -listen 127.0.0.5:7480 -node-listen 127.0.0.5:7484",
+      "description": "Isolated controller with 500 nodes enrolled over mTLS in 13 sites, 300 live control-stream agents reporting telemetry and directional links (NYC to FRA failing on purpose), shares web-assets, downloads, media (2 copies per site) and docs."
+    },
+    "route": {
+      "command": "go run ./tools/routefixture -dir .fixture/web2-route -host 127.0.0.6 -publish",
+      "description": "Isolated controller plus five real node processes on loopback: sfo-edge-01 (source, released), sfo-edge-02 (replica, delivery held), lax-edge-01 (replica, released), sfo-lookup-01 and sfo-lookup-02; share web-assets published as service web through zone sfo.cdn.route.test with fallback site LAX."
+    }
+  },
+  "slots": ["fleet", "placement", "delivery", "route-test"],
+  "shots": [
+    {
+      "id": "fleet-servers",
+      "file": "fleet-servers.png",
+      "width": 1440,
+      "height": 975,
+      "slot": "fleet",
+      "primary": true,
+      "fixture": "fleet",
+      "route": "/servers#inventory",
+      "viewport": "1440x1000",
+      "alt": "Servers inventory in the Eridian console showing 498 servers with state counts: 83 awaiting approval, 171 delivery held, 316 serving, 11 draining, 16 in maintenance and 198 never connected. Filters for site, group, share, membership, delivery, maintenance, connectivity, role, OS and version sit above a table listing each server's approval and serving state, online status with last heartbeat, site, groups, platform such as linux/amd64 or windows/amd64, version, share count and config sync.",
+      "caption": "Fleet health: every enrolled server with its approval, delivery and heartbeat state, filterable by site, group and share."
+    },
+    {
+      "id": "fleet-overview",
+      "file": "fleet-overview.png",
+      "width": 1440,
+      "height": 880,
+      "slot": "fleet",
+      "primary": false,
+      "fixture": "fleet",
+      "route": "/",
+      "viewport": "1440x1000",
+      "alt": "Fleet overview with 291 of 300 nodes reporting. Charts show traffic, errors, latency, cache hits and replication. Nine nodes have missing data.",
+      "caption": "Overview: live fleet traffic, errors, cache and replication from the agents' own reports."
+    },
+    {
+      "id": "fleet-network",
+      "file": "fleet-network.png",
+      "width": 1440,
+      "height": 945,
+      "slot": "fleet",
+      "primary": false,
+      "fixture": "fleet",
+      "route": "/network",
+      "viewport": "1440x1000",
+      "alt": "Site link matrix showing a failure from NYC to FRA while the reverse link works. Two links are slow. The header shows 99+ alerts.",
+      "caption": "Directional link health between sites: a one-way NYC to FRA failure is visible at a glance."
+    },
+    {
+      "id": "share-placement",
+      "file": "share-placement.png",
+      "width": 1440,
+      "height": 955,
+      "slot": "placement",
+      "primary": true,
+      "fixture": "fleet",
+      "route": "/shares/{media}#placement",
+      "viewport": "1440x1000",
+      "alt": "Two copies per site use 100 GiB compared with 880 GiB for full replication. Repair is 48% complete with 2,379 paths pending across 36 servers.",
+      "caption": "Share placement: two copies per site instead of everywhere, with repair progress and per-site coverage."
+    },
+    {
+      "id": "shares-list",
+      "file": "shares-list.png",
+      "width": 1440,
+      "height": 840,
+      "slot": "placement",
+      "primary": false,
+      "fixture": "fleet",
+      "route": "/shares",
+      "viewport": "1440x1000",
+      "alt": "Shares page in the Eridian console explaining that shares replicate folders but never publish content, with a Create share form and a list of four shares: docs (active, under-replicated, 7 conflicts, 294 members), downloads (active, up to date, 229 members), media (active, under-replicated, 2 copies per site) and web-assets (active, under-replicated, 294 members), each with size, repair progress and a continuous schedule.",
+      "caption": "Shares replicate folders between servers; publishing is a separate, explicit step."
+    },
+    {
+      "id": "delivery-publish",
+      "file": "delivery-publish.png",
+      "width": 1440,
+      "height": 1640,
+      "slot": "delivery",
+      "primary": true,
+      "fixture": "route",
+      "route": "/delivery#services",
+      "viewport": "1440x1700",
+      "alt": "Delivery Services tab in the Eridian console with the Publish a service form filled in: service docs, description Product documentation, domain docs.route.test, path prefix /, HTTP listener, origin type Share folder with share web-assets and subfolder docs, index document index.html, and target sites LAX and SFO. Below, Published services lists the existing service web for www.route.test with Zones, Test a URL, Targets, Change and Unpublish actions.",
+      "caption": "Delivery: publish a share folder under your domains on chosen sites; replication alone never serves files."
+    },
+    {
+      "id": "delivery-services",
+      "file": "delivery-services.png",
+      "width": 1216,
+      "height": 310,
+      "slot": "delivery",
+      "primary": false,
+      "fixture": "route",
+      "route": "/delivery#services",
+      "viewport": "1440x1700",
+      "alt": "Confirmation Published docs. Add a zone to route it through lookups, above a Published services list with two services: docs at docs.route.test serving share web-assets subfolder docs on sites LAX and SFO, and web at www.route.test serving share web-assets on sites SFO and LAX.",
+      "caption": "After publishing: each service shows its domains, origin and target sites."
+    },
+    {
+      "id": "delivery-zones",
+      "file": "delivery-zones.png",
+      "width": 1440,
+      "height": 1100,
+      "slot": "delivery",
+      "primary": false,
+      "fixture": "route",
+      "route": "/delivery#zones",
+      "viewport": "1440x1100",
+      "alt": "Delivery Zones tab in the Eridian console explaining that DNS points a zone hostname at its lookup hosts, which answer with a 307 redirect to a ready edge and never proxy content. A form routes a service through a zone with service, site, zone hostname, edge domain, lookup hosts, strategy Least utilization and fallback site. Zone routes lists sfo.cdn.route.test for service web, site SFO, fallback LAX, edges *.cdn.route.test, 2 lookup hosts.",
+      "caption": "Zones: lookup hosts answer DNS-routed requests with a redirect to the best ready edge."
+    },
+    {
+      "id": "zone-redundancy",
+      "file": "zone-redundancy.png",
+      "width": 1216,
+      "height": 500,
+      "slot": "route-test",
+      "primary": false,
+      "fixture": "route",
+      "route": "/delivery#zones",
+      "viewport": "1440x1640",
+      "alt": "Zone route sfo.cdn.route.test with its lookup redundancy check for path /docs/guide.txt: 2 of 2 answering. Lookups sfo-lookup-01 and sfo-lookup-02 are both online and each answers HTTP 307 to sfo-edge-01.cdn.route.test in 1 ms.",
+      "caption": "Redundancy check: every lookup host of a zone is asked the same path and must agree."
+    },
+    {
+      "id": "route-test",
+      "file": "route-test.png",
+      "width": 1216,
+      "height": 1427,
+      "slot": "route-test",
+      "primary": true,
+      "fixture": "route",
+      "route": "/delivery#test",
+      "viewport": "1440x2160",
+      "alt": "A request for /assets/app.css gets an HTTP 307 redirect to sfo-edge-01. Delivery is held on sfo-edge-02, so the lookup skips it.",
+      "caption": "Route test: one real request through a lookup, with the decision and why every other edge was passed over."
+    },
+    {
+      "id": "route-test-fallback",
+      "file": "route-test-fallback.png",
+      "width": 1216,
+      "height": 1128,
+      "slot": "route-test",
+      "primary": false,
+      "fixture": "route",
+      "route": "/delivery#test",
+      "viewport": "1440x2160",
+      "alt": "Route test with failure scenario All local edges unavailable, applied to this request only. Result Served and Simulated: the lookup answered HTTP 307 to lax-edge-01.cdn.route.test in LAX, marked fallback site. Candidates: lax-edge-01 selected, sfo-edge-01 simulated failure with edge status probe expired, sfo-edge-02 rejected because delivery is held.",
+      "caption": "Failure rehearsal: with every SFO edge down for one test request, the zone falls back to LAX."
+    },
+    {
+      "id": "mobile-servers",
+      "file": "mobile-servers.png",
+      "width": 390,
+      "height": 844,
+      "slot": "fleet",
+      "primary": false,
+      "fixture": "fleet",
+      "route": "/servers#inventory",
+      "viewport": "390x844",
+      "alt": "Mobile inventory of 498 servers with nine stale reports, 99+ alerts, collapsed filters and a scrollable status table.",
+      "caption": "The same console on a phone."
+    },
+    {
+      "id": "mobile-route-test",
+      "file": "mobile-route-test.png",
+      "width": 390,
+      "height": 844,
+      "slot": "route-test",
+      "primary": false,
+      "fixture": "route",
+      "route": "/delivery#test",
+      "viewport": "390x844",
+      "alt": "Route test on a phone-width screen for path /downloads/big.bin with scenario Normal; the result reads Served, with step 1 lookup HTTP 307 from sfo-lookup-01.",
+      "caption": "Route tests work from a phone too."
+    }
+  ]
+}

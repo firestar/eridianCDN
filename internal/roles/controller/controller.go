@@ -17,34 +17,37 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/agentsettings"
-	"meridian/internal/auth"
-	"meridian/internal/backup"
-	"meridian/internal/buildinfo"
-	"meridian/internal/certs"
-	"meridian/internal/cloud"
-	"meridian/internal/cloud/aws"
-	"meridian/internal/cloud/azure"
-	"meridian/internal/cloud/gcp"
-	"meridian/internal/config"
-	"meridian/internal/console"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/enroll/remote"
-	"meridian/internal/fleet"
-	"meridian/internal/httpapi"
-	"meridian/internal/lifecycle"
-	"meridian/internal/linkpolicy"
-	"meridian/internal/ops"
-	"meridian/internal/publish"
-	"meridian/internal/routing"
-	"meridian/internal/setup"
-	"meridian/internal/shares"
-	"meridian/internal/store"
-	"meridian/internal/telemetry"
-	"meridian/internal/tenancy"
-	"meridian/internal/transport"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/agentsettings"
+	"eridian/internal/auth"
+	"eridian/internal/backup"
+	"eridian/internal/buildinfo"
+	"eridian/internal/certs"
+	"eridian/internal/cloud"
+	"eridian/internal/cloud/aws"
+	"eridian/internal/cloud/azure"
+	"eridian/internal/cloud/gcp"
+	"eridian/internal/config"
+	"eridian/internal/console"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/enroll/remote"
+	"eridian/internal/fleet"
+	"eridian/internal/httpapi"
+	"eridian/internal/lifecycle"
+	"eridian/internal/linkpolicy"
+	"eridian/internal/mcpmodules"
+	"eridian/internal/mcpremote"
+	"eridian/internal/ops"
+	"eridian/internal/publish"
+	"eridian/internal/routing"
+	"eridian/internal/secrets"
+	"eridian/internal/setup"
+	"eridian/internal/shares"
+	"eridian/internal/store"
+	"eridian/internal/telemetry"
+	"eridian/internal/tenancy"
+	"eridian/internal/transport"
 )
 
 // LocalNodeInfo describes this process's node for single-host setup.
@@ -175,13 +178,18 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds})
 	crt = certs.New(st, CertOptions(cfg, ctl, en, log))
 	ten = tenancy.New(st, tenancy.Options{Logger: log.With("component", "tenancy"), Changed: ctl.Notify})
-	sh = shares.New(st, shares.Options{Logger: log.With("component", "shares"), Reports: ctl, Changed: ctl.Notify})
+	// Live share transfer rates and stalled members (v25 console) come
+	// from telemetry.
+	sh = shares.New(st, shares.Options{Logger: log.With("component", "shares"), Reports: ctl, Changed: ctl.Notify,
+		TransferRate: tel.ShareRate, MovedAt: tel.ShareMovedAt})
 	pubOpts := PublishOptions(ctl, log)
 	pubOpts.Tenancy = ten
 	// Proxy origins by IP literal (card 26); validated by config.Load.
 	pubOpts.AllowOriginNetworks, _ = apiv1.ParseOriginNetworks(cfg.Controller.AllowOriginNetworks)
 	// Origin credential owners (card 26b); validated by config.Load.
 	pubOpts.OriginCredentials = cfg.Controller.CredentialRegistry()
+	// Live service rates (v25 console) come from telemetry.
+	pubOpts.Rate = tel.ServiceRate
 	pub = publish.New(st, pubOpts)
 	// Zone routes for lookup nodes (card 13).
 	// Route tests (card 17) sign lookup trace tokens with the cluster CA.
@@ -191,6 +199,15 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		LocalInfo: LocalNodeInfo(cfg), NodeListen: cfg.Controller.NodeListen, PublicURL: cfg.Controller.PublicURL})
 	rem := remote.New(st, en, cfg.Controller.RemoteEnroll, remote.Options{Logger: log.With("component", "remote_enroll")})
 	fl := fleet.New(st, ctl, en, sh, fleet.Options{Logger: log.With("component", "fleet")})
+	// Stored credentials entered in the console (v25): encrypted 0600
+	// files under <data_dir>/controller/secrets, generic /api/v1/credentials;
+	// create/rotate need a fresh password (and MFA code when enabled).
+	sec := secrets.New(st, secrets.Options{Logger: log.With("component", "secrets"),
+		Dir: filepath.Join(backup.ControllerDir(cfg.DataDir), secrets.DirName),
+		Reauth: func(r *http.Request, password, code string) (string, error) {
+			p, _ := auth.PrincipalFrom(r.Context())
+			return a.Reauthenticate(r.Context(), p, password, code, auth.Client(r))
+		}})
 	// Cloud accounts and provisioning (card 30). Provider adapters: AWS
 	// (card 31), Azure (card 32), GCP (card 33).
 	// Placement and share assignments are written to each new node on
@@ -201,15 +218,27 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			azure.New(azure.Options{Logger: log.With("component", "cloud.azure")}),
 			gcp.New(gcp.Options{Logger: log.With("component", "cloud.gcp")}),
 		}, ex.CloudProviders...),
-		Setup: CloudNodeSetup{Enroll: en, Control: ctl, Shares: sh}})
+		Setup: CloudNodeSetup{Enroll: en, Control: ctl, Shares: sh},
+		// Credentials entered in the console (v25): kinds cloud.aws|azure|gcp.
+		Secrets: sec})
 	// Job history, automation rules, alerts and notifications (card 37).
 	opsSvc = ops.New(st, OpsOptions(cfg, ctl, tel, log))
+	// Remote MCP over Streamable HTTP with OAuth (card MCP5); nil when
+	// controller.mcp.enabled is off.
+	var rm *mcpremote.Service
+	if cfg.Controller.MCPEnabled() {
+		rm = mcpremote.New(mcpremote.Options{Config: cfg.Controller.MCP, PublicURL: cfg.Controller.PublicURL, Auth: a, Store: st,
+			Modules: mcpmodules.All(), Logger: log.With("component", "mcp")})
+	}
 	api := &httpapi.Server{
 		Label:  "controller.api",
 		Addr:   cfg.Controller.Listen,
 		Health: health,
 		Logger: log,
-		Handler: Handler(health, a, func(mux *http.ServeMux) {
+		// End open remote MCP event streams at once so they do not hold
+		// shutdown until the drain timeout (nil-safe when MCP is off).
+		OnShutdown: rm.BeginShutdown,
+		Handler: HandlerMCP(health, a, rm, func(mux *http.ServeMux) {
 			en.Routes(mux, a)
 			ctl.Routes(mux, a)
 			sh.Routes(mux, a)
@@ -222,6 +251,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			ten.Routes(mux, a)
 			zr.Routes(mux, a)
 			cl.Routes(mux, a)
+			sec.Routes(mux, a)
 			crt.Routes(mux, a)
 			tel.Routes(mux, a)
 			pub.RolloutRoutes(mux, a)
@@ -234,14 +264,18 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// Telemetry starts before (and stops after) the control stream feeding it;
 	// the rollout runner (card 28) follows the control stream's acks; ops
 	// (card 37) evaluates both.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, ten, rem, cl, crt, pub, opsSvc, lifecycle.Func{N: api.Name(), F: func(ctx context.Context) error {
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, ten, rem, cl, crt, pub, opsSvc}
+	if rm != nil {
+		svcs = append(svcs, rm)
+	}
+	svcs = append(svcs, lifecycle.Func{N: api.Name(), F: func(ctx context.Context) error {
 		select {
 		case <-st.Ready():
 		case <-ctx.Done():
 			return nil
 		}
 		return api.Run(ctx)
-	}}}
+	}})
 	if cfg.Controller.NodeListen == "" {
 		log.Warn("controller.node_listen is not set: nodes cannot enroll or connect")
 		return svcs
@@ -313,6 +347,14 @@ func AuthOptions(cfg *config.Config, log *slog.Logger) auth.Options {
 // public setup, sign-in and version endpoints requires a session (see
 // auth.Service.Protect). routes register feature endpoints on the API mux.
 func Handler(health *httpapi.Health, a *auth.Service, routes ...func(*http.ServeMux)) http.Handler {
+	return HandlerMCP(health, a, nil, routes...)
+}
+
+// HandlerMCP is Handler plus the remote MCP endpoint (card MCP5; nil when
+// controller.mcp is off): its OAuth consent and grant API on the API mux,
+// and /mcp, /oauth/* and the .well-known metadata outside /api/ (they
+// carry OAuth tokens, not sessions or API credentials).
+func HandlerMCP(health *httpapi.Health, a *auth.Service, rm *mcpremote.Service, routes ...func(*http.ServeMux)) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteJSON(w, http.StatusOK, buildinfo.Get())
@@ -322,6 +364,9 @@ func Handler(health *httpapi.Health, a *auth.Service, routes ...func(*http.Serve
 	for _, r := range routes {
 		r(api)
 	}
+	if rm != nil {
+		rm.Routes(api)
+	}
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apiv1.Errorf(apiv1.CodeNotFound, "no route for %s %s", r.Method, r.URL.Path))
 	})
@@ -329,7 +374,12 @@ func Handler(health *httpapi.Health, a *auth.Service, routes ...func(*http.Serve
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health)
 	mux.Handle("/api/", a.Protect(api))
-	// Everything else is the embedded console (static assets + SPA routes).
+	if rm != nil {
+		// Tools call the API in process through this same mux.
+		rm.Mount(mux, mux)
+	}
+	// Everything else is the embedded console (static assets + SPA routes,
+	// including the OAuth consent page /oauth/authorize).
 	mux.Handle("/", console.MustNew())
 	return mux
 }

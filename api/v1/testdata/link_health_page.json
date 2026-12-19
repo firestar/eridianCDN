@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.link_health_page/v1",
+  "schema": "eridian.link_health_page/v1",
   "items": [
     {
       "from_node_id": "node_04000000000000000000000004",

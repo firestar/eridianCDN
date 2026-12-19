@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Agent-side automation actions (card 37b) on one sending peer's link:

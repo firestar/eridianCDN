@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore, type MouseEvent } from "react";
 
-const NAV_EVENT = "meridian:navigate";
+const NAV_EVENT = "eridian:navigate";
 
 export interface Location {
   path: string;

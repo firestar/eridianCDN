@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
-	"meridian/internal/inventory"
-	"meridian/internal/transfer"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
+	"eridian/internal/inventory"
+	"eridian/internal/transfer"
 )
 
 // Snapshots is the node's applied cluster state (control.Agent).
@@ -34,8 +34,8 @@ const DefaultCapacity = 125_000_000
 // EdgeServer answers this edge's lookups on the agent peer listener
 // (mutual TLS, node certificates):
 //
-//	GET /peer/v1/routing/status                      meridian.edge_status/v1
-//	GET /peer/v1/routing/shares/{share}/inventory?base=N  meridian.inventory/v1 (304 when current)
+//	GET /peer/v1/routing/status                      eridian.edge_status/v1
+//	GET /peer/v1/routing/shares/{share}/inventory?base=N  eridian.inventory/v1 (304 when current)
 //
 // Only lookups listed in a delivered service's lookup_node_ids are
 // answered, and only about those services and their origin shares. The

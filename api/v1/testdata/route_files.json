@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.route_files/v1",
+  "schema": "eridian.route_files/v1",
   "zone_id": "zone_14000000000000000000000014",
   "lookup_node_id": "node_18000000000000000000000018",
   "dir": "/share/test/",

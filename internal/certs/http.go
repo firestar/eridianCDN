@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 3 * apiv1.MaxCertificatePEM
@@ -55,10 +55,10 @@ func writeCert(w http.ResponseWriter, status int, c apiv1.Certificate) {
 // their customers' certificates, others read as not_found). Responses
 // never include private keys.
 //
-//	GET    /api/v1/certificates                 Page[meridian.certificate/v1] (after, limit)
-//	POST   /api/v1/certificates                 meridian.certificate_request/v1 -> 201
-//	GET    /api/v1/certificates/{id}            meridian.certificate/v1 + ETag
-//	PUT    /api/v1/certificates/{id}            If-Match + meridian.certificate_request/v1
+//	GET    /api/v1/certificates                 Page[eridian.certificate/v1] (after, limit)
+//	POST   /api/v1/certificates                 eridian.certificate_request/v1 -> 201
+//	GET    /api/v1/certificates/{id}            eridian.certificate/v1 + ETag
+//	PUT    /api/v1/certificates/{id}            If-Match + eridian.certificate_request/v1
 //	DELETE /api/v1/certificates/{id}            If-Match -> 204 (refused while a service uses it)
 //	POST   /api/v1/certificates/{id}/renew      -> 202 (managed: issue now)
 //	POST   /api/v1/certificates/{id}/rollback   If-Match -> previous version becomes current

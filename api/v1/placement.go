@@ -17,8 +17,8 @@ import (
 // already have but receive nothing new.
 
 const (
-	SchemaSharePlacement       = "meridian.share_placement/v1"
-	SchemaPlacementPlanRequest = "meridian.placement_plan_request/v1"
+	SchemaSharePlacement       = "eridian.share_placement/v1"
+	SchemaPlacementPlanRequest = "eridian.placement_plan_request/v1"
 )
 
 // Placement limits.
@@ -133,7 +133,7 @@ type PlacementZone struct {
 }
 
 // SharePlacementStatus is a share's placement and capacity plan
-// (meridian.share_placement/v1): per zone how many members can hold
+// (eridian.share_placement/v1): per zone how many members can hold
 // copies, the bytes each is planned to keep against what it reports, and
 // the repair backlog.
 type SharePlacementStatus struct {
@@ -160,7 +160,7 @@ type SharePlacementStatus struct {
 }
 
 // PlacementPlanRequest asks for the placement status a policy would have,
-// without changing the share (meridian.placement_plan_request/v1). Nil
+// without changing the share (eridian.placement_plan_request/v1). Nil
 // placement plans full replication.
 type PlacementPlanRequest struct {
 	Schema    string          `json:"schema"`

@@ -36,14 +36,14 @@ import (
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cloud"
-	"meridian/internal/cloud/fake"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/lifecycle"
-	"meridian/internal/roles/controller"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cloud"
+	"eridian/internal/cloud/fake"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/lifecycle"
+	"eridian/internal/roles/controller"
 )
 
 var (
@@ -79,12 +79,12 @@ func main() {
 		{"name": "aws-sandbox", "provider": "aws", "file": cred("aws-sandbox", "123456789012", awsSecret)},
 		{"name": "aws-legacy", "provider": "aws", "file": cred("aws-legacy", "210987654321", awsSecret)},
 		{"name": "azure-dev", "provider": "azure", "file": cred("azure-dev", "sub-7f3a-dev", azureSecret)},
-		{"name": "gcp-demo", "provider": "gcp", "file": cred("gcp-demo", "meridian-demo-project", gcpSecret)},
-		{"name": "gcp-staging", "provider": "gcp", "file": cred("gcp-staging", "meridian-staging", gcpSecret)},
+		{"name": "gcp-demo", "provider": "gcp", "file": cred("gcp-demo", "eridian-demo-project", gcpSecret)},
+		{"name": "gcp-staging", "provider": "gcp", "file": cred("gcp-staging", "eridian-staging", gcpSecret)},
 	}
 	nodeURL := "https://" + *nodeAddr
 	cfgDoc := map[string]any{
-		"schema": "meridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
+		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
 		"log": map[string]string{"level": "warn"},
 		"controller": map[string]any{
 			"listen": *listen, "node_listen": *nodeAddr, "public_url": "http://" + *listen,
@@ -167,7 +167,7 @@ func main() {
 		Image: "ami-ubuntu-2404-amd64", Size: "t3.medium", Network: "subnet-edge-us-west-1a", DiskGiB: 64, Quantity: 2,
 		NamePrefix: "sfo-edge", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}, IdempotencyKey: "fixture-seed-1",
 		Placement: &apiv1.CloudPlacement{SiteID: sites[0].ID, GroupIDs: []string{groups[0].ID}},
-		Shares:    []apiv1.CloudShareAssignment{{ShareID: shares[0].ID, Role: apiv1.ShareReceiveOnly, Path: "/srv/meridian/web-assets"}}}
+		Shares:    []apiv1.CloudShareAssignment{{ShareID: shares[0].ID, Role: apiv1.ShareReceiveOnly, Path: "/srv/eridian/web-assets"}}}
 	var est apiv1.CloudEstimate
 	c.mustDo("POST", "/api/v1/cloud-provisions/estimate", req, &est)
 	req.ConfirmMonthlyUSDMicros = est.MonthlyUSDMicros
@@ -195,10 +195,43 @@ func main() {
 	}
 }
 
+// consoleCredential accepts the AWS/Azure/GCP files the console writes for
+// credentials entered in the browser (v25). Fixture rule: any secret that
+// contains "wrong" is rejected; the provider account comes from the file
+// (Azure subscription, GCP project) or is fixed (AWS).
+func consoleCredential(name apiv1.CloudProvider) func([]byte) (string, bool) {
+	return func(data []byte) (string, bool) {
+		var c struct {
+			AWSSecret    string `json:"secret_access_key"`
+			ClientSecret string `json:"client_secret"`
+			Subscription string `json:"subscription_id"`
+			PrivateKey   string `json:"private_key"`
+			Project      string `json:"project_id"`
+		}
+		if json.Unmarshal(data, &c) != nil {
+			return "", false
+		}
+		switch name {
+		case apiv1.CloudAWS:
+			return "444455556666", c.AWSSecret != "" && !strings.Contains(c.AWSSecret, "wrong")
+		case apiv1.CloudAzure:
+			sub := c.Subscription
+			if sub == "" {
+				sub = "sub-console"
+			}
+			return sub, c.ClientSecret != "" && !strings.Contains(c.ClientSecret, "wrong")
+		case apiv1.CloudGCP:
+			return c.Project, c.PrivateKey != "" && c.Project != "" && !strings.Contains(c.PrivateKey, "wrong")
+		}
+		return "", false
+	}
+}
+
 // provider returns a fake adapter named name whose instances enroll an
 // agent identity (stored under dir/nodes) with their bootstrap token.
 func provider(name apiv1.CloudProvider, secret string, offer apiv1.CloudCatalog, dir string) *fake.Provider {
 	p := fake.New(secret)
+	p.Accept = consoleCredential(name)
 	p.ProviderName, p.Offer = name, offer
 	p.Boot = func(ctx context.Context, inst fake.Instance) {
 		b := inst.Request.Bootstrap
@@ -288,7 +321,7 @@ func azureCatalog() apiv1.CloudCatalog {
 		{ID: "germanywestcentral", Name: "Germany West Central"}, {ID: "uksouth", Name: "UK South"}, {ID: "southeastasia", Name: "Southeast Asia"}}
 	var nets []apiv1.CloudOption
 	for _, r := range regions {
-		nets = append(nets, apiv1.CloudOption{ID: "rg-meridian-" + r.ID + ".vnet-edge.default", Name: "rg-meridian-" + r.ID + " / vnet-edge / default", Regions: []string{r.ID}})
+		nets = append(nets, apiv1.CloudOption{ID: "rg-eridian-" + r.ID + ".vnet-edge.default", Name: "rg-eridian-" + r.ID + " / vnet-edge / default", Regions: []string{r.ID}})
 	}
 	return apiv1.CloudCatalog{Currency: "USD", Regions: regions,
 		Images: []apiv1.CloudOption{

@@ -10,9 +10,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 64 << 10
@@ -85,13 +85,13 @@ func page[T any](items []T) apiv1.Page[T] {
 // Routes registers the operator API on the controller's /api/ mux (behind
 // auth.Service.Protect):
 //
-//	POST   /api/v1/invitations              meridian.invitation_request/v1 -> 201 meridian.invitation/v1 (token shown once)
-//	GET    /api/v1/invitations              Page[meridian.invitation/v1] (after, limit)
-//	DELETE /api/v1/invitations/{id}         revoke an unused invitation -> meridian.invitation/v1
-//	GET    /api/v1/nodes                    Page[meridian.node/v1] (after, limit, membership)
-//	GET    /api/v1/nodes/{id}               meridian.node/v1 + ETag
-//	POST   /api/v1/nodes/{id}/approve       If-Match + meridian.node_approval/v1 -> meridian.node/v1
-//	POST   /api/v1/nodes/{id}/revoke        If-Match -> meridian.node/v1
+//	POST   /api/v1/invitations              eridian.invitation_request/v1 -> 201 eridian.invitation/v1 (token shown once)
+//	GET    /api/v1/invitations              Page[eridian.invitation/v1] (after, limit)
+//	DELETE /api/v1/invitations/{id}         revoke an unused invitation -> eridian.invitation/v1
+//	GET    /api/v1/nodes                    Page[eridian.node/v1] (after, limit, membership)
+//	GET    /api/v1/nodes/{id}               eridian.node/v1 + ETag
+//	POST   /api/v1/nodes/{id}/approve       If-Match + eridian.node_approval/v1 -> eridian.node/v1
+//	POST   /api/v1/nodes/{id}/revoke        If-Match -> eridian.node/v1
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -259,9 +259,9 @@ func (s *Service) RequireNode(h http.Handler) http.Handler {
 // NodeRoutes registers the node-facing endpoints on the controller's
 // mutual-TLS node listener (see ServerTLSConfig):
 //
-//	POST /node/v1/enroll       meridian.enroll_request/v1 -> 201 (200 on retry) meridian.enrollment/v1
-//	GET  /node/v1/enrollment   meridian.enrollment/v1; issues the certificate once approved
-//	POST /node/v1/certificate  meridian.cert_request/v1 -> meridian.enrollment/v1 (rotation)
+//	POST /node/v1/enroll       eridian.enroll_request/v1 -> 201 (200 on retry) eridian.enrollment/v1
+//	GET  /node/v1/enrollment   eridian.enrollment/v1; issues the certificate once approved
+//	POST /node/v1/certificate  eridian.cert_request/v1 -> eridian.enrollment/v1 (rotation)
 func (s *Service) NodeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /node/v1/enroll", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

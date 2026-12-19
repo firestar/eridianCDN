@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/store"
 )
 
 // Defaults for Options.
@@ -840,7 +840,7 @@ func (s *Service) Enroll(ctx context.Context, pub crypto.PublicKey, req apiv1.En
 			Schema: apiv1.SchemaNode, ID: apiv1.NewID(apiv1.PrefixNode), Name: name, Hostname: req.Hostname,
 			Fingerprint: fp, Platform: req.Platform, Roles: req.Roles,
 			Membership: apiv1.MembershipPending, Delivery: apiv1.DeliveryHeld,
-			Version: req.Version, EnrolledAt: now,
+			Version: req.Version, EnrolledAt: now, EnrollmentDirection: directionOf(inv.label),
 		}
 		if err := writeNode(tx, &n, store.Change{Actor: nodeActor(n.ID), Summary: "enrolled with invitation " + inv.id + "; awaiting approval",
 			EventData: mustJSON(map[string]any{"invitation_id": inv.id, "hostname": n.Hostname, "fingerprint": fp, "client_ip": clientIP})}); err != nil {

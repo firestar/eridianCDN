@@ -1,0 +1,165 @@
+# Console data contract (v25 redesign)
+
+Backend data added for the redesigned console (gap list:
+`console-design-gaps.md`, "Data the API lacks"). Every addition is
+additive and optional: absent fields mean "not reported / not known",
+never zero. Nodes on older agent versions report nothing new, so their
+fields are omitted. TS types: `web/src/api/types.ts` (all optional).
+
+## 1. Telemetry: p95 latency and the 15m range
+
+`GET /api/v1/telemetry?range=15m|1h|6h|24h` (fleet, `eridian.fleet_telemetry/v1`)
+and `GET /api/v1/nodes/{id}/telemetry?range=...` (`eridian.node_telemetry/v1`).
+
+- New range `15m`: `bucket_seconds: 60`, 15 points. `1h`/`6h`/`24h` keep
+  their 300 s buckets. 15m history is in controller memory only (lost on
+  controller restart; refills in 15 minutes).
+- `points[].latency_p95_ms?: number` — p95 request duration in the bucket,
+  from the agents' latency histograms summed over the bucket (fleet: over
+  every reporting node). Omitted when no node in the bucket sent a
+  histogram or it had no requests.
+- `sites[].latency_p95_ms?: number` — per site over the whole range.
+- Agents report `telemetry.edge.latency_buckets: number[]` (cumulative
+  counts per bound of `LatencyBoundsMs` = 1, 2, 5, 10, 25, 50, 100, 250,
+  500, 1000, 2500, 5000, 10000 ms, plus one overflow slot). p95 is
+  linearly interpolated inside the bucket that holds it; overflow reports
+  the last bound.
+
+## 2. Node CPU and memory
+
+- Heartbeat: `telemetry.host?: { cpu_ratio?: number, mem_ratio?: number }`
+  (0–1). Linux: `/proc/stat` (delta between heartbeats) and
+  `/proc/meminfo` (`1 - MemAvailable/MemTotal`). Windows: memory via
+  `GlobalMemoryStatusEx`, CPU via `GetSystemTimes` deltas. Other
+  platforms / first sample (CPU needs two) omit the field.
+- `NodeHealth` (`GET /api/v1/nodes/{id}/health`, `GET /api/v1/node-health`,
+  `GET /api/v1/fleet` → `items[].health`): `cpu_ratio?`, `mem_ratio?`
+  (last heartbeat that carried them).
+- Node telemetry `points[].cpu_ratio?`, `points[].mem_ratio?` (last gauge
+  in the bucket; fleet points: mean over nodes that reported one).
+
+## 3. Per-service request rate and egress
+
+- `GET /api/v1/services` page gains `rates?: { [service_id]: ServiceRate }`.
+- `GET /api/v1/services/{id}/targets` (`eridian.service_resolution/v1`)
+  gains `rate?: ServiceRate`.
+- `GET /api/v1/telemetry/services` → `eridian.service_rates/v1`
+  `{ schema, window_seconds, items: ServiceRate[] }` (cluster.read).
+- `ServiceRate = { service_id, rps: number, egress_bps: number,
+  window_seconds: number }`: requests per second and response bytes per
+  second (bytes, not bits) over the last 5 complete minutes, from the edge
+  usage counters in heartbeats. Services no edge reported usage for in
+  the window are absent (unknown), not 0.
+
+## 4. Share transfer rate, conflicts and stalled transfers
+
+- `GET /api/v1/shares` page gains
+  `stats?: { [share_id]: { transfer_bps?: number, conflicts: number, stalled_members?: number } }`
+  and `conflicts?: number` (fleet-wide open conflicts over every share,
+  not only this page), `shares_with_conflicts?: number` and
+  `stalled_transfers?: number` (fleet-wide stalled members over every
+  share).
+- `GET /api/v1/shares/{id}` is unchanged; use
+  `GET /api/v1/telemetry/shares` → `eridian.share_rates/v1`
+  `{ schema, window_seconds, items: [{ share_id, transfer_bps }] }`.
+- `transfer_bps`: bytes received per second by the share's members over
+  the last 5 complete minutes, from per-share counters agents add to
+  heartbeat share reports (`shares[].received_bytes`, cumulative). Absent
+  when no member reported the counter.
+- `conflicts`: sum of the members' last reported `conflict_count` (same as
+  `GET /api/v1/shares/{id}/conflicts` `total`).
+- `stalled_members` / `stalled_transfers`: members that are `active`,
+  report pending replication work (`pending > 0`) and have received no
+  bytes for that share for more than 5 minutes (since their last progress,
+  or since the controller first saw the counter). Absent when the
+  controller has no telemetry wired. Progress times are controller memory:
+  after a controller restart no member counts as stalled for 5 minutes.
+  Link lists (`/api/v1/telemetry/links`) carry no stalled count: a link has
+  no pending-work figure; use `state` (`degraded` / `failing`) there.
+
+## 5. Sites: location and shares affected
+
+`eridian.site/v1` (`GET/POST/PUT /api/v1/sites[/{id}]`) gains:
+
+- `city?: string`, `latitude?: number`, `longitude?: number`,
+  `location_source?: "override" | "builtin"`.
+- Override: `eridian.site_request/v1` accepts optional `city`,
+  `latitude`, `longitude` (both coordinates or neither; −90..90 /
+  −180..180). Stored on the site.
+- Built-in: when no override is stored, a site whose name is (or starts
+  with) a known 3-letter code gets the city and coordinates from a
+  built-in table (`apiv1.LookupSiteLocation`): IATA airport codes (`SFO`,
+  `FRA`, `NRT` …) and IATA metropolitan codes (`LON`, `NYC`, `TYO`, `PAR`,
+  `SAO`, `RIO`, `MIL`, `ROM`, `BER`, `MOW`, `STO`, `CHI`, `WAS`, `YTO`,
+  `YMQ`, `BUE`, `SEL`, `OSA`, `BJS`, `SHA`, `JKT`, `BUH`, `REK`, `DTT`).
+  Matches `SFO`, `sfo-1`, `FRA edge`; unknown codes: fields omitted. Every
+  `tools/fleetfixture` site resolves (tested).
+- `shares_affected?: number` (responses only): distinct shares with a
+  membership on a node of this site that is stale or offline. Omitted
+  when 0. Per offline server: `GET /api/v1/fleet` `items[].shares` already
+  counts that node's memberships.
+
+## 6. Users: last_active
+
+`eridian.user/v1` (`GET /api/v1/users`, `/users/{id}`, `/me`) gains
+`last_active?: string` (RFC3339): the latest authenticated request of
+the user, i.e. the newest `last_seen_at` of the user's sessions or
+`last_used_at` of the user's API credentials. Those are already written
+at most once per minute per session / credential, so last_active is up
+to a minute stale and adds no writes (the user document and its ETag do
+not change). Absent for users with no session or credential use on
+record. It is a response field only; it is ignored in requests.
+
+## 7. CDN events feed (latency incidents)
+
+`GET /api/v1/telemetry/events?after=<cursor>&limit=<n>` (cluster.read) →
+`eridian.cdn_event_page/v1`:
+
+```
+{ schema, items: CDNEvent[], next_cursor? }
+CDNEvent = { id: string, at: string (RFC3339), site_id: string,
+  kind: "latency.open" | "latency.escalate" | "latency.recover",
+  severity: "warning" | "critical" | "info",
+  latency_ms: number, latency_p95_ms?: number, threshold_ms: number,
+  requests: number }
+```
+
+Newest first; `after` is the `id` of the last item of the previous page;
+`limit` default 50, max 500. Evaluated per site on each complete 60 s
+bucket: p95 (mean when no node sent a histogram) at or above the
+degraded latency (500 ms default) opens a warning, at or above twice that
+escalates to critical, below it recovers. Sites with no requests in the
+minute keep their state. The feed is kept in controller memory (last 1000
+events).
+
+## 8. Retry reachable (pending configuration)
+
+`POST /api/v1/config/retry-reachable` (cluster.edit; session + CSRF like
+every write) with optional body `eridian.config_retry_request/v1`
+`{ schema, node_ids?: string[] }` (empty: every node) →
+`eridian.config_retry_result/v1`:
+
+```
+{ schema, revision: number,            // snapshot revision targeted (max desired)
+  retried: string[],                   // online nodes not in sync: woken to fetch now
+  skipped: [{ node_id, reason: "offline" | "stale" | "unknown" | "in_sync" }] }
+```
+
+Rebuilds snapshots, then wakes the parked control polls of online,
+out-of-sync nodes so they fetch their snapshot at once. Audited as event
+`config.retry_reachable` (data: retried, skipped counts). No If-Match
+(nothing versioned to match); a stale `If-Match` is ignored.
+
+## 9. Enrollment direction
+
+`eridian.node/v1` gains `enrollment_direction?: "incoming" | "outgoing" |
+"cloud"`: incoming = the node enrolled with an invitation token (server →
+Eridian); outgoing = the controller enrolled it via a remote target
+(Eridian → server); cloud = provisioned by a cloud provision. Nodes
+enrolled before this change omit it.
+
+## Not covered
+
+Gap items 9, 10, 13–15, 18 (storage price, files served per zone, custom
+headers, ad-hoc outgoing enrollment, setup preflight, link replay) are
+out of scope of this change.

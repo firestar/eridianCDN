@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"slices"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/store"
 )
 
 // NodePlacements lists every service whose targets select node id (card
@@ -106,7 +106,7 @@ func (s *Service) NodePlacements(ctx context.Context, id string) ([]apiv1.NodeSe
 }
 
 // NodeRoutes registers GET /api/v1/nodes/{id}/services
-// (Page[meridian.node_service_placement/v1], every selecting service).
+// (Page[eridian.node_service_placement/v1], every selecting service).
 func (s *Service) NodeRoutes(mux *http.ServeMux, a *auth.Service) {
 	mux.Handle("GET /api/v1/nodes/{id}/services", a.Require(auth.PermClusterRead, handler(func(w http.ResponseWriter, r *http.Request) error {
 		items, err := s.NodePlacements(r.Context(), r.PathValue("id"))

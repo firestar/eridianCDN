@@ -195,7 +195,7 @@ var mockImages = []mockImage{
 	{amiUbuntu, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-20240601", ownerCanonical, "x86_64", "", "2024-06-01T00:00:00.000Z", "/dev/sda1", 8, "us-east-1", false},
 	{amiArm, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-arm64-server-20240601", ownerCanonical, "arm64", "", "2024-06-01T00:00:00.000Z", "/dev/sda1", 8, "us-east-1", false},
 	{amiWindows, "Windows_Server-2022-English-Full-Base-2024.06.12", ownerAmazon, "x86_64", "windows", "2024-06-12T00:00:00.000Z", "/dev/sda1", 30, "us-east-1", false},
-	{amiSelf, "meridian-node-1.2.0", "self", "x86_64", "", "2024-07-01T00:00:00.000Z", "/dev/xvda", 20, "us-east-1", true},
+	{amiSelf, "eridian-node-1.2.0", "self", "x86_64", "", "2024-07-01T00:00:00.000Z", "/dev/xvda", 20, "us-east-1", true},
 	{amiFRA, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-20240601", ownerCanonical, "x86_64", "", "2024-06-01T00:00:00.000Z", "/dev/sda1", 8, "eu-central-1", false},
 }
 
@@ -277,7 +277,7 @@ func (m *mockAWS) query(w http.ResponseWriter, service, region string, form url.
 	w.Header().Set("Content-Type", "text/xml")
 	switch action {
 	case "GetCallerIdentity":
-		fmt.Fprintf(&b, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:iam::%s:user/meridian</Arn><UserId>AIDA</UserId><Account>%s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, mockAccount, mockAccount)
+		fmt.Fprintf(&b, `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:iam::%s:user/eridian</Arn><UserId>AIDA</UserId><Account>%s</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`, mockAccount, mockAccount)
 	case "DescribeRegions":
 		b.WriteString(`<DescribeRegionsResponse><regionInfo>`)
 		for _, r := range mockRegions {

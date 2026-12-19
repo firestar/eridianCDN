@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // peerClient makes authenticated requests to share peers. Each peer gets

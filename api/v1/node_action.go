@@ -13,8 +13,8 @@ import (
 
 // Schema identifiers (card 37b).
 const (
-	SchemaNodeAction     = "meridian.node_action/v1"
-	SchemaNodeActionList = "meridian.node_action_list/v1"
+	SchemaNodeAction     = "eridian.node_action/v1"
+	SchemaNodeActionList = "eridian.node_action_list/v1"
 )
 
 // ResourceNodeAction is one action delivered to a node (nact_...).
@@ -187,7 +187,7 @@ func validateNodeActionResults(rs []NodeActionResult) error {
 }
 
 // NodeActionRecord is a stored node action and its outcome
-// (meridian.node_action/v1, resource "node_action").
+// (eridian.node_action/v1, resource "node_action").
 type NodeActionRecord struct {
 	Schema     string           `json:"schema"`
 	NodeID     string           `json:"node_id"`
@@ -226,7 +226,7 @@ func (r *NodeActionRecord) Validate() error {
 }
 
 // NodeActionList lists a node's actions, newest first
-// (meridian.node_action_list/v1).
+// (eridian.node_action_list/v1).
 type NodeActionList struct {
 	Schema string             `json:"schema"`
 	NodeID string             `json:"node_id"`

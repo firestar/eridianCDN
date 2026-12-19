@@ -6,17 +6,40 @@ import (
 	"slices"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
-// label is the shared shape of apiv1.Site and apiv1.Group (convertible).
+// label is the shared shape of apiv1.Site and apiv1.Group. City, Latitude
+// and Longitude are a site's location override (never set on groups).
 type label struct {
-	Schema      string `json:"schema"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Revision    uint64 `json:"revision"`
+	Schema      string   `json:"schema"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	City        string   `json:"city,omitempty"`
+	Latitude    *float64 `json:"latitude,omitempty"`
+	Longitude   *float64 `json:"longitude,omitempty"`
+	Revision    uint64   `json:"revision"`
+}
+
+// labelFields are the writable fields of a label.
+type labelFields struct {
+	name, desc, city string
+	lat, lon         *float64
+}
+
+func siteFields(r apiv1.SiteRequest) labelFields {
+	return labelFields{name: r.Name, desc: r.Description, city: r.City, lat: r.Latitude, lon: r.Longitude}
+}
+
+func (l label) site() apiv1.Site {
+	return apiv1.Site{Schema: l.Schema, ID: l.ID, Name: l.Name, Description: l.Description, City: l.City,
+		Latitude: l.Latitude, Longitude: l.Longitude, Revision: l.Revision}
+}
+
+func (l label) group() apiv1.Group {
+	return apiv1.Group{Schema: l.Schema, ID: l.ID, Name: l.Name, Description: l.Description, Revision: l.Revision}
 }
 
 func decodeLabel(res store.Resource) (label, error) {
@@ -72,12 +95,14 @@ var (
 		}}
 )
 
-func (s *Service) createLabel(ctx context.Context, k labelKind, actor apiv1.Actor, name, desc string) (label, error) {
+func (s *Service) createLabel(ctx context.Context, k labelKind, actor apiv1.Actor, f labelFields) (label, error) {
 	st, err := s.store()
 	if err != nil {
 		return label{}, err
 	}
-	l := label{Schema: k.schema, ID: apiv1.NewID(k.prefix), Name: name, Description: desc, Revision: 1}
+	l := label{Schema: k.schema, ID: apiv1.NewID(k.prefix), Name: f.name, Description: f.desc, City: f.city,
+		Latitude: f.lat, Longitude: f.lon, Revision: 1}
+	name := f.name
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		_, err := tx.Create(k.kind, l.ID, mustJSON(l), store.Change{Actor: actor, Summary: string(k.kind) + " created",
 			EventData: mustJSON(map[string]any{"name": name})})
@@ -128,7 +153,8 @@ func (s *Service) listLabels(ctx context.Context, k labelKind, after string, lim
 	return out, err
 }
 
-func (s *Service) updateLabel(ctx context.Context, k labelKind, actor apiv1.Actor, id string, expected uint64, name, desc string) (label, error) {
+func (s *Service) updateLabel(ctx context.Context, k labelKind, actor apiv1.Actor, id string, expected uint64, f labelFields) (label, error) {
+	name := f.name
 	if err := apiv1.ValidateID(id, k.prefix); err != nil {
 		return label{}, err.(*apiv1.Error).WithField("id")
 	}
@@ -148,7 +174,8 @@ func (s *Service) updateLabel(ctx context.Context, k labelKind, actor apiv1.Acto
 		if err := apiv1.CheckRevision(k.kind, id, expected, l.Revision); err != nil {
 			return err
 		}
-		l.Name, l.Description, l.Revision = name, desc, l.Revision+1
+		l.Name, l.Description, l.Revision = f.name, f.desc, l.Revision+1
+		l.City, l.Latitude, l.Longitude = f.city, f.lat, f.lon
 		_, err = tx.Update(k.kind, id, expected, mustJSON(l), store.Change{Actor: actor, Summary: string(k.kind) + " updated",
 			EventData: mustJSON(map[string]any{"name": name})})
 		return err
@@ -196,57 +223,116 @@ func (s *Service) deleteLabel(ctx context.Context, k labelKind, actor apiv1.Acto
 }
 
 // CreateSite, GetSite, ListSites, UpdateSite, DeleteSite manage sites.
+// Responses carry the resolved location and shares_affected.
 func (s *Service) CreateSite(ctx context.Context, actor apiv1.Actor, req apiv1.SiteRequest) (apiv1.Site, error) {
-	l, err := s.createLabel(ctx, siteKind, actor, req.Name, req.Description)
-	return apiv1.Site(l), err
+	l, err := s.createLabel(ctx, siteKind, actor, siteFields(req))
+	if err != nil {
+		return l.site(), err
+	}
+	return s.decorateSites(ctx, []apiv1.Site{l.site()})[0], nil
 }
 
 func (s *Service) GetSite(ctx context.Context, id string) (apiv1.Site, error) {
 	l, err := s.getLabel(ctx, siteKind, id)
-	return apiv1.Site(l), err
+	if err != nil {
+		return l.site(), err
+	}
+	return s.decorateSites(ctx, []apiv1.Site{l.site()})[0], nil
 }
 
 func (s *Service) ListSites(ctx context.Context, after string, limit int) ([]apiv1.Site, error) {
 	ls, err := s.listLabels(ctx, siteKind, after, limit)
 	out := make([]apiv1.Site, len(ls))
 	for i, l := range ls {
-		out[i] = apiv1.Site(l)
+		out[i] = l.site()
 	}
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	return s.decorateSites(ctx, out), nil
 }
 
 func (s *Service) UpdateSite(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.SiteRequest) (apiv1.Site, error) {
-	l, err := s.updateLabel(ctx, siteKind, actor, id, expected, req.Name, req.Description)
-	return apiv1.Site(l), err
+	l, err := s.updateLabel(ctx, siteKind, actor, id, expected, siteFields(req))
+	if err != nil {
+		return l.site(), err
+	}
+	return s.decorateSites(ctx, []apiv1.Site{l.site()})[0], nil
+}
+
+// decorateSites resolves each site's location (override or built-in) and
+// counts the distinct shares with a membership on its stale or offline
+// nodes (as last reported by those nodes). A store error leaves the count
+// out.
+func (s *Service) decorateSites(ctx context.Context, sites []apiv1.Site) []apiv1.Site {
+	for i := range sites {
+		sites[i] = sites[i].WithLocation()
+	}
+	st, err := s.store()
+	if err != nil {
+		return sites
+	}
+	bySite := map[string][]string{} // site -> node IDs
+	if st.View(ctx, func(r *store.ReadTx) error {
+		return listAll(r, apiv1.ResourceNode, func(res store.Resource) error {
+			n, err := decodeNode(res)
+			if err == nil && n.SiteID != "" && n.Membership != apiv1.MembershipDecommissioned {
+				bySite[n.SiteID] = append(bySite[n.SiteID], n.ID)
+			}
+			return err
+		})
+	}) != nil {
+		return sites
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range sites {
+		affected := map[string]bool{}
+		for _, id := range bySite[sites[i].ID] {
+			ns := s.nodes[id]
+			if ns == nil || (ns.conn != apiv1.ConnStale && ns.conn != apiv1.ConnOffline) {
+				continue
+			}
+			for sh := range ns.shares {
+				affected[sh] = true
+			}
+		}
+		sites[i].SharesAffected = len(affected)
+	}
+	return sites
 }
 
 func (s *Service) DeleteSite(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {
 	return s.deleteLabel(ctx, siteKind, actor, id, expected)
 }
 
+func groupFields(r apiv1.GroupRequest) labelFields {
+	return labelFields{name: r.Name, desc: r.Description}
+}
+
 // CreateGroup, GetGroup, ListGroups, UpdateGroup, DeleteGroup manage groups.
 func (s *Service) CreateGroup(ctx context.Context, actor apiv1.Actor, req apiv1.GroupRequest) (apiv1.Group, error) {
-	l, err := s.createLabel(ctx, groupKind, actor, req.Name, req.Description)
-	return apiv1.Group(l), err
+	l, err := s.createLabel(ctx, groupKind, actor, groupFields(req))
+	return l.group(), err
 }
 
 func (s *Service) GetGroup(ctx context.Context, id string) (apiv1.Group, error) {
 	l, err := s.getLabel(ctx, groupKind, id)
-	return apiv1.Group(l), err
+	return l.group(), err
 }
 
 func (s *Service) ListGroups(ctx context.Context, after string, limit int) ([]apiv1.Group, error) {
 	ls, err := s.listLabels(ctx, groupKind, after, limit)
 	out := make([]apiv1.Group, len(ls))
 	for i, l := range ls {
-		out[i] = apiv1.Group(l)
+		out[i] = l.group()
 	}
 	return out, err
 }
 
 func (s *Service) UpdateGroup(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.GroupRequest) (apiv1.Group, error) {
-	l, err := s.updateLabel(ctx, groupKind, actor, id, expected, req.Name, req.Description)
-	return apiv1.Group(l), err
+	l, err := s.updateLabel(ctx, groupKind, actor, id, expected, groupFields(req))
+	return l.group(), err
 }
 
 func (s *Service) DeleteGroup(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {

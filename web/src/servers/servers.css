@@ -1,0 +1,536 @@
+/* Servers, server detail, Add server and Provisioning (v25 design,
+   the approved console design). Tokens come from styles.css :root. */
+
+.sv-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.sv-page > * {
+  min-width: 0;
+}
+
+/* ---- inventory: one-row filter bar ---- */
+.sv-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 8px;
+  padding: 14px 18px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  box-shadow: var(--shadow-card);
+}
+.sv-filterbar .field {
+  flex: 1 1 132px;
+  min-width: 0;
+}
+.sv-filterbar > .field:first-child {
+  flex: 1.5 1 190px;
+}
+.sv-filterbar .field label {
+  font-size: var(--fs-control);
+  font-weight: var(--fw-normal);
+  color: var(--muted);
+}
+.sv-filterbar-end {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+.sv-more {
+  position: relative;
+}
+.sv-more-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: 0;
+  display: grid;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--r-dialog);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+.sv-more-pop .field {
+  flex: none;
+}
+
+/* ---- inventory: table card ---- */
+.sv-tablehead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  min-height: 58px;
+  padding: 11px 18px;
+}
+.sv-bulk,
+.sv-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sv-bulk select,
+.sv-pager select {
+  min-height: 34px;
+}
+.sv-pager {
+  margin-left: auto;
+}
+.sv-table td,
+.sv-table th {
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.sv-table tbody tr {
+  cursor: pointer;
+}
+.sv-table .col-check {
+  width: 1%;
+  padding-right: 4px;
+}
+.sv-name {
+  font-weight: var(--fw-head);
+}
+.sv-table .badge + .badge {
+  margin-left: 5px;
+}
+.sv-tablecard > .table-wrap {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+.sv-foot {
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+}
+
+/* ---- server detail ---- */
+.sv-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: -12px 0 0;
+}
+.sv-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.sv-two > * {
+  min-width: 0;
+}
+.sv-pairs {
+  margin: 0;
+}
+.sv-pair {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+}
+.sv-pair dt {
+  color: var(--muted);
+  flex: none;
+}
+.sv-pair dd {
+  margin: 0;
+  font-weight: var(--fw-head);
+  text-align: right;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.sv-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 13px 0;
+  border-top: 1px solid var(--line);
+}
+.sv-row:first-child {
+  border-top: 0;
+  padding-top: 2px;
+}
+.sv-row:last-child {
+  padding-bottom: 2px;
+}
+.sv-row-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sv-row-main a {
+  font-weight: 560;
+  text-decoration: none;
+}
+.sv-row-main a:hover {
+  text-decoration: underline;
+}
+.sv-row-main p {
+  margin: 3px 0 0;
+}
+.sv-row-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sv-meters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 4px 0 10px;
+}
+.sv-checks {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-control);
+}
+.sv-sub {
+  margin: 14px 0 6px;
+  font-size: var(--fs-control);
+  font-weight: var(--fw-semi);
+  color: var(--muted);
+}
+.sv-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sv-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: var(--fs-control);
+}
+.sv-links a {
+  text-decoration: none;
+}
+.sv-links a:hover {
+  text-decoration: underline;
+}
+.sv-fp {
+  display: block;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  font: 12.5px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+/* ---- add server ---- */
+.sv-wizard {
+  display: grid;
+  gap: 16px;
+  max-width: 960px;
+  min-width: 0;
+}
+.sv-wizard > * {
+  min-width: 0;
+}
+.sv-proof {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  overflow-wrap: anywhere;
+}
+.sv-inner {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--panel-inset);
+  min-width: 0;
+}
+.sv-inner h3,
+.sv-inner h4 {
+  margin: 0;
+}
+.sv-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.sv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px 14px;
+  align-items: start;
+}
+.sv-grid > * {
+  min-width: 0;
+}
+.sv-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sv-radio {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sv-radio legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 550;
+}
+.sv-radio label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  cursor: pointer;
+}
+.sv-radio label:has(input:checked) {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+}
+.sv-radio input {
+  min-height: 0;
+  margin-top: 3px;
+}
+.sv-fp-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+
+/* ---- provisioning ---- */
+.sv-providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 16px;
+}
+.sv-provider {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding: var(--pad-card);
+}
+.sv-provider h2 {
+  margin: 0 0 2px;
+}
+.sv-provider small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sv-provider p {
+  margin: 0;
+}
+.sv-provider .sv-provider-go {
+  width: 100%;
+  justify-content: center;
+}
+.sv-provider[aria-current="true"] {
+  border-color: var(--accent-line);
+}
+.sv-request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  gap: 18px;
+  align-items: start;
+}
+.sv-request > * {
+  min-width: 0;
+}
+.sv-estimate {
+  position: sticky;
+  top: calc(var(--top-h) + 12px);
+}
+.sv-set {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.sv-set legend {
+  padding: 0;
+  margin-bottom: 10px;
+  font-size: var(--fs-h3);
+  font-weight: var(--fw-head);
+}
+.sv-set + .sv-set {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.sv-jobs {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-job {
+  display: grid;
+  gap: 9px;
+  padding: var(--pad-card);
+  overflow-wrap: anywhere;
+}
+.sv-job p {
+  margin: 0;
+}
+.sv-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.sv-job-servers {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sv-job-server {
+  display: grid;
+  gap: 7px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+}
+.sv-job-server .progress-steps {
+  margin: 0;
+}
+
+@media (max-width: 1100px) {
+  .sv-request {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sv-estimate {
+    position: static;
+  }
+}
+@media (max-width: 900px) {
+  .sv-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .sv-filterbar,
+  .sv-tablehead {
+    padding-inline: 12px;
+  }
+  .sv-filterbar .field {
+    flex: 1 1 calc(50% - 4px);
+  }
+  .sv-filterbar > .field:first-child {
+    flex: 1 1 100%;
+  }
+  .sv-more-pop {
+    left: 0;
+    right: auto;
+  }
+  .sv-meters,
+  .sv-fp-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sv-pair {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+  }
+  .sv-nav > * {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+/* ---- details ---- */
+/* Filled status badges (design): tinted background in the status color. */
+.sv-page .badge-good,
+.sv-wizard .badge-good,
+.sv-headline .badge-good {
+  background: var(--good-bg);
+  color: var(--good);
+}
+.sv-page .badge-warn,
+.sv-wizard .badge-warn,
+.sv-headline .badge-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.sv-page .badge-bad,
+.sv-wizard .badge-bad,
+.sv-headline .badge-bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.sv-links {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.sv-page .panel .sv-pairs {
+  margin: 0;
+}
+.sv-page .label-like {
+  margin: 0;
+  font-weight: 550;
+}
+.sv-form > p,
+.sv-inner p,
+.sv-row-main p + p {
+  margin: 0;
+}
+.sv-page .ui-card-body > p:first-child,
+.sv-wizard .ui-card-body > p:first-child {
+  margin-top: 0;
+}
+.sv-page .ui-card-body > p:last-child,
+.sv-wizard .ui-card-body > p:last-child {
+  margin-bottom: 0;
+}
+.sv-estimate .sv-pair dt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.sv-estimate .sv-pair dd {
+  flex: none;
+  white-space: nowrap;
+}
+.sv-job a {
+  text-decoration: none;
+}
+.sv-job a:hover {
+  text-decoration: underline;
+}
+.sv-set + .sv-set {
+  padding-top: 4px;
+  border-top: 0;
+}

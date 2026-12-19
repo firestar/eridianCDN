@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 )
@@ -105,6 +107,23 @@ type nodeRow struct {
 	LastAt time.Time                     `json:"last_at"`
 	LastEp int64                         `json:"last_ep"`
 	Offset time.Duration                 `json:"offset"`
+	// Console baselines (v25); Ext marks rows that carry them.
+	BaseH []uint64             `json:"base_h,omitempty"`
+	Svc   map[string][2]uint64 `json:"svc,omitempty"`
+	Shr   map[string]uint64    `json:"shr,omitempty"`
+	Ext   bool                 `json:"ext,omitempty"`
+}
+
+func (ns *nodeSeries) row() nodeRow {
+	return nodeRow{Site: ns.site, Boot: ns.boot, Seq: ns.seq, Base: ns.base, Links: ns.links,
+		LastAt: ns.lastAt, LastEp: ns.lastEp, Offset: ns.offset,
+		BaseH: slices.Clone(ns.baseH), Svc: maps.Clone(ns.svc), Shr: maps.Clone(ns.shr), Ext: ns.ext}
+}
+
+func cloneBucket(b nodeBucket) nodeBucket {
+	b.H = slices.Clone(b.H)
+	b.CPU, b.Mem = ptrCopy(b.CPU), ptrCopy(b.Mem)
+	return b
 }
 
 type linkRow struct {
@@ -157,7 +176,8 @@ func (s *Service) load(ctx context.Context) error {
 			r.Links = map[string]apiv1.LinkCounters{}
 		}
 		s.nodes[id] = &nodeSeries{id: id, site: r.Site, boot: r.Boot, seq: r.Seq, base: r.Base, links: r.Links,
-			lastAt: r.LastAt, lastEp: r.LastEp, offset: r.Offset, hist: newNodeRing(s.nb)}
+			lastAt: r.LastAt, lastEp: r.LastEp, offset: r.Offset, hist: newNodeRing(s.nb), fine: newNodeRing(fineSlots),
+			baseH: r.BaseH, svc: r.Svc, shr: r.Shr, ext: r.Ext}
 	}
 	if err := rows.Close(); err != nil {
 		return err
@@ -272,6 +292,8 @@ func (s *Service) Flush(ctx context.Context) error {
 			}
 		}
 	}
+	s.console.init()
+	s.pruneRatesLocked()
 	if s.db == nil {
 		clear(s.dirtyNodes)
 		clear(s.dirtyLinks)
@@ -284,11 +306,10 @@ func (s *Service) Flush(ctx context.Context) error {
 		if ns == nil {
 			continue
 		}
-		w.nodes[id] = nodeRow{Site: ns.site, Boot: ns.boot, Seq: ns.seq, Base: ns.base, Links: ns.links,
-			LastAt: ns.lastAt, LastEp: ns.lastEp, Offset: ns.offset}
+		w.nodes[id] = ns.row()
 		for ep := from; ep <= ns.lastEp; ep++ {
 			if b := ns.hist.at(ep); b != nil {
-				w.nodeBkts[id] = append(w.nodeBkts[id], *b)
+				w.nodeBkts[id] = append(w.nodeBkts[id], cloneBucket(*b))
 			}
 		}
 	}

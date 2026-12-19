@@ -18,16 +18,16 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/certs"
-	"meridian/internal/certs/acmetest"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/certs"
+	"eridian/internal/certs/acmetest"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/store"
 )
 
 // TestManagedCertificateEndToEnd drives card 27 through the real control

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // candidate is one ready edge holding the requested file.

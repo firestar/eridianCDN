@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/certs"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/certs"
+	"eridian/internal/store"
 )
 
 // Options configure the controller-side Service.
@@ -27,6 +27,9 @@ type Options struct {
 	// Folder gives the nodes' live share folder states for resolutions
 	// (nil: not checked).
 	Folder FolderState
+	// Rate gives a service's live request rate and egress (v25 console;
+	// telemetry.Service.ServiceRate). nil or !ok: left out of responses.
+	Rate func(serviceID string) (apiv1.ServiceRate, bool)
 	// Tenancy enforces customer ownership (internal/tenancy). nil: only
 	// unowned services can be written.
 	Tenancy Tenancy

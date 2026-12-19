@@ -3,7 +3,7 @@ package routing
 import (
 	"crypto/tls"
 
-	"meridian/internal/publish"
+	"eridian/internal/publish"
 )
 
 // ServerTLS loads the lookup HTTPS listener configuration (card 13b,

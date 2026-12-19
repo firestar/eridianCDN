@@ -9,9 +9,9 @@ import (
 	"runtime"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/winsvc"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/winsvc"
 )
 
 // parseRoles accepts a comma/space separated list and ignores empty items, so
@@ -49,7 +49,7 @@ func (a *App) cmdConfigure(args []string) int {
 	case *rollbackCreated:
 		removed, err := winsvc.RollbackCreated(*path)
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "meridian configure: %v\n", err)
+			fmt.Fprintf(a.Stderr, "eridian configure: %v\n", err)
 			return ExitError
 		}
 		if removed {
@@ -60,14 +60,14 @@ func (a *App) cmdConfigure(args []string) int {
 		return ExitOK
 	case *commitCreated:
 		if err := winsvc.CommitCreated(*path); err != nil {
-			fmt.Fprintf(a.Stderr, "meridian configure: %v\n", err)
+			fmt.Fprintf(a.Stderr, "eridian configure: %v\n", err)
 			return ExitError
 		}
 		return ExitOK
 	}
 	rl, err := parseRoles(*roles)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "meridian configure: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian configure: %v\n", err)
 		return ExitUsage
 	}
 	written, err := winsvc.Configure(winsvc.ConfigureOptions{
@@ -75,7 +75,7 @@ func (a *App) cmdConfigure(args []string) int {
 		AgentListen: *agentL, LookupListen: *lookupL, EdgeListen: *edgeL, Overwrite: *overwrite,
 	})
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "meridian configure: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian configure: %v\n", err)
 		return ExitConfig
 	}
 	if written {
@@ -94,7 +94,7 @@ var serviceAccountSIDs = map[string]string{
 
 func (a *App) cmdService(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(a.Stderr, "meridian service: want install, uninstall, start, stop, status or run")
+		fmt.Fprintln(a.Stderr, "eridian service: want install, uninstall, start, stop, status or run")
 		return ExitUsage
 	}
 	sub := args[0]
@@ -106,11 +106,11 @@ func (a *App) cmdService(ctx context.Context, args []string) int {
 		return ExitUsage
 	}
 	if !winsvc.Supported && sub != "run" {
-		fmt.Fprintln(a.Stderr, "meridian service: only available on Windows")
+		fmt.Fprintln(a.Stderr, "eridian service: only available on Windows")
 		return ExitUsage
 	}
 	fail := func(err error) int {
-		fmt.Fprintf(a.Stderr, "meridian service %s: %v\n", sub, err)
+		fmt.Fprintf(a.Stderr, "eridian service %s: %v\n", sub, err)
 		return ExitError
 	}
 	switch sub {
@@ -124,7 +124,7 @@ func (a *App) cmdService(ctx context.Context, args []string) int {
 		if *account != "" {
 			sid, ok := serviceAccountSIDs[strings.ToLower(*account)]
 			if !ok {
-				fmt.Fprintf(a.Stderr, "meridian service: unsupported account %q\n", *account)
+				fmt.Fprintf(a.Stderr, "eridian service: unsupported account %q\n", *account)
 				return ExitUsage
 			}
 			extra = append(extra, sid)
@@ -175,7 +175,7 @@ func (a *App) cmdService(ctx context.Context, args []string) int {
 	case "run":
 		return a.serviceRun(ctx, *path)
 	default:
-		fmt.Fprintf(a.Stderr, "meridian service: unknown subcommand %q\n", sub)
+		fmt.Fprintf(a.Stderr, "eridian service: unknown subcommand %q\n", sub)
 		return ExitUsage
 	}
 	return ExitOK
@@ -183,7 +183,7 @@ func (a *App) cmdService(ctx context.Context, args []string) int {
 
 // serviceRun is the service entry point. Under the service control manager it
 // logs to a rotating file in the data directory; from a console it behaves
-// like `meridian run`.
+// like `eridian run`.
 func (a *App) serviceRun(ctx context.Context, path string) int {
 	cfg, err := config.Load(path, nil)
 	if err != nil {
@@ -194,7 +194,7 @@ func (a *App) serviceRun(ctx context.Context, path string) int {
 		if runtime.GOOS == "windows" {
 			return a.runRoles(ctx, cfg, newLogger(a.Stderr, cfg.Log), true)
 		}
-		fmt.Fprintln(a.Stderr, "meridian service run: only available on Windows")
+		fmt.Fprintln(a.Stderr, "eridian service run: only available on Windows")
 		return ExitUsage
 	}
 	lf, err := winsvc.OpenRotatingFile(winsvc.LogPath(cfg.DataDir), 0, 0)

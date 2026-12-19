@@ -1,22 +1,25 @@
-// Provisioning (card 34): request servers through a connected cloud account
-// with provider-specific selectors, a live cost estimate, placement and
-// share assignments, then follow each durable job: per-server progress,
-// identity approval by fingerprint, delivery hold, cancel, retry and
-// server removal with cleanup. Nothing here approves or releases a server
-// on its own; new servers always arrive pending with delivery held.
+// Provisioning (card 34, v25 layout): one card per cloud provider with its
+// connected accounts, a full-width request form with a live cost estimate
+// (provider-specific selectors, placement and share assignments), and the
+// durable jobs: per-server progress, identity approval by fingerprint,
+// delivery hold, drain, cancel, retry and server removal with cleanup.
+// Nothing here approves or releases a server on its own; new servers
+// always arrive pending with delivery held.
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
 import { api, type ApiError } from "../api/client";
 import type { Role, Session } from "../api/types";
 import { Combobox, type ComboOption } from "../components/Combobox";
-import { Empty, ErrorState, Loading } from "../components/States";
+import { ErrorState, Loading } from "../components/States";
 import { MultiPick } from "../delivery/MultiPick";
 import type { Section } from "../nav";
-import { PageHeading } from "../pages";
-import { linkHandler, useLocation } from "../router";
-import { canEdit, ConfirmButton, inventoryLink, nodePath, useLabels, usePoll, when, type Labels } from "../servers/common";
+import { linkHandler, navigate, useLocation } from "../router";
+import { addServerLink, canEdit, ConfirmButton, inventoryLink, nodePath, useLabels, usePoll, when, type Labels } from "../servers/common";
+import { Pairs } from "../servers/parts";
+import "../servers/servers.css";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { roleText } from "../shares/model";
+import { Card, PageHeader, ReviewDialog, StatusBadge } from "../ui";
 import { cloud, type CloudAccount, type CloudCatalog, type CloudEstimate, type CloudProvision, type CloudServer } from "./api";
 import {
   active,
@@ -54,9 +57,16 @@ const ROLES: { value: Role; label: string }[] = [
   { value: "lookup", label: "Lookup (zone routing)" },
 ];
 
+/** Always offered, connected or not; other providers appear once they have an account. */
+const PROVIDERS = ["aws", "azure", "gcp"];
+const ACCOUNTS = "/accounts#cloud";
+const requestLink = (accountId: string) => `${PROVISIONING}?account=${encodeURIComponent(accountId)}#requests`;
+
 export function ProvisioningPage({ section, session, headingRef }: { section: Section; session: Session; headingRef: Ref<HTMLHeadingElement> }) {
   const edit = canEdit(session);
   const labels = useLabels();
+  const loc = useLocation();
+  const asked = new URLSearchParams(loc.search).get("account") ?? "";
   const [accounts, setAccounts] = useState<CloudAccount[] | null>(null);
   const [provisions, setProvisions] = useState<CloudProvision[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -75,16 +85,80 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
   const moving = (provisions ?? []).some(active);
   usePoll(load, moving ? 2_000 : 8_000);
 
+  const connected = (accounts ?? []).filter((a) => a.status === "connected");
+  const current = connected.find((a) => a.id === asked) ?? connected[0];
   return (
     <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
+      <PageHeader
+        ref={headingRef}
+        title={section.title}
+        summary="Add servers through a connected cloud account. They enroll pending, with delivery disabled."
+        actions={
+          <>
+            <a className="button" href={ACCOUNTS} onClick={linkHandler(ACCOUNTS)}>
+              Manage accounts
+            </a>
+            <a className="button" href={addServerLink()} onClick={linkHandler(addServerLink())}>
+              Add server
+            </a>
+          </>
+        }
+      />
       {error ? <ErrorState error={error} onRetry={load} /> : null}
       {!accounts && !error ? <Loading label="Loading cloud accounts" /> : null}
-      <div className="stack wide">
-        {accounts ? <RequestPanel accounts={accounts} labels={labels} edit={edit} onCreated={load} /> : null}
+      <div className="sv-page">
+        {accounts ? <ProviderCards accounts={accounts} provisions={provisions ?? []} edit={edit} current={current?.provider ?? ""} /> : null}
+        {accounts ? <RequestPanel accounts={accounts} asked={current?.id ?? ""} labels={labels} edit={edit} onCreated={load} /> : null}
         {accounts && provisions ? <JobsPanel accounts={accounts} provisions={provisions} labels={labels} edit={edit} reload={load} /> : null}
       </div>
     </>
+  );
+}
+
+// ---- providers ----
+
+function ProviderCards({ accounts, provisions, edit, current }: { accounts: CloudAccount[]; provisions: CloudProvision[]; edit: boolean; current: string }) {
+  const providers = [...new Set([...PROVIDERS, ...accounts.map((a) => a.provider)])];
+  return (
+    <div className="sv-providers" role="group" aria-label="Cloud providers">
+      {providers.map((prov) => {
+        const mine = accounts.filter((a) => a.provider === prov);
+        const connected = mine.filter((a) => a.status === "connected");
+        const trouble = mine.length - connected.length;
+        const servers = provisions.filter((p) => p.provider === prov).reduce((n, p) => n + p.servers.filter((s) => s.state !== "deleted" && s.state !== "pending").length, 0);
+        const name = providerLabel(prov);
+        const first = connected[0];
+        return (
+          <section key={prov} className="ui-card sv-provider" aria-label={name} aria-current={edit && first && current === prov ? "true" : undefined}>
+            <div>
+              <h2>{name}</h2>
+              <small>
+                {connected.length} connected account{connected.length === 1 ? "" : "s"}
+                {trouble ? ` · ${trouble} not connected` : ""}
+              </small>
+            </div>
+            <p className="muted">
+              {connected.length
+                ? connected
+                    .slice(0, 2)
+                    .map((a) => a.name)
+                    .join(", ") + (connected.length > 2 ? ` +${connected.length - 2}` : "") + " · "
+                : ""}
+              {servers} server{servers === 1 ? "" : "s"}
+            </p>
+            {first && edit ? (
+              <button type="button" className="primary sv-provider-go" onClick={() => navigate(requestLink(first.id))}>
+                Provision {name}
+              </button>
+            ) : first ? null : (
+              <a className="button sv-provider-go" href={ACCOUNTS} onClick={linkHandler(ACCOUNTS)}>
+                Add cloud account
+              </a>
+            )}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -106,12 +180,9 @@ const emptyForm = (accountId: string): ProvisionForm => ({
   shares: [],
 });
 
-function RequestPanel({ accounts, labels, edit, onCreated }: { accounts: CloudAccount[]; labels: Labels; edit: boolean; onCreated: () => void }) {
-  const loc = useLocation();
-  const asked = new URLSearchParams(loc.search).get("account") ?? "";
+function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: CloudAccount[]; asked: string; labels: Labels; edit: boolean; onCreated: () => void }) {
   const connected = accounts.filter((a) => a.status === "connected");
-  const initial = connected.find((a) => a.id === asked)?.id ?? connected[0]?.id ?? "";
-  const [f, setF] = useState<ProvisionForm>(() => emptyForm(initial));
+  const [f, setF] = useState<ProvisionForm>(() => emptyForm(asked));
   const [catalog, setCatalog] = useState<CloudCatalog | null>(null);
   const [catError, setCatError] = useState<ApiError | null>(null);
   const [est, setEst] = useState<{ key: string; e: CloudEstimate } | null>(null);
@@ -125,12 +196,9 @@ function RequestPanel({ accounts, labels, edit, onCreated }: { accounts: CloudAc
     setReview(null);
   };
 
+  // The provider cards (and links from Cloud accounts) choose the account.
   useEffect(() => {
-    if (!f.accountId && initial) set({ accountId: initial });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial]);
-  useEffect(() => {
-    if (asked && connected.some((a) => a.id === asked)) set({ accountId: asked });
+    if (asked && asked !== f.accountId) set({ ...emptyForm(asked) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked]);
 
@@ -234,46 +302,26 @@ function RequestPanel({ accounts, labels, edit, onCreated }: { accounts: CloudAc
 
   if (!edit) {
     return (
-      <section className="panel stack" aria-labelledby="area-requests">
-        <h2 id="area-requests" tabIndex={-1}>
-          Provisioning requests
-        </h2>
-        <p className="muted">Your access can follow provisioning jobs but not start them (cluster.edit is required).</p>
-      </section>
+      <Card title="New servers" titleId="area-requests">
+        <p className="muted">Your access can follow provisioning jobs but not start them.</p>
+      </Card>
     );
   }
   if (connected.length === 0) {
+    // The provider cards already say so and link to Cloud accounts.
     return (
-      <section className="panel stack" aria-labelledby="area-requests">
-        <h2 id="area-requests" tabIndex={-1}>
-          Provisioning requests
-        </h2>
-        <Empty
-          title="No connected cloud account"
-          action={
-            <a className="button" href="/accounts#cloud" onClick={linkHandler("/accounts#cloud")}>
-              Manage cloud accounts
-            </a>
-          }
-        >
-          Connect an account (or reconnect one) before provisioning. Disconnected accounts and accounts failing their access check cannot provision.
-        </Empty>
-      </section>
+      <h2 id="area-requests" tabIndex={-1} className="visually-hidden">
+        Provisioning requests
+      </h2>
     );
   }
 
   const fe = (field: string, local?: string) => local ?? fieldError(estError ?? submitError, field);
   const shareRow = (i: number, patch: Partial<ShareRow>) => set({ shares: f.shares.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
+  const regionName = catalog?.regions.find((r) => r.id === f.region)?.name ?? f.region;
 
   return (
-    <section className="panel stack" aria-labelledby="area-requests">
-      <h2 id="area-requests" tabIndex={-1}>
-        Provisioning requests
-      </h2>
-      <p className="muted">
-        Servers boot with a single-use invitation, enroll and wait pending with delivery held. Approve each identity below; release delivery on the
-        Servers page when they are ready.
-      </p>
+    <Card title={acct ? `Provision · ${providerLabel(acct.provider)}` : "New servers"} titleId="area-requests" meta={acct?.name}>
       {created ? (
         <p className="notice" role="status">
           Provision of {created.quantity} server{created.quantity === 1 ? "" : "s"} queued ({money(created.estimate.monthly_usd_micros)}/month). Follow it in{" "}
@@ -284,251 +332,221 @@ function RequestPanel({ accounts, labels, edit, onCreated }: { accounts: CloudAc
         </p>
       ) : null}
       <form
-        className="stack"
+        className="sv-request"
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
+          setSubmitError(null);
           if (valid && fresh) setReview({ key, idem: newIdempotencyKey() });
         }}
       >
-        <fieldset className="cloud-set stack">
-          <legend>Account and location</legend>
-          <div className="form-row">
-            <Field label="Cloud account" error={fe("account_id", problems.account)}>
-              {(p) => (
-                <select {...p} value={f.accountId} onChange={(e) => set({ ...emptyForm(e.target.value) })}>
-                  {[...new Set(connected.map((a) => a.provider))].map((prov) => (
-                    <optgroup key={prov} label={providerLabel(prov)}>
-                      {connected
-                        .filter((a) => a.provider === prov)
-                        .map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                            {a.last_check?.provider_account ? ` · ${a.last_check.provider_account}` : ""}
+        <div className="sv-form">
+          <fieldset className="sv-set">
+            <legend>Account and location</legend>
+            <div className="sv-grid">
+              <Field label={t.account} error={fe("account_id", problems.account)}>
+                {(p) => (
+                  <select {...p} value={f.accountId} onChange={(e) => set({ ...emptyForm(e.target.value) })}>
+                    {[...new Set(connected.map((a) => a.provider))].map((prov) => (
+                      <optgroup key={prov} label={providerLabel(prov)}>
+                        {connected
+                          .filter((a) => a.provider === prov)
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                              {a.last_check?.provider_account ? ` · ${a.last_check.provider_account}` : ""}
+                            </option>
+                          ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              {opts ? (
+                <Field label={t.region} error={fe("region", problems.region)} hint={`${catalog?.regions.length ?? 0} offered`}>
+                  {(p) => <Combobox id={p.id} value={f.region} options={opts.regions} onChange={(v) => set({ region: v })} placeholder={`Search ${t.region.toLowerCase()}s`} {...comboAria(p)} />}
+                </Field>
+              ) : null}
+            </div>
+            {catError ? <ErrorState error={catError} /> : null}
+            {f.accountId && !catalog && !catError ? <Loading label="Loading what this account offers" /> : null}
+          </fieldset>
+
+          {catalog && opts ? (
+            <>
+              <fieldset className="sv-set">
+                <legend>Servers</legend>
+                <div className="sv-grid">
+                  <Field label={t.image} error={fe("image", problems.image)}>
+                    {(p) => <Combobox id={p.id} value={f.image} options={opts.images} onChange={(v) => set({ image: v })} placeholder="Search images" {...comboAria(p)} />}
+                  </Field>
+                  <Field label={t.size} error={fe("size", problems.size)} hint={opts.sizes.length ? `${opts.sizes.length} fit this image` : undefined}>
+                    {(p) => <Combobox id={p.id} value={f.size} options={opts.sizes} onChange={(v) => set({ size: v })} placeholder="Search sizes" {...comboAria(p)} />}
+                  </Field>
+                  <Field label={t.network} error={fe("network", problems.network)}>
+                    {(p) => <Combobox id={p.id} value={f.network} options={opts.networks} onChange={(v) => set({ network: v })} placeholder="Search networks" {...comboAria(p)} />}
+                  </Field>
+                </div>
+                <div className="sv-grid">
+                  <Field
+                    label={`${catalog.disk.type} disk (GiB)`}
+                    error={fe("disk_gib", problems.disk)}
+                    hint={diskTier(catalog, f.diskGiB) || `${catalog.disk.min_gib}–${catalog.disk.max_gib} GiB · ${money(catalog.disk.monthly_usd_micros_per_gib)}/GiB-month`}
+                  >
+                    {(p) => (
+                      <input
+                        {...p}
+                        type="number"
+                        inputMode="numeric"
+                        min={catalog.disk.min_gib}
+                        max={catalog.disk.max_gib}
+                        value={f.diskGiB}
+                        onChange={(e) => set({ diskGiB: Number(e.target.value) })}
+                      />
+                    )}
+                  </Field>
+                  <Field label="Quantity" error={fe("quantity", problems.quantity)}>
+                    {(p) => <input {...p} type="number" inputMode="numeric" min={1} max={50} value={f.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} />}
+                  </Field>
+                  <Field label="Name prefix" error={fe("name_prefix", problems.prefix)} hint={`Servers are named ${f.namePrefix || "cloud"}-01, -02…`}>
+                    {(p) => (
+                      <input {...p} value={f.namePrefix} maxLength={40} autoComplete="off" placeholder="cloud" onChange={(e) => set({ namePrefix: e.target.value.toLowerCase() })} />
+                    )}
+                  </Field>
+                  <Field label="Attempts per run">
+                    {(p) => (
+                      <select {...p} value={f.maxAttempts} onChange={(e) => set({ maxAttempts: Number(e.target.value) })}>
+                        {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+                          <option key={n} value={n}>
+                            {n}
                           </option>
                         ))}
-                    </optgroup>
-                  ))}
-                </select>
-              )}
-            </Field>
-            {opts ? (
-              <Field label={t.region} error={fe("region", problems.region)} hint={`${catalog?.regions.length ?? 0} offered`}>
-                {(p) => <Combobox id={p.id} value={f.region} options={opts.regions} onChange={(v) => set({ region: v })} placeholder={`Search ${t.region.toLowerCase()}s`} {...comboAria(p)} />}
-              </Field>
-            ) : null}
-          </div>
-          {catError ? <ErrorState error={catError} /> : null}
-          {f.accountId && !catalog && !catError ? <Loading label="Loading what this account offers" /> : null}
-        </fieldset>
-
-        {catalog && opts ? (
-          <>
-            <fieldset className="cloud-set stack">
-              <legend>Servers · {providerLabel(catalog.provider)} options</legend>
-              <div className="form-row">
-                <Field label={t.image} error={fe("image", problems.image)}>
-                  {(p) => <Combobox id={p.id} value={f.image} options={opts.images} onChange={(v) => set({ image: v })} placeholder="Search images" {...comboAria(p)} />}
-                </Field>
-                <Field label={t.size} error={fe("size", problems.size)} hint={opts.sizes.length ? `${opts.sizes.length} fit this image` : undefined}>
-                  {(p) => <Combobox id={p.id} value={f.size} options={opts.sizes} onChange={(v) => set({ size: v })} placeholder="Search sizes" {...comboAria(p)} />}
-                </Field>
-                <Field label={t.network} error={fe("network", problems.network)}>
-                  {(p) => <Combobox id={p.id} value={f.network} options={opts.networks} onChange={(v) => set({ network: v })} placeholder="Search networks" {...comboAria(p)} />}
-                </Field>
-              </div>
-              <div className="form-row">
-                <Field
-                  label={`${catalog.disk.type} disk (GiB)`}
-                  error={fe("disk_gib", problems.disk)}
-                  hint={diskTier(catalog, f.diskGiB) || `${catalog.disk.min_gib}–${catalog.disk.max_gib} GiB · ${money(catalog.disk.monthly_usd_micros_per_gib)}/GiB-month`}
-                >
-                  {(p) => (
-                    <input
-                      {...p}
-                      type="number"
-                      inputMode="numeric"
-                      min={catalog.disk.min_gib}
-                      max={catalog.disk.max_gib}
-                      value={f.diskGiB}
-                      onChange={(e) => set({ diskGiB: Number(e.target.value) })}
-                    />
-                  )}
-                </Field>
-                <Field label="Quantity" error={fe("quantity", problems.quantity)}>
-                  {(p) => <input {...p} type="number" inputMode="numeric" min={1} max={50} value={f.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} />}
-                </Field>
-                <Field label="Name prefix" error={fe("name_prefix", problems.prefix)} hint={`Servers are named ${f.namePrefix || "cloud"}-01, -02…`}>
-                  {(p) => (
-                    <input {...p} value={f.namePrefix} maxLength={40} autoComplete="off" placeholder="cloud" onChange={(e) => set({ namePrefix: e.target.value.toLowerCase() })} />
-                  )}
-                </Field>
-                <Field label="Attempts per run">
-                  {(p) => (
-                    <select {...p} value={f.maxAttempts} onChange={(e) => set({ maxAttempts: Number(e.target.value) })}>
-                      {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
-                        <option key={n} value={n}>
-                          {n}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </Field>
-              </div>
-              <div role="group" aria-labelledby="roles-l" className="stack">
-                <p id="roles-l" className="label-like">
-                  Roles
-                </p>
-                <div className="form-row">
-                  {ROLES.map((r) => (
-                    <label key={r.value} className="inline-check">
-                      <input
-                        type="checkbox"
-                        checked={f.roles.includes(r.value)}
-                        onChange={(e) => set({ roles: e.target.checked ? [...f.roles, r.value] : f.roles.filter((x) => x !== r.value) })}
-                      />{" "}
-                      {r.label}
-                    </label>
-                  ))}
+                      </select>
+                    )}
+                  </Field>
                 </div>
-                {problems.roles ? <p className="field-error">{problems.roles}</p> : null}
-              </div>
-            </fieldset>
+                <div role="group" aria-labelledby="roles-l" className="sv-form">
+                  <p id="roles-l" className="label-like">
+                    Roles
+                  </p>
+                  <div className="form-row">
+                    {ROLES.map((r) => (
+                      <label key={r.value} className="inline-check">
+                        <input
+                          type="checkbox"
+                          checked={f.roles.includes(r.value)}
+                          onChange={(e) => set({ roles: e.target.checked ? [...f.roles, r.value] : f.roles.filter((x) => x !== r.value) })}
+                        />{" "}
+                        {r.label}
+                      </label>
+                    ))}
+                  </div>
+                  {problems.roles ? <p className="field-error">{problems.roles}</p> : null}
+                </div>
+              </fieldset>
 
-            <fieldset className="cloud-set stack">
-              <legend>Placement and shares (applied when each server enrolls)</legend>
-              <div className="form-row">
-                <Field label="Site" error={fe("placement.site_id")}>
-                  {(p) => <Combobox id={p.id} value={f.siteId} options={siteOpts} onChange={(v) => set({ siteId: v })} placeholder="Search sites" {...comboAria(p)} />}
-                </Field>
-                <Field label="Groups" error={fe("placement.group_ids")}>
-                  {(p) => <MultiPick id={p.id} label="groups" values={f.groupIds} options={groupOpts} onChange={(v) => set({ groupIds: v })} placeholder="Search groups to add" />}
-                </Field>
-              </div>
-              {f.shares.length ? (
-                <ul className="label-list" aria-label="Share assignments">
-                  {f.shares.map((s, i) => (
-                    <li key={i}>
-                      <div className="form-row">
-                        <Field label={`Share ${i + 1}`} error={fe(`shares[${i}].share_id`, problems[`share${i}`])}>
-                          {(p) => <Combobox id={p.id} value={s.share_id} options={shareOpts} onChange={(v) => shareRow(i, { share_id: v })} placeholder="Search shares" {...comboAria(p)} />}
-                        </Field>
-                        <Field label="Role">
-                          {(p) => (
-                            <select {...p} value={s.role} onChange={(e) => shareRow(i, { role: e.target.value as ShareRow["role"] })}>
-                              {(Object.keys(roleText) as ShareRow["role"][]).map((r) => (
-                                <option key={r} value={r}>
-                                  {roleText[r]}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </Field>
-                        <Field label="Folder on each server" error={fe(`shares[${i}].path`, problems[`path${i}`])}>
-                          {(p) => <input {...p} value={s.path} autoComplete="off" spellCheck={false} onChange={(e) => shareRow(i, { path: e.target.value })} />}
-                        </Field>
+              <fieldset className="sv-set">
+                <legend>Placement and shares</legend>
+                <div className="sv-grid">
+                  <Field label="Site" error={fe("placement.site_id")}>
+                    {(p) => <Combobox id={p.id} value={f.siteId} options={siteOpts} onChange={(v) => set({ siteId: v })} placeholder="Search sites" {...comboAria(p)} />}
+                  </Field>
+                  <Field label="Groups" error={fe("placement.group_ids")}>
+                    {(p) => <MultiPick id={p.id} label="groups" values={f.groupIds} options={groupOpts} onChange={(v) => set({ groupIds: v })} placeholder="Search groups to add" />}
+                  </Field>
+                </div>
+                {f.shares.length ? (
+                  <ul className="sv-list" aria-label="Share assignments">
+                    {f.shares.map((s, i) => (
+                      <li key={i} className="sv-row">
+                        <div className="sv-grid" style={{ flex: "1 1 520px" }}>
+                          <Field label={`Share ${i + 1}`} error={fe(`shares[${i}].share_id`, problems[`share${i}`])}>
+                            {(p) => <Combobox id={p.id} value={s.share_id} options={shareOpts} onChange={(v) => shareRow(i, { share_id: v })} placeholder="Search shares" {...comboAria(p)} />}
+                          </Field>
+                          <Field label="Role">
+                            {(p) => (
+                              <select {...p} value={s.role} onChange={(e) => shareRow(i, { role: e.target.value as ShareRow["role"] })}>
+                                {(Object.keys(roleText) as ShareRow["role"][]).map((r) => (
+                                  <option key={r} value={r}>
+                                    {roleText[r]}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </Field>
+                          <Field label="Folder on each server" error={fe(`shares[${i}].path`, problems[`path${i}`])}>
+                            {(p) => <input {...p} value={s.path} autoComplete="off" spellCheck={false} onChange={(e) => shareRow(i, { path: e.target.value })} />}
+                          </Field>
+                        </div>
                         <button type="button" onClick={() => set({ shares: f.shares.filter((_, j) => j !== i) })} aria-label={`Remove share assignment ${i + 1}`}>
                           Remove
                         </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted small">No share assignments: the servers join no share until you add them to one.</p>
-              )}
-              <div className="actions">
-                <button
-                  type="button"
-                  disabled={f.shares.length >= 16 || labels.shares.length === 0}
-                  onClick={() => set({ shares: [...f.shares, { share_id: "", role: "receive_only", path: win ? "D:\\meridian\\" : "/srv/meridian/" }] })}
-                >
-                  Add share assignment
-                </button>
-              </div>
-              <p className="muted small">Replication starts only after a server is approved. Membership never publishes content; services do.</p>
-            </fieldset>
-
-            <div className="issued stack" aria-live="polite" aria-labelledby="est-h">
-              <h3 id="est-h">Estimated cost</h3>
-              {!valid ? <p className="muted">Complete the request to see the estimate.</p> : null}
-              {valid && !fresh && !estError ? <Loading label="Pricing" /> : null}
-              {estError ? <InlineError error={estError} /> : null}
-              {valid && fresh ? <EstimateView e={fresh} catalog={catalog} size={f.size} /> : null}
-            </div>
-            {!review ? (
-              <div className="actions">
-                <button type="submit" className="primary" disabled={!valid || !fresh}>
-                  Review request
-                </button>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-      </form>
-      {review && fresh && catalog ? (
-        <div className="issued stack" role="group" aria-labelledby="review-h">
-          <h3 id="review-h">Review and confirm</h3>
-          <dl className="kv compact">
-            <div>
-              <dt>Account</dt>
-              <dd>
-                {acct?.name} · {providerLabel(catalog.provider)}
-              </dd>
-            </div>
-            <div>
-              <dt>{t.region}</dt>
-              <dd>{catalog.regions.find((r) => r.id === f.region)?.name ?? f.region}</dd>
-            </div>
-            <div>
-              <dt>Servers</dt>
-              <dd>
-                {f.quantity} × {f.size} · {img?.name ?? f.image} · {f.diskGiB} GiB {catalog.disk.type}
-              </dd>
-            </div>
-            <div>
-              <dt>{t.network}</dt>
-              <dd>{catalog.networks.find((n) => n.id === f.network)?.name ?? f.network}</dd>
-            </div>
-            <div>
-              <dt>Names and roles</dt>
-              <dd>
-                {f.namePrefix || "cloud"}-01… · {f.roles.join(", ")}
-              </dd>
-            </div>
-            <div>
-              <dt>Placement</dt>
-              <dd>
-                {f.siteId ? labels.siteName(f.siteId) : "No site"}
-                {f.groupIds.length ? ` · ${f.groupIds.map(labels.groupName).join(", ")}` : " · no groups"}
-              </dd>
-            </div>
-            <div>
-              <dt>Shares</dt>
-              <dd>{f.shares.length ? f.shares.map((s) => `${labels.shareName(s.share_id)} → ${s.path} (${roleText[s.role]})`).join("; ") : "None"}</dd>
-            </div>
-            <div>
-              <dt>Monthly estimate</dt>
-              <dd>
-                <strong>{money(fresh.monthly_usd_micros, fresh.currency)}</strong> · {fresh.note}
-              </dd>
-            </div>
-          </dl>
-          <p className="small">
-            New servers enroll <strong>pending with delivery held</strong>. They cost money from creation until removed, whether or not you approve them.
-          </p>
-          <InlineError error={submitError} />
-          <div className="actions">
-            <button type="button" className="primary" disabled={busy} onClick={() => void submit()}>
-              {busy ? "Starting…" : `Provision ${f.quantity} for ${money(fresh.monthly_usd_micros, fresh.currency)}/month`}
-            </button>
-            <button type="button" onClick={() => setReview(null)} disabled={busy}>
-              Back to edit
-            </button>
-          </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted small">No share assignments: the servers join no share until you add them to one.</p>
+                )}
+                <div className="actions">
+                  <button
+                    type="button"
+                    disabled={f.shares.length >= 16 || labels.shares.length === 0}
+                    onClick={() => set({ shares: [...f.shares, { share_id: "", role: "receive_only", path: win ? "D:\\eridian\\" : "/srv/eridian/" }] })}
+                  >
+                    Add share assignment
+                  </button>
+                </div>
+                <p className="muted small">Applied when each server enrolls. Replication starts only after a server is approved. Membership never publishes content; services do.</p>
+              </fieldset>
+            </>
+          ) : null}
         </div>
+
+        <aside className="sv-inner sv-estimate" aria-live="polite" aria-labelledby="est-h">
+          <h3 id="est-h">Estimated cost</h3>
+          {!catalog ? <p className="muted">Choose an account to see what it offers.</p> : null}
+          {catalog && !valid ? <p className="muted">Complete the request to see the estimate.</p> : null}
+          {valid && !fresh && !estError ? <Loading label="Pricing" /> : null}
+          {estError ? <InlineError error={estError} /> : null}
+          {valid && fresh && catalog ? <EstimateView e={fresh} catalog={catalog} size={f.size} /> : null}
+          <button type="submit" className="primary sv-provider-go" disabled={!valid || !fresh}>
+            Review provisioning
+          </button>
+          {!review && submitError ? <InlineError error={submitError} /> : null}
+        </aside>
+      </form>
+
+      {review && fresh && catalog ? (
+        <ReviewDialog
+          open
+          size="lg"
+          title={`Provision ${f.quantity} · ${providerLabel(catalog.provider)} · ${regionName}`}
+          confirmLabel={`Provision ${f.quantity} for ${money(fresh.monthly_usd_micros, fresh.currency)}/month`}
+          busy={busy}
+          error={submitError?.message}
+          onConfirm={() => void submit()}
+          onClose={() => setReview(null)}
+          changes={[
+            { label: "Account", after: acct?.name ?? f.accountId },
+            { label: t.region, after: regionName },
+            { label: "Servers", after: `${f.quantity} × ${f.size} · ${img?.name ?? f.image} · ${f.diskGiB} GiB ${catalog.disk.type}` },
+            { label: t.network, after: catalog.networks.find((n) => n.id === f.network)?.name ?? f.network },
+            { label: "Names and roles", after: `${f.namePrefix || "cloud"}-01… · ${f.roles.join(", ")}` },
+            {
+              label: "Placement",
+              after: `${f.siteId ? labels.siteName(f.siteId) : "No site"}${f.groupIds.length ? ` · ${f.groupIds.map(labels.groupName).join(", ")}` : " · no groups"}`,
+            },
+            { label: "Shares", after: f.shares.length ? f.shares.map((s) => `${labels.shareName(s.share_id)} → ${s.path} (${roleText[s.role]})`).join("; ") : "None" },
+            { label: "Monthly estimate", after: money(fresh.monthly_usd_micros, fresh.currency) },
+          ]}
+          impact={
+            <>
+              New servers enroll <strong>pending with delivery disabled</strong>. They cost money from creation until removed, whether or not you approve them.
+              {fresh.note ? ` Estimate: ${fresh.note}.` : ""}
+            </>
+          }
+        />
       ) : null}
-      {!review && submitError ? <InlineError error={submitError} /> : null}
-    </section>
+    </Card>
   );
 }
 
@@ -544,29 +562,15 @@ function EstimateView({ e, catalog, size }: { e: CloudEstimate; catalog: CloudCa
       <p className="est-total">
         <strong>{money(e.monthly_usd_micros, e.currency)}</strong> per month
       </p>
-      <table className="table compact est-table">
-        <caption className="visually-hidden">Estimate breakdown</caption>
-        <tbody>
-          <tr>
-            <th scope="row">Compute · {s?.name ?? size}</th>
-            <td className="num">{money(e.compute_usd_micros, e.currency)}</td>
-          </tr>
-          <tr>
-            <th scope="row">Disk · {catalog.disk.type}</th>
-            <td className="num">{money(e.disk_usd_micros, e.currency)}</td>
-          </tr>
-          <tr>
-            <th scope="row">Per server</th>
-            <td className="num">{money(e.per_server_usd_micros, e.currency)}</td>
-          </tr>
-          <tr>
-            <th scope="row">
-              × {e.quantity} server{e.quantity === 1 ? "" : "s"}
-            </th>
-            <td className="num">{money(e.monthly_usd_micros, e.currency)}</td>
-          </tr>
-        </tbody>
-      </table>
+      <Pairs
+        label="Estimate breakdown"
+        rows={[
+          [`Compute · ${s?.name ?? size}`, money(e.compute_usd_micros, e.currency)],
+          [`Disk · ${catalog.disk.type}`, money(e.disk_usd_micros, e.currency)],
+          ["Per server", money(e.per_server_usd_micros, e.currency)],
+          [`× ${e.quantity} server${e.quantity === 1 ? "" : "s"}`, money(e.monthly_usd_micros, e.currency)],
+        ]}
+      />
       {e.note ? <p className="muted small">{e.note}</p> : null}
     </>
   );
@@ -605,58 +609,67 @@ function JobsPanel({
     failed: provisions.filter((p) => p.state === "failed").length,
   };
   return (
-    <section className="panel stack" aria-labelledby="area-jobs">
-      <div className="row-between">
-        <h2 id="area-jobs" tabIndex={-1}>
-          Provisioning jobs
-        </h2>
-        <div className="form-row">
-          <label className="inline-select">
-            <span>Show</span>
-            <select value={filter} onChange={(e) => setFilter(e.target.value as JobFilter)} aria-label="Which provisioning jobs to show">
-              <option value="open">Needs attention</option>
-              <option value="all">All</option>
-            </select>
-          </label>
-          <label className="inline-select">
-            <span>Account</span>
-            <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Filter jobs by account">
-              <option value="">All accounts</option>
-              {accounts.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
+    <section className="sv-page" aria-labelledby="area-jobs">
+      <div className="sv-job-head">
+        <div>
+          <h2 id="area-jobs" tabIndex={-1} style={{ margin: 0 }}>
+            Provisioning jobs
+          </h2>
+          {provisions.length ? (
+            <p className="muted small" role="status" style={{ margin: "3px 0 0" }}>
+              {counts.running} running · {counts.awaiting} server{counts.awaiting === 1 ? "" : "s"} awaiting approval · {counts.failed} failed
+            </p>
+          ) : null}
         </div>
+        {provisions.length ? (
+          <div className="sv-row-side">
+            <select value={filter} onChange={(e) => setFilter(e.target.value as JobFilter)} aria-label="Which provisioning jobs to show" title="Needs attention: running, awaiting approval, and failed or canceled in the last 7 days">
+              <option value="open">Needs attention</option>
+              <option value="all">All jobs</option>
+            </select>
+            {accounts.length > 1 ? (
+              <select value={account} onChange={(e) => setAccount(e.target.value)} aria-label="Filter jobs by account">
+                <option value="">All accounts</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
+          </div>
+        ) : null}
       </div>
-      <p className="muted small" role="status">
-        {counts.running} running · {counts.awaiting} server{counts.awaiting === 1 ? "" : "s"} awaiting approval · {counts.failed} failed
-        {filter === "open" ? " · showing running, awaiting approval, and failed or canceled in the last 7 days" : ""}
-      </p>
-      {shown.length === 0 ? <Empty title={filter === "open" ? "No open provisioning jobs" : "No provisioning jobs yet"} /> : null}
+      {shown.length === 0 ? (
+        <div className="ui-card sv-job">
+          <p className="muted">{provisions.length === 0 ? "No jobs yet. Choose a provider to add servers." : filter === "open" ? "No jobs need attention." : "No jobs for this account."}</p>
+        </div>
+      ) : null}
       {shown.length ? (
-        <ul className="jobs" aria-label="Provisioning jobs">
+        <ul className="sv-jobs" aria-label="Provisioning jobs">
           {shown.slice(0, limit).map((p) => (
             <JobItem key={p.id} p={p} account={accounts.find((a) => a.id === p.account_id)} labels={labels} edit={edit} reload={reload} />
           ))}
         </ul>
       ) : null}
       {shown.length > limit ? (
-        <button type="button" onClick={() => setLimit((l) => l + 50)}>
-          Show more ({shown.length - limit} left)
-        </button>
+        <div>
+          <button type="button" onClick={() => setLimit((l) => l + 50)}>
+            Show more ({shown.length - limit} left)
+          </button>
+        </div>
       ) : null}
     </section>
   );
 }
 
+type RunFn = (label: string, fn: () => Promise<unknown>) => Promise<void>;
+
 function JobItem({ p, account, labels, edit, reload }: { p: CloudProvision; account?: CloudAccount | undefined; labels: Labels; edit: boolean; reload: () => void }) {
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const run = async (label: string, fn: () => Promise<unknown>) => {
+  const run: RunFn = async (label, fn) => {
     setBusy(true);
     setError(null);
     try {
@@ -682,62 +695,42 @@ function JobItem({ p, account, labels, edit, reload }: { p: CloudProvision; acco
       if (res.failed) throw new Error(res.items.find((it) => !it.ok)?.error?.message ?? `${res.failed} approvals failed`);
     });
   const heldApproved = p.servers.filter((s) => s.membership === "approved" && s.delivery === "held").length;
+  const heldHref = inventoryLink({ delivery: "held", membership: "approved" });
   const titleId = `job-${p.id}`;
 
   return (
-    <li className="job" aria-labelledby={titleId}>
-      <div className="row-between">
-        <div>
-          <strong id={titleId}>
-            {p.quantity} × {p.size} · {providerLabel(p.provider)} {p.region}
-          </strong>{" "}
-          <span className="muted small">{account?.name ?? p.account_id}</span>
-        </div>
-        <span className={`badge badge-${provisionTone(p.state)}`}>{provisionStateText[p.state]}</span>
+    <li className="ui-card sv-job" aria-labelledby={titleId}>
+      <div className="sv-job-head">
+        <b id={titleId}>
+          {p.quantity} × {p.size} · {providerLabel(p.provider)} · {p.region}
+        </b>
+        <StatusBadge tone={provisionTone(p.state)}>{provisionStateText[p.state]}</StatusBadge>
       </div>
-      <p className="muted small job-meta">
-        {money(p.estimate.monthly_usd_micros, p.estimate.currency)}/month confirmed · attempt {p.attempts} (up to {p.max_attempts} per run)
+      <p className="muted">
+        {account?.name ?? "Removed account"} · {t.image} {p.image} · {t.network} {p.network} · {p.disk_gib} GiB · {money(p.estimate.monthly_usd_micros, p.estimate.currency)}/mo
+      </p>
+      <p className="muted small">
+        {p.placement?.site_id ? labels.siteName(p.placement.site_id) : "No site"}
+        {p.placement?.group_ids?.length ? ` · ${p.placement.group_ids.map(labels.groupName).join(", ")}` : ""} ·{" "}
+        {p.shares?.length ? p.shares.map((s) => `${labels.shareName(s.share_id)} → ${s.path} (${roleText[s.role]})`).join("; ") : "No share"} · roles {p.roles.join(", ")} ·
+        attempt {p.attempts} of {p.max_attempts}
         {p.step ? ` · ${p.step}` : ""} · started {when(p.created_at)}
-        {p.job_id ? (
-          <>
-            {" "}
-            · job <code>{p.job_id}</code>
-          </>
-        ) : null}
       </p>
-      <p className="small job-meta">
-        {t.image} {p.image} · {t.network} {p.network} · {p.disk_gib} GiB · roles {p.roles.join(", ")}
-        <br />
-        Placement: {p.placement?.site_id ? labels.siteName(p.placement.site_id) : "no site"}
-        {p.placement?.group_ids?.length ? ` · ${p.placement.group_ids.map(labels.groupName).join(", ")}` : ""} · Shares:{" "}
-        {p.shares?.length ? p.shares.map((s) => `${labels.shareName(s.share_id)} → ${s.path} (${roleText[s.role]})`).join("; ") : "none"}
-      </p>
-      {p.error ? (
-        <p className="bad-text small">
-          {p.error} {p.error_code ? <code>{p.error_code}</code> : null}
-        </p>
-      ) : null}
+      {p.error ? <p className="bad-text">{p.error}</p> : null}
       {p.cleanup ? (
         <p className={`small ${p.cleanup === "failed" ? "bad-text" : "muted"}`}>
           Cleanup {p.cleanup === "pending" ? "is deleting instances that are not kept…" : p.cleanup === "done" ? "finished" : "failed; it is retried automatically"}
-          {p.cleanup_job_id ? (
-            <>
-              {" "}
-              · job <code>{p.cleanup_job_id}</code>
-            </>
-          ) : null}
         </p>
       ) : null}
-      <ul className="jobs" aria-label={`Servers of ${p.quantity} × ${p.size} in ${p.region}`}>
+      <ul className="sv-job-servers" aria-label={`Servers of ${p.quantity} × ${p.size} in ${p.region}`}>
         {p.servers.map((sv) => (
           <ServerItem key={sv.index} p={p} sv={sv} edit={edit} busy={busy} run={run} approve={approve} />
         ))}
       </ul>
       {heldApproved ? (
         <p className="notice small">
-          {heldApproved} approved server{heldApproved === 1 ? " is" : "s are"} still <strong>delivery held</strong>: {heldApproved === 1 ? "it does" : "they do"} not
-          serve traffic until released.{" "}
-          <a href={inventoryLink({ delivery: "held", membership: "approved" })} onClick={linkHandler(inventoryLink({ delivery: "held", membership: "approved" }))}>
+          {heldApproved} approved server{heldApproved === 1 ? " has" : "s have"} delivery disabled: {heldApproved === 1 ? "it does" : "they do"} not serve traffic until released.{" "}
+          <a href={heldHref} onClick={linkHandler(heldHref)}>
             Review held servers
           </a>
         </p>
@@ -748,15 +741,26 @@ function JobItem({ p, account, labels, edit, reload }: { p: CloudProvision; acco
           {note}
         </p>
       ) : null}
-      {edit ? (
+      {edit && (awaiting.length > 1 || canCancel(p) || p.state === "failed" || p.state === "canceled") ? (
         <div className="actions">
+          {p.state === "failed" || p.state === "canceled" ? (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || !!blocker || account?.status !== "connected"}
+              aria-describedby={`retry-${p.id}`}
+              onClick={() => void run("Retry queued", () => cloud.retry(p))}
+            >
+              Retry
+            </button>
+          ) : null}
           {awaiting.length > 1 ? (
             <ConfirmButton
               label={`Approve all ${awaiting.length}`}
               className="primary"
               name={`Approve all ${awaiting.length} servers of this provision`}
               confirmLabel="Approve identities"
-              message={`Approve ${awaiting.length} servers with the fingerprints shown? Delivery stays held.`}
+              message={`Approve ${awaiting.length} servers with the fingerprints shown? Delivery stays disabled.`}
               disabled={busy}
               onConfirm={() => void approve(awaiting)}
             />
@@ -770,16 +774,6 @@ function JobItem({ p, account, labels, edit, reload }: { p: CloudProvision; acco
               disabled={busy}
               onConfirm={() => void run("Provision canceled", () => cloud.cancel(p))}
             />
-          ) : null}
-          {p.state === "failed" || p.state === "canceled" ? (
-            <button
-              type="button"
-              disabled={busy || !!blocker || account?.status !== "connected"}
-              aria-describedby={`retry-${p.id}`}
-              onClick={() => void run("Retry queued", () => cloud.retry(p))}
-            >
-              Retry
-            </button>
           ) : null}
         </div>
       ) : null}
@@ -804,20 +798,27 @@ function ServerItem({
   sv: CloudServer;
   edit: boolean;
   busy: boolean;
-  run: (label: string, fn: () => Promise<unknown>) => Promise<void>;
+  run: RunFn;
   approve: (list: CloudServer[]) => Promise<void>;
 }) {
   const prog = serverProgress(sv);
+  const [drain, setDrain] = useState<"draining" | "active" | null>(null);
+  const managed = sv.membership === "approved" && !!sv.node_id && sv.state !== "deleted" && sv.state !== "deleting";
+  const setDelivery = (to: "draining" | "active") =>
+    run(to === "active" ? `${sv.name} released for delivery` : `${sv.name} draining`, async () => {
+      const n = await api.node(sv.node_id!);
+      await api.setDelivery(n.id, n.revision, to);
+    });
   return (
-    <li className="job server-job">
-      <div className="row-between">
+    <li className="sv-job-server">
+      <div className="sv-job-head">
         <div>
           {sv.node_id ? (
             <a href={nodePath(sv.node_id)} onClick={linkHandler(nodePath(sv.node_id))}>
-              <strong>{sv.name}</strong>
+              <b>{sv.name}</b>
             </a>
           ) : (
-            <strong>{sv.name}</strong>
+            <b>{sv.name}</b>
           )}{" "}
           <span className="muted small">
             {sv.instance_id ?? "no instance"}
@@ -825,10 +826,12 @@ function ServerItem({
             {sv.generation ? ` · recreated ${sv.generation}×` : ""}
           </span>
         </div>
-        <span className="badges">
-          <span className={`badge badge-${serverTone(sv.state)}`}>{serverStateText[sv.state]}</span>
+        <span className="sv-row-side">
+          <StatusBadge tone={serverTone(sv.state)}>{serverStateText[sv.state]}</StatusBadge>
           {sv.delivery && sv.node_id && sv.state !== "deleted" ? (
-            <span className={`badge badge-${sv.delivery === "active" ? "good" : "muted"}`}>{sv.delivery === "held" ? "Delivery held" : sv.delivery === "active" ? "Serving" : "Draining"}</span>
+            <StatusBadge tone={sv.delivery === "active" ? "good" : sv.delivery === "draining" ? "warn" : "muted"}>
+              {sv.delivery === "held" ? "Delivery held" : sv.delivery === "active" ? "Serving" : "Draining"}
+            </StatusBadge>
           ) : null}
         </span>
       </div>
@@ -845,22 +848,14 @@ function ServerItem({
           })}
         </ol>
       ) : null}
-      {sv.fingerprint && sv.state !== "deleted" ? (
+      {sv.fingerprint && sv.state !== "deleted" && sv.membership !== "approved" ? (
         <p className="small">
-          Fingerprint{" "}
-          <code className="fp">
-            {sv.fingerprint}
-          </code>
+          Fingerprint <code className="fp">{sv.fingerprint}</code>
         </p>
       ) : null}
-      {sv.setup === "applied" ? <p className="muted small">Placement and shares applied.</p> : null}
       {sv.setup === "failed" ? <p className="bad-text small">Placement or shares not applied: {sv.setup_error}. Fix it on the server page.</p> : null}
-      {sv.error ? (
-        <p className={`small ${sv.state === "failed" ? "bad-text" : "muted"}`}>
-          {sv.error} {sv.error_code ? <code>{sv.error_code}</code> : null}
-        </p>
-      ) : null}
-      {edit && (needsApproval(sv) || canRemoveServer(p, sv)) ? (
+      {sv.error ? <p className={`small ${sv.state === "failed" ? "bad-text" : "muted"}`}>{sv.error}</p> : null}
+      {edit && (needsApproval(sv) || canRemoveServer(p, sv) || managed) ? (
         <div className="actions">
           {needsApproval(sv) ? (
             <ConfirmButton
@@ -870,12 +865,22 @@ function ServerItem({
               confirmLabel="Approve identity"
               message={
                 <>
-                  Fingerprint must match what {sv.name} reported: <code className="fp">{sv.fingerprint}</code>. Delivery stays held.
+                  Fingerprint must match what {sv.name} reported: <code className="fp">{sv.fingerprint}</code>. Delivery stays disabled.
                 </>
               }
               disabled={busy}
               onConfirm={() => void approve([sv])}
             />
+          ) : null}
+          {managed && sv.delivery === "active" ? (
+            <button type="button" disabled={busy} onClick={() => setDrain("draining")}>
+              Drain
+            </button>
+          ) : null}
+          {managed && sv.delivery && sv.delivery !== "active" ? (
+            <button type="button" disabled={busy} onClick={() => setDrain("active")}>
+              {sv.delivery === "draining" ? "Resume" : "Release for delivery"}
+            </button>
           ) : null}
           {canRemoveServer(p, sv) ? (
             <ConfirmButton
@@ -887,6 +892,26 @@ function ServerItem({
             />
           ) : null}
         </div>
+      ) : null}
+      {drain !== null ? (
+      <ReviewDialog
+        open
+        title={drain === "active" ? `Release ${sv.name} for delivery` : `Drain ${sv.name}`}
+        changes={[{ label: "Delivery", before: sv.delivery === "active" ? "Serving" : sv.delivery === "draining" ? "Draining" : "Delivery held", after: drain === "active" ? "Serving" : "Draining" }]}
+        impact={
+          drain === "active"
+            ? "Allow traffic where readiness checks pass: services that target this server may use it."
+            : "Stop serving traffic. Share sync and the instance cost continue."
+        }
+        confirmLabel={drain === "active" ? "Release for delivery" : "Drain server"}
+        busy={busy}
+        onConfirm={() => {
+          const to = drain;
+          setDrain(null);
+          if (to) void setDelivery(to);
+        }}
+        onClose={() => setDrain(null)}
+      />
       ) : null}
     </li>
   );

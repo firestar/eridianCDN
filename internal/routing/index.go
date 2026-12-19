@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 )

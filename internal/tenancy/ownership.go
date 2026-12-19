@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"slices"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 func decodeCustomer(res store.Resource) (apiv1.Customer, error) {

@@ -20,14 +20,16 @@ import (
 	"path/filepath"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // ControllerName is the only DNS name in the controller's node-listener
 // certificate. Agents verify the controller against the cluster CA and this
 // name, not against the hostname in controller_url, so the controller can be
 // reached under any address (IP, load balancer, NAT) without reissuing.
-const ControllerName = "meridian-controller"
+// The value is carried by every issued controller certificate and checked by
+// nodes, so it stays stable across releases.
+const ControllerName = "eridian-controller"
 
 // CA file names inside Options.CADir.
 const (
@@ -88,7 +90,7 @@ func (c *CA) DeriveKey(label string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return hkdf.Key(sha256.New, der, nil, "meridian "+label, 32)
+	return hkdf.Key(sha256.New, der, nil, "eridian "+label, 32)
 }
 
 // Pool returns a pool holding only the CA certificate.
@@ -123,7 +125,7 @@ func LoadOrCreateCA(dir string, now time.Time) (*CA, error) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          randomSerial(),
-		Subject:               pkix.Name{CommonName: "Meridian cluster CA", Organization: []string{"Meridian"}},
+		Subject:               pkix.Name{CommonName: "Eridian cluster CA", Organization: []string{"Eridian"}},
 		NotBefore:             now.Add(-clockSkew),
 		NotAfter:              now.Add(caValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -206,7 +208,7 @@ func parseCA(keyPEM, certPEM []byte) (*CA, error) {
 func (c *CA) issue(pub crypto.PublicKey, cn string, server bool, now time.Time, ttl time.Duration) (*x509.Certificate, error) {
 	tmpl := &x509.Certificate{
 		SerialNumber: randomSerial(),
-		Subject:      pkix.Name{CommonName: cn, Organization: []string{"Meridian"}},
+		Subject:      pkix.Name{CommonName: cn, Organization: []string{"Eridian"}},
 		NotBefore:    now.Add(-clockSkew),
 		NotAfter:     now.Add(ttl),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

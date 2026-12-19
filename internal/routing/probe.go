@@ -17,8 +17,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // Route tests (card 17): the controller asks one lookup of a zone for a
@@ -353,7 +353,7 @@ func (s *Service) hop(ctx context.Context, hc *http.Client, method, addr string,
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
-	req.Header.Set("User-Agent", "meridian-route-test")
+	req.Header.Set("User-Agent", "eridian-route-test")
 	if u.Scheme == "https" {
 		// Verify the edge certificate for the edge host name, not the
 		// address dialed.

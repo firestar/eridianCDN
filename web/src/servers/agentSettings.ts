@@ -5,11 +5,11 @@
 import { api } from "../api/client";
 
 export const AgentSchemas = {
-  settings: "meridian.agent_settings/v1",
-  group: "meridian.group_agent_settings/v1",
-  node: "meridian.node_agent_settings/v1",
-  list: "meridian.agent_settings_list/v1",
-  validation: "meridian.agent_settings_validation/v1",
+  settings: "eridian.agent_settings/v1",
+  group: "eridian.group_agent_settings/v1",
+  node: "eridian.node_agent_settings/v1",
+  list: "eridian.agent_settings_list/v1",
+  validation: "eridian.agent_settings_validation/v1",
 } as const;
 
 export type AgentKnob = "transfer_cap_mib_per_second" | "report_interval_seconds" | "scan_interval_minutes";

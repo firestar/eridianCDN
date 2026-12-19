@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Password hashes are PBKDF2-HMAC-SHA256 (standard library, FIPS 140

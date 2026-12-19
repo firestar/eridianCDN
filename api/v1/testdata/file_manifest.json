@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.file_manifest/v1",
+  "schema": "eridian.file_manifest/v1",
   "node_id": "node_04000000000000000000000004",
   "share_id": "share_0g00000000000000000000000g",
   "path": "assets/app.js",

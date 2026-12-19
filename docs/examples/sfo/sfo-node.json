@@ -1,7 +1,7 @@
 {
-  "schema": "meridian.config/v1",
+  "schema": "eridian.config/v1",
   "roles": ["agent", "lookup", "edge"],
-  "data_dir": "/var/lib/meridian",
+  "data_dir": "/var/lib/eridian",
   "controller_url": "https://ctl.example.net:7404",
   "shutdown_timeout": "30s",
   "log": { "level": "info", "format": "text" },

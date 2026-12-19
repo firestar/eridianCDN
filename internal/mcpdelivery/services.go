@@ -1,0 +1,688 @@
+package mcpdelivery
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	apiv1 "eridian/api/v1"
+	"eridian/internal/mcpserver"
+)
+
+// ---- inputs and outputs ----
+
+// ServiceIn names a service.
+type ServiceIn struct {
+	ServiceID string `json:"service_id" jsonschema:"service ID (svc_...)"`
+	// Drift adds per-node drift (expected vs applied revision).
+	Drift bool `json:"drift,omitempty" jsonschema:"also report per-node drift between the expected and applied revision"`
+}
+
+// ServiceDetail is a service with where and how it is delivered.
+type ServiceDetail struct {
+	Service apiv1.Service           `json:"service"`
+	Targets apiv1.ServiceResolution `json:"targets"`
+	Rollout *apiv1.ServiceRollout   `json:"rollout,omitempty"`
+	Drift   *apiv1.ServiceDrift     `json:"drift,omitempty"`
+	Zones   []apiv1.ZoneRoute       `json:"zones,omitempty" jsonschema:"zone routes of the service (needs cluster.read)"`
+	Notes   []string                `json:"notes,omitempty"`
+}
+
+// DraftsIn lists drafts.
+type DraftsIn struct {
+	ServiceID string `json:"service_id,omitempty" jsonschema:"only drafts of this service"`
+	Cursor    string `json:"cursor,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// DraftIn names a draft.
+type DraftIn struct {
+	DraftID string `json:"draft_id" jsonschema:"draft ID (sdr_...)"`
+}
+
+// DraftDeleteIn deletes a draft.
+type DraftDeleteIn struct {
+	DraftID          string `json:"draft_id" jsonschema:"draft ID (sdr_...)"`
+	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the draft is still at this revision"`
+}
+
+// DraftView is a draft with its validation and placement preview.
+type DraftView struct {
+	Draft   apiv1.ServiceDraft   `json:"draft"`
+	Preview apiv1.ServicePreview `json:"preview"`
+	Next    string               `json:"next"`
+}
+
+// Clearable draft fields.
+var draftClearable = []string{"description", "origin_path", "index_document", "customer_id"}
+
+// DraftSaveIn creates or edits a draft. Unset fields keep the base spec:
+// the draft's (draft_id), the service's (service_id) or empty (new
+// service). Lists replace the base list when given ([] clears it).
+type DraftSaveIn struct {
+	DraftID          string   `json:"draft_id,omitempty" jsonschema:"edit this draft (sdr_...); omit to create one"`
+	ServiceID        string   `json:"service_id,omitempty" jsonschema:"create a draft changing this service (svc_...); omit both IDs for a new service"`
+	ExpectedRevision uint64   `json:"expected_revision,omitempty" jsonschema:"when editing: fail unless the draft is still at this revision"`
+	Rebase           bool     `json:"rebase,omitempty" jsonschema:"when editing: rebase the draft onto the service's current revision (after the service changed)"`
+	Name             string   `json:"name,omitempty"`
+	Description      string   `json:"description,omitempty"`
+	Domains          []string `json:"domains,omitempty" jsonschema:"host names served (lowercase, no port, no wildcard)"`
+	PathPrefix       string   `json:"path_prefix,omitempty" jsonschema:"\"/\" or \"/a/b/\""`
+	Listeners        []string `json:"listeners,omitempty"`
+	ShareID          string   `json:"share_id,omitempty" jsonschema:"serve this share (share_...); switches a proxy service to a share origin"`
+	OriginPath       string   `json:"origin_path,omitempty" jsonschema:"share subfolder to serve (no leading slash)"`
+	SiteIDs          []string `json:"site_ids,omitempty" jsonschema:"target sites (site_...)"`
+	GroupIDs         []string `json:"group_ids,omitempty" jsonschema:"target groups (grp_...)"`
+	NodeIDs          []string `json:"node_ids,omitempty" jsonschema:"target nodes (node_...)"`
+	ExcludeNodeIDs   []string `json:"exclude_node_ids,omitempty" jsonschema:"nodes excluded from the targets"`
+	IndexDocument    string   `json:"index_document,omitempty" jsonschema:"file served for directory requests, e.g. index.html"`
+	PolicyTTLSeconds int      `json:"policy_ttl_seconds,omitempty" jsonschema:"how long edges keep serving without controller contact"`
+	CustomerID       string   `json:"customer_id,omitempty" jsonschema:"owning customer (cust_...)"`
+	Clear            []string `json:"clear,omitempty" jsonschema:"fields to reset to empty"`
+}
+
+// PublishIn rolls a draft out.
+type PublishIn struct {
+	DraftID             string               `json:"draft_id" jsonschema:"draft to activate (sdr_...)"`
+	Stages              []apiv1.RolloutStage `json:"stages,omitempty" jsonschema:"cumulative stages ending at 100 percent; default one stage of 100"`
+	Manual              bool                 `json:"manual,omitempty" jsonschema:"stages advance only through eridian_delivery_rollout_action advance"`
+	BakeSeconds         int                  `json:"bake_seconds,omitempty" jsonschema:"wait after a complete stage before the next"`
+	StageTimeoutSeconds int                  `json:"stage_timeout_seconds,omitempty"`
+	MaxFailedNodes      int                  `json:"max_failed_nodes,omitempty" jsonschema:"failures tolerated before the rollout pauses"`
+	Disconnected        string               `json:"disconnected,omitempty" jsonschema:"skip (default) or wait for released nodes that are offline"`
+	Confirm             string               `json:"confirm,omitempty"`
+}
+
+// PublishPreview is what publishing a draft does.
+type PublishPreview struct {
+	Draft    apiv1.ServiceDraft    `json:"draft"`
+	Preview  apiv1.ServicePreview  `json:"preview"`
+	Strategy apiv1.RolloutStrategy `json:"strategy"`
+}
+
+// RolloutActionIn acts on a service's rollout.
+type RolloutActionIn struct {
+	ServiceID        string `json:"service_id" jsonschema:"service ID (svc_...)"`
+	Action           string `json:"action"`
+	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the rollout is still at this revision"`
+	Confirm          string `json:"confirm,omitempty"`
+}
+
+// UnpublishIn deletes a service.
+type UnpublishIn struct {
+	ServiceID        string `json:"service_id" jsonschema:"service ID (svc_...)"`
+	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the service is still at this revision"`
+	Confirm          string `json:"confirm,omitempty"`
+}
+
+// UnpublishPreview is what unpublishing stops.
+type UnpublishPreview struct {
+	Service apiv1.Service           `json:"service"`
+	Targets apiv1.ServiceResolution `json:"targets"`
+	Zones   []apiv1.ZoneRoute       `json:"zones,omitempty"`
+}
+
+// PurgeIn purges a service's edge cache.
+type PurgeIn struct {
+	ServiceID string   `json:"service_id" jsonschema:"service ID (svc_...)"`
+	Paths     []string `json:"paths,omitempty" jsonschema:"exact request paths (including the service path prefix)"`
+	Prefixes  []string `json:"prefixes,omitempty" jsonschema:"request path prefixes"`
+	All       bool     `json:"all,omitempty" jsonschema:"purge every cached entry"`
+	Confirm   string   `json:"confirm,omitempty"`
+}
+
+// PurgePreview is what a purge invalidates.
+type PurgePreview struct {
+	Service apiv1.Service           `json:"service"`
+	Request apiv1.CachePurgeRequest `json:"request"`
+}
+
+// ---- registration ----
+
+func (m *module) services(r *mcpserver.Registry) {
+	g := mcpserver.GroupDelivery
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_services", Title: "List services", Group: g,
+		Permissions: []string{permServiceRead}, ReadOnly: true, Schema: mcpserver.PageSchema,
+		Description: "List published services (domains, path prefix, origin, targets, owner, revision) visible to the credential's owner. " +
+			"Customer-scoped owners see only their customers' services. Paginated: pass next_cursor back as cursor."},
+		func(ctx context.Context, c *mcpserver.Call, in ListIn) (mcpserver.Page[apiv1.Service], error) {
+			return mcpserver.ListControllerPage[apiv1.Service](ctx, c.Controller, "/api/v1/services", nil, in.Cursor, in.Limit)
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_service", Title: "Service detail", Group: g,
+		Permissions: []string{permServiceRead}, ReadOnly: true,
+		Description: "Show one service with its placement (each target node's state and whether it serves), its latest rollout, " +
+			"optionally per-node drift, and its zone routes when the credential holds cluster.read."}, m.serviceDetail)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_drafts", Title: "List drafts", Group: g,
+		Permissions: []string{permServiceRead}, ReadOnly: true, Schema: mcpserver.PageSchema,
+		Description: "List service drafts (proposed specs not yet published), optionally of one service. Paginated."},
+		func(ctx context.Context, c *mcpserver.Call, in DraftsIn) (mcpserver.Page[apiv1.ServiceDraft], error) {
+			q := url.Values{}
+			if in.ServiceID != "" {
+				if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+					return mcpserver.Page[apiv1.ServiceDraft]{}, err
+				}
+				q.Set("service_id", in.ServiceID)
+			}
+			return mcpserver.ListControllerPage[apiv1.ServiceDraft](ctx, c.Controller, "/api/v1/drafts", q, in.Cursor, in.Limit)
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_draft_preview", Title: "Preview a draft", Group: g,
+		Permissions: []string{permServiceRead}, ReadOnly: true,
+		Description: "Validate a draft and preview it: every blocking problem and warning, the fields that change, and per node " +
+			"whether it starts, stops or keeps receiving the service."},
+		func(ctx context.Context, c *mcpserver.Call, in DraftIn) (DraftView, error) {
+			if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
+				return DraftView{}, err
+			}
+			var d apiv1.ServiceDraft
+			if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &d); err != nil {
+				return DraftView{}, err
+			}
+			return draftView(ctx, c, d)
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_draft_save", Title: "Write a service draft", Group: g,
+		Permissions: []string{permServiceEdit}, Idempotent: false,
+		Description: "Create or edit a service draft and return its preview. Drafts change nothing that is served; publish them with " +
+			"eridian_delivery_publish. Start from a service (service_id: its current spec), an existing draft (draft_id) or nothing " +
+			"(new service); fields you set replace the base, lists replace whole lists, clear resets fields. Proxy endpoints, cache and TLS " +
+			"settings are kept from the base (edit them in the console).",
+		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...))}, m.draftSave)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_draft_delete", Title: "Delete a draft", Group: g,
+		Permissions: []string{permServiceEdit}, Destructive: true,
+		Description: "Delete a draft. The published service (if any) is not affected."},
+		func(ctx context.Context, c *mcpserver.Call, in DraftDeleteIn) (Deleted, error) {
+			if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
+				return Deleted{}, err
+			}
+			var d apiv1.ServiceDraft
+			if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &d); err != nil {
+				return Deleted{}, err
+			}
+			if err := expect(apiv1.ResourceServiceDraft, d.ID, in.ExpectedRevision, d.Revision); err != nil {
+				return Deleted{}, err
+			}
+			if err := send(ctx, c, http.MethodDelete, "/api/v1/drafts/"+esc(d.ID), d.Revision, nil, nil); err != nil {
+				return Deleted{}, err
+			}
+			return Deleted{Kind: string(apiv1.ResourceServiceDraft), ID: d.ID, Deleted: true}, nil
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_publish", Title: "Publish a draft", Group: g,
+		Permissions: []string{permServiceEdit}, Destructive: true,
+		Description: "Activate a valid draft with a staged rollout: the service takes the new spec and released nodes start serving it " +
+			"(nodes leaving the targets stop). Two steps: without confirm returns the impact (fields changed, nodes added/removed/updated, " +
+			"stages) and a confirmation code; call again with confirm=<code> after the user approved.",
+		Schema: schemas(confirmSchema, enumOf("disconnected", string(apiv1.DisconnectedSkip), string(apiv1.DisconnectedWait)))}, m.publish)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_rollout_action", Title: "Control a rollout", Group: g,
+		Permissions: []string{permServiceEdit}, Destructive: true,
+		Description: "Advance, pause, resume or roll back a service's rollout. pause applies at once; advance, resume and rollback " +
+			"return the impact and a confirmation code first (call again with confirm=<code>). Rollback restores the previous spec on every node at once.",
+		Schema: schemas(confirmSchema, enumOf("action", "advance", "pause", "resume", "rollback"))}, m.rolloutAction)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_unpublish", Title: "Unpublish a service", Group: g,
+		Permissions: []string{permServiceEdit}, Destructive: true,
+		Description: "Delete a service: every edge stops serving its domains (at the latest after its policy TTL on partitioned edges). " +
+			"Replicated content is not deleted. Returns the impact (serving nodes, zone routes) and a confirmation code; call again with confirm=<code>.",
+		Schema: confirmSchema}, m.unpublish)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_purge", Title: "Purge edge cache", Group: g,
+		Permissions: []string{permServiceEdit}, Destructive: true,
+		Description: "Invalidate cached entries of a proxy service on every edge (exact paths, path prefixes, or all); edges refetch from " +
+			"the origin, which raises origin load. Returns the impact and a confirmation code; call again with confirm=<code>.",
+		Schema: confirmSchema}, m.purge)
+}
+
+// ---- handlers ----
+
+func (m *module) serviceDetail(ctx context.Context, c *mcpserver.Call, in ServiceIn) (ServiceDetail, error) {
+	if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+		return ServiceDetail{}, err
+	}
+	var out ServiceDetail
+	p := "/api/v1/services/" + esc(in.ServiceID)
+	if err := get(ctx, c, p, nil, &out.Service); err != nil {
+		return ServiceDetail{}, err
+	}
+	if err := get(ctx, c, p+"/targets", nil, &out.Targets); err != nil {
+		return ServiceDetail{}, err
+	}
+	var ro apiv1.ServiceRollout
+	if err := get(ctx, c, p+"/rollout", nil, &ro); err == nil {
+		out.Rollout = &ro
+	} else if !notFound(err) {
+		return ServiceDetail{}, err
+	}
+	if in.Drift {
+		var d apiv1.ServiceDrift
+		if err := get(ctx, c, p+"/drift", nil, &d); err != nil {
+			return ServiceDetail{}, err
+		}
+		out.Drift = &d
+	}
+	zones, note, err := serviceZones(ctx, c, in.ServiceID)
+	if err != nil {
+		return ServiceDetail{}, err
+	}
+	out.Zones = zones
+	if note != "" {
+		out.Notes = append(out.Notes, note)
+	}
+	return out, nil
+}
+
+// serviceZones lists the zone routes of a service when the credential may
+// read them.
+func serviceZones(ctx context.Context, c *mcpserver.Call, serviceID string) ([]apiv1.ZoneRoute, string, error) {
+	if !c.Has(permClusterRead) {
+		return nil, "zone routes not shown: the credential lacks cluster.read", nil
+	}
+	q := url.Values{"service_id": {serviceID}}
+	p, err := mcpserver.ListControllerPage[apiv1.ZoneRoute](ctx, c.Controller, "/api/v1/zones", q, "", mcpserver.MaxPageLimit)
+	if err != nil {
+		return nil, "", err
+	}
+	note := ""
+	if p.HasMore {
+		note = fmt.Sprintf("only the first %d zone routes are shown", mcpserver.MaxPageLimit)
+	}
+	return p.Items, note, nil
+}
+
+func draftView(ctx context.Context, c *mcpserver.Call, d apiv1.ServiceDraft) (DraftView, error) {
+	v := DraftView{Draft: d}
+	if err := get(ctx, c, "/api/v1/drafts/"+esc(d.ID)+"/preview", nil, &v.Preview); err != nil {
+		return DraftView{}, err
+	}
+	v.Preview.Problems, v.Preview.Changes, v.Preview.Targets = orEmpty(v.Preview.Problems), orEmpty(v.Preview.Changes), orEmpty(v.Preview.Targets)
+	switch {
+	case v.Preview.Stale:
+		v.Next = "The service changed since this draft was written: call eridian_delivery_draft_save with draft_id and rebase=true, then preview again."
+	case !v.Preview.Valid:
+		v.Next = "Fix the error problems with eridian_delivery_draft_save (draft_id), then publish."
+	default:
+		v.Next = "Valid. Publish with eridian_delivery_publish draft_id=" + d.ID + " (it previews the impact first)."
+	}
+	return v, nil
+}
+
+// specOf is the request that reproduces s.
+func specOf(s apiv1.Service) apiv1.ServiceRequest {
+	return apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: s.Name, Description: s.Description, Domains: s.Domains,
+		PathPrefix: s.PathPrefix, Listeners: s.Listeners, Origin: s.Origin, Targets: s.Targets, IndexDocument: s.IndexDocument,
+		PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID, Cache: s.Cache, TLS: s.TLS}
+}
+
+// patch applies the set fields of in to spec.
+func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) {
+	spec.Schema = apiv1.SchemaServiceRequest
+	if in.Name != "" {
+		spec.Name = in.Name
+	}
+	if in.Description != "" {
+		spec.Description = in.Description
+	}
+	if in.Domains != nil {
+		spec.Domains = in.Domains
+	}
+	if in.PathPrefix != "" {
+		spec.PathPrefix = in.PathPrefix
+	}
+	if in.Listeners != nil {
+		spec.Listeners = make([]apiv1.ListenerKind, len(in.Listeners))
+		for i, l := range in.Listeners {
+			spec.Listeners[i] = apiv1.ListenerKind(l)
+		}
+	}
+	if in.ShareID != "" {
+		if spec.Origin.IsProxy() {
+			spec.Origin, spec.Cache = apiv1.ServiceOrigin{Kind: apiv1.OriginShare}, nil
+		}
+		spec.Origin.ShareID = in.ShareID
+	}
+	if in.OriginPath != "" {
+		spec.Origin.Path = strings.Trim(in.OriginPath, "/")
+	}
+	for _, f := range []struct {
+		in  []string
+		out *[]string
+	}{{in.SiteIDs, &spec.Targets.SiteIDs}, {in.GroupIDs, &spec.Targets.GroupIDs}, {in.NodeIDs, &spec.Targets.NodeIDs},
+		{in.ExcludeNodeIDs, &spec.Targets.ExcludeNodeIDs}} {
+		if f.in != nil {
+			*f.out = f.in
+		}
+	}
+	if in.IndexDocument != "" {
+		spec.IndexDocument = in.IndexDocument
+	}
+	if in.PolicyTTLSeconds != 0 {
+		spec.PolicyTTLSeconds = in.PolicyTTLSeconds
+	}
+	if in.CustomerID != "" {
+		spec.CustomerID = in.CustomerID
+	}
+	for _, f := range in.Clear {
+		switch f {
+		case "description":
+			spec.Description = ""
+		case "origin_path":
+			spec.Origin.Path = ""
+		case "index_document":
+			spec.IndexDocument = ""
+		case "customer_id":
+			spec.CustomerID = ""
+		}
+	}
+}
+
+func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveIn) (DraftView, error) {
+	var (
+		spec  apiv1.ServiceRequest
+		cur   apiv1.ServiceDraft
+		owner string // the owner before the change ("" new service)
+	)
+	switch {
+	case in.DraftID != "":
+		if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
+			return DraftView{}, err
+		}
+		if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &cur); err != nil {
+			return DraftView{}, err
+		}
+		if in.ServiceID != "" && in.ServiceID != cur.ServiceID {
+			return DraftView{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "draft %s changes service %s, not %s", cur.ID, cur.ServiceID, in.ServiceID).WithField("service_id")
+		}
+		if err := expect(apiv1.ResourceServiceDraft, cur.ID, in.ExpectedRevision, cur.Revision); err != nil {
+			return DraftView{}, err
+		}
+		spec, owner = cur.Spec, cur.Spec.CustomerID
+	case in.ServiceID != "":
+		if in.ExpectedRevision != 0 || in.Rebase {
+			return DraftView{}, apiv1.NewError(apiv1.CodeInvalidArgument, "expected_revision and rebase apply when editing a draft (draft_id)").WithField("draft_id")
+		}
+		if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+			return DraftView{}, err
+		}
+		var sv apiv1.Service
+		if err := get(ctx, c, "/api/v1/services/"+esc(in.ServiceID), nil, &sv); err != nil {
+			return DraftView{}, err
+		}
+		spec, owner = specOf(sv), sv.CustomerID
+	default:
+		if in.ExpectedRevision != 0 || in.Rebase {
+			return DraftView{}, apiv1.NewError(apiv1.CodeInvalidArgument, "expected_revision and rebase apply when editing a draft (draft_id)").WithField("draft_id")
+		}
+		spec = apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest}
+	}
+	in.patch(&spec)
+	// Customer-scoped owners may only write drafts their customers own.
+	if spec.CustomerID != owner || (in.DraftID == "" && in.ServiceID == "") {
+		if err := checkCustomerScope(c, spec.CustomerID, "customer_id"); err != nil {
+			return DraftView{}, err
+		}
+	}
+	req := apiv1.ServiceDraftRequest{Schema: apiv1.SchemaServiceDraftRequest, Spec: &spec}
+	var d apiv1.ServiceDraft
+	if in.DraftID != "" {
+		if in.Rebase {
+			var sv apiv1.Service
+			if err := get(ctx, c, "/api/v1/services/"+esc(cur.ServiceID), nil, &sv); err != nil {
+				if notFound(err) {
+					return DraftView{}, apiv1.NewError(apiv1.CodeInvalidArgument, "rebase: the draft is for a new service").WithField("rebase")
+				}
+				return DraftView{}, err
+			}
+			req.BaseRevision = sv.Revision
+		}
+		if err := send(ctx, c, http.MethodPut, "/api/v1/drafts/"+esc(cur.ID), cur.Revision, req, &d); err != nil {
+			return DraftView{}, err
+		}
+	} else {
+		req.ServiceID = in.ServiceID
+		if err := post(ctx, c, "/api/v1/drafts", 0, req, &d); err != nil {
+			return DraftView{}, err
+		}
+	}
+	return draftView(ctx, c, d)
+}
+
+func (in *PublishIn) strategy() (apiv1.RolloutStrategy, error) {
+	s := apiv1.RolloutStrategy{Stages: in.Stages, Manual: in.Manual, BakeSeconds: in.BakeSeconds,
+		StageTimeoutSeconds: in.StageTimeoutSeconds, MaxFailedNodes: in.MaxFailedNodes, Disconnected: apiv1.DisconnectedPolicy(in.Disconnected)}
+	s.Normalize()
+	return s, s.Validate()
+}
+
+func (m *module) publish(ctx context.Context, c *mcpserver.Call, in PublishIn) (Change[PublishPreview, apiv1.ServiceRollout], error) {
+	type out = Change[PublishPreview, apiv1.ServiceRollout]
+	if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
+		return out{}, err
+	}
+	strat, err := in.strategy()
+	if err != nil {
+		return out{}, err
+	}
+	var d apiv1.ServiceDraft
+	if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &d); err != nil {
+		return out{}, err
+	}
+	v, err := draftView(ctx, c, d)
+	if err != nil {
+		return out{}, err
+	}
+	pv := v.Preview
+	if pv.Stale {
+		return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "draft %s is based on revision %d but service %s is at revision %d; rebase it with eridian_delivery_draft_save (rebase=true) and review again",
+			d.ID, pv.BaseRevision, pv.ServiceID, pv.CurrentRevision).WithField("draft_id").WithDetail("reason", "draft_stale")
+	}
+	var errs, warns []string
+	for _, p := range pv.Problems {
+		msg := p.Message
+		if p.Field != "" {
+			msg = p.Field + ": " + msg
+		}
+		if p.Severity == apiv1.SeverityError {
+			errs = append(errs, msg)
+		} else {
+			warns = append(warns, msg)
+		}
+	}
+	if !pv.Valid || len(errs) > 0 {
+		return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "draft %s cannot be published: %s", d.ID, strings.Join(errs, "; ")).
+			WithField("draft_id").WithDetail("reason", "draft_invalid")
+	}
+	what := "update service " + pv.ServiceID + fmt.Sprintf(" from revision %d", pv.CurrentRevision)
+	if pv.CurrentRevision == 0 {
+		what = "publish new service " + pv.ServiceID
+	}
+	s := pv.Summary
+	imp := Impact{Action: what + " (draft " + d.ID + ", spec " + d.Spec.Name + ")", Disruptive: true, Warnings: warns,
+		Summary: []string{
+			"changed fields: " + strings.Join(orDash(pv.Changes), ", "),
+			fmt.Sprintf("nodes: %d start serving, %d stop, %d get the new spec, %d unchanged; %d serving afterwards", s.Add, s.Remove, s.Update, s.Unchanged, s.ServingAfter),
+			"rollout: " + describeStrategy(strat),
+		}}
+	if len(d.Spec.Domains) > 0 {
+		imp.Summary = append(imp.Summary, "domains: "+strings.Join(d.Spec.Domains, ", "))
+	}
+	if s.ServingAfter == 0 {
+		imp.Warnings = append(imp.Warnings, "no node will serve the service after this change")
+	}
+	// Bound in node order: the preview's order is not part of the impact.
+	tg := make([]string, len(pv.Targets))
+	for i, t := range pv.Targets {
+		tg[i] = t.NodeID + "=" + string(t.Change)
+	}
+	slices.Sort(tg)
+	changes := slices.Clone(pv.Changes)
+	slices.Sort(changes)
+	return run(ctx, m, c, in.Confirm, plan[PublishPreview, apiv1.ServiceRollout]{
+		impact: imp, preview: PublishPreview{Draft: d, Preview: pv, Strategy: strat},
+		bind: []any{d.ID, d.Revision, pv.ServiceID, pv.CurrentRevision, changes, pv.Summary, tg, strat},
+		apply: func(ctx context.Context, _ string) (apiv1.ServiceRollout, error) {
+			var ro apiv1.ServiceRollout
+			err := post(ctx, c, "/api/v1/drafts/"+esc(d.ID)+"/rollout", d.Revision,
+				apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: strat}, &ro)
+			return ro, err
+		}})
+}
+
+func orDash(s []string) []string {
+	if len(s) == 0 {
+		return []string{"none"}
+	}
+	return s
+}
+
+func describeStrategy(s apiv1.RolloutStrategy) string {
+	parts := make([]string, len(s.Stages))
+	for i, st := range s.Stages {
+		parts[i] = fmt.Sprintf("%d%%", st.Percent)
+		if len(st.NodeIDs) > 0 {
+			parts[i] += fmt.Sprintf(" (+%d named nodes first)", len(st.NodeIDs))
+		}
+	}
+	mode := "stages advance automatically"
+	if s.Manual {
+		mode = "stages advance manually"
+	} else if s.BakeSeconds > 0 {
+		mode += fmt.Sprintf(" after %ds bake", s.BakeSeconds)
+	}
+	return fmt.Sprintf("%s; %s; stage timeout %ds; pause after %d failed nodes; offline nodes: %s",
+		strings.Join(parts, " -> "), mode, s.StageTimeoutSeconds, s.MaxFailedNodes+1, s.Disconnected)
+}
+
+func (m *module) rolloutAction(ctx context.Context, c *mcpserver.Call, in RolloutActionIn) (Change[apiv1.ServiceRollout, apiv1.ServiceRollout], error) {
+	type out = Change[apiv1.ServiceRollout, apiv1.ServiceRollout]
+	if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+		return out{}, err
+	}
+	var ro apiv1.ServiceRollout
+	p := "/api/v1/services/" + esc(in.ServiceID) + "/rollout"
+	if err := get(ctx, c, p, nil, &ro); err != nil {
+		return out{}, err
+	}
+	if err := expect(apiv1.ResourceServiceRollout, ro.ServiceID, in.ExpectedRevision, ro.Revision); err != nil {
+		return out{}, err
+	}
+	if !ro.State.Active() && in.Action != "rollback" {
+		return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "the rollout of %s is %s; only an active rollout can %s", ro.ServiceID, ro.State, in.Action).
+			WithField("action")
+	}
+	pr := ro.Progress
+	progress := fmt.Sprintf("now %s at stage %d of %d: %d applied, %d applying, %d pending, %d failed, %d offline",
+		ro.State, ro.Stage+1, len(ro.Strategy.Stages), pr.Applied, pr.Applying, pr.Pending, pr.Failed, pr.Disconnected)
+	imp := Impact{Action: in.Action + " the rollout of " + ro.ServiceID, Disruptive: in.Action != "pause", Summary: []string{progress}}
+	switch in.Action {
+	case "pause":
+		imp.Summary = append(imp.Summary, "no further stage is released; released nodes keep the new spec")
+	case "advance":
+		imp.Summary = append(imp.Summary, "releases the next stage now: its nodes switch to revision "+fmt.Sprint(ro.ToRevision))
+	case "resume":
+		imp.Summary = append(imp.Summary, "stages continue to release (automatically unless the rollout is manual)")
+	case "rollback":
+		if ro.FromRevision == 0 {
+			imp.Summary = append(imp.Summary, "the new service is unpublished on every node at once")
+		} else {
+			imp.Summary = append(imp.Summary, fmt.Sprintf("every node returns to the previous spec (revision %d) at once", ro.FromRevision))
+		}
+	default:
+		return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q", in.Action).WithField("action")
+	}
+	return run(ctx, m, c, in.Confirm, plan[apiv1.ServiceRollout, apiv1.ServiceRollout]{
+		impact: imp, preview: ro, direct: in.Action == "pause",
+		bind: []any{ro.ServiceID, ro.Revision, in.Action},
+		apply: func(ctx context.Context, _ string) (apiv1.ServiceRollout, error) {
+			var res apiv1.ServiceRollout
+			err := post(ctx, c, p+"/"+in.Action, ro.Revision, nil, &res)
+			return res, err
+		}})
+}
+
+func (m *module) unpublish(ctx context.Context, c *mcpserver.Call, in UnpublishIn) (Change[UnpublishPreview, Deleted], error) {
+	type out = Change[UnpublishPreview, Deleted]
+	if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+		return out{}, err
+	}
+	var pv UnpublishPreview
+	p := "/api/v1/services/" + esc(in.ServiceID)
+	if err := get(ctx, c, p, nil, &pv.Service); err != nil {
+		return out{}, err
+	}
+	if err := expect(apiv1.ResourceService, pv.Service.ID, in.ExpectedRevision, pv.Service.Revision); err != nil {
+		return out{}, err
+	}
+	if err := get(ctx, c, p+"/targets", nil, &pv.Targets); err != nil {
+		return out{}, err
+	}
+	zones, note, err := serviceZones(ctx, c, in.ServiceID)
+	if err != nil {
+		return out{}, err
+	}
+	pv.Zones = zones
+	var delivered []string
+	for _, t := range pv.Targets.Targets {
+		if t.Delivered {
+			delivered = append(delivered, t.NodeID)
+		}
+	}
+	imp := Impact{Action: "unpublish service " + pv.Service.ID + " (" + pv.Service.Name + ")", Disruptive: true,
+		Summary: []string{
+			"domains stop being served: " + strings.Join(pv.Service.Domains, ", ") + " (path prefix " + pv.Service.PathPrefix + ")",
+			fmt.Sprintf("%d nodes serving now, %d holding the binding; partitioned edges stop within %ds", pv.Targets.Serving, len(delivered), pv.Service.PolicyTTLSeconds),
+			"replicated content and shares are not deleted",
+		}}
+	if note != "" {
+		imp.Warnings = append(imp.Warnings, note)
+	}
+	if len(zones) > 0 {
+		ids := make([]string, len(zones))
+		for i, z := range zones {
+			ids[i] = z.ID + " (" + z.Hostname + ")"
+		}
+		imp.Warnings = append(imp.Warnings, "zone routes still point at this service and will stop answering: "+strings.Join(ids, ", "))
+	}
+	return run(ctx, m, c, in.Confirm, plan[UnpublishPreview, Deleted]{
+		impact: imp, preview: pv,
+		bind: []any{pv.Service.ID, pv.Service.Revision, pv.Targets.Serving, delivered},
+		apply: func(ctx context.Context, _ string) (Deleted, error) {
+			if err := send(ctx, c, http.MethodDelete, p, pv.Service.Revision, nil, nil); err != nil {
+				return Deleted{}, err
+			}
+			return Deleted{Kind: string(apiv1.ResourceService), ID: pv.Service.ID, Deleted: true}, nil
+		}})
+}
+
+func (m *module) purge(ctx context.Context, c *mcpserver.Call, in PurgeIn) (Change[PurgePreview, apiv1.CachePurge], error) {
+	type out = Change[PurgePreview, apiv1.CachePurge]
+	if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+		return out{}, err
+	}
+	req := apiv1.CachePurgeRequest{Schema: apiv1.SchemaCachePurgeRequest, Paths: in.Paths, Prefixes: in.Prefixes, All: in.All}
+	if err := req.Validate(); err != nil {
+		return out{}, err
+	}
+	var sv apiv1.Service
+	p := "/api/v1/services/" + esc(in.ServiceID)
+	if err := get(ctx, c, p, nil, &sv); err != nil {
+		return out{}, err
+	}
+	scope := fmt.Sprintf("%d paths and %d prefixes", len(req.Paths), len(req.Prefixes))
+	if req.All {
+		scope = "every cached entry"
+	}
+	imp := Impact{Action: "purge the edge cache of " + sv.ID + " (" + sv.Name + ")", Disruptive: true,
+		Summary: []string{"invalidates " + scope + " on every edge serving " + strings.Join(sv.Domains, ", "),
+			"the next requests are fetched from the origin again (higher origin load and latency until the cache refills)"}}
+	if !sv.Origin.IsProxy() {
+		imp.Warnings = append(imp.Warnings, "this service serves a share folder, which edges do not cache; the purge has no effect on delivery")
+	}
+	slices.Sort(req.Paths)
+	slices.Sort(req.Prefixes)
+	return run(ctx, m, c, in.Confirm, plan[PurgePreview, apiv1.CachePurge]{
+		impact: imp, preview: PurgePreview{Service: sv, Request: req},
+		bind: []any{sv.ID, sv.Revision, req},
+		apply: func(ctx context.Context, _ string) (apiv1.CachePurge, error) {
+			var res apiv1.CachePurge
+			err := post(ctx, c, p+"/purges", 0, req, &res)
+			return res, err
+		}})
+}

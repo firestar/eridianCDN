@@ -10,10 +10,10 @@ import (
 // Route tests (card 17). An operator tests a zone URL from the console:
 // the controller sends one GET or HEAD to a lookup node's zone listener
 // with a short-lived trace token (TraceHeader), the lookup answers as it
-// would for any client and adds its decision (meridian.route_trace/v1:
+// would for any client and adds its decision (eridian.route_trace/v1:
 // matched route, every candidate edge with the reason it was rejected,
 // the selected node), and the controller follows the redirect to the
-// selected edge's own listener. The result (meridian.route_test/v1) shows
+// selected edge's own listener. The result (eridian.route_test/v1) shows
 // both hops. Only these diagnostic requests pass the controller, and edge
 // bodies are read at most MaxRouteTestBody bytes; client content traffic
 // never does.
@@ -27,7 +27,7 @@ import (
 // pinned CA), names the request's host and path and expires after
 // MaxTraceTokenTTL; requests without a valid token are answered normally
 // and get no trace.
-const TraceHeader = "Meridian-Trace"
+const TraceHeader = "Eridian-Trace"
 
 // Route test limits.
 const (
@@ -151,7 +151,7 @@ type RouteCandidate struct {
 }
 
 // RouteTrace is a lookup's account of one request
-// (meridian.route_trace/v1), returned as the response body instead of the
+// (eridian.route_trace/v1), returned as the response body instead of the
 // normal one when the request carries a valid trace token. Status,
 // Message and Location are what any client gets.
 type RouteTrace struct {
@@ -184,9 +184,9 @@ type RouteTrace struct {
 // Route file listings (card 29): the console offers the files a zone can
 // serve, read from a lookup's replica index (the controller holds no file
 // lists). GET /api/v1/zones/{id}/files?dir=/prefix/sub/ asks one lookup
-// with a signed listing token; the lookup answers meridian.route_files/v1.
+// with a signed listing token; the lookup answers eridian.route_files/v1.
 const (
-	SchemaRouteFiles = "meridian.route_files/v1"
+	SchemaRouteFiles = "eridian.route_files/v1"
 	// MaxRouteFiles bounds one listing.
 	MaxRouteFiles = 500
 )
@@ -200,7 +200,7 @@ type RouteFile struct {
 	Edges int `json:"edges"`
 }
 
-// RouteFiles lists the entries directly below Dir (meridian.route_files/v1).
+// RouteFiles lists the entries directly below Dir (eridian.route_files/v1).
 type RouteFiles struct {
 	Schema       string      `json:"schema"`
 	ZoneID       string      `json:"zone_id"`
@@ -275,7 +275,7 @@ func (t *RouteTrace) Validate() error {
 }
 
 // RouteTestRequest asks the controller to test one zone URL
-// (meridian.route_test_request/v1, POST /api/v1/zones/{id}/test).
+// (eridian.route_test_request/v1, POST /api/v1/zones/{id}/test).
 type RouteTestRequest struct {
 	Schema string `json:"schema"`
 	// Path is the request path with an optional query, e.g.
@@ -403,7 +403,7 @@ type RouteTestHop struct {
 	Preview   string `json:"preview,omitempty"`
 }
 
-// RouteTest is the result of a route test (meridian.route_test/v1).
+// RouteTest is the result of a route test (eridian.route_test/v1).
 type RouteTest struct {
 	Schema    string           `json:"schema"`
 	ZoneID    string           `json:"zone_id"`

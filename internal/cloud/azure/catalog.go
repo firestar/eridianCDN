@@ -13,14 +13,14 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 const (
 	// ImageTag marks a subscription's own managed images to offer; the
 	// value "arm64" marks Arm64 images.
-	ImageTag = "meridian-image"
+	ImageTag = "eridian-image"
 	// OS disk bounds: Ubuntu images need 30 GiB, OS disks hold < 4 TiB.
 	diskMinGiB = 30
 	diskMaxGiB = 4095
@@ -384,7 +384,7 @@ func (s *session) marketplaceImages(ctx context.Context, location string) ([]api
 }
 
 // managedImages returns the subscription's managed images tagged
-// meridian-image (newest name first, at most 50).
+// eridian-image (newest name first, at most 50).
 func (s *session) managedImages(ctx context.Context) ([]apiv1.CloudOption, error) {
 	var out []apiv1.CloudOption
 	err := s.list(ctx, "/subscriptions/"+s.sub+"/providers/Microsoft.Compute/images", url.Values{"api-version": {computeVersion}}, func(raw json.RawMessage) error {

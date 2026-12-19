@@ -8,7 +8,7 @@ import (
 	"os"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Migrations lists the schema migrations built into this binary, oldest
@@ -79,7 +79,7 @@ func inspect(ctx context.Context, path string, ms []migration) (SchemaStatus, er
 	}
 	built := infos(ms)
 	if st.Version > len(ms) {
-		st.Problems = append(st.Problems, fmt.Sprintf("schema version %d is newer than this build supports (%d); run a newer meridian or restore an older backup", st.Version, len(ms)))
+		st.Problems = append(st.Problems, fmt.Sprintf("schema version %d is newer than this build supports (%d); run a newer eridian or restore an older backup", st.Version, len(ms)))
 	}
 	byVersion := map[int]apiv1.SchemaMigration{}
 	for _, m := range st.Applied {
@@ -107,7 +107,7 @@ func inspect(ctx context.Context, path string, ms []migration) (SchemaStatus, er
 	return st, nil
 }
 
-// openExisting opens an existing Meridian database file on one connection
+// openExisting opens an existing Eridian database file on one connection
 // and checks its application ID. It never creates the file.
 func openExisting(ctx context.Context, path string, pragmas ...string) (*sql.DB, error) {
 	fi, err := os.Stat(path)
@@ -132,7 +132,7 @@ func openExisting(ctx context.Context, path string, pragmas ...string) (*sql.DB,
 	}
 	if id != applicationID {
 		db.Close()
-		return nil, apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not a Meridian controller database", path)
+		return nil, apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not an Eridian controller database", path)
 	}
 	return db, nil
 }

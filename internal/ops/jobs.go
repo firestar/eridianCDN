@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // subjectKinds maps the ID prefix in a job payload's "id" to the resource

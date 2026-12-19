@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 type clock struct {
@@ -442,14 +442,14 @@ func TestCookieAttributes(t *testing.T) {
 }
 
 func TestSameOrigin(t *testing.T) {
-	s, _, _ := newTest(t, Options{TrustedOrigins: []string{"https://meridian.example.com"}})
+	s, _, _ := newTest(t, Options{TrustedOrigins: []string{"https://eridian.example.com"}})
 	for _, c := range []struct {
 		origin, site string
 		want         bool
 	}{
 		{"", "", true},
 		{"http://ctl.local:7400", "same-origin", true},
-		{"https://meridian.example.com", "", true},
+		{"https://eridian.example.com", "", true},
 		{"https://evil.example", "", false},
 		{"null", "", false},
 		{"", "cross-site", false},

@@ -25,7 +25,7 @@ import (
 
 	"github.com/quic-go/quic-go/http3"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // localCA issues test certificates (local fixtures, no public CA/DNS).

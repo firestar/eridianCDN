@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.node/v1",
+  "schema": "eridian.node/v1",
   "id": "node_04000000000000000000000004",
   "name": "sfo-edge-01",
   "hostname": "sfo-edge-01.example.internal",

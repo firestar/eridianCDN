@@ -14,13 +14,13 @@
 #              forward, remove/wipe, clean reinstall).
 #      V1_VERSION / V2_VERSION  semver the v1 / v2 binaries print
 #              (default 0.9.0 / 0.9.1).
-#      MERIDIAN_RESULTS  directory for per-suite logs
+#      ERIDIAN_RESULTS  directory for per-suite logs
 #              <arch>-<kind>-<suite>.log (default: a temp dir, printed).
 # arm64: the host has no arm64 CPU/KVM/binfmt, so each kind boots a full
 # arm64 cloud guest (Fedora 41 / Debian 13) under qemu-system-aarch64 in a
 # helper container and runs the same scripts there: real aarch64 kernel,
 # real systemd, real seccomp/MDWE/SystemCallArchitectures=native. Images come
-# from fetch-arm64-images.sh into $MERIDIAN_ARM64_IMAGES
+# from fetch-arm64-images.sh into $ERIDIAN_ARM64_IMAGES
 # (default dist/pkgtest/arm64-images). Slow (TCG), ~5-10 min per kind.
 # arm64-user: quick qemu-user check only (real rpm/dpkg unpack, packaged
 # binary serves a controller); does not exercise the unit sandbox.
@@ -30,28 +30,28 @@ v1=$(cd "$1" && pwd) v2=$(cd "$2" && pwd)
 which=${3:-all} arch=${4:-amd64}
 SUITES=${SUITES:-lifecycle} V1_VERSION=${V1_VERSION:-0.9.0} V2_VERSION=${V2_VERSION:-0.9.1}
 case $arch in amd64) rarch=x86_64 ;; arm64 | arm64-user) rarch=aarch64 ;; *) echo "bad arch" >&2; exit 2 ;; esac
-res=${MERIDIAN_RESULTS:-$(mktemp -d)}
+res=${ERIDIAN_RESULTS:-$(mktemp -d)}
 mkdir -p "$res"
 res=$(cd "$res" && pwd)
 has_suite() { case " $SUITES " in *" $1 "*) return 0 ;; esac; return 1; }
 if [ "$arch" = arm64-user ]; then
-	docker build -q -t meridian-pkg-qemu -f "$here/Dockerfile.qemu" "$here" >/dev/null
-	exec docker run --rm --network none -v "$v1:/p:ro" -v "$here:/t:ro" meridian-pkg-qemu bash /t/arm64-qemu.sh \
-		"/p/$(cd "$v1" && ls meridian-*.aarch64.rpm)" "/p/$(cd "$v1" && ls meridian_*_arm64.deb)"
+	docker build -q -t eridian-pkg-qemu -f "$here/Dockerfile.qemu" "$here" >/dev/null
+	exec docker run --rm --network none -v "$v1:/p:ro" -v "$here:/t:ro" eridian-pkg-qemu bash /t/arm64-qemu.sh \
+		"/p/$(cd "$v1" && ls eridian-*.aarch64.rpm)" "/p/$(cd "$v1" && ls eridian_*_arm64.deb)"
 fi
 if [ "$arch" = arm64 ]; then
-	imgs=${MERIDIAN_ARM64_IMAGES:-$here/../../../dist/pkgtest/arm64-images}
+	imgs=${ERIDIAN_ARM64_IMAGES:-$here/../../../dist/pkgtest/arm64-images}
 	sh "$here/fetch-arm64-images.sh" "$imgs" >/dev/null
 	imgs=$(cd "$imgs" && pwd)
 	logs=$(mktemp -d)
-	docker build -q -t meridian-pkg-vm -f "$here/Dockerfile.vm" "$here" >/dev/null
+	docker build -q -t eridian-pkg-vm -f "$here/Dockerfile.vm" "$here" >/dev/null
 	vm() { # kind image pkg1 pkg2
-		vname=meridian-pkg-vm-$1-$$
+		vname=eridian-pkg-vm-$1-$$
 		trap 'docker rm -f "$vname" >/dev/null 2>&1' EXIT
 		trap 'exit 130' INT TERM
 		docker run --rm --name "$vname" --network none -v "$imgs:/img:ro" -v "$v1:/v1:ro" -v "$v2:/v2:ro" -v "$here:/t:ro" -v "$logs:/out" \
 			-e SUITES="$SUITES" -e V1_VERSION="$V1_VERSION" -e V2_VERSION="$V2_VERSION" \
-			meridian-pkg-vm bash /t/arm64-vm.sh "$1" "/img/$2.qcow2" "/v1/$3" "/v2/$4" >"$res/arm64-$1-vm.log" 2>&1
+			eridian-pkg-vm bash /t/arm64-vm.sh "$1" "/img/$2.qcow2" "/v1/$3" "/v2/$4" >"$res/arm64-$1-vm.log" 2>&1
 		rc=$?
 		cat "$res/arm64-$1-vm.log"
 		# Split the guest summary into per-suite logs for callers.
@@ -63,20 +63,20 @@ if [ "$arch" = arm64 ]; then
 	}
 	status=0
 	if [ "$which" = all ] || [ "$which" = rpm ]; then
-		vm rpm fedora "$(cd "$v1" && ls meridian-*.aarch64.rpm)" "$(cd "$v2" && ls meridian-*.aarch64.rpm)" || status=1
+		vm rpm fedora "$(cd "$v1" && ls eridian-*.aarch64.rpm)" "$(cd "$v2" && ls eridian-*.aarch64.rpm)" || status=1
 	fi
 	if [ "$which" = all ] || [ "$which" = deb ]; then
-		vm deb debian "$(cd "$v1" && ls meridian_*_arm64.deb)" "$(cd "$v2" && ls meridian_*_arm64.deb)" || status=1
+		vm deb debian "$(cd "$v1" && ls eridian_*_arm64.deb)" "$(cd "$v2" && ls eridian_*_arm64.deb)" || status=1
 	fi
 	echo "guest console logs: $logs; suite logs: $res"
 	exit $status
 fi
 
 one() { # kind image suite script args...
-	kind=$1 img=meridian-systemd-$1-$arch df=$here/Dockerfile.$2 suite=$3 script=$4
+	kind=$1 img=eridian-systemd-$1-$arch df=$here/Dockerfile.$2 suite=$3 script=$4
 	shift 4
 	docker build -q -t "$img" -f "$df" "$here" >/dev/null
-	name=meridian-systemd-test-$kind-$suite-$arch-$$
+	name=eridian-systemd-test-$kind-$suite-$arch-$$
 	docker run -d --rm --name "$name" --privileged --cgroupns=private \
 		--network none --tmpfs /run --tmpfs /run/lock \
 		-v "$v1:/v1:ro" -v "$v2:/v2:ro" -v "$here:/t:ro" "$img" >/dev/null
@@ -94,10 +94,10 @@ both() { # kind image pkg1 pkg2
 }
 status=0
 if [ "$which" = all ] || [ "$which" = rpm ]; then
-	both rpm fedora "$(cd "$v1" && ls meridian-*."$rarch".rpm)" "$(cd "$v2" && ls meridian-*."$rarch".rpm)" || status=1
+	both rpm fedora "$(cd "$v1" && ls eridian-*."$rarch".rpm)" "$(cd "$v2" && ls eridian-*."$rarch".rpm)" || status=1
 fi
 if [ "$which" = all ] || [ "$which" = deb ]; then
-	both deb debian "$(cd "$v1" && ls meridian_*_"$arch".deb)" "$(cd "$v2" && ls meridian_*_"$arch".deb)" || status=1
+	both deb debian "$(cd "$v1" && ls eridian_*_"$arch".deb)" "$(cd "$v2" && ls eridian_*_"$arch".deb)" || status=1
 fi
 echo "suite logs: $res"
 exit $status

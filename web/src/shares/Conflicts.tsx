@@ -11,14 +11,17 @@ import {
   type NodeConflict,
   type NodeVersion,
   type ShareActionRecord,
+  type ShareActionRequest,
   type ShareConflicts,
   type ShareVersions,
 } from "../api/shares";
 import { Combobox } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
-import { ago, ConfirmButton, usePoll, when } from "../servers/common";
-import { Field, toApiError } from "../setup";
-import { allNodes, formatBytes, formatCount, matches, pageOf } from "./model";
+import { linkHandler, navigate } from "../router";
+import { ago, usePoll, when } from "../servers/common";
+import { Field, InlineError, toApiError } from "../setup";
+import { Card, Dialog, ReviewDialog, StatusBadge } from "../ui";
+import { allNodes, formatBytes, formatCount, matches, pageOf, sharePath } from "./model";
 import type { ShareCtx } from "./ShareDetail";
 
 const resolutionText: Record<ConflictResolution, string> = {
@@ -29,23 +32,38 @@ const resolutionText: Record<ConflictResolution, string> = {
 
 const reasonText: Record<NodeVersion["reason"], string> = { replaced: "Replaced", deleted: "Deleted", restored: "Replaced by restore" };
 
-export function Conflicts({ ctx }: { ctx: ShareCtx }) {
-  const { share, placement, members, edit, run } = ctx;
+export interface ShareHistory {
+  conflicts: ShareConflicts | null;
+  versions: ShareVersions | null;
+  actions: ShareActionRecord[] | null;
+  error: ApiError | null;
+  pending: boolean;
+  node: string;
+  setNode: (id: string) => void;
+  path: string;
+  setPath: (p: string) => void;
+  load: () => Promise<void>;
+  nameOf: (id: string) => string;
+  /** Sends a restore or resolve action; null on success. */
+  act: (what: string, req: ShareActionRequest) => Promise<ApiError | null>;
+}
+
+/** Conflicts, retained versions and action history of one share, polled. */
+export function useShareHistory(ctx: ShareCtx): ShareHistory {
+  const { share, placement, attempt } = ctx;
   const [conflicts, setConflicts] = useState<ShareConflicts | null>(null);
   const [versions, setVersions] = useState<ShareVersions | null>(null);
   const [actions, setActions] = useState<ShareActionRecord[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [node, setNode] = useState("");
   const [path, setPath] = useState("");
-  const [vq, setVq] = useState("");
-  const [vpage, setVpage] = useState(0);
 
   const names = useMemo(() => {
     const m = new Map<string, string>();
     for (const n of placement ? allNodes(placement) : []) m.set(n.node_id, n.name || n.node_id);
     return m;
   }, [placement]);
-  const nameOf = (id: string) => names.get(id) ?? id;
+  const nameOf = useCallback((id: string) => names.get(id) ?? id, [names]);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -76,197 +94,301 @@ export function Conflicts({ ctx }: { ctx: ShareCtx }) {
   }, [load]);
   const pending = actions?.some((a) => a.state === "pending") ?? false;
   usePoll(() => void load(), pending ? 3_000 : 15_000);
-  useEffect(() => setVpage(0), [vq, node, path]);
 
-  const act = (what: string, req: Parameters<typeof sharesApi.createAction>[1]) =>
-    run(what, async () => {
+  const act = (what: string, req: ShareActionRequest) =>
+    attempt(what, async () => {
       await sharesApi.createAction(share.id, req);
       await load();
     });
+
+  return { conflicts, versions, actions, error, pending, node, setNode, path, setPath, load: () => load(), nameOf, act };
+}
+
+/** Summary card beside the sync policy: open conflicts and retained versions. */
+export function VersionsSummary({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
+  const { share, edit } = ctx;
+  const [resolving, setResolving] = useState<NodeConflict | null>(null);
+  const total = h.conflicts?.total ?? 0;
+  const first = h.conflicts?.items[0];
+  const toConflicts = sharePath(share.id, "conflicts");
+  const toVersions = sharePath(share.id, "versions");
+  return (
+    <Card
+      title="Versions"
+      level={3}
+      actions={
+        total > 0 ? (
+          edit && total === 1 && first ? (
+            <button type="button" className="danger" onClick={() => setResolving(first)}>
+              Resolve conflict
+            </button>
+          ) : (
+            <button type="button" className={edit ? "danger" : undefined} onClick={() => navigate(toConflicts)}>
+              {edit ? "Resolve conflicts" : "View conflicts"}
+            </button>
+          )
+        ) : (
+          <a className="button" href={toVersions} onClick={linkHandler(toVersions)}>
+            {edit ? "Restore version" : "View versions"}
+          </a>
+        )
+      }
+    >
+      <div className="sh-lines">
+        {!h.conflicts && !h.error ? <Loading label="Loading versions" /> : null}
+        {h.error && !h.conflicts ? <p className="bad-text">{h.error.message}</p> : null}
+        {h.conflicts ? (
+          <>
+            <p>
+              {first ? (
+                <>
+                  <span className="mono">{first.path}</span> · {h.nameOf(first.node_id)}
+                  {total > 1 ? ` and ${formatCount(total - 1)} more` : ""}
+                </>
+              ) : h.versions ? (
+                `${formatCount(h.versions.total)} retained version${h.versions.total === 1 ? "" : "s"} · ${formatBytes(h.versions.bytes)}`
+              ) : (
+                "—"
+              )}
+            </p>
+            <p className="muted">{total > 0 ? `${formatCount(total)} concurrent edit${total === 1 ? "" : "s"} need review` : "No open conflicts"}</p>
+          </>
+        ) : null}
+      </div>
+      {resolving ? <ResolveDialog c={resolving} h={h} onClose={() => setResolving(null)} /> : null}
+    </Card>
+  );
+}
+
+export function Conflicts({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
+  const { members, edit } = ctx;
+  const { conflicts, versions, actions, error, pending, nameOf } = h;
+  const [vq, setVq] = useState("");
+  const [vpage, setVpage] = useState(0);
+  const [resolving, setResolving] = useState<NodeConflict | null>(null);
+  const [restoring, setRestoring] = useState<NodeVersion | null>(null);
+  useEffect(() => setVpage(0), [vq, h.node, h.path]);
 
   const shownVersions = (versions?.items ?? []).filter((v) => matches(vq, v.path, nameOf(v.node_id), v.reason));
   const vpg = pageOf(shownVersions, vpage, 50);
   const nodeOpts = [{ value: "", label: "All members" }, ...members.map((m) => ({ value: m.node_id, label: nameOf(m.node_id), hint: m.path }))];
 
   return (
-    <div className="stack wide">
-      <h2 id="area-conflicts" tabIndex={-1}>
-        Conflicts and restore
-      </h2>
-      <p className="muted">
-        Version history decides which edit wins, never clocks. When two members edit the same file concurrently, the winner stays in place and
-        the other version is kept as a conflict copy until you settle it. Every action runs on the member that holds the file and replicates
-        like any other change.
-      </p>
-      {error ? <ErrorState error={error} onRetry={() => void load()} /> : null}
-      {!conflicts && !error ? <Loading label="Loading conflicts" /> : null}
-
-      {conflicts ? (
-        <section className="panel stack wide" aria-labelledby="cf-h">
-          <h3 id="cf-h">
-            Open conflicts <span className="muted small">({formatCount(conflicts.total)})</span>
-          </h3>
-          {conflicts.items.length === 0 ? <Empty title="No open conflicts" /> : null}
-          {conflicts.total > conflicts.items.length ? (
+    <>
+      <Card title={conflicts ? `Conflicts · ${formatCount(conflicts.total)}` : "Conflicts"} titleId="area-conflicts">
+        <div className="sh-lines">
+          <p className="muted small">
+            Version history decides which edit wins, never clocks. When two members edit the same file concurrently, the winner stays in place and
+            the other version is kept as a conflict copy until you settle it on the member that holds it.
+          </p>
+          {error ? <ErrorState error={error} onRetry={() => void h.load()} /> : null}
+          {!conflicts && !error ? <Loading label="Loading conflicts" /> : null}
+          {conflicts && conflicts.items.length === 0 ? <p className="ok-line">No open conflicts.</p> : null}
+          {conflicts && conflicts.total > conflicts.items.length ? (
             <p className="muted small">Showing the newest {conflicts.items.length}; members report at most 100 each.</p>
           ) : null}
-          {conflicts.items.length ? (
-            <ul className="label-list">
+          {conflicts?.items.length ? (
+            <ul className="sh-conflicts" aria-label="Open conflicts">
               {conflicts.items.map((c) => (
-                <ConflictItem key={`${c.node_id}/${c.id}`} c={c} name={nameOf(c.node_id)} edit={edit} onResolve={act} />
-              ))}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
-
-      {versions ? (
-        <section className="panel stack wide" aria-labelledby="ver-h">
-          <h3 id="ver-h">
-            Retained versions <span className="muted small">({formatCount(versions.total)} · {formatBytes(versions.bytes)})</span>
-          </h3>
-          <div className="form-row">
-            <Field label="Member">{(p) => <Combobox id={p.id} value={node} options={nodeOpts} onChange={setNode} placeholder="All members" />}</Field>
-            <Field label="Exact path" hint="Share-relative, e.g. site/index.html.">
-              {(p) => <input {...p} className="mono" value={path} onChange={(e) => setPath(e.target.value)} />}
-            </Field>
-            <Field label="Filter list">{(p) => <input {...p} type="search" value={vq} onChange={(e) => setVq(e.target.value)} />}</Field>
-          </div>
-          {shownVersions.length === 0 ? <Empty title="No retained versions">Retention follows the share's settings; replaced and deleted files appear here.</Empty> : null}
-          {vpg.items.length ? (
-            <div className="table-wrap">
-              <table className="table compact">
-                <caption className="visually-hidden">Retained versions</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Path</th>
-                    <th scope="col">Member</th>
-                    <th scope="col" className="num col-opt">
-                      Size
-                    </th>
-                    <th scope="col" className="col-opt">
-                      Modified
-                    </th>
-                    <th scope="col">Retained</th>
-                    {edit ? <th scope="col">Restore</th> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {vpg.items.map((v) => (
-                    <tr key={`${v.node_id}/${v.id}`}>
-                      <td className="mono small">{v.path}</td>
-                      <td>{nameOf(v.node_id)}</td>
-                      <td className="num col-opt">{formatBytes(v.size)}</td>
-                      <td className="col-opt small">{when(v.mtime)}</td>
-                      <td className="small">
-                        {reasonText[v.reason]} · {ago(v.retained_at)}
-                      </td>
-                      {edit ? (
-                        <td>
-                          <ConfirmButton
-                            label="Restore"
-                            className=""
-                            name={`Restore ${v.path} from ${ago(v.retained_at)} on ${nameOf(v.node_id)}`}
-                            confirmLabel="Restore this version"
-                            message={`Put this version back at ${v.path}? The current file is retained first.`}
-                            onConfirm={() =>
-                              void act(`Restore of ${v.path} sent to ${nameOf(v.node_id)}.`, { node_id: v.node_id, kind: "restore", path: v.path, version_id: v.id })
-                            }
-                          />
-                        </td>
-                      ) : null}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-          {vpg.pages > 1 ? (
-            <nav className="pager" aria-label="Version pages">
-              <button type="button" disabled={vpg.page === 0} onClick={() => setVpage(vpg.page - 1)}>
-                Previous
-              </button>
-              <span>
-                Page {vpg.page + 1} of {vpg.pages}
-              </span>
-              <button type="button" disabled={vpg.page >= vpg.pages - 1} onClick={() => setVpage(vpg.page + 1)}>
-                Next
-              </button>
-            </nav>
-          ) : null}
-        </section>
-      ) : null}
-
-      {actions ? (
-        <section className="panel stack wide" aria-labelledby="act-h">
-          <h3 id="act-h">Restore and resolve history</h3>
-          {actions.length === 0 ? <p className="muted">No actions yet.</p> : null}
-          {actions.length ? (
-            <ul className="activity" aria-live="polite">
-              {actions.slice(0, 50).map((a) => (
-                <li key={a.action.id}>
-                  <span className={`badge badge-${a.state === "done" ? "good" : a.state === "failed" ? "bad" : "warn"}`}>{a.state}</span>
-                  <span>
-                    {a.action.kind === "restore" ? "Restore" : `Resolve (${(a.action.resolution ?? "").replace("_", " ")})`} <span className="mono">{a.action.path}</span> on{" "}
-                    {nameOf(a.node_id)}
-                  </span>
-                  {a.message ? <span className="muted small">{a.message}</span> : null}
-                  <time className="muted small" dateTime={a.created_at}>
-                    {ago(a.created_at)}
-                  </time>
+                <li key={`${c.node_id}/${c.id}`}>
+                  <div>
+                    <strong className="mono">{c.path}</strong>
+                    <div className="muted small">
+                      on {nameOf(c.node_id)} · detected {ago(c.detected_at)} · copy <span className="mono">{c.copy_path}</span> ({formatBytes(c.copy_size)})
+                    </div>
+                  </div>
+                  {edit ? (
+                    <button type="button" className="danger" aria-label={`Resolve ${c.path} on ${nameOf(c.node_id)}`} onClick={() => setResolving(c)}>
+                      Resolve
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
           ) : null}
+        </div>
+      </Card>
+
+      <Card
+        title="Versions and restore"
+        titleId="area-versions"
+        meta={versions ? `${formatCount(versions.total)} retained · ${formatBytes(versions.bytes)}` : undefined}
+      >
+        <div className="sh-filters">
+          <Field label="Member">{(p) => <Combobox id={p.id} value={h.node} options={nodeOpts} onChange={h.setNode} placeholder="All members" />}</Field>
+          <Field label="Exact path">
+            {(p) => <input {...p} className="mono" value={h.path} placeholder="Share-relative, e.g. site/index.html" onChange={(e) => h.setPath(e.target.value)} />}
+          </Field>
+          <Field label="Filter list">{(p) => <input {...p} type="search" value={vq} placeholder="Path, member or reason" onChange={(e) => setVq(e.target.value)} />}</Field>
+        </div>
+        {!versions && !error ? <Loading label="Loading versions" /> : null}
+        {versions && shownVersions.length === 0 ? (
+          <Empty title="No retained versions">Retention follows the share's sync policy; replaced and deleted files appear here.</Empty>
+        ) : null}
+        {vpg.items.length ? (
+          <div className="table-wrap">
+            <table className="table compact sh-table">
+              <caption className="visually-hidden">Retained versions</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Path</th>
+                  <th scope="col">Member</th>
+                  <th scope="col" className="num col-opt">
+                    Size
+                  </th>
+                  <th scope="col" className="col-opt">
+                    Modified
+                  </th>
+                  <th scope="col">Retained</th>
+                  {edit ? (
+                    <th scope="col">
+                      <span className="visually-hidden">Restore</span>
+                    </th>
+                  ) : null}
+                </tr>
+              </thead>
+              <tbody>
+                {vpg.items.map((v) => (
+                  <tr key={`${v.node_id}/${v.id}`}>
+                    <td className="sh-path">{v.path}</td>
+                    <td>{nameOf(v.node_id)}</td>
+                    <td className="num col-opt">{formatBytes(v.size)}</td>
+                    <td className="col-opt small">{when(v.mtime)}</td>
+                    <td className="small">
+                      {reasonText[v.reason]} · {ago(v.retained_at)}
+                    </td>
+                    {edit ? (
+                      <td>
+                        <div className="sh-row-actions">
+                          <button type="button" aria-label={`Restore ${v.path} from ${ago(v.retained_at)} on ${nameOf(v.node_id)}`} onClick={() => setRestoring(v)}>
+                            Restore
+                          </button>
+                        </div>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+        {vpg.pages > 1 ? (
+          <nav className="pager" aria-label="Version pages">
+            <button type="button" disabled={vpg.page === 0} onClick={() => setVpage(vpg.page - 1)}>
+              Previous
+            </button>
+            <span>
+              Page {vpg.page + 1} of {vpg.pages}
+            </span>
+            <button type="button" disabled={vpg.page >= vpg.pages - 1} onClick={() => setVpage(vpg.page + 1)}>
+              Next
+            </button>
+          </nav>
+        ) : null}
+      </Card>
+
+      {actions?.length ? (
+        <Card title="Restore and resolve history" level={3}>
+          <ul className="activity" aria-live="polite">
+            {actions.slice(0, 50).map((a) => (
+              <li key={a.action.id}>
+                <StatusBadge tone={a.state === "done" ? "good" : a.state === "failed" ? "bad" : "warn"}>{a.state}</StatusBadge>
+                <span>
+                  {a.action.kind === "restore" ? "Restore" : `Resolve (${(a.action.resolution ?? "").replace("_", " ")})`} <span className="mono">{a.action.path}</span> on{" "}
+                  {nameOf(a.node_id)}
+                </span>
+                {a.message ? <span className="muted small">{a.message}</span> : null}
+                <time className="muted small" dateTime={a.created_at}>
+                  {ago(a.created_at)}
+                </time>
+              </li>
+            ))}
+          </ul>
           {pending ? <p className="muted small">Pending actions run when the member receives its next snapshot.</p> : null}
-        </section>
+        </Card>
       ) : null}
-    </div>
+
+      {resolving ? <ResolveDialog c={resolving} h={h} onClose={() => setResolving(null)} /> : null}
+      {restoring ? <RestoreDialog v={restoring} h={h} busy={ctx.busy} onClose={() => setRestoring(null)} /> : null}
+    </>
   );
 }
 
-function ConflictItem({
-  c,
-  name,
-  edit,
-  onResolve,
-}: {
-  c: NodeConflict;
-  name: string;
-  edit: boolean;
-  onResolve: (what: string, req: Parameters<typeof sharesApi.createAction>[1]) => Promise<boolean>;
-}) {
+function ResolveDialog({ c, h, onClose }: { c: NodeConflict; h: ShareHistory; onClose: () => void }) {
   const [res, setRes] = useState<ConflictResolution>("keep_both");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const name = h.nameOf(c.node_id);
+  const resolve = async () => {
+    setBusy(true);
+    const err = await h.act(`Resolution for ${c.path} sent to ${name}`, { node_id: c.node_id, kind: "resolve", path: c.path, conflict_id: c.id, resolution: res });
+    setBusy(false);
+    setError(err);
+    if (!err) onClose();
+  };
   return (
-    <li>
-      <div>
-        <strong className="mono">{c.path}</strong>
-        <div className="muted small">
-          on {name} · detected {ago(c.detected_at)} · copy <span className="mono">{c.copy_path}</span> ({formatBytes(c.copy_size)})
-        </div>
-      </div>
-      {edit ? (
-        <div className="form-row">
-          <Field label="Resolution">
-            {(p) => (
-              <select {...p} value={res} onChange={(e) => setRes(e.target.value as ConflictResolution)}>
-                {(Object.keys(resolutionText) as ConflictResolution[]).map((r) => (
-                  <option key={r} value={r}>
-                    {resolutionText[r]}
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
-          <button
-            type="button"
-            aria-label={`Resolve ${c.path} on ${name}`}
-            onClick={() => void onResolve(`Resolution for ${c.path} sent to ${name}.`, { node_id: c.node_id, kind: "resolve", path: c.path, conflict_id: c.id, resolution: res })}
-          >
+    <Dialog
+      open
+      title={`Resolve conflict · ${c.path}`}
+      onClose={onClose}
+      dismissible={!busy}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="button" className="primary" disabled={busy} onClick={() => void resolve()}>
             Resolve
           </button>
-        </div>
-      ) : null}
-    </li>
+        </>
+      }
+    >
+      <div className="sh-dialog-body">
+        <p className="muted">
+          On {name} · detected {ago(c.detected_at)} · copy <span className="mono">{c.copy_path}</span> ({formatBytes(c.copy_size)})
+        </p>
+        <Field label="Concurrent edits" hint="Runs on the member that holds the file and replicates like any other change.">
+          {(p) => (
+            <select {...p} value={res} data-autofocus onChange={(e) => setRes(e.target.value as ConflictResolution)}>
+              {(Object.keys(resolutionText) as ConflictResolution[]).map((r) => (
+                <option key={r} value={r}>
+                  {resolutionText[r]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <InlineError error={error} />
+      </div>
+    </Dialog>
+  );
+}
+
+function RestoreDialog({ v, h, busy, onClose }: { v: NodeVersion; h: ShareHistory; busy: boolean; onClose: () => void }) {
+  const [error, setError] = useState<ApiError | null>(null);
+  const name = h.nameOf(v.node_id);
+  const restore = async () => {
+    const err = await h.act(`Restore of ${v.path} sent to ${name}`, { node_id: v.node_id, kind: "restore", path: v.path, version_id: v.id });
+    setError(err);
+    if (!err) onClose();
+  };
+  return (
+    <ReviewDialog
+      open
+      title={`Restore version · ${v.path}`}
+      changes={[
+        {
+          label: "File",
+          before: "Current copy",
+          after: `${reasonText[v.reason]} ${ago(v.retained_at)} · ${formatBytes(v.size)}`,
+        },
+      ]}
+      impact={`Runs on ${name}: the version's hash is verified, the current file is retained first, then the restored file replicates to the other members.`}
+      confirmLabel="Restore this version"
+      busy={busy}
+      error={error?.message}
+      onConfirm={() => void restore()}
+      onClose={onClose}
+    />
   );
 }

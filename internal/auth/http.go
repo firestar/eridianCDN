@@ -11,16 +11,16 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
 )
 
 // Cookie names. The __Host- prefix makes browsers refuse the cookie unless
 // it is Secure, host-only and Path=/, so a sibling subdomain or a plain-HTTP
 // attacker cannot plant it.
 const (
-	CookieName       = "meridian_session"
-	SecureCookieName = "__Host-meridian_session"
+	CookieName       = "eridian_session"
+	SecureCookieName = "__Host-eridian_session"
 )
 
 const maxBody = 64 << 10
@@ -40,10 +40,20 @@ var publicRoutes = map[string]bool{
 
 type ctxKey struct{}
 
-// PrincipalFrom returns the authenticated caller stored by Protect.
+// PrincipalFrom returns the authenticated caller stored by Protect. An API
+// credential principal is returned only behind Require (see
+// Principal.gated).
 func PrincipalFrom(ctx context.Context) (*Principal, bool) {
+	p, ok := principalFrom(ctx)
+	if !ok || (p.cred != nil && !p.gated.Load()) {
+		return nil, false
+	}
+	return p, true
+}
+
+func principalFrom(ctx context.Context) (*Principal, bool) {
 	p, ok := ctx.Value(ctxKey{}).(*Principal)
-	return p, ok
+	return p, ok && p != nil
 }
 
 func safeMethod(m string) bool {
@@ -124,18 +134,51 @@ func (s *Service) sameOrigin(r *http.Request) bool {
 var (
 	errCrossSite = apiv1.NewError(apiv1.CodePermissionDenied, "cross-site request refused")
 	errCSRF      = apiv1.NewError(apiv1.CodePermissionDenied, "missing or invalid "+apiv1.CSRFHeader+" header")
+	errCredRoute = apiv1.NewError(apiv1.CodePermissionDenied,
+		"API credentials cannot call session, account, credential or setup endpoints; sign in with a browser")
 )
 
 // Protect wraps the API mux: it refuses cross-site state changes, requires
 // a valid session for every non-public route and a matching CSRF token for
 // every state-changing authenticated request, and stores the Principal in
 // the request context.
+//
+// A request with an Authorization header is authenticated by API
+// credential instead (Bearer erdk1_...; cookies are ignored, no CSRF token
+// since browsers never attach it on their own). Credentials are refused on
+// credentialExcluded routes, including public ones.
 func (s *Service) Protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		// In-process requests of the remote MCP endpoint (WithDelegated):
+		// no header is read, so nothing from the network can claim this.
+		if p, ok := delegatedFrom(r.Context()); ok {
+			if credentialExcluded(r.URL.Path) {
+				writeError(w, errCredRoute)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
+			return
+		}
 		unsafe := !safeMethod(r.Method)
 		if unsafe && !s.sameOrigin(r) {
 			writeError(w, errCrossSite)
+			return
+		}
+		if bearer, present := bearerToken(r.Header.Get("Authorization")); present {
+			if credentialExcluded(r.URL.Path) {
+				writeError(w, errCredRoute)
+				return
+			}
+			p, err := s.AuthenticateCredential(r.Context(), bearer, Client(r))
+			if err != nil {
+				if apiv1.CodeOf(err) == apiv1.CodeUnauthenticated {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="eridian"`)
+				}
+				httpapi.WriteError(w, err)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 			return
 		}
 		if publicRoutes[r.Method+" "+r.URL.Path] {
@@ -158,25 +201,43 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 	})
 }
 
-// Require runs h only for principals holding perm. Denials are audited.
-// It must sit behind Protect.
+// denyData is the audit data of an access.denied event for p.
+func denyData(r *http.Request, p *Principal, extra map[string]any) map[string]any {
+	m := map[string]any{"method": r.Method, "path": truncate(r.URL.Path, 256)}
+	if p.cred != nil {
+		m["via"] = p.cred.kind
+		m["via_id"] = p.cred.id
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	return Client(r).data(m)
+}
+
+// Require runs h only for principals holding perm (for API credentials:
+// granted to the credential and held by its owner now). Denials are
+// audited. It must sit behind Protect.
 func (s *Service) Require(perm Permission, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p, ok := PrincipalFrom(r.Context())
+		p, ok := principalFrom(r.Context())
 		if !ok {
 			writeError(w, errNoSession)
 			return
 		}
-		if !Allowed(p.User, perm) {
+		if !p.allowed(perm) {
 			s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
-				Client(r).data(map[string]any{"permission": string(perm), "method": r.Method, "path": truncate(r.URL.Path, 256)})))
+				denyData(r, p, map[string]any{"permission": string(perm)})))
 			msg := apiv1.Errorf(apiv1.CodePermissionDenied, "your role does not allow %s", perm)
-			if p.User.Status == apiv1.UserActive && roleGrants(p.User, perm) {
+			switch {
+			case p.cred != nil && Allowed(p.User, perm):
+				msg = apiv1.Errorf(apiv1.CodePermissionDenied, "this API credential is not granted %s", perm)
+			case p.User.Status == apiv1.UserActive && roleGrants(p.User, perm):
 				msg = apiv1.Errorf(apiv1.CodePermissionDenied, "%s needs infrastructure scope; your access is limited to selected customers", perm)
 			}
 			writeError(w, msg.WithDetail("permission", string(perm)))
 			return
 		}
+		p.gated.Store(true)
 		h.ServeHTTP(w, r)
 	})
 }
@@ -189,7 +250,7 @@ func writeError(w http.ResponseWriter, err error) {
 		}
 	}
 	if apiv1.CodeOf(err) == apiv1.CodeUnauthenticated {
-		w.Header().Set("WWW-Authenticate", `Cookie realm="meridian"`)
+		w.Header().Set("WWW-Authenticate", `Cookie realm="eridian"`)
 	}
 	httpapi.WriteError(w, err)
 }
@@ -209,10 +270,10 @@ func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error 
 
 // Routes registers the setup and session endpoints on the API mux:
 //
-//	GET    /api/v1/setup        meridian.setup_status/v1 (public)
-//	POST   /api/v1/setup/owner  meridian.owner_setup/v1 -> 201 meridian.session/v1 + cookie (public, single use)
-//	POST   /api/v1/session      meridian.login/v1 -> 201 meridian.session/v1 + cookie (public)
-//	GET    /api/v1/session      meridian.session/v1 for the caller
+//	GET    /api/v1/setup        eridian.setup_status/v1 (public)
+//	POST   /api/v1/setup/owner  eridian.owner_setup/v1 -> 201 eridian.session/v1 + cookie (public, single use)
+//	POST   /api/v1/session      eridian.login/v1 -> 201 eridian.session/v1 + cookie (public)
+//	GET    /api/v1/session      eridian.session/v1 for the caller
 //	DELETE /api/v1/session      revoke the caller's session, clear cookie (CSRF)
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/setup", func(w http.ResponseWriter, r *http.Request) {
@@ -273,6 +334,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	s.teamRoutes(mux)
+	s.credentialRoutes(mux)
 }
 
 // OriginOf returns the scheme://host[:port] origin of a URL, or "" when raw

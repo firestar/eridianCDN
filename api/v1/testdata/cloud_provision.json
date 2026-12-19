@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.cloud_provision/v1",
+  "schema": "eridian.cloud_provision/v1",
   "id": "cprv_0123456789abcdefghjkmnpqr0",
   "revision": 9,
   "account_id": "cacct_0123456789abcdefghjkmnpqr0",
@@ -29,7 +29,7 @@
     "edge"
   ],
   "estimate": {
-    "schema": "meridian.cloud_estimate/v1",
+    "schema": "eridian.cloud_estimate/v1",
     "account_id": "cacct_0123456789abcdefghjkmnpqr0",
     "provider": "aws",
     "currency": "USD",

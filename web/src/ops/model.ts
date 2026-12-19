@@ -2,7 +2,7 @@
 // wording, navigation from a subject to the console page that shows it,
 // URL filter mapping and the automation rule editor's form model.
 
-import type { MeridianEvent } from "../api/types";
+import type { EridianEvent } from "../api/types";
 import { describeEvent } from "../accounts/model";
 import { serviceHref } from "../delivery/serviceModel";
 import type {
@@ -422,7 +422,7 @@ function str(v: unknown): string {
 }
 
 /** One-line description of any audit event. */
-export function eventSummary(ev: MeridianEvent): { title: string; detail: string; bad: boolean } {
+export function eventSummary(ev: EridianEvent): { title: string; detail: string; bad: boolean } {
   const base = describeEvent(ev);
   const d = (ev.data ?? {}) as Record<string, unknown>;
   let title = opsEventText[ev.type] ?? base.title;
@@ -446,7 +446,7 @@ export function eventSummary(ev: MeridianEvent): { title: string; detail: string
   return { title, detail: bits.join(" · "), bad };
 }
 
-export function actorLabel(ev: MeridianEvent, userName?: (id: string) => string | undefined): string {
+export function actorLabel(ev: EridianEvent, userName?: (id: string) => string | undefined): string {
   if (ev.actor.kind === "system") return ev.actor.id && ev.actor.id !== "system" ? `system (${ev.actor.id})` : "system";
   if (ev.actor.kind === "node") return `server ${ev.actor.id}`;
   return userName?.(ev.actor.id) ?? ev.actor.id;
@@ -650,4 +650,71 @@ export function actionJobOf(job: { type: string; payload?: unknown }): ActionJob
     rate_bytes_per_second: num(p.rate_bytes_per_second),
     duration_seconds: num(p.duration_seconds),
   };
+}
+// ---- detail fields (job payloads and results) ----
+
+const SCHEMA_ID = /^[a-z]+\.[a-z0-9_.]+\/v\d+$/;
+
+function fieldLabel(path: string[]): string {
+  const text = path.map((p) => p.replace(/_/g, " ")).join(" › ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * A JSON document as label/value rows for display. Wire-format bookkeeping
+ * (the "schema" key and schema identifiers) is left out; nested objects
+ * flatten to "parent › child", lists of scalars join with commas.
+ */
+export function fieldRows(value: unknown, max = 60): { label: string; value: string }[] {
+  const out: { label: string; value: string }[] = [];
+  const walk = (v: unknown, path: string[]) => {
+    if (out.length >= max || v === null || v === undefined || v === "") return;
+    if (Array.isArray(v)) {
+      if (v.every((x) => x === null || typeof x !== "object")) {
+        if (v.length) out.push({ label: fieldLabel(path), value: v.map(String).join(", ") });
+        return;
+      }
+      v.forEach((x, i) => walk(x, [...path, String(i + 1)]));
+      return;
+    }
+    if (typeof v === "object") {
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+        if (k === "schema") continue;
+        walk(x, [...path, k]);
+      }
+      return;
+    }
+    const text = String(v);
+    if (typeof v === "string" && SCHEMA_ID.test(text)) return;
+    out.push({ label: path.length ? fieldLabel(path) : "Value", value: text });
+  };
+  walk(value, []);
+  return out;
+}
+
+// ---- desired configuration (Operations summary) ----
+
+/** A server's delivery state of the desired configuration, as the transport API reports it. */
+export interface ConfigNode {
+  state: "applied" | "pending" | "offline" | "failed";
+  conn: string;
+  applied_known: boolean;
+}
+
+/**
+ * Servers behind the desired revision, split by whether a retry can reach
+ * them now: ready = connected, unreachable = not connected; unknown counts
+ * servers whose applied revision the controller has not been told.
+ */
+export function pendingSplit(nodes: readonly ConfigNode[]): { ready: number; unreachable: number; unknown: number } {
+  let ready = 0;
+  let unreachable = 0;
+  let unknown = 0;
+  for (const n of nodes) {
+    if (!n.applied_known) unknown++;
+    if (n.state === "applied") continue;
+    if (n.conn === "online") ready++;
+    else unreachable++;
+  }
+  return { ready, unreachable, unknown };
 }

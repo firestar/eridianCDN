@@ -7,17 +7,17 @@ import (
 	"encoding/hex"
 	"strings"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Invitation tokens look like
 //
-//	mrdn1.<43 base64url chars: 256-bit secret>.<64 hex: CA key SHA-256>
+//	erdn1.<43 base64url chars: 256-bit secret>.<64 hex: CA key SHA-256>
 //
 // The secret authorizes one enrollment; only its SHA-256 is stored. The CA
 // pin lets the agent authenticate the controller before it has the CA
 // certificate (trust on first use is never needed).
-const tokenPrefix = "mrdn1"
+const tokenPrefix = "erdn1"
 
 // Token is a parsed invitation token.
 type Token struct {
@@ -33,7 +33,7 @@ func (t Token) String() string {
 // ParseToken parses an invitation token. Errors never echo the token.
 func ParseToken(s string) (Token, error) {
 	parts := strings.Split(strings.TrimSpace(s), ".")
-	bad := apiv1.NewError(apiv1.CodeInvalidArgument, "malformed invitation token (want mrdn1.<secret>.<ca fingerprint>)").WithField("token")
+	bad := apiv1.NewError(apiv1.CodeInvalidArgument, "malformed invitation token (want erdn1.<secret>.<ca fingerprint>)").WithField("token")
 	if len(parts) != 3 || parts[0] != tokenPrefix || len(parts[1]) != 43 {
 		return Token{}, bad
 	}

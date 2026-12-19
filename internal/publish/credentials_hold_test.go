@@ -8,7 +8,7 @@ import (
 	"slices"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Card 26c: stored services are re-checked against the current

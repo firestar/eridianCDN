@@ -20,13 +20,13 @@ echo "$SUITES" >"$w/seed/t/suites"
 echo "${V1_VERSION:-0.9.0}" >"$w/seed/t/v1ver"
 echo "${V2_VERSION:-0.9.1}" >"$w/seed/t/v2ver"
 cat >"$w/seed/meta-data" <<EOF
-instance-id: meridian-arm64-$kind-$$
-local-hostname: meridian-arm64-$kind
+instance-id: eridian-arm64-$kind-$$
+local-hostname: eridian-arm64-$kind
 EOF
 cat >"$w/seed/user-data" <<'EOF'
 #cloud-config
 runcmd:
-  - [sh, -c, "mkdir -p /mnt/seed && mount -o ro $(blkid -L cidata) /mnt/seed && cp -r /mnt/seed/t /root/t && umount /mnt/seed && systemd-run --no-block --unit=meridian-arm64-test /bin/bash /root/t/arm64-guest.sh"]
+  - [sh, -c, "mkdir -p /mnt/seed && mount -o ro $(blkid -L cidata) /mnt/seed && cp -r /mnt/seed/t /root/t && umount /mnt/seed && systemd-run --no-block --unit=eridian-arm64-test /bin/bash /root/t/arm64-guest.sh"]
 EOF
 genisoimage -quiet -output "$w/seed.iso" -volid cidata -joliet -rock "$w/seed" || exit 1
 qemu-img create -q -f qcow2 -b "$base" -F qcow2 "$w/disk.qcow2" 20G || exit 1
@@ -39,7 +39,7 @@ timeout 5400 qemu-system-aarch64 -M virt -accel tcg,thread=multi -cpu max,pauth-
 	-drive if=virtio,file="$w/disk.qcow2",format=qcow2 \
 	-drive if=virtio,file="$w/seed.iso",format=raw,readonly=on \
 	-nic user,model=virtio-net-pci,restrict=on \
-	-device virtio-serial-device -chardev file,id=res,path="$out/result.log" -device virtserialport,chardev=res,name=meridian.result \
+	-device virtio-serial-device -chardev file,id=res,path="$out/result.log" -device virtserialport,chardev=res,name=eridian.result \
 	</dev/null >"$out/console.log" 2>&1
 qrc=$?
 rm -rf "$w"

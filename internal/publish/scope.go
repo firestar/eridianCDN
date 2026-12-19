@@ -3,8 +3,8 @@ package publish
 import (
 	"net/http"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
 )
 
 // credentialKey is what a credential-bearing origin endpoint reaches: the

@@ -9,17 +9,21 @@ import (
 	"sort"
 	"strings"
 
-	"meridian/internal/enroll/remote"
+	"eridian/internal/enroll/remote"
 )
 
 // ManifestSchema identifies release-manifest.json.
-const ManifestSchema = "meridian.release_manifest/v1"
+const ManifestSchema = "eridian.release_manifest/v1"
 
 // Publication and rollout are never decided by tooling: a candidate is
 // always withheld until a human release owner approves it out of band.
+// PublicationPublished is only written when the release owner passes
+// manifest -approve-publication (release key only); verify accepts it only
+// with -published. Fleet production rollout stays not_approved either way.
 const (
-	PublicationWithheld = "withheld"
-	RolloutNotApproved  = "not_approved"
+	PublicationWithheld  = "withheld"
+	PublicationPublished = "published"
+	RolloutNotApproved   = "not_approved"
 )
 
 // Manifest is release-manifest.json.
@@ -85,9 +89,21 @@ func exact(f string) func(string, string) bool {
 	return func(n, v string) bool { return n == strings.ReplaceAll(f, "{v}", v) }
 }
 
+// anyOf matches any of the name patterns (raw binary or its download archive).
+func anyOf(fs ...string) func(string, string) bool {
+	return func(n, v string) bool {
+		for _, f := range fs {
+			if exact(f)(n, v) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func rpmFor(arch string) func(string, string) bool {
 	return func(n, _ string) bool {
-		return strings.HasPrefix(n, "meridian-") && strings.HasSuffix(n, "."+arch+".rpm")
+		return strings.HasPrefix(n, "eridian-") && strings.HasSuffix(n, "."+arch+".rpm")
 	}
 }
 
@@ -95,21 +111,21 @@ func rpmFor(arch string) func(string, string) bool {
 // amd64/arm64 controller and nodes (deb, rpm, plain binary) and Windows x64
 // nodes (MSI, plain binary). Each lists the checks that make it "verified".
 var supportedTargets = []targetSpec{
-	{"linux-amd64-deb", "linux/amd64", "deb", exact("meridian_{v}_amd64.deb"),
+	{"linux-amd64-deb", "linux/amd64", "deb", exact("eridian_{v}_amd64.deb"),
 		[]string{"package-static:linux-amd64-deb", "lifecycle:linux-amd64-deb", "upgrade-rollback:linux-amd64-deb"}},
-	{"linux-arm64-deb", "linux/arm64", "deb", exact("meridian_{v}_arm64.deb"),
+	{"linux-arm64-deb", "linux/arm64", "deb", exact("eridian_{v}_arm64.deb"),
 		[]string{"package-static:linux-arm64-deb", "lifecycle:linux-arm64-deb", "upgrade-rollback:linux-arm64-deb"}},
 	{"linux-amd64-rpm", "linux/amd64", "rpm", rpmFor("x86_64"),
 		[]string{"package-static:linux-amd64-rpm", "lifecycle:linux-amd64-rpm", "upgrade-rollback:linux-amd64-rpm"}},
 	{"linux-arm64-rpm", "linux/arm64", "rpm", rpmFor("aarch64"),
 		[]string{"package-static:linux-arm64-rpm", "lifecycle:linux-arm64-rpm", "upgrade-rollback:linux-arm64-rpm"}},
-	{"linux-amd64-bin", "linux/amd64", "binary", exact("meridian-{v}-linux-amd64"),
+	{"linux-amd64-bin", "linux/amd64", "binary", anyOf("eridian-{v}-linux-amd64", "eridian-{v}-linux-amd64.tar.gz"),
 		[]string{"smoke:linux-amd64-bin"}},
-	{"linux-arm64-bin", "linux/arm64", "binary", exact("meridian-{v}-linux-arm64"),
+	{"linux-arm64-bin", "linux/arm64", "binary", anyOf("eridian-{v}-linux-arm64", "eridian-{v}-linux-arm64.tar.gz"),
 		[]string{"smoke:linux-arm64-bin"}},
-	{"windows-amd64-exe", "windows/amd64", "binary", exact("meridian-{v}-windows-amd64.exe"),
+	{"windows-amd64-exe", "windows/amd64", "binary", anyOf("eridian-{v}-windows-amd64.exe", "eridian-{v}-windows-amd64.zip"),
 		[]string{"smoke:windows-amd64-exe"}},
-	{"windows-amd64-msi", "windows/amd64", "msi", exact("Meridian-Node-{v}-x64.msi"),
+	{"windows-amd64-msi", "windows/amd64", "msi", exact("Eridian-Node-{v}-x64.msi"),
 		[]string{"lifecycle:windows-amd64-msi", "upgrade-rollback:windows-amd64-msi"}},
 }
 
@@ -167,7 +183,7 @@ func buildManifest(dir, version, commit string, epoch int64, pubText, keyKind st
 		Schema: ManifestSchema, Version: version, Commit: commit, SourceDateEpoch: epoch,
 		Publication: PublicationWithheld, ProductionRollout: RolloutNotApproved,
 		Signing: Signing{
-			Scheme:      "meridian.package/v1 detached Ed25519 (<file>.sig), same format as controller.remote_enroll.trusted_keys",
+			Scheme:      "eridian.package/v1 detached Ed25519 (<file>.sig), same format as controller.remote_enroll.trusted_keys",
 			KeyKind:     keyKind,
 			PublicKey:   pubText,
 			Fingerprint: remote.KeyFingerprint(pub),
@@ -281,7 +297,11 @@ func gaps(m *Manifest) []string {
 			g = append(g, "check FAILED: "+c.ID+" "+c.Detail)
 		}
 	}
-	g = append(g, "publication WITHHELD and production rollout NOT APPROVED: nothing was uploaded, tagged or deployed")
+	if m.Publication == PublicationPublished {
+		g = append(g, "publication PUBLISHED (approved by the release owner); fleet production rollout NOT APPROVED by this tooling")
+	} else {
+		g = append(g, "publication WITHHELD and production rollout NOT APPROVED: nothing was uploaded, tagged or deployed")
+	}
 	return g
 }
 
@@ -289,8 +309,13 @@ func gaps(m *Manifest) []string {
 // generated artifact, verification and gap sections.
 func releaseNotes(m *Manifest, handwritten string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Meridian %s — release candidate\n\n", m.Version)
-	fmt.Fprintf(&b, "> **Status: candidate only.** Publication: **%s**. Production rollout: **%s**.\n", strings.ToUpper(m.Publication), strings.ToUpper(strings.ReplaceAll(m.ProductionRollout, "_", " ")))
+	if m.Publication == PublicationPublished {
+		fmt.Fprintf(&b, "# Eridian %s — release\n\n", m.Version)
+		fmt.Fprintf(&b, "> **Status: published release.** Publication: **%s**. Production rollout: **%s**.\n", strings.ToUpper(m.Publication), strings.ToUpper(strings.ReplaceAll(m.ProductionRollout, "_", " ")))
+	} else {
+		fmt.Fprintf(&b, "# Eridian %s — release candidate\n\n", m.Version)
+		fmt.Fprintf(&b, "> **Status: candidate only.** Publication: **%s**. Production rollout: **%s**.\n", strings.ToUpper(m.Publication), strings.ToUpper(strings.ReplaceAll(m.ProductionRollout, "_", " ")))
+	}
 	if m.Signing.KeyKind != "release" {
 		fmt.Fprintf(&b, "> Signed with a **%s KEY**. Do not trust these signatures outside verification drills.\n", strings.ToUpper(m.Signing.KeyKind))
 	}
@@ -321,7 +346,7 @@ func releaseNotes(m *Manifest, handwritten string) string {
 	for _, c := range m.Checks {
 		fmt.Fprintf(&b, "- `%s` **%s** %s\n", c.ID, c.Status, c.Detail)
 	}
-	b.WriteString("\n## Unsigned, untested and withheld\n\n")
+	b.WriteString("\n## Unsigned, untested and publication status\n\n")
 	for _, g := range m.Gaps {
 		fmt.Fprintf(&b, "- %s\n", g)
 	}

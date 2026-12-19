@@ -25,7 +25,7 @@ const (
 	// ResourceInvitation is the audit subject for node enrollment invitations
 	// (inv_...); invitations are not versioned resources.
 	ResourceInvitation ResourceKind = "invitation"
-	// ResourceRemoteEnrollment is a Meridian-initiated enrollment (renr_...).
+	// ResourceRemoteEnrollment is an Eridian-initiated enrollment (renr_...).
 	ResourceRemoteEnrollment ResourceKind = "remote_enrollment"
 	// ResourceShareMember is one share membership (card 09); its ID is
 	// ShareMemberID(node, share).

@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const (
@@ -68,21 +68,21 @@ func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerF
 // Routes registers the share API on the controller's /api/ mux (behind
 // auth.Service.Protect; session + CSRF; cluster.read / cluster.edit):
 //
-//	GET    /api/v1/shares                              Page[meridian.share/v1] (after, limit)
-//	POST   /api/v1/shares                              meridian.share_request/v1 -> 201 meridian.share/v1
-//	GET    /api/v1/shares/{id}                         meridian.share/v1 + ETag
-//	PUT    /api/v1/shares/{id}                         If-Match + meridian.share_request/v1 -> meridian.share/v1
+//	GET    /api/v1/shares                              Page[eridian.share/v1] (after, limit)
+//	POST   /api/v1/shares                              eridian.share_request/v1 -> 201 eridian.share/v1
+//	GET    /api/v1/shares/{id}                         eridian.share/v1 + ETag
+//	PUT    /api/v1/shares/{id}                         If-Match + eridian.share_request/v1 -> eridian.share/v1
 //	DELETE /api/v1/shares/{id}                         If-Match; refused while it has members -> 204
-//	POST   /api/v1/shares/{id}/pause                   If-Match + meridian.share_pause/v1 -> meridian.share/v1
-//	GET    /api/v1/shares/{id}/members                 Page[meridian.share_member/v1] (after = node ID, limit)
-//	POST   /api/v1/shares/{id}/assignments             meridian.share_assignment/v1 -> meridian.share_assignment_result/v1
-//	GET    /api/v1/shares/{id}/members/{node}          meridian.share_member/v1 + ETag
-//	PUT    /api/v1/shares/{id}/members/{node}          [If-Match] + meridian.share_member_request/v1 -> 201 created / 200
+//	POST   /api/v1/shares/{id}/pause                   If-Match + eridian.share_pause/v1 -> eridian.share/v1
+//	GET    /api/v1/shares/{id}/members                 Page[eridian.share_member/v1] (after = node ID, limit)
+//	POST   /api/v1/shares/{id}/assignments             eridian.share_assignment/v1 -> eridian.share_assignment_result/v1
+//	GET    /api/v1/shares/{id}/members/{node}          eridian.share_member/v1 + ETag
+//	PUT    /api/v1/shares/{id}/members/{node}          [If-Match] + eridian.share_member_request/v1 -> 201 created / 200
 //	DELETE /api/v1/shares/{id}/members/{node}          If-Match -> 204
-//	POST   /api/v1/shares/{id}/members/{node}/pause    If-Match + meridian.share_pause/v1 -> meridian.share_member/v1
-//	GET    /api/v1/nodes/{id}/shares                   Page[meridian.share_member/v1] (all of the node's memberships)
-//	GET    /api/v1/shares/{id}/placement               meridian.share_placement/v1 (card 12: zones, copies, capacity, backlog)
-//	POST   /api/v1/shares/{id}/placement/plan          meridian.placement_plan_request/v1 -> meridian.share_placement/v1 (dry run)
+//	POST   /api/v1/shares/{id}/members/{node}/pause    If-Match + eridian.share_pause/v1 -> eridian.share_member/v1
+//	GET    /api/v1/nodes/{id}/shares                   Page[eridian.share_member/v1] (all of the node's memberships)
+//	GET    /api/v1/shares/{id}/placement               eridian.share_placement/v1 (card 12: zones, copies, capacity, backlog)
+//	POST   /api/v1/shares/{id}/placement/plan          eridian.placement_plan_request/v1 -> eridian.share_placement/v1 (dry run)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -104,14 +104,11 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		if err != nil {
 			return err
 		}
-		p := apiv1.Page[apiv1.Share]{Items: items}
-		if p.Items == nil {
-			p.Items = []apiv1.Share{}
-		}
+		cursor := ""
 		if n := len(items); n > 0 && n == pageLimit(limit) {
-			p.NextCursor = items[n-1].ID
+			cursor = items[n-1].ID
 		}
-		httpapi.WriteJSON(w, http.StatusOK, p)
+		httpapi.WriteJSON(w, http.StatusOK, s.SharePage(r.Context(), items, cursor))
 		return nil
 	}))
 	mux.Handle("POST /api/v1/shares", edit(func(w http.ResponseWriter, r *http.Request) error {

@@ -144,7 +144,7 @@ function OriginDetail({ s, labels }: { s: DeliveryService; labels: Labels }) {
   );
 }
 
-function Purges({ s, edit }: { s: DeliveryService; edit: boolean }) {
+export function Purges({ s, edit }: { s: DeliveryService; edit: boolean }) {
   const [cache, setCache] = useState<ServiceCache | null>(null);
   const [mode, setMode] = useState<"paths" | "prefixes" | "all">("paths");
   const [text, setText] = useState("");

@@ -6,13 +6,13 @@ import { canEdit } from "./servers/common";
 
 function session(user: Partial<User>, permissions?: string[]): Session {
   return {
-    schema: "meridian.session/v1",
+    schema: "eridian.session/v1",
     id: "ses_x",
     csrf_token: "c",
     created_at: "",
     expires_at: "",
     idle_expires_at: "",
-    user: { schema: "meridian.user/v1", id: "usr_x", email: "u@example.com", display_name: "U", role: "viewer", status: "active", created_at: "", ...user },
+    user: { schema: "eridian.user/v1", id: "usr_x", email: "u@example.com", display_name: "U", role: "viewer", status: "active", created_at: "", ...user },
     ...(permissions ? { permissions } : {}),
   };
 }
@@ -54,6 +54,8 @@ describe("console authorization", () => {
     const ids = visibleSections(scopedOperator).map((s) => s.id);
     expect(ids).toEqual(["overview", "delivery", "accounts", "me"]);
     expect(sectionAllowed(scopedOperator, "servers")).toBe(false);
+    expect(sectionAllowed(scopedOperator, "zones")).toBe(false);
+    expect(visibleSections(viewer).map((s) => s.id)).toContain("zones");
     expect(sectionAllowed(scopedOperator, "operations")).toBe(false);
     expect(visibleSections(viewer).map((s) => s.id)).toContain("servers");
     // Search offers only reachable sections.

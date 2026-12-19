@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // DefaultCacheMaxBytes bounds the proxy cache when Proxy.MaxBytes is 0.
@@ -143,7 +143,7 @@ func keyQuery(c *apiv1.CachePolicy, raw string) string {
 // entry.
 func cacheKey(svc *apiv1.NodeService, objPath, query string, h http.Header) string {
 	d := sha256.New()
-	for _, s := range []string{"meridian.cache/v1", svc.ServiceID, originGen(svc), objPath, query} {
+	for _, s := range []string{"eridian.cache/v1", svc.ServiceID, originGen(svc), objPath, query} {
 		d.Write([]byte(s))
 		d.Write([]byte{0})
 	}
@@ -337,7 +337,7 @@ func (p *Proxy) originRequest(ctx context.Context, ep apiv1.OriginEndpoint, meth
 		}
 		req.Header[k] = slices.Clone(vs)
 	}
-	req.Header.Set("User-Agent", "Meridian-Edge/1")
+	req.Header.Set("User-Agent", "Eridian-Edge/1")
 	switch ep.Kind {
 	case apiv1.EndpointUpstream:
 		if ep.HostHeader != "" {

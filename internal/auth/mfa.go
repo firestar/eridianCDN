@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // TOTP (RFC 6238): HMAC-SHA1, 6 digits, 30 s steps, ±1 step of clock skew.
@@ -28,7 +28,7 @@ const (
 	secretLen    = 20 // 160-bit seed, RFC 4226 recommendation
 	recoveryN    = 10
 	recoveryLen  = 10 // base32 characters (50 bits), shown as xxxxx-xxxxx
-	mfaIssuer    = "Meridian"
+	mfaIssuer    = "Eridian"
 	totpAlgoName = "SHA1"
 )
 
@@ -120,7 +120,7 @@ func normalizeRecovery(code string) string {
 }
 
 func recoveryHash(code string) string {
-	h := sha256.Sum256([]byte("meridian.recovery.v1\x00" + normalizeRecovery(code)))
+	h := sha256.Sum256([]byte("eridian.recovery.v1\x00" + normalizeRecovery(code)))
 	return hex.EncodeToString(h[:])
 }
 

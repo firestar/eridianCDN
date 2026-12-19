@@ -69,7 +69,7 @@ func RunService(run func(ctx context.Context) error) error {
 
 // InstallOptions configure service registration.
 type InstallOptions struct {
-	Exe        string // absolute path of meridian.exe
+	Exe        string // absolute path of eridian.exe
 	ConfigPath string
 	Account    string // empty = LocalSystem
 	Password   string

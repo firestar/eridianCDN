@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.user/v1",
+  "schema": "eridian.user/v1",
   "id": "usr_0m00000000000000000000000m",
   "email": "owner@example.com",
   "display_name": "Ops Owner",

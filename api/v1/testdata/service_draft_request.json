@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.service_draft_request/v1",
+  "schema": "eridian.service_draft_request/v1",
   "service_id": "svc_10000000000000000000000010",
   "spec": {
-    "schema": "meridian.service_request/v1",
+    "schema": "eridian.service_request/v1",
     "name": "media",
     "domains": [
       "media.example.com"

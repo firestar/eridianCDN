@@ -1,0 +1,221 @@
+/* Overview dashboard and Network page (v25 design). Tokens come from
+   styles.css :root; shared pieces (cards, KPI band, chart) are styled there. */
+
+/* ---- Overview ---- */
+.ov {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.ov > .notices {
+  margin: 0;
+}
+.ov-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: var(--pad-card);
+}
+.ov-strip h2 {
+  margin: 0 0 2px;
+}
+.ov-strip p {
+  margin: 0;
+}
+.ov-top {
+  display: grid;
+  grid-template-columns: minmax(0, 2.95fr) minmax(250px, 1fr);
+  gap: var(--sp-4);
+  align-items: stretch;
+}
+.ov-top > .ui-perf {
+  margin: 0;
+}
+.ov-busiest .ui-ranked {
+  margin-bottom: 10px;
+}
+.ov-updated {
+  white-space: nowrap;
+}
+.ov-quiet {
+  margin: 4px 0 10px;
+}
+.ov-pad {
+  padding: 12px 18px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.ov-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+}
+.ov-col {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+}
+.ov-col:empty {
+  display: none;
+}
+.ov-config {
+  margin: 0 0 12px;
+  color: var(--text-soft);
+}
+.ov .ui-card .kv {
+  margin: 0;
+}
+
+/* Chevron of an entry row that only links (shared EntryRow, meta slot). */
+.ov-entry-chev {
+  color: var(--faint);
+  font-size: 18px;
+  line-height: 1;
+}
+.ov .ui-entry-meta .badge {
+  font-size: var(--fs-small);
+}
+
+/* Fleet detail: the older totals, charts and per-site table, closed by default. */
+.ov-detail > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 13px 18px;
+  cursor: pointer;
+  font-weight: var(--fw-semi);
+  list-style-position: inside;
+}
+.ov-detail > summary > span:first-child {
+  font-size: var(--fs-h3);
+}
+.ov-detail > summary > .small {
+  font-weight: var(--fw-normal);
+}
+.ov-detail-body {
+  display: grid;
+  gap: var(--sp-4);
+  padding: 4px 18px 18px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.ov-detail-body h3,
+.ov-detail-body p {
+  margin: 0;
+}
+
+@media (max-width: 1150px) {
+  .ov-top,
+  .ov-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .ov-strip .actions {
+    width: 100%;
+  }
+  .ov-strip .actions > * {
+    flex: 1;
+    text-align: center;
+  }
+  .ov-updated {
+    display: none;
+  }
+}
+
+/* ---- Network ---- */
+.net-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 var(--sp-4);
+}
+.net-views a.button[aria-current="page"] {
+  background: var(--blue);
+  border-color: var(--blue-line);
+  color: #fff;
+  font-weight: var(--fw-semi);
+}
+.net-focus {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.net-focus h2 label {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+}
+.net-focus .combo {
+  min-width: 220px;
+}
+.net-status {
+  white-space: nowrap;
+}
+.net-map .ui-map svg {
+  max-height: 460px;
+}
+.net-map .ui-card-body > .badge {
+  margin: 0 0 10px;
+}
+.net-map-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+.net-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--fs-small);
+  color: var(--text-soft);
+}
+.net-row-actions {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  margin: 0;
+}
+.net-row-actions > * {
+  min-height: 0;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+@media (max-width: 680px) {
+  .net-views {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .net-views a.button {
+    flex: none;
+  }
+  .net-status {
+    white-space: normal;
+  }
+  .net-focus .combo {
+    min-width: 0;
+    width: 100%;
+  }
+}.net-dest .table :is(td, th) {
+  vertical-align: middle;
+}
+@media (max-width: 680px) {
+  /* The link panel opened by Inspect offers the server links too. */
+  .net-row-actions a.button {
+    display: none;
+  }
+}
+/* Overview entry rows keep their badge or chevron on the title's line. */
+.ov .ui-entry {
+  flex-wrap: nowrap;
+}
+.ov .ui-entry-main {
+  flex: 1 1 0;
+}

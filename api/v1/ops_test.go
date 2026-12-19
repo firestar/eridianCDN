@@ -122,7 +122,7 @@ func TestAutomationRuleValidation(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if (&AutomationRuleRequest{Schema: "meridian.automation_rule_request/v2", AutomationRuleSpec: ok}).Validate() == nil {
+	if (&AutomationRuleRequest{Schema: "eridian.automation_rule_request/v2", AutomationRuleSpec: ok}).Validate() == nil {
 		t.Fatal("v2 accepted")
 	}
 	if !CondLinkUnknown.Link() || CondNodeFailing.Link() || !(AutomationScope{}).Fleet() {

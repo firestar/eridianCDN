@@ -8,11 +8,16 @@ import type { MFASetup, RecoveryCodes, Session } from "../api/types";
 import { ErrorState, Loading } from "../components/States";
 import { useApi } from "../hooks";
 import type { Section } from "../nav";
-import { PageHeading } from "../pages";
 import { ConfirmButton, ago, when } from "../servers/common";
 import { CopyButton, Field, InlineError, fieldError, toApiError } from "../setup";
-import { browserOf, scopeText } from "./model";
-import { ActivityList, Badge, Notice, PermissionList } from "./ui";
+import { Card, Dialog, PageHeader, StatusBadge, useToast } from "../ui";
+import "./accounts.css";
+import { ApiCredentialsPanel } from "./ApiCredentials";
+import { McpGrantsPanel } from "./McpGrants";
+import { browserOf, lastActiveOf, scopeText } from "./model";
+import { ActivityList, Notice, PermissionList } from "./ui";
+
+const roleLabel: Record<string, string> = { owner: "Owner", operator: "Operator", viewer: "Viewer" };
 
 export function MyAccount({
   section,
@@ -27,74 +32,77 @@ export function MyAccount({
 }) {
   return (
     <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
-      <div className="grid">
-        <Profile />
-        <Permissions session={session} />
-        <PasswordPanel />
+      <PageHeader ref={headingRef} title={section.title} summary={section.summary} />
+      <div className="acct-me">
+        <Profile session={session} />
         <MFAPanel />
         <SessionsPanel onSignedOut={onSignedOut} />
-        <section className="panel stack" aria-labelledby="area-activity">
-          <h2 id="area-activity" tabIndex={-1}>
-            Access history
-          </h2>
+        <PasswordPanel />
+        <Permissions session={session} />
+        <ApiCredentialsPanel session={session} />
+        <McpGrantsPanel />
+        <Card title="Access history" titleId="area-activity" className="acct-stack">
           <p className="muted small">Your sign-ins, denied requests and account changes, newest first.</p>
           <ActivityList label="your access history" fetch={(before, signal) => api.myActivity(before, signal)} />
-        </section>
+        </Card>
       </div>
     </>
   );
 }
 
-function Profile() {
+function Profile({ session }: { session: Session }) {
   const [load, reload] = useApi((signal) => api.me(signal));
   const [editing, setEditing] = useState(false);
+  const toast = useToast();
   const [notice, setNotice] = useState("");
+  const last = load.state === "ready" ? lastActiveOf(load.data) : undefined;
   return (
-    <section className="panel stack" aria-labelledby="area-profile">
-      <div className="row-between">
-        <h2 id="area-profile" tabIndex={-1}>
-          Profile
-        </h2>
-        {load.state === "ready" && !editing ? (
+    <Card
+      title="Profile"
+      titleId="area-profile"
+      className="acct-stack"
+      actions={
+        load.state === "ready" ? (
           <button type="button" onClick={() => setEditing(true)}>
             Edit profile
           </button>
-        ) : null}
-      </div>
+        ) : null
+      }
+    >
       {notice ? <Notice text={notice} /> : null}
       {load.state === "loading" ? <Loading label="Loading profile" /> : null}
       {load.state === "error" ? <ErrorState error={load.error} onRetry={reload} /> : null}
-      {load.state === "ready" && !editing ? (
-        <dl className="kv">
-          <div>
-            <dt>Name</dt>
-            <dd>{load.data.display_name}</dd>
-          </div>
-          <div>
-            <dt>Email (sign-in)</dt>
-            <dd>{load.data.email}</dd>
-          </div>
-          <div>
-            <dt>Member since</dt>
-            <dd>{when(load.data.created_at)}</dd>
-          </div>
-        </dl>
+      {load.state === "ready" ? (
+        <>
+          <p className="acct-profile">
+            <strong>{load.data.display_name || load.data.email}</strong>
+            <span className="muted"> · {load.data.email} (sign-in)</span>
+          </p>
+          <p className="muted small">
+            {roleLabel[session.user.role] ?? session.user.role} · member since {when(load.data.created_at)}
+            {last ? ` · active ${ago(last)}` : ""}
+          </p>
+        </>
       ) : null}
       {load.state === "ready" && editing ? (
-        <ProfileForm
-          name={load.data.display_name}
-          email={load.data.email}
-          revision={load.data.revision}
-          onCancel={() => setEditing(false)}
-          onSaved={() => {
-            setEditing(false);
-            setNotice("Profile saved.");
-            reload();
-          }}
-        />
+        <Dialog open title="Edit profile" onClose={() => setEditing(false)}>
+          <div className="acct-dialog">
+            <ProfileForm
+              name={load.data.display_name}
+              email={load.data.email}
+              revision={load.data.revision}
+              onCancel={() => setEditing(false)}
+              onSaved={() => {
+                setEditing(false);
+                setNotice("Profile saved.");
+                toast({ tone: "good", title: "Profile saved" });
+                reload();
+              }}
+            />
+          </div>
+        </Dialog>
       ) : null}
-    </section>
+    </Card>
   );
 }
 
@@ -151,22 +159,24 @@ function Permissions({ session }: { session: Session }) {
   );
   const name = (id: string) => (customers.state === "ready" ? customers.data.find((c) => c.id === id)?.name : undefined) ?? id;
   return (
-    <section className="panel stack" aria-labelledby="area-permissions">
-      <h2 id="area-permissions" tabIndex={-1}>
-        Your access
-      </h2>
+    <Card title="Your access" titleId="area-permissions" className="acct-stack">
       {load.state === "loading" ? <Loading label="Loading permissions" /> : null}
       {load.state === "error" ? <ErrorState error={load.error} onRetry={reload} /> : null}
       {load.state === "ready" ? (
         <>
           <p>
-            <Badge tone="muted">{load.data.role}</Badge> · {scopeText(load.data.scope, load.data.customer_ids, name)}
+            <StatusBadge>{roleLabel[load.data.role] ?? load.data.role}</StatusBadge> · {scopeText(load.data.scope, load.data.customer_ids, name)}
+            <span className="muted small"> · Only an owner can change your role or scope.</span>
           </p>
-          <PermissionList eff={load.data} scopeLabel={scopeText(load.data.scope, load.data.customer_ids, name)} />
-          <p className="muted small">Only an owner can change your role or scope.</p>
+          <details className="acct-details">
+            <summary>
+              {load.data.granted.length} permission{load.data.granted.length === 1 ? "" : "s"} granted
+            </summary>
+            <PermissionList eff={load.data} scopeLabel={scopeText(load.data.scope, load.data.customer_ids, name)} />
+          </details>
         </>
       ) : null}
-    </section>
+    </Card>
   );
 }
 
@@ -177,6 +187,7 @@ function PasswordPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState(false);
   const mismatch = confirm.length > 0 && confirm !== next;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -189,6 +200,7 @@ function PasswordPanel() {
       setNext("");
       setConfirm("");
       setNotice(`Password changed. ${n} other session${n === 1 ? "" : "s"} signed out.`);
+      setOpen(false);
     } catch (err) {
       setError(toApiError(err));
     } finally {
@@ -196,11 +208,20 @@ function PasswordPanel() {
     }
   };
   return (
-    <section className="panel stack" aria-labelledby="area-password">
-      <h2 id="area-password" tabIndex={-1}>
-        Password
-      </h2>
-      {notice ? <Notice text={notice} /> : null}
+    <Card
+      title="Password"
+      titleId="area-password"
+      className="acct-stack"
+      actions={
+        <button type="button" onClick={() => setOpen(true)}>
+          Change password
+        </button>
+      }
+    >
+      {notice ? <Notice text={notice} /> : <p className="muted">Changing your password signs out your other sessions.</p>}
+      {open ? (
+        <Dialog open title="Change password" onClose={() => setOpen(false)} dismissible={!busy}>
+          <div className="acct-dialog">
       <form className="stack" onSubmit={submit} aria-label="Change password">
         <Field label="Current password" error={fieldError(error, "current_password")}>
           {(p) => <input {...p} type="password" value={cur} required autoComplete="current-password" onChange={(e) => setCur(e.target.value)} />}
@@ -218,7 +239,10 @@ function PasswordPanel() {
           </button>
         </div>
       </form>
-    </section>
+          </div>
+        </Dialog>
+      ) : null}
+    </Card>
   );
 }
 
@@ -236,10 +260,7 @@ function MFAPanel() {
     reload();
   };
   return (
-    <section className="panel stack" aria-labelledby="area-mfa">
-      <h2 id="area-mfa" tabIndex={-1}>
-        Multi-factor authentication
-      </h2>
+    <Card title="Multi-factor authentication" titleId="area-mfa" className="acct-stack">
       {notice ? <Notice text={notice} /> : null}
       {load.state === "loading" ? <Loading label="Loading MFA status" /> : null}
       {load.state === "error" ? <ErrorState error={load.error} onRetry={reload} /> : null}
@@ -255,7 +276,7 @@ function MFAPanel() {
         load.data.enabled ? (
           <>
             <p>
-              <Badge tone="good">Enabled</Badge> {load.data.enabled_at ? `since ${when(load.data.enabled_at)}` : null} ·{" "}
+              <StatusBadge tone="good">Enabled</StatusBadge> {load.data.enabled_at ? `since ${when(load.data.enabled_at)}` : null} ·{" "}
               <span className={load.data.recovery_codes_remaining < 3 ? "bad-text" : undefined}>{load.data.recovery_codes_remaining} recovery codes left</span>
             </p>
             {mode === "" ? (
@@ -292,7 +313,7 @@ function MFAPanel() {
         ) : (
           <>
             <p>
-              <Badge tone="warn">Not enabled</Badge> Sign-in uses your password only.
+              <StatusBadge tone="warn">Not enabled</StatusBadge> Sign-in uses your password only.
             </p>
             {mode === "start" ? (
               <StartMFA onCancel={() => setMode("")} onStarted={(s) => (setMode(""), setSetup(s))} />
@@ -306,7 +327,7 @@ function MFAPanel() {
           </>
         )
       ) : null}
-    </section>
+    </Card>
   );
 }
 
@@ -463,7 +484,7 @@ function RecoveryCodesView({ codes, onDone }: { codes: RecoveryCodes; onDone: ()
   return (
     <div className="notice stack" role="region" aria-labelledby="rc-h" tabIndex={-1} ref={(el) => el?.focus()}>
       <h3 id="rc-h">Save your recovery codes</h3>
-      <p>Each code signs you in once if you lose your authenticator. They are shown only now; Meridian stores only their hashes.</p>
+      <p>Each code signs you in once if you lose your authenticator. They are shown only now; Eridian stores only their hashes.</p>
       <ul className="codes mono" aria-label="Recovery codes">
         {codes.codes.map((c) => (
           <li key={c}>{c}</li>
@@ -504,10 +525,7 @@ function SessionsPanel({ onSignedOut }: { onSignedOut: () => void }) {
     }
   };
   return (
-    <section className="panel stack" aria-labelledby="area-sessions">
-      <h2 id="area-sessions" tabIndex={-1}>
-        Sessions
-      </h2>
+    <Card title="Sessions" titleId="area-sessions" className="acct-stack">
       {notice ? <Notice text={notice} /> : null}
       {load.state === "loading" ? <Loading label="Loading sessions" /> : null}
       {load.state === "error" ? <ErrorState error={load.error} onRetry={reload} /> : null}
@@ -517,7 +535,7 @@ function SessionsPanel({ onSignedOut }: { onSignedOut: () => void }) {
             {load.data.map((s) => (
               <li key={s.id}>
                 <div>
-                  <strong>{browserOf(s.user_agent)}</strong> {s.current ? <Badge tone="good">This session</Badge> : null}
+                  <strong>{browserOf(s.user_agent)}</strong> {s.current ? <StatusBadge tone="good">This session</StatusBadge> : null}
                   <div className="muted small">
                     {s.client_ip ?? "unknown address"} · signed in {when(s.created_at)} · active {ago(s.last_seen_at)} · expires {when(s.expires_at)}
                   </div>
@@ -578,6 +596,6 @@ function SessionsPanel({ onSignedOut }: { onSignedOut: () => void }) {
         </>
       ) : null}
       <InlineError error={error} />
-    </section>
+    </Card>
   );
 }

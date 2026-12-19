@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/backup"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/backup"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 var actor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "test"}

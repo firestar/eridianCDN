@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/publish"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/publish"
 )
 
 // Inputs is the cluster state zone routes are delivered from (read by

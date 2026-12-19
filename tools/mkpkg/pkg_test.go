@@ -20,14 +20,14 @@ import (
 
 func testSpec(arch string) *Spec {
 	return &Spec{
-		Name: "meridian", Version: "1.2.3-rc1", GoArch: arch, Summary: "sum",
+		Name: "eridian", Version: "1.2.3-rc1", GoArch: arch, Summary: "sum", Supersedes: []string{"oldpkg"},
 		Description: "line one\nline two", URL: "https://x.invalid/", License: "Proprietary",
 		Maintainer: "T <t@x.invalid>", MTime: time.Unix(1700000000, 0).UTC(),
 		PostInst: []byte("#!/bin/sh\nexit 0\n"), PreRm: []byte("#!/bin/sh\nexit 0\n"), PostRm: []byte("#!/bin/sh\nexit 0\n"),
 		Files: []Entry{
-			{Path: "/usr/bin/meridian", Mode: 0o755, Data: bytes.Repeat([]byte("bin"), 1001)},
-			{Path: "/usr/lib/systemd/system/meridian.service", Mode: 0o644, Data: []byte("[Unit]\n")},
-			{Path: "/usr/share/doc/meridian/README.md", Mode: 0o644, Data: []byte("hi"), Doc: true},
+			{Path: "/usr/bin/eridian", Mode: 0o755, Data: bytes.Repeat([]byte("bin"), 1001)},
+			{Path: "/usr/lib/systemd/system/eridian.service", Mode: 0o644, Data: []byte("[Unit]\n")},
+			{Path: "/usr/share/doc/eridian/README.md", Mode: 0o644, Data: []byte("hi"), Doc: true},
 		},
 	}
 }
@@ -55,8 +55,11 @@ func TestDeb(t *testing.T) {
 		if !strings.Contains(string(out), "Architecture: "+arch) || !strings.Contains(string(out), "Version: 1.2.3~rc1") {
 			t.Fatalf("control: %s", out)
 		}
+		if !strings.Contains(string(out), "Conflicts: oldpkg") || !strings.Contains(string(out), "Replaces: oldpkg") {
+			t.Fatalf("control lacks Conflicts/Replaces for the superseded package: %s", out)
+		}
 		out, err = exec.Command("dpkg-deb", "--contents", p).CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "./usr/bin/meridian") || !strings.Contains(string(out), "root/root") {
+		if err != nil || !strings.Contains(string(out), "./usr/bin/eridian") || !strings.Contains(string(out), "root/root") {
 			t.Fatalf("contents: %v\n%s", err, out)
 		}
 		// Extract to check payload bytes and that md5sums verify.
@@ -64,7 +67,7 @@ func TestDeb(t *testing.T) {
 		if out, err := exec.Command("dpkg-deb", "-x", p, dir).CombinedOutput(); err != nil {
 			t.Fatalf("extract: %v\n%s", err, out)
 		}
-		got, _ := os.ReadFile(filepath.Join(dir, "usr/bin/meridian"))
+		got, _ := os.ReadFile(filepath.Join(dir, "usr/bin/eridian"))
 		if len(got) != 3003 {
 			t.Fatalf("payload size %d", len(got))
 		}
@@ -169,11 +172,14 @@ func TestRPM(t *testing.T) {
 			t.Fatalf("size tag %d != %d", sig.u32(sigSize)[0], len(rest))
 		}
 		wantArch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[arch]
-		if main.str(1000) != "meridian" || main.str(1001) != "1.2.3" || main.str(1002) != "rc1" || main.str(1022) != wantArch {
+		if main.str(1000) != "eridian" || main.str(1001) != "1.2.3" || main.str(1002) != "rc1" || main.str(1022) != wantArch {
 			t.Fatalf("name/version/arch: %s %s %s %s", main.str(1000), main.str(1001), main.str(1002), main.str(1022))
 		}
 		if main.str(1024) != string(sp.PostInst) || main.str(1086) != "/bin/sh" {
 			t.Fatal("postinst scriptlet missing")
+		}
+		if got := main.strs(1090); len(got) != 1 || got[0] != "oldpkg" || len(main.strs(1115)) != 1 || len(main.u32(1114)) != 1 {
+			t.Fatalf("obsoletes: %v %v %v", got, main.strs(1115), main.u32(1114))
 		}
 		// Files: dirnames + basenames reassemble to sorted absolute paths.
 		dirs, bases, idx := main.strs(1118), main.strs(1117), main.u32(1116)
@@ -181,7 +187,7 @@ func TestRPM(t *testing.T) {
 		for i, base := range bases {
 			paths = append(paths, dirs[idx[i]]+base)
 		}
-		want := []string{"/usr/bin/meridian", "/usr/lib/systemd/system/meridian.service", "/usr/share/doc/meridian", "/usr/share/doc/meridian/README.md"}
+		want := []string{"/usr/bin/eridian", "/usr/lib/systemd/system/eridian.service", "/usr/share/doc/eridian", "/usr/share/doc/eridian/README.md"}
 		if strings.Join(paths, ",") != strings.Join(want, ",") {
 			t.Fatalf("paths %v", paths)
 		}

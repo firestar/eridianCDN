@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Issue reasons recorded for paths that exist on disk but are not part of

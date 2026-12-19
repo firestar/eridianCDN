@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/placement"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/placement"
 )
 
 // placeCluster is one send_only origin and receive_only members of one

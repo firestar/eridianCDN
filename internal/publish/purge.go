@@ -8,10 +8,10 @@ import (
 	"net/netip"
 	"slices"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/store"
 )
 
 // checkOriginAddrs refuses proxy endpoints whose URL names a non-public IP
@@ -156,8 +156,8 @@ func (s *Service) ServiceCache(ctx context.Context, id string) (c apiv1.ServiceC
 // CacheRoutes registers the purge API (card 26), scoped like services:
 // customer-scoped users reach only services their customers own.
 //
-//	GET  /api/v1/services/{id}/purges   meridian.service_cache/v1
-//	POST /api/v1/services/{id}/purges   meridian.cache_purge_request/v1 -> 202 meridian.cache_purge/v1
+//	GET  /api/v1/services/{id}/purges   eridian.service_cache/v1
+//	POST /api/v1/services/{id}/purges   eridian.cache_purge_request/v1 -> 202 eridian.cache_purge/v1
 func (s *Service) CacheRoutes(mux *http.ServeMux, a *auth.Service) {
 	// scoped loads the service and checks the caller's customer scope
 	// (out of scope reads as not found).

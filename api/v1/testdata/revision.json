@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.revision/v1",
+  "schema": "eridian.revision/v1",
   "kind": "share",
   "resource_id": "share_0g00000000000000000000000g",
   "number": 3,

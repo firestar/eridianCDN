@@ -19,10 +19,10 @@ import (
 	"slices"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/publish"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/publish"
+	"eridian/internal/store"
 )
 
 // Options configure the Service.

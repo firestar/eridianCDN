@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // liveReports adds LostReason to fakeReports (control.Service has both).

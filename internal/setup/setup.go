@@ -20,11 +20,11 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/enroll"
-	"meridian/internal/shares"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/enroll"
+	"eridian/internal/shares"
+	"eridian/internal/store"
 )
 
 // LocalNode is the agent in the controller's own process (single-host
@@ -248,7 +248,7 @@ func (s *Service) Join(ctx context.Context, actor apiv1.Actor, expected uint64, 
 				WithDetail("reason", "no_local_agent")
 		}
 		if w.LocalNode.NodeID != "" {
-			// Enrolled before (crash after enrolling, or `meridian enroll`
+			// Enrolled before (crash after enrolling, or `eridian enroll`
 			// run by hand): adopt it rather than discard its identity, and
 			// drop any unused setup invitation nobody will redeem.
 			if w.Invitation != nil && w.Invitation.State == apiv1.InvitationActive {
@@ -596,7 +596,7 @@ func (s *Service) localNode() apiv1.SetupLocalNode {
 		out.NodeID = st.NodeID
 		return out
 	}
-	return apiv1.SetupLocalNode{Reason: "the agent in this process is enrolled with another cluster; run `meridian enroll --force` with an invitation from this cluster"}
+	return apiv1.SetupLocalNode{Reason: "the agent in this process is enrolled with another cluster; run `eridian enroll --force` with an invitation from this cluster"}
 }
 
 // trimHost strips a port from a Host header value.

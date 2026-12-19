@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.service_preview/v1",
+  "schema": "eridian.service_preview/v1",
   "draft_id": "sdr_0w00000000000000000000000w",
   "service_id": "svc_10000000000000000000000010",
   "base_revision": 2,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { MeridianEvent } from "../api/types";
+import type { EridianEvent } from "../api/types";
 import {
   actionJobOf,
   actionText,
@@ -10,10 +10,12 @@ import {
   auditQueryOf,
   emptyRuleForm,
   eventSummary,
+  fieldRows,
   jobQueryOf,
   jobsHref,
   newLinkRuleHref,
   nodeAlertsHref,
+  pendingSplit,
   ruleFormErrors,
   ruleFormOf,
   ruleSpecOf,
@@ -150,8 +152,8 @@ describe("rule editor", () => {
 });
 
 describe("event wording", () => {
-  const ev = (type: string, data?: Record<string, unknown>): MeridianEvent => ({
-    schema: "meridian.event/v1",
+  const ev = (type: string, data?: Record<string, unknown>): EridianEvent => ({
+    schema: "eridian.event/v1",
     id: "evt_1",
     seq: 1,
     time: "2026-12-18T00:00:00Z",
@@ -169,5 +171,45 @@ describe("event wording", () => {
     expect(eventSummary(ev("node.online")).title).toBe("Server online");
     expect(eventSummary(ev("automation_rule.created")).title).toBe("Automation rule created");
     expect(eventSummary(ev("session.created")).title).toBe("Signed in"); // existing access wording wins
+  });
+});
+
+describe("detail fields", () => {
+  it("renders a document as rows without wire-format schema identifiers", () => {
+    const rows = fieldRows({
+      schema: "eridian.job/v1",
+      node_id: "node_1",
+      attempts: 2,
+      nested: { schema: "eridian.node_action/v1", kind: "redial", empty: "" },
+      ids: ["a", "b"],
+      items: [{ name: "x" }],
+      kind_ref: "eridian.alert/v1",
+    });
+    expect(rows).toEqual([
+      { label: "Node id", value: "node_1" },
+      { label: "Attempts", value: "2" },
+      { label: "Nested › kind", value: "redial" },
+      { label: "Ids", value: "a, b" },
+      { label: "Items › 1 › name", value: "x" },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain("/v1");
+    expect(fieldRows("done")).toEqual([{ label: "Value", value: "done" }]);
+    expect(fieldRows(null)).toEqual([]);
+  });
+});
+
+describe("desired configuration", () => {
+  it("splits servers behind the revision into ready and unreachable", () => {
+    expect(
+      pendingSplit([
+        { state: "applied", conn: "online", applied_known: true },
+        { state: "pending", conn: "online", applied_known: true },
+        { state: "failed", conn: "online", applied_known: true },
+        { state: "offline", conn: "offline", applied_known: true },
+        { state: "offline", conn: "unknown", applied_known: false },
+        { state: "pending", conn: "stale", applied_known: false },
+      ]),
+    ).toEqual({ ready: 2, unreachable: 3, unknown: 2 });
+    expect(pendingSplit([])).toEqual({ ready: 0, unreachable: 0, unknown: 0 });
   });
 });

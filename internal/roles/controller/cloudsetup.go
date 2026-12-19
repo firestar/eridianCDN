@@ -4,10 +4,10 @@ import (
 	"context"
 	"slices"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/shares"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/shares"
 )
 
 // CloudNodeSetup writes a cloud provision's placement and share assignments

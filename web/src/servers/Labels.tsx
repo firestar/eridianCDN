@@ -14,13 +14,10 @@ export function LabelsView({ session, labels }: { session: Session; labels: Labe
   const edit = canEdit(session);
   return (
     <div className="stack wide">
-      <h2 id="area-sites" tabIndex={-1}>
+      <h2 id="area-sites" tabIndex={-1} className="visually-hidden">
         Sites and groups
       </h2>
-      <p className="muted">
-        A server belongs to at most one site and any number of groups. Services target sites, groups and servers; moving servers changes
-        where content is published only when a service selects them.
-      </p>
+      <p className="muted">Moving servers changes where content is published only when a service selects them.</p>
       {labels.error ? <ErrorState error={labels.error} onRetry={labels.reload} /> : null}
       <div className="grid">
         <LabelPanel kind="sites" title="Sites" items={labels.sites} edit={edit} onChanged={labels.reload} />

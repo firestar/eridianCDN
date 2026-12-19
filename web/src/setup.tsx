@@ -1,7 +1,9 @@
 // First boot: owner creation, sign-in and the first-install wizard
 // (internal/setup). Every wizard step is read back from the controller, so
 // a reload or a second tab resumes exactly where setup stands; the
-// invitation token is held in memory only and shown once.
+// invitation token is held in memory only and shown once. The wizard runs
+// outside the console shell as one centred card with a five-segment bar
+// (setupModel.ts maps the controller's steps onto the segments).
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { api, ApiError, isApiError, mfaRequired } from "./api/client";
@@ -16,9 +18,11 @@ import {
   type ShareRole,
   type TeamInvitation,
 } from "./api/types";
+import "./accounts/accounts.css";
 import { ErrorState, Loading } from "./components/States";
-import { PageHeading } from "./pages";
 import { linkHandler, navigate } from "./router";
+import { controllerChecks, currentSegment, ownerSegments, segmentsOf, stepHeadings, type Segment } from "./setupModel";
+import { ChoiceCard, ChoiceGroup, ProgressSegments, ReviewDialog } from "./ui";
 
 export function toApiError(e: unknown): ApiError {
   return isApiError(e) ? e : new ApiError("internal", e instanceof Error ? e.message : String(e), 0);
@@ -147,16 +151,96 @@ export function fieldError(e: ApiError | null, field: string): string | undefine
 
 // ---- first boot screens ----
 
+/** The Eridian mark and name, as in the console rail. */
+function BrandMark() {
+  return (
+    <span className="brand">
+      <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <circle cx="16" cy="16" r="9.5" fill="none" stroke="#e0661a" strokeWidth="2.2" />
+        <path d="M6.5 16h19" stroke="#e0661a" strokeWidth="2.2" strokeLinecap="round" />
+        <circle cx="16" cy="6.5" r="2.6" fill="#ffb27a" />
+        <circle cx="7.8" cy="21" r="2.2" fill="#6fb3e8" />
+        <circle cx="24.2" cy="21" r="2.2" fill="#6fd39a" />
+      </svg>
+      Eridian
+    </span>
+  );
+}
+
 export function AuthScreen({ title, children, headingRef }: { title: string; children: ReactNode; headingRef?: Ref<HTMLHeadingElement> }) {
   return (
-    <main id="main" className="auth-wrap">
-      <section className="auth-card" aria-labelledby="auth-title">
-        <p className="brand auth-brand">Meridian</p>
+    <main id="main" className="setup-shell setup-shell-narrow">
+      <div className="setup-top">
+        <BrandMark />
+      </div>
+      <section className="setup-card" aria-labelledby="auth-title">
         <h1 id="auth-title" ref={headingRef} tabIndex={-1}>
           {title}
         </h1>
         {children}
       </section>
+    </main>
+  );
+}
+
+/** Segment bar with a label under each segment; the controller's step states drive it. */
+function SetupProgress({ segments }: { segments: readonly Segment[] }) {
+  const at = segments.findIndex((s) => s.state === "current");
+  return (
+    <div className="setup-progress">
+      <ProgressSegments total={segments.length} done={at < 0 ? segments.length : at} label="Setup progress" />
+      <ol className="setup-seg-labels" aria-label="Setup steps">
+        {segments.map((s) => (
+          <li key={s.id} className={`seg-${s.state}`} aria-current={s.state === "current" ? "step" : undefined}>
+            {s.label}
+            {s.state === "done" || s.state === "skipped" ? <span className="visually-hidden">, {s.state}</span> : null}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** The wizard frame: brand row, one centred card with the progress bar, step count and title. */
+function WizardFrame({
+  segments,
+  title,
+  note,
+  aside,
+  headingRef,
+  below,
+  children,
+}: {
+  segments: readonly Segment[];
+  title: string;
+  /** One line above the card. */
+  note?: ReactNode;
+  /** Link at the right of the brand row. */
+  aside?: ReactNode;
+  headingRef?: Ref<HTMLHeadingElement>;
+  /** Rendered under the card. */
+  below?: ReactNode;
+  children: ReactNode;
+}) {
+  const at = segments.findIndex((s) => s.state === "current");
+  return (
+    <main id="main" className="setup-shell">
+      <div className="setup-top">
+        <BrandMark />
+        {aside}
+      </div>
+      {note ? <p className="muted setup-lead">{note}</p> : null}
+      <section className="setup-card" aria-labelledby="setup-title">
+        <SetupProgress segments={segments} />
+        <div>
+          <small className="muted">{at < 0 ? "All steps done" : `Step ${at + 1} of ${segments.length}`}</small>
+          <h1 id="setup-title" ref={headingRef} tabIndex={-1}>
+            {title}
+          </h1>
+        </div>
+        {children}
+      </section>
+      {below}
     </main>
   );
 }
@@ -189,12 +273,12 @@ export function OwnerSetup({ onSignedIn, onAlreadyDone }: { onSignedIn: (s: Sess
       setBusy(false);
     }
   };
-  const tokenCmd = "sudo cat /var/lib/meridian/controller/bootstrap-token";
+  const tokenCmd = "sudo cat /var/lib/eridian/controller/bootstrap-token";
   return (
-    <AuthScreen title="Create the owner account">
+    <WizardFrame segments={ownerSegments()} title={stepHeadings.owner} note="First install · this runs once.">
       <p className="muted">
-        This runs once. The owner holds every permission and finishes setup next: naming the cluster, joining the first server and
-        creating the first share.
+        The owner holds every permission and finishes setup next: naming the cluster, joining the first server and creating the first
+        share.
       </p>
       <form onSubmit={submit} noValidate className="form">
         <Field
@@ -203,10 +287,13 @@ export function OwnerSetup({ onSignedIn, onAlreadyDone }: { onSignedIn: (s: Sess
           hint={
             <>
               Read it on the controller host. If the file is missing or expired the controller writes a new one within a minute.
+              This command uses the default Linux data directory:
               <span className="cmd-row cmd-inline">
                 <code>{tokenCmd}</code>
                 <CopyButton text={tokenCmd} label="token command" />
               </span>
+              With a custom <code>data_dir</code>, read <code>controller/bootstrap-token</code> inside that directory. The controller log
+              shows the exact path as <code>token_file</code> each time it writes a new token.
             </>
           }
         >
@@ -233,7 +320,7 @@ export function OwnerSetup({ onSignedIn, onAlreadyDone }: { onSignedIn: (s: Sess
           {busy ? "Creating…" : "Create owner and continue"}
         </button>
       </form>
-    </AuthScreen>
+    </WizardFrame>
   );
 }
 
@@ -441,17 +528,6 @@ export function AcceptInvite({ onSignedIn }: { onSignedIn: (s: Session) => void 
 
 // ---- wizard ----
 
-const stepTitles: Record<SetupStepId, string> = {
-  owner: "Owner account",
-  cluster: "Name the cluster",
-  join: "Join the first server",
-  approve: "Approve its identity",
-  share: "Create the first share",
-  finish: "Finish",
-};
-
-const stateLabels = { done: "done", current: "current step", pending: "not started", skipped: "skipped" } as const;
-
 const lifetimes: [number, string][] = [
   [900, "15 minutes"],
   [3600, "1 hour"],
@@ -474,29 +550,12 @@ function platformOf(n?: NodeIdentity): Platform {
 interface Ctx {
   w: SetupWizard;
   owner: boolean;
+  /** The signed-in member, shown as the administrator. */
+  admin: string;
   run: <T>(fn: () => Promise<T>) => Promise<T | undefined>;
   busy: boolean;
   error: ApiError | null;
   setWizard: (w: SetupWizard) => void;
-}
-
-function Stepper({ w }: { w: SetupWizard }) {
-  return (
-    <ol className="steps" aria-label="Setup progress">
-      {w.steps.map((s, i) => (
-        <li key={s.id} className={`step step-${s.state}`} aria-current={s.state === "current" ? "step" : undefined}>
-          <span className="step-num" aria-hidden="true">
-            {s.state === "done" ? "✓" : i + 1}
-          </span>
-          <span className="step-body">
-            <span className="step-title">{stepTitles[s.id]}</span>
-            <span className="visually-hidden">, {stateLabels[s.state]}</span>
-            {s.detail ? <span className="step-detail">{s.detail}</span> : null}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
 }
 
 function ClusterStep({ c }: { c: Ctx }) {
@@ -508,12 +567,33 @@ function ClusterStep({ c }: { c: Ctx }) {
   };
   return (
     <form onSubmit={submit} className="form">
-      <p className="muted">Shown in the console and in audit history. You can rename it later.</p>
-      <Field label="Cluster name" hint="1–64 characters." error={fieldError(c.error, "name")}>
-        {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={64} required />}
-      </Field>
+      <div className="setup-grid">
+        <Field label="Cluster name" hint="1–64 characters. Shown in the console and in audit history; you can rename it later." error={fieldError(c.error, "name")}>
+          {(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={64} required />}
+        </Field>
+        <div className="field">
+          <span className="label-like">Administrator</span>
+          <p className="setup-static">{c.admin}</p>
+          <p className="field-hint">The owner account created in the previous step.</p>
+        </div>
+      </div>
+      <section className="setup-checks" aria-labelledby="setup-checks-h">
+        <h2 id="setup-checks-h">Controller checks</h2>
+        <ul>
+          {controllerChecks(c.w).map((k) => (
+            <li key={k.label} className={k.ok ? "ok" : "attention"}>
+              <span aria-hidden="true">{k.ok ? "✓" : "!"}</span>
+              <span>
+                {k.label}
+                {k.ok ? null : <span className="visually-hidden"> (needs attention)</span>}
+                {k.note ? <small>{k.note}</small> : null}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
       <button type="submit" className="primary" disabled={c.busy || !c.owner || name.trim() === ""}>
-        Save and continue
+        Continue
       </button>
     </form>
   );
@@ -554,44 +634,27 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
         </p>
       ) : null}
       {!token ? (
-        <fieldset className="choices">
-          <legend>How does the first server join?</legend>
-          <label className={`choice${!w.local_node.available ? " disabled" : ""}`}>
-            <input
-              type="radio"
-              name="join-mode"
-              value="single_host"
-              checked={mode === "single_host"}
-              disabled={!w.local_node.available}
-              onChange={() => setMode("single_host")}
-              aria-describedby="mode-single-desc"
-            />
-            <span>
-              <strong>This host (single-host setup)</strong>
-              <span id="mode-single-desc" className="muted">
-                {w.local_node.available
-                  ? "The agent running in this controller process enrolls now. The invitation never leaves the controller."
-                  : `Unavailable: ${w.local_node.reason ?? "no agent in this process"}.`}
-              </span>
-            </span>
-          </label>
-          <label className="choice">
-            <input
-              type="radio"
-              name="join-mode"
-              value="invitation"
-              checked={mode === "invitation"}
-              onChange={() => setMode("invitation")}
-              aria-describedby="mode-inv-desc"
-            />
-            <span>
-              <strong>Another server (incoming invitation)</strong>
-              <span id="mode-inv-desc" className="muted">
-                Create a single-use invitation and run the enrollment command on that server. It connects to Meridian.
-              </span>
-            </span>
-          </label>
-        </fieldset>
+        <ChoiceGroup label="How does the first server join?" columns={2}>
+          <ChoiceCard
+            eyebrow="This host"
+            title="Single-host setup"
+            description={
+              w.local_node.available
+                ? "The agent running in this controller process enrolls now. The invitation never leaves the controller."
+                : `Unavailable: ${w.local_node.reason ?? "no agent in this process"}.`
+            }
+            selected={mode === "single_host"}
+            disabled={!w.local_node.available}
+            onSelect={() => setMode("single_host")}
+          />
+          <ChoiceCard
+            eyebrow="Incoming"
+            title="Another server"
+            description="Create a single-use invitation and run the enrollment command on that server. It connects to Eridian."
+            selected={mode === "invitation"}
+            onSelect={() => setMode("invitation")}
+          />
+        </ChoiceGroup>
       ) : null}
       {!token && mode === "single_host" ? (
         <Field label="Server name (optional)" hint="Defaults to this host's name.">
@@ -679,14 +742,29 @@ function ApproveStep({ c }: { c: Ctx }) {
     const done = await c.run(() => api.approveNode(n.id, n.revision, n.fingerprint));
     if (done) c.setWizard(await api.wizard());
   };
-  const revoke = async () => {
-    if (!window.confirm(`Revoke ${n.name}? Its identity can never enroll again; you then join a server again.`)) return;
+  const [revoking, setRevoking] = useState(false);
+  const revoke = () => setRevoking(true);
+  const confirmRevoke = async () => {
     const done = await c.run(() => api.revokeNode(n.id, n.revision));
+    setRevoking(false);
     if (done) c.setWizard(await api.wizard());
   };
   const idCmd = c.w.commands.find((x) => x.id === `${platformOf(n)}-identity`);
   return (
     <form onSubmit={approve} className="stack">
+      {revoking ? (
+        <ReviewDialog
+          open
+          danger
+          title={`Revoke ${n.name}`}
+          changes={[{ label: "Server", before: "Awaiting approval", after: "Revoked" }]}
+          impact="Its identity can never enroll again. You then join a server again from the previous step."
+          confirmLabel="Revoke and start over"
+          busy={c.busy}
+          onConfirm={() => void confirmRevoke()}
+          onClose={() => setRevoking(false)}
+        />
+      ) : null}
       <dl className="kv">
         <div>
           <dt>Server</dt>
@@ -724,7 +802,7 @@ function ApproveStep({ c }: { c: Ctx }) {
       ) : null}
       <Field
         label="Fingerprint printed on the server"
-        hint={local ? "Paste the output of the command above, or fill it from this host." : "Paste the fingerprint from `meridian enroll` or `meridian identity`."}
+        hint={local ? "Paste the output of the command above, or fill it from this host." : "Paste the fingerprint from `eridian enroll` or `eridian identity`."}
         error={fp !== "" && !matches ? "Does not match the enrolled key. Do not approve; revoke it and investigate." : undefined}
       >
         {(p) => <input {...p} className="mono" value={fp} onChange={(e) => setFp(e.target.value)} spellCheck={false} autoComplete="off" />}
@@ -755,7 +833,7 @@ function ShareStep({ c }: { c: Ctx }) {
   const { w } = c;
   const windows = w.node?.platform.os === "windows";
   const [name, setName] = useState(w.share?.name ?? "files");
-  const [path, setPath] = useState(w.member?.path ?? (windows ? "D:\\Meridian\\files" : "/srv/meridian/files"));
+  const [path, setPath] = useState(w.member?.path ?? (windows ? "D:\\Eridian\\files" : "/srv/eridian/files"));
   const [role, setRole] = useState<ShareRole>(w.member?.role ?? "read_write");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -766,7 +844,7 @@ function ShareStep({ c }: { c: Ctx }) {
   return (
     <form onSubmit={submit} className="stack">
       <p className="muted">
-        A share is a folder Meridian keeps in sync between servers. This only replicates: nothing is published until you create a
+        A share is a folder Eridian keeps in sync between servers. This only replicates: nothing is published until you create a
         service under Delivery.
       </p>
       <Field label="Share name" hint="Starts with a letter; letters, digits, '_' or '-'." error={fieldError(c.error, "name")}>
@@ -776,8 +854,8 @@ function ShareStep({ c }: { c: Ctx }) {
         label={`Folder on ${w.node?.name ?? "the server"}`}
         hint={
           windows
-            ? "Absolute path, e.g. D:\\Meridian\\files. Created if its parent exists."
-            : "Absolute path. The Linux service may write only below /srv/meridian unless you add a ReadWritePaths drop-in. Created if its parent exists."
+            ? "Absolute path, e.g. D:\\Eridian\\files. Created if its parent exists."
+            : "Absolute path. The Linux service may write only below /srv/eridian unless you add a ReadWritePaths drop-in. Created if its parent exists."
         }
         error={fieldError(c.error, "path")}
       >
@@ -823,6 +901,38 @@ function MemberStatus({ w }: { w: SetupWizard }) {
   );
 }
 
+/** Not part of the wizard: the controller has no setup step for them yet. */
+const afterSetup = [
+  { to: "/delivery#services", title: "Publish your first route", text: "Create a service under Delivery to serve a share on your domain. Setup publishes nothing." },
+  { to: "/accounts#cloud", title: "Connect a cloud account", text: "Only needed to provision cloud servers." },
+  { to: "/accounts#team", title: "Invite your team", text: "Add operators and viewers, limited to customers where needed." },
+  { to: "/me#mfa", title: "Turn on MFA for your account", text: "The owner holds every permission." },
+];
+
+function AfterSetup({ links }: { links: boolean }) {
+  return (
+    <section className="setup-after" aria-labelledby="setup-after-h">
+      <h2 id="setup-after-h">
+        After setup <span className="muted">· optional</span>
+      </h2>
+      <ul>
+        {afterSetup.map((a) => (
+          <li key={a.to}>
+            {links ? (
+              <a href={a.to} onClick={linkHandler(a.to)}>
+                {a.title}
+              </a>
+            ) : (
+              <b>{a.title}</b>
+            )}
+            <span>{a.text}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function FinishStep({ c }: { c: Ctx }) {
   const finish = async () => {
     const w = await c.run(() => api.completeSetup(false, c.w.revision));
@@ -830,10 +940,10 @@ function FinishStep({ c }: { c: Ctx }) {
   };
   return (
     <div className="stack">
+      <Summary w={c.w} />
       <MemberStatus w={c.w} />
-      <p>
-        Everything is in place. Finishing closes this wizard for good; manage servers, shares and delivery from the console afterwards.
-      </p>
+      <p className="muted">Finishing closes this wizard for good; manage servers, shares and delivery from the console afterwards.</p>
+      <AfterSetup links={false} />
       <div className="actions">
         <button type="button" className="primary" disabled={c.busy || !c.owner} onClick={finish}>
           Finish setup
@@ -844,20 +954,25 @@ function FinishStep({ c }: { c: Ctx }) {
 }
 
 function Summary({ w }: { w: SetupWizard }) {
+  const skipped = !!w.cluster?.setup.skipped_servers;
+  const rows: { k: string; v: string; d?: string }[] = [
+    { k: "Cluster", v: w.cluster?.name ?? "—" },
+    w.node
+      ? { k: "Server", v: w.node.name, d: `${w.node.membership} · delivery ${w.node.delivery} · ${w.node.platform.os}/${w.node.platform.arch}` }
+      : { k: "Server", v: skipped ? "Skipped" : "—", ...(skipped ? { d: "Add servers later under Servers." } : {}) },
+    w.share && w.member ? { k: "Share", v: w.share.name, d: w.member.path } : { k: "Share", v: skipped ? "Skipped" : "—" },
+  ];
   return (
-    <dl className="kv">
-      <div>
-        <dt>Cluster</dt>
-        <dd>{w.cluster?.name ?? "—"}</dd>
-      </div>
-      <div>
-        <dt>First server</dt>
-        <dd>{w.node ? `${w.node.name} · ${w.node.membership} · delivery ${w.node.delivery}` : w.cluster?.setup.skipped_servers ? "skipped" : "—"}</dd>
-      </div>
-      <div>
-        <dt>First share</dt>
-        <dd>{w.share && w.member ? `${w.share.name} at ${w.member.path}` : "—"}</dd>
-      </div>
+    <dl className="setup-summary">
+      {rows.map((r) => (
+        <div key={r.k}>
+          <dt>{r.k}</dt>
+          <dd>
+            <b>{r.v}</b>
+            {r.d ? <span>{r.d}</span> : null}
+          </dd>
+        </div>
+      ))}
     </dl>
   );
 }
@@ -866,7 +981,7 @@ function CommandsPanel({ w, node }: { w: SetupWizard; node?: NodeIdentity }) {
   const [platform, setPlatform] = useState<Platform>(platformOf(node));
   const list = w.commands.filter((x) => x.purpose !== "enroll" && (x.platform === platform || x.platform === "any"));
   return (
-    <details className="panel commands-panel">
+    <details className="setup-commands">
       <summary>
         <h2 id="area-commands">Validation and recovery commands</h2>
       </summary>
@@ -894,12 +1009,12 @@ function CommandsPanel({ w, node }: { w: SetupWizard; node?: NodeIdentity }) {
 
 export function SetupPage({
   session,
-  headingRef,
   onWizard,
   onSignedOut,
 }: {
   session: Session;
-  headingRef: Ref<HTMLHeadingElement>;
+  /** Ignored: the wizard runs outside the shell and focuses its own heading. */
+  headingRef?: Ref<HTMLHeadingElement>;
   onWizard?: (w: SetupWizard) => void;
   onSignedOut: () => void;
 }) {
@@ -909,9 +1024,14 @@ export function SetupPage({
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState<{ token: string; commands: SetupCommand[] } | null>(null);
   const [announce, setAnnounce] = useState("");
+  const [skipping, setSkipping] = useState(false);
   const owner = session.user.role === "owner";
   const lastStep = useRef<SetupStepId | null>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    document.title = "Setup · Eridian";
+  }, []);
 
   const setWizard = useCallback(
     (next: SetupWizard) => {
@@ -961,7 +1081,8 @@ export function SetupPage({
     if (!w) return;
     if (lastStep.current && lastStep.current !== w.current) {
       stepHeading.current?.focus();
-      setAnnounce(w.completed ? "Setup complete" : `Step: ${stepTitles[w.current]}`);
+      window.scrollTo(0, 0);
+      setAnnounce(w.completed ? "Setup complete" : `Step ${currentSegment(w) + 1}: ${stepHeadings[w.current]}`);
     }
     lastStep.current = w.current;
     if (w.current !== "join") setToken(null);
@@ -989,76 +1110,105 @@ export function SetupPage({
   );
 
   const skip = async () => {
-    if (!window.confirm("Finish setup without a server and share? You can add servers later under Servers.")) return;
     const next = await run(() => api.completeSetup(true, w!.revision));
+    setSkipping(false);
     if (next) setWizard(next);
   };
 
-  const c: Ctx | null = w ? { w, owner, run, busy, error, setWizard } : null;
+  const admin = `${session.user.display_name || session.user.email} · ${session.user.email}`;
+  const c: Ctx | null = w ? { w, owner, admin, run, busy, error, setWizard } : null;
+  const consoleLink = (
+    <a href="/overview" onClick={linkHandler("/overview")}>
+      Open console
+    </a>
+  );
+  const live = (
+    <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+      {announce}
+    </div>
+  );
+
+  if (!w || !c) {
+    return (
+      <AuthScreen title="Set up Eridian" headingRef={stepHeading}>
+        {loadErr ? <ErrorState error={loadErr} onRetry={() => void load()} /> : <Loading label="Loading setup" />}
+        {loadErr ? consoleLink : null}
+      </AuthScreen>
+    );
+  }
 
   return (
     <>
-      <PageHeading ref={headingRef} title="Set up Meridian" summary="Name the cluster, join and approve the first server, then give it a share." />
-      {loadErr && !w ? <ErrorState error={loadErr} onRetry={() => void load()} /> : null}
-      {!w && !loadErr ? <Loading label="Loading setup" /> : null}
-      {w && c ? (
-        <div className="setup">
-          <Stepper w={w} />
-          <section className="panel setup-step" aria-labelledby="setup-step-title">
-            <h2 id="setup-step-title" ref={stepHeading} tabIndex={-1}>
-              {w.completed ? "Setup is complete" : stepTitles[w.current]}
-            </h2>
-            {!owner && !w.completed ? (
-              <p className="notice" role="status">
-                Only an owner can run setup. You can follow its progress here.
+      <WizardFrame
+        segments={segmentsOf(w)}
+        title={w.completed ? "Setup is complete" : stepHeadings[w.current]}
+        note={w.completed ? null : "First install · every step is saved, so you can leave and come back."}
+        aside={consoleLink}
+        headingRef={stepHeading}
+        below={<CommandsPanel w={w} {...(w.node ? { node: w.node } : {})} />}
+      >
+        {!owner && !w.completed ? (
+          <p className="notice" role="status">
+            Only an owner can run setup. You can follow its progress here.
+          </p>
+        ) : null}
+        {w.completed ? (
+          <div className="stack">
+            <Summary w={w} />
+            <MemberStatus w={w} />
+            <p className="muted">
+              Finished {w.cluster?.setup.completed_at ? new Date(w.cluster.setup.completed_at).toLocaleString() : ""}. This wizard cannot run again;
+              manage the cluster from the console.
+            </p>
+            <AfterSetup links />
+            <div className="actions">
+              <a className="button" href="/servers" onClick={linkHandler("/servers")}>
+                Servers
+              </a>
+              <a className="button primary" href="/overview" onClick={linkHandler("/overview")}>
+                Go to Overview
+              </a>
+            </div>
+          </div>
+        ) : (
+          <>
+            {w.current === "cluster" ? <ClusterStep c={c} /> : null}
+            {w.current === "join" ? <JoinStep c={c} token={token} onToken={setToken} /> : null}
+            {w.current === "approve" && w.node ? <ApproveStep c={c} /> : null}
+            {w.current === "share" ? (
+              <>
+                <MemberStatus w={w} />
+                <ShareStep c={c} />
+              </>
+            ) : null}
+            {w.current === "finish" ? <FinishStep c={c} /> : null}
+            <InlineError error={error && !error.field ? error : null} />
+            {owner && w.cluster && ["join", "approve", "share"].includes(w.current) ? (
+              <p className="skip">
+                <button type="button" className="link" disabled={busy} onClick={() => setSkipping(true)}>
+                  Finish without a server
+                </button>
               </p>
             ) : null}
-            {w.completed ? (
-              <div className="stack">
-                <Summary w={w} />
-                <MemberStatus w={w} />
-                <p className="muted">
-                  Finished {w.cluster?.setup.completed_at ? new Date(w.cluster.setup.completed_at).toLocaleString() : ""}. This wizard cannot
-                  run again; manage the cluster from the console.
-                </p>
-                <div className="actions">
-                  <a className="button primary" href="/overview" onClick={linkHandler("/overview")}>
-                    Go to Overview
-                  </a>
-                  <a className="button" href="/servers" onClick={linkHandler("/servers")}>
-                    Servers
-                  </a>
-                </div>
-              </div>
-            ) : (
-              <>
-                {w.current === "cluster" ? <ClusterStep c={c} /> : null}
-                {w.current === "join" ? <JoinStep c={c} token={token} onToken={setToken} /> : null}
-                {w.current === "approve" && w.node ? <ApproveStep c={c} /> : null}
-                {w.current === "share" ? (
-                  <>
-                    <MemberStatus w={w} />
-                    <ShareStep c={c} />
-                  </>
-                ) : null}
-                {w.current === "finish" ? <FinishStep c={c} /> : null}
-                <InlineError error={error && !error.field ? error : null} />
-                {owner && w.cluster && ["join", "approve", "share"].includes(w.current) ? (
-                  <p className="skip">
-                    <button type="button" className="link" disabled={busy} onClick={skip}>
-                      Finish without a server
-                    </button>
-                  </p>
-                ) : null}
-              </>
-            )}
-          </section>
-          <CommandsPanel w={w} {...(w.node ? { node: w.node } : {})} />
-        </div>
+          </>
+        )}
+      </WizardFrame>
+      {skipping ? (
+        <ReviewDialog
+          open
+          title="Finish without a server"
+          changes={[
+            { label: "First server", after: "Skipped" },
+            { label: "First share", after: "Skipped" },
+          ]}
+          impact="Setup closes now and cannot run again. Add servers later under Servers and shares under Shares."
+          confirmLabel="Finish setup"
+          busy={busy}
+          onConfirm={() => void skip()}
+          onClose={() => setSkipping(false)}
+        />
       ) : null}
-      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
-        {announce}
-      </div>
+      {live}
     </>
   );
 }

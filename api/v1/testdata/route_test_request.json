@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.route_test_request/v1",
+  "schema": "eridian.route_test_request/v1",
   "path": "/share/test/logo.png?v=2",
   "method": "HEAD",
   "lookup_node_id": "node_18000000000000000000000018"

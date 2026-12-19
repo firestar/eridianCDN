@@ -17,7 +17,7 @@ type SMTP struct {
 	// Security is starttls (default: upgrade or fail), tls (implicit TLS)
 	// or none (plain; only to a loopback relay when authenticating).
 	Security string `json:"security,omitempty"`
-	// From is the sender address, e.g. "Meridian <alerts@example.com>".
+	// From is the sender address, e.g. "Eridian <alerts@example.com>".
 	From     string `json:"from"`
 	Username string `json:"username,omitempty"`
 	// PasswordFile is an absolute path to a file holding the password
@@ -99,7 +99,7 @@ func (c *Config) validateSMTP(ve *ValidationError) {
 		ve.add(p+".security", "must be starttls, tls or none")
 	}
 	if a, err := mail.ParseAddress(s.From); err != nil || a.Address == "" {
-		ve.add(p+".from", "must be an address such as \"Meridian <alerts@example.com>\"")
+		ve.add(p+".from", "must be an address such as \"Eridian <alerts@example.com>\"")
 	}
 	if (s.Username == "") != (s.PasswordFile == "") {
 		ve.add(p+".password_file", "username and password_file go together")

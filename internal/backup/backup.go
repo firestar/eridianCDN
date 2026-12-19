@@ -14,17 +14,17 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // Archive layout.
 const (
 	Extension    = ".mbak"
 	ManifestName = "manifest.json"
-	memberDB     = "controller/meridian.db"
+	memberDB     = "controller/eridian.db"
 	memberCACert = "controller/ca/ca.crt"
 	memberCAKey  = "controller/ca/ca.key.enc"
 	maxManifest  = 1 << 20
@@ -41,7 +41,7 @@ const (
 	RestoreRecordFile = "restore.json"
 )
 
-var members = map[string]bool{memberDB: true, memberCACert: true, memberCAKey: true}
+var members = map[string]bool{memberDB: true, memberCACert: true, memberCAKey: true, memberSecrets: true}
 
 // ControllerDir is <data_dir>/controller.
 func ControllerDir(dataDir string) string { return filepath.Dir(store.Path(dataDir)) }
@@ -105,7 +105,7 @@ func Create(ctx context.Context, w io.Writer, opts CreateOptions) (apiv1.BackupM
 	}
 	m := apiv1.BackupManifest{
 		Schema: apiv1.SchemaBackupManifest, Kind: opts.Kind, CreatedAt: now().UTC(),
-		MeridianVersion: buildinfo.Version(), SchemaVersion: st.Version, Migrations: st.Applied,
+		EridianVersion: buildinfo.Version(), SchemaVersion: st.Version, Migrations: st.Applied,
 	}
 	ms := []member{{name: memberDB, path: snap}}
 
@@ -126,12 +126,21 @@ func Create(ctx context.Context, w io.Writer, opts CreateOptions) (apiv1.BackupM
 				return m, apiv1.NewError(apiv1.CodeInvalidArgument,
 					"a passphrase is required to protect the cluster CA key (or pass --no-keys)").WithField("passphrase")
 			}
-			kp, blob, err := sealKey(opts.Passphrase, keyPEM, m.ClusterCA)
+			sl, err := newSealer(opts.Passphrase)
 			if err != nil {
 				return m, err
 			}
-			m.Keys = kp
-			ms = append(ms, member{name: memberCAKey, data: blob})
+			m.Keys = sl.kp
+			ms = append(ms, member{name: memberCAKey, data: sl.seal(keyPEM, keyAAD(m.ClusterCA))})
+			// Stored credentials travel only sealed, with the keys.
+			sb, err := readSecrets(ctrl)
+			if err != nil {
+				return m, err
+			}
+			if sb != nil {
+				pt, _ := json.Marshal(sb)
+				ms = append(ms, member{name: memberSecrets, data: sl.seal(pt, secretsAAD(m.ClusterCA))})
+			}
 		}
 	}
 	for _, x := range ms {
@@ -243,7 +252,7 @@ func writeArchive(ctx context.Context, w io.Writer, m apiv1.BackupManifest, ms [
 	return nil
 }
 
-// extract reads an archive into dir: meridian.db, ca/ca.crt and
+// extract reads an archive into dir: eridian.db, ca/ca.crt and
 // ca/ca.key.enc as present (the "controller/" prefix dropped). Every member
 // must be listed in the manifest with a matching size and digest.
 func extract(ctx context.Context, archive, dir string) (apiv1.BackupManifest, error) {
@@ -254,7 +263,7 @@ func extract(ctx context.Context, archive, dir string) (apiv1.BackupManifest, er
 	}
 	defer f.Close()
 	bad := func(format string, args ...any) error {
-		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not a valid Meridian backup: "+format, append([]any{archive}, args...)...)
+		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s is not a valid Eridian backup: "+format, append([]any{archive}, args...)...)
 	}
 	gz, err := gzip.NewReader(f)
 	if err != nil {
@@ -282,7 +291,8 @@ func extract(ctx context.Context, archive, dir string) (apiv1.BackupManifest, er
 	if _, ok := want[memberDB]; !ok {
 		return m, bad("no database member")
 	}
-	if (m.Keys != nil) != (want[memberCAKey] != apiv1.BackupFile{}) || (m.ClusterCA != "") != (want[memberCACert] != apiv1.BackupFile{}) {
+	if (m.Keys != nil) != (want[memberCAKey] != apiv1.BackupFile{}) || (m.ClusterCA != "") != (want[memberCACert] != apiv1.BackupFile{}) ||
+		(m.Keys == nil && want[memberSecrets] != apiv1.BackupFile{}) {
 		return m, bad("manifest keys and members disagree")
 	}
 	seen := map[string]bool{}

@@ -1,23 +1,19 @@
-// Servers section (card 23): inventory, enrollment and sites/groups as
-// tabs addressed by hash (so console search lands on them), plus server
-// detail pages at /servers/nodes/{id}.
+// Servers section (card 23, v25 layout): the inventory at /servers, server
+// detail pages at /servers/nodes/{id}, and two views addressed by hash so
+// console search and older links land on them: Add server (#enrollment)
+// and Sites and groups (#sites).
 
 import type { Ref } from "react";
 import type { Session } from "../api/types";
 import type { Section } from "../nav";
-import { PageHeading } from "../pages";
-import { linkHandler, useLocation } from "../router";
+import { useLocation } from "../router";
+import { PageHeader } from "../ui";
+import { AddServer } from "./AddServer";
 import { SERVERS, useLabels } from "./common";
-import { Enrollment } from "./Enrollment";
 import { Inventory } from "./Inventory";
 import { LabelsView } from "./Labels";
 import { NodeDetail } from "./NodeDetail";
-
-const tabs = [
-  { id: "inventory", title: "Inventory" },
-  { id: "enrollment", title: "Enrollment" },
-  { id: "sites", title: "Sites and groups" },
-] as const;
+import "./servers.css";
 
 export function ServersPage({ section, session, headingRef }: { section: Section; session: Session; headingRef: Ref<HTMLHeadingElement> }) {
   const loc = useLocation();
@@ -27,24 +23,19 @@ export function ServersPage({ section, session, headingRef }: { section: Section
     const from = new URLSearchParams(loc.search).get("from") ?? "";
     return <NodeDetail id={decodeURIComponent(m[1]!)} from={from} session={session} labels={labels} headingRef={headingRef} />;
   }
-  const tab = tabs.find((t) => t.id === loc.hash)?.id ?? "inventory";
-  const search = tab === "inventory" ? loc.search : "";
-  return (
-    <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
-      <nav className="tabs" aria-label="Servers views">
-        {tabs.map((t) => {
-          const href = `${SERVERS}${t.id === "inventory" && loc.search ? `?${loc.search}` : ""}#${t.id}`;
-          return (
-            <a key={t.id} href={href} aria-current={tab === t.id ? "page" : undefined} onClick={linkHandler(href)}>
-              {t.title}
-            </a>
-          );
-        })}
-      </nav>
-      {tab === "inventory" ? <Inventory session={session} labels={labels} search={search} /> : null}
-      {tab === "enrollment" ? <Enrollment session={session} /> : null}
-      {tab === "sites" ? <LabelsView session={session} labels={labels} /> : null}
-    </>
-  );
+  if (loc.hash === "enrollment") return <AddServer session={session} labels={labels} search={loc.search} headingRef={headingRef} />;
+  if (loc.hash === "sites") {
+    return (
+      <>
+        <PageHeader
+          ref={headingRef}
+          title="Sites and groups"
+          back={{ to: SERVERS, label: "Servers" }}
+          summary="A server belongs to at most one site and any number of groups. Services target sites, groups and servers."
+        />
+        <LabelsView session={session} labels={labels} />
+      </>
+    );
+  }
+  return <Inventory session={session} labels={labels} search={loc.search} title={section.title} headingRef={headingRef} />;
 }

@@ -18,9 +18,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
-	"meridian/internal/inventory"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
+	"eridian/internal/inventory"
 )
 
 // Snapshots is the node's applied cluster state (control.Agent).
@@ -72,6 +72,9 @@ type Edge struct {
 
 	// errors and latencyMicros meter served requests (card 35).
 	errors, latencyMicros atomic.Uint64
+	// latencyHist counts finished requests per apiv1.LatencyBoundsMs slot
+	// plus overflow (v25 console p95).
+	latencyHist [latencySlots]atomic.Uint64
 }
 
 // InFlight counts published-content requests being served (reported in
@@ -355,11 +358,8 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 }
 
 // hidden reports names that are never served: in-progress transfers and
-// Meridian's own files. Compared case-insensitively (Windows).
-func hidden(seg string) bool {
-	return strings.HasPrefix(strings.ToLower(seg), strings.ToLower(inventory.PartialPrefix)) ||
-		strings.HasPrefix(strings.ToLower(seg), ".meridian")
-}
+// Eridian's own files (case-insensitive, for Windows).
+func hidden(seg string) bool { return inventory.IsInternalName(seg) }
 
 // excluded checks share exclusions; on Windows also the lowercase form,
 // since the file system matches names case-insensitively.

@@ -3,7 +3,7 @@ package publish
 import (
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func TestResolveUnionMinusExclusions(t *testing.T) {

@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/shares"
-	"meridian/internal/store"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/shares"
+	"eridian/internal/store"
+	"eridian/internal/tenancy"
 )
 
 // TestTeamAccessAPI drives card 20 through the real controller routes:

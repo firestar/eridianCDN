@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.node_agent_settings/v1",
+  "schema": "eridian.node_agent_settings/v1",
   "node_id": "node_04000000000000000000000004",
   "override": {
-    "schema": "meridian.agent_settings/v1",
+    "schema": "eridian.agent_settings/v1",
     "revision": 2,
     "transfer_cap_mib_per_second": 40,
     "scan_interval_minutes": 30,
@@ -15,7 +15,7 @@
       "group_id": "grp_04000000000000000000000004",
       "name": "core",
       "settings": {
-        "schema": "meridian.agent_settings/v1",
+        "schema": "eridian.agent_settings/v1",
         "revision": 1,
         "transfer_cap_mib_per_second": 100,
         "report_interval_seconds": 10,

@@ -95,6 +95,9 @@ type User struct {
 	CustomerIDs []string  `json:"customer_ids,omitempty"`
 	// MFAEnabled: sign-in also needs a TOTP or recovery code (card 20).
 	MFAEnabled bool `json:"mfa_enabled,omitempty"`
+	// LastActive is the last authenticated request of the user (v25
+	// console), recorded at most once a minute; nil: none recorded.
+	LastActive *time.Time `json:"last_active,omitempty"`
 }
 
 // EffectiveScope is u's scope with the legacy empty value resolved.

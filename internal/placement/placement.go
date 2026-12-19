@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sort"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Member is one share member as placement sees it.

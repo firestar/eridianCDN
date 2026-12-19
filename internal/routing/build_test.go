@@ -3,7 +3,7 @@ package routing
 import (
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestBuildFollowsRolloutSpecs: during a staged rollout (card 28) a route

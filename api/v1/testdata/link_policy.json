@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.link_policy/v1",
+  "schema": "eridian.link_policy/v1",
   "id": "lnk_04000000000000000000000004",
   "revision": 2,
   "from_node_id": "node_04000000000000000000000004",

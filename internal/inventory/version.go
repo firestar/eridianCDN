@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Version vectors (card 24). Every entry carries the vector of the

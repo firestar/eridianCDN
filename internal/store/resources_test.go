@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 var (

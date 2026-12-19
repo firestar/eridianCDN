@@ -8,7 +8,7 @@ import (
 func sampleCloudAccount() *CloudAccount {
 	at := time.Date(2026, 12, 18, 9, 30, 0, 0, time.UTC)
 	return &CloudAccount{Schema: SchemaCloudAccount, ID: "cacct_0123456789abcdefghjkmnpqr0", Revision: 3, Provider: CloudAWS,
-		Name: "Meridian Sandbox", CredentialRef: "aws-sandbox", Status: CloudConnected,
+		Name: "Eridian Sandbox", CredentialRef: "aws-sandbox", Status: CloudConnected,
 		LastCheck:        &CloudAccessCheck{CheckedAt: at, OK: true, ProviderAccount: "123456789012"},
 		DependentServers: 2, ActiveProvisions: 1, CreatedBy: "usr_0123456789abcdefghjkmnpqr0", CreatedAt: at, UpdatedAt: at}
 }

@@ -38,7 +38,7 @@ import (
 // Object-storage credentials never reach the controller: an endpoint names a
 // credential_ref that each edge resolves from its own config file.
 //
-// Purges (meridian.cache_purge_request/v1) are numbered per service. Each
+// Purges (eridian.cache_purge_request/v1) are numbered per service. Each
 // edge's snapshot carries the service's current purge sequence, the last
 // MaxRetainedPurges purges and a floor: an entry stored when the sequence was
 // m is invalid if m < floor or a retained purge numbered above m matches its
@@ -535,9 +535,9 @@ func (c *CachePolicy) Validate() error {
 
 // Purge document schemas and the resource holding a service's purges.
 const (
-	SchemaCachePurgeRequest = "meridian.cache_purge_request/v1"
-	SchemaCachePurge        = "meridian.cache_purge/v1"
-	SchemaServiceCache      = "meridian.service_cache/v1"
+	SchemaCachePurgeRequest = "eridian.cache_purge_request/v1"
+	SchemaCachePurge        = "eridian.cache_purge/v1"
+	SchemaServiceCache      = "eridian.service_cache/v1"
 	// ResourceServiceCache is one per service (ID = service ID): its purge
 	// sequence and retained purges.
 	ResourceServiceCache ResourceKind = "service_cache"
@@ -586,7 +586,7 @@ func (r *CachePurgeRequest) Validate() error {
 	return nil
 }
 
-// CachePurge is one accepted purge (meridian.cache_purge/v1). Seq numbers a
+// CachePurge is one accepted purge (eridian.cache_purge/v1). Seq numbers a
 // service's purges from 1.
 type CachePurge struct {
 	Schema    string    `json:"schema"`
@@ -617,7 +617,7 @@ func (p *NodePurge) Matches(path string) bool {
 	return false
 }
 
-// ServiceCache is a service's purge state (meridian.service_cache/v1,
+// ServiceCache is a service's purge state (eridian.service_cache/v1,
 // resource service_cache, ID = service ID). Purges holds the latest
 // MaxRetainedPurges; Floor is the highest dropped sequence.
 type ServiceCache struct {

@@ -23,7 +23,7 @@ import {
 } from "./model";
 
 const catalog: CloudCatalog = {
-  schema: "meridian.cloud_catalog/v1",
+  schema: "eridian.cloud_catalog/v1",
   account_id: "cacct_1",
   provider: "aws",
   currency: "USD",
@@ -140,7 +140,7 @@ describe("request form", () => {
 
 const server = (over: Partial<CloudServer>): CloudServer => ({ index: 1, name: "sfo-edge-01", state: "pending", ...over });
 const provision = (over: Partial<CloudProvision>): CloudProvision => ({
-  schema: "meridian.cloud_provision/v1",
+  schema: "eridian.cloud_provision/v1",
   id: "cprv_1",
   revision: 3,
   account_id: "cacct_1",
@@ -154,7 +154,7 @@ const provision = (over: Partial<CloudProvision>): CloudProvision => ({
   name_prefix: "sfo-edge",
   roles: ["agent"],
   estimate: {
-    schema: "meridian.cloud_estimate/v1",
+    schema: "eridian.cloud_estimate/v1",
     account_id: "cacct_1",
     provider: "aws",
     currency: "USD",
@@ -211,7 +211,7 @@ describe("job controls", () => {
 
 describe("account dependencies", () => {
   const acct = (over: Partial<CloudAccount>): CloudAccount => ({
-    schema: "meridian.cloud_account/v1",
+    schema: "eridian.cloud_account/v1",
     id: "cacct_1",
     revision: 1,
     provider: "aws",

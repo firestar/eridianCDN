@@ -1,6 +1,6 @@
 package v1
 
-// VersionInfo is returned by GET /api/v1/version and `meridian version --json`.
+// VersionInfo is returned by GET /api/v1/version and `eridian version --json`.
 type VersionInfo struct {
 	Schema     string   `json:"schema"`
 	Version    string   `json:"version"`

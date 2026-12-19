@@ -27,8 +27,7 @@ import {
 } from "./api";
 import type { DeliveryData } from "./DeliveryPage";
 import { ServiceForm, useEdges } from "./ServiceForm";
-import { rolloutsHref } from "./Services";
-import { fromRequest, toRequest } from "./serviceModel";
+import { fromRequest, rolloutsHref, toRequest } from "./serviceModel";
 import { MultiPick } from "./MultiPick";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
@@ -81,7 +80,7 @@ export function RolloutsView({ session, labels, data, draftId, serviceId }: { se
           Drafts <span className="muted small">({drafts.length})</span>
         </h3>
         {!loaded ? <Loading label="Loading drafts" /> : null}
-        {loaded && drafts.length === 0 ? <Empty title="No drafts">Use Change… on a service to start one.</Empty> : null}
+        {loaded && drafts.length === 0 ? <Empty title="No drafts">Use Edit service on a service to start one.</Empty> : null}
         {drafts.length ? (
           <ul className="service-list">
             {drafts.map((d) => {
@@ -451,7 +450,7 @@ function ServiceRollouts({ labels, data, edit, focus }: { labels: Labels; data: 
   );
 }
 
-function RolloutCard({ serviceId, data, edit }: { serviceId: string; data: DeliveryData; edit: boolean }) {
+export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data: DeliveryData; edit: boolean }) {
   const [resent, setResent] = useState<number | null>(null);
   const edges = useEdges();
   const nodeName = (id: string) => edges.nodes.find((n) => n.node.id === id)?.node.name ?? id;

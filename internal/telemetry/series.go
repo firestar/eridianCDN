@@ -3,7 +3,7 @@ package telemetry
 import (
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Counter indexes: one node's cumulative counters as an array so deltas,
@@ -86,6 +86,12 @@ type nodeBucket struct {
 	DiskUsed float64  `json:"d,omitempty"`
 	HasDisk  bool     `json:"hd,omitempty"`
 	InFlight int64    `json:"f,omitempty"`
+	// H is the latency histogram delta (apiv1.LatencyBoundsMs slots plus
+	// overflow); nil when no report in the bucket carried one.
+	H []uint64 `json:"h,omitempty"`
+	// CPU and Mem are the last host gauges in the bucket.
+	CPU *float64 `json:"cpu,omitempty"`
+	Mem *float64 `json:"mem,omitempty"`
 }
 
 // linkBucket is one bucket of one directional link's history.
@@ -160,6 +166,19 @@ type nodeSeries struct {
 	lastEp   int64
 	offset   time.Duration // node sent_at - controller receive time
 	hist     ring[nodeBucket]
+
+	// Console data (v25): 60 s history for the 15m range (memory only),
+	// and the cumulative baselines of the latency histogram, per-service
+	// usage and per-share received bytes. ext: those baselines are known
+	// for the current boot (false after an upgrade until the next report).
+	fine   ring[nodeBucket]
+	fineEp int64
+	baseH  []uint64
+	svc    map[string][2]uint64 // service -> requests, bytes
+	shr    map[string]uint64    // share -> received bytes
+	ext    bool
+	// moved is when each share last received bytes (memory only).
+	moved map[string]time.Time
 }
 
 type linkKey struct{ from, to string }

@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/ops"
-	"meridian/internal/ops/smtptest"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/ops"
+	"eridian/internal/ops/smtptest"
 )
 
 // TestOpsEndToEnd wires ops like Services over the real control stream:
@@ -41,8 +41,8 @@ func TestOpsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer sink.Close()
-	cfg := &config.Config{Controller: &config.Controller{PublicURL: "https://meridian.example.com",
-		SMTP: &config.SMTP{Host: "127.0.0.1", Port: sink.Port(), Security: config.SMTPNone, From: "Meridian <alerts@example.com>"}}}
+	cfg := &config.Config{Controller: &config.Controller{PublicURL: "https://eridian.example.com",
+		SMTP: &config.SMTP{Host: "127.0.0.1", Port: sink.Port(), Security: config.SMTPNone, From: "Eridian <alerts@example.com>"}}}
 	opts := OpsOptions(cfg, ctl, nil, slog.New(slog.DiscardHandler))
 	opts.Links, opts.Interval, opts.Poll = nil, 100*time.Millisecond, 50*time.Millisecond
 	svc := ops.New(auth.Static(st), opts)
@@ -209,7 +209,7 @@ func TestOpsEndToEnd(t *testing.T) {
 		t.Fatalf("open alerts %+v", open.Items)
 	}
 	msgs := sink.Wait(1, 10*time.Second)
-	if len(msgs) != 1 || msgs[0].To[0] != "owner@example.com" || !strings.Contains(msgs[0].Data, "Subject: [Meridian] Heartbeat overdue: ops-01") {
+	if len(msgs) != 1 || msgs[0].To[0] != "owner@example.com" || !strings.Contains(msgs[0].Data, "Subject: [Eridian] Heartbeat overdue: ops-01") {
 		t.Fatalf("emails %+v", msgs)
 	}
 	time.Sleep(300 * time.Millisecond) // more samples: still one alert, one email

@@ -1,16 +1,13 @@
 // Small single-series time charts for telemetry (card 36). Missing
 // buckets are gaps, never zero; the latest bucket is partial and drawn
 // dashed. Hover or arrow keys show a value; every chart has a table.
+// Line, fill and tooltip styling is shared with ui/PerformanceChart.
 
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import type { Sample } from "../ui/chartMath";
+import { StatusBadge } from "../ui/components";
 
-export interface Sample {
-  at: string;
-  /** null: no report in the bucket (missing). */
-  value: number | null;
-  /** The first sample after a long silence spans the missing time. */
-  gap?: boolean;
-}
+export type { Sample };
 
 const W = 320;
 const H = 120;
@@ -45,6 +42,7 @@ export function TimeChart({
   bucketSeconds: number;
 }) {
   const id = useId();
+  const fillId = `${id.replace(/[^a-zA-Z0-9]/g, "")}-fill`;
   const [hover, setHover] = useState<number | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const n = samples.length;
@@ -129,6 +127,12 @@ export function TimeChart({
           onKeyDown={onKey}
           onBlur={() => setHover(null)}
         >
+          <defs>
+            <linearGradient id={fillId} x2="0" y2="1">
+              <stop stopColor="var(--chart-fill)" stopOpacity=".42" />
+              <stop offset="1" stopColor="var(--chart-fill)" stopOpacity=".03" />
+            </linearGradient>
+          </defs>
           <line className="chart-grid" x1={PAD.l} x2={W - PAD.r} y1={y(max)} y2={y(max)} />
           <line className="chart-grid" x1={PAD.l} x2={W - PAD.r} y1={y(max / 2)} y2={y(max / 2)} />
           <line className="chart-axis" x1={PAD.l} x2={W - PAD.r} y1={y(0)} y2={y(0)} />
@@ -136,7 +140,7 @@ export function TimeChart({
             s.value === null ? <rect key={i} className="chart-missing" x={x(i) - 1.5} y={PAD.t} width={3} height={H - PAD.t - PAD.b} /> : null,
           )}
           {areas.map((d, i) => (
-            <path key={`a${i}`} className="chart-area" d={d} />
+            <path key={`a${i}`} className="chart-area" d={d} style={{ fill: `url(#${fillId})` }} />
           ))}
           {lines.map((l, i) => (
             <path key={`l${i}`} className={l.partial ? "chart-line partial" : "chart-line"} d={l.d} vectorEffect="non-scaling-stroke" />
@@ -197,5 +201,5 @@ export function TimeChart({
 
 /** A labeled state badge: tone plus text, never color alone. */
 export function StateBadge({ tone, children }: { tone: "good" | "warn" | "bad" | "muted"; children: string }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>;
+  return <StatusBadge tone={tone}>{children}</StatusBadge>;
 }

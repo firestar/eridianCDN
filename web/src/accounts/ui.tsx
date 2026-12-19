@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { ApiError } from "../api/client";
-import type { EffectivePermissions, MeridianEvent, Page } from "../api/types";
+import type { EffectivePermissions, EridianEvent, Page } from "../api/types";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
 import { when } from "../servers/common";
@@ -142,8 +142,8 @@ export function PermissionDelta({ cur, next }: { cur: EffectivePermissions | nul
  * Newest-first access history with "Show older" paging. fetch gets the
  * before cursor (undefined for the first page).
  */
-export function ActivityList({ fetch, label }: { fetch: (before: string | undefined, signal?: AbortSignal) => Promise<Page<MeridianEvent>>; label: string }) {
-  const [items, setItems] = useState<MeridianEvent[]>([]);
+export function ActivityList({ fetch, label }: { fetch: (before: string | undefined, signal?: AbortSignal) => Promise<Page<EridianEvent>>; label: string }) {
+  const [items, setItems] = useState<EridianEvent[]>([]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const [state, setState] = useState<"loading" | "ready" | "more">("loading");
   const [error, setError] = useState<ApiError | null>(null);

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/store"
 )
 
 func TestBuildOrderAndPrepare(t *testing.T) {

@@ -5,8 +5,8 @@ import (
 	"net/url"
 	"regexp"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
 )
 
 // hostRe accepts DNS names and IP literals only, so a forged Host header
@@ -45,8 +45,11 @@ func (s *Service) controllerURL(reqHost string) string {
 }
 
 const (
-	winExe = `& 'C:\Program Files\Meridian\meridian.exe'`
-	winLog = `C:\ProgramData\Meridian\logs\meridian.log`
+	winExe = `& 'C:\Program Files\Eridian\eridian.exe'`
+	winLog = `C:\ProgramData\Eridian\logs\eridian.log`
+	// cliEnvEnrollToken mirrors cli.EnvEnrollToken; kept local so setup
+	// does not depend on the cli package.
+	cliEnvEnrollToken = "ERIDIAN_ENROLL_TOKEN"
 )
 
 // commands returns the copyable CLI commands for w. token is the
@@ -56,6 +59,15 @@ func commands(w *apiv1.SetupWizard, token string) []apiv1.SetupCommand {
 		token = apiv1.SetupTokenPlaceholder
 	}
 	tok := "'" + token + "'"
+	// The token travels in ERIDIAN_ENROLL_TOKEN, never as --token, per
+	// the operator guide. The pasted line can still reach shell history
+	// (and sudo's argv); --token-file avoids both.
+	linuxEnroll := func(flags string) string {
+		return "sudo -u eridian env " + cliEnvEnrollToken + "=" + tok + " eridian enroll" + flags
+	}
+	winEnroll := func(flags string) string {
+		return "$env:" + cliEnvEnrollToken + "=" + tok + "; " + winExe + " enroll" + flags + "; Remove-Item Env:" + cliEnvEnrollToken
+	}
 	cu := w.ControllerURL
 	if cu == "" {
 		cu = "https://<controller>:7404"
@@ -66,24 +78,24 @@ func commands(w *apiv1.SetupWizard, token string) []apiv1.SetupCommand {
 	}
 	if w.NodeListener {
 		add("linux-install", "enroll", "linux", "Install the package as an agent (Debian/Ubuntu; use dnf for .rpm)",
-			"sudo MERIDIAN_ROLES=agent MERIDIAN_CONTROLLER_URL="+cu+" MERIDIAN_NO_START=1 apt-get install -y ./meridian_"+buildinfo.Version()+"_$(dpkg --print-architecture).deb")
+			"sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROLLER_URL="+cu+" ERIDIAN_NO_START=1 apt-get install -y ./eridian_"+buildinfo.Version()+"_$(dpkg --print-architecture).deb")
 		add("linux-enroll", "enroll", "linux", "Enroll with the invitation (runs as the service user)",
-			"sudo -u meridian meridian enroll --token "+tok)
+			linuxEnroll(""))
 		add("linux-start", "enroll", "linux", "Start the agent; it collects its certificate after approval",
-			"sudo systemctl start meridian")
+			"sudo systemctl start eridian")
 		add("windows-install", "enroll", "windows", "Install the MSI as an agent (PowerShell as Administrator)",
-			"msiexec /i Meridian-Node-"+buildinfo.Version()+"-x64.msi /qn /l*v install.log ROLES=agent CONTROLLER_URL="+cu+" START_SERVICE=0")
+			"msiexec /i Eridian-Node-"+buildinfo.Version()+"-x64.msi /qn /l*v install.log ROLES=agent CONTROLLER_URL="+cu+" START_SERVICE=0")
 		add("windows-enroll", "enroll", "windows", "Enroll with the invitation",
-			winExe+" enroll --token "+tok)
+			winEnroll(""))
 		add("windows-start", "enroll", "windows", "Start the agent service",
 			winExe+" service start")
 	}
 	add("linux-identity", "validate", "linux", "Print this server's key fingerprint; it must equal the one you approve",
-		"sudo -u meridian meridian identity")
+		"sudo -u eridian eridian identity")
 	add("linux-status", "validate", "linux", "Show enrollment, certificate and control-stream state",
-		"sudo -u meridian meridian node status")
+		"sudo -u eridian eridian node status")
 	add("linux-logs", "validate", "linux", "Recent agent log",
-		"sudo journalctl -u meridian -n 50 --no-pager")
+		"sudo journalctl -u eridian -n 50 --no-pager")
 	add("windows-identity", "validate", "windows", "Print this server's key fingerprint",
 		winExe+" identity")
 	add("windows-status", "validate", "windows", "Show enrollment, certificate and control-stream state",
@@ -91,12 +103,12 @@ func commands(w *apiv1.SetupWizard, token string) []apiv1.SetupCommand {
 	add("windows-logs", "validate", "windows", "Recent agent log",
 		"Get-Content '"+winLog+"' -Tail 50")
 	add("setup-url", "recovery", "linux", "Print the console address again (on the controller)",
-		"sudo meridian setup-url")
+		"sudo eridian setup-url")
 	add("config-validate", "recovery", "linux", "Check a configuration file and list every problem",
-		"sudo meridian config validate")
+		"sudo eridian config validate")
 	add("linux-reenroll", "recovery", "linux", "Discard a revoked, cloned or foreign identity and enroll again (new invitation)",
-		"sudo -u meridian meridian enroll --force --token "+tok)
+		linuxEnroll(" --force"))
 	add("windows-reenroll", "recovery", "windows", "Discard a stale identity and enroll again (new invitation)",
-		winExe+" enroll --force --token "+tok)
+		winEnroll(" --force"))
 	return out
 }

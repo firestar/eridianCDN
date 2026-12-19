@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -20,14 +21,14 @@ import (
 
 // Cloud schemas.
 const (
-	SchemaCloudProvider         = "meridian.cloud_provider/v1"
-	SchemaCloudAccount          = "meridian.cloud_account/v1"
-	SchemaCloudAccountRequest   = "meridian.cloud_account_request/v1"
-	SchemaCloudCatalog          = "meridian.cloud_catalog/v1"
-	SchemaCloudProvisionRequest = "meridian.cloud_provision_request/v1"
-	SchemaCloudEstimate         = "meridian.cloud_estimate/v1"
-	SchemaCloudProvision        = "meridian.cloud_provision/v1"
-	SchemaCloudServer           = "meridian.cloud_server/v1"
+	SchemaCloudProvider         = "eridian.cloud_provider/v1"
+	SchemaCloudAccount          = "eridian.cloud_account/v1"
+	SchemaCloudAccountRequest   = "eridian.cloud_account_request/v1"
+	SchemaCloudCatalog          = "eridian.cloud_catalog/v1"
+	SchemaCloudProvisionRequest = "eridian.cloud_provision_request/v1"
+	SchemaCloudEstimate         = "eridian.cloud_estimate/v1"
+	SchemaCloudProvision        = "eridian.cloud_provision/v1"
+	SchemaCloudServer           = "eridian.cloud_server/v1"
 )
 
 // Cloud resource kinds.
@@ -98,7 +99,7 @@ func validOptionID(s string) bool {
 }
 
 // CloudProviderInfo lists a provider as shown to operators
-// (meridian.cloud_provider/v1, GET /api/v1/cloud-providers): whether this
+// (eridian.cloud_provider/v1, GET /api/v1/cloud-providers): whether this
 // build has its adapter and which credential references are configured for
 // it (names only).
 type CloudProviderInfo struct {
@@ -140,17 +141,21 @@ type CloudAccessCheck struct {
 	Error     string   `json:"error,omitempty"` // non-secret
 }
 
-// CloudAccount is a provider account reference (meridian.cloud_account/v1,
+// CloudAccount is a provider account reference (eridian.cloud_account/v1,
 // resource kind "cloud_account", ID cacct_...).
 type CloudAccount struct {
-	Schema        string             `json:"schema"`
-	ID            string             `json:"id"`
-	Revision      uint64             `json:"revision"`
-	Provider      CloudProvider      `json:"provider"`
-	Name          string             `json:"name"` // display name, unique per provider (case-insensitive)
-	CredentialRef string             `json:"credential_ref"`
-	Status        CloudAccountStatus `json:"status"`
-	LastCheck     *CloudAccessCheck  `json:"last_check,omitempty"`
+	Schema        string        `json:"schema"`
+	ID            string        `json:"id"`
+	Revision      uint64        `json:"revision"`
+	Provider      CloudProvider `json:"provider"`
+	Name          string        `json:"name"` // display name, unique per provider (case-insensitive)
+	CredentialRef string        `json:"credential_ref"`
+	// CredentialSource is where the credential_ref resolves: "config"
+	// (controller.cloud.credentials) or "console" (entered in the console,
+	// stored on the controller; rotatable). Derived, responses only.
+	CredentialSource CloudCredentialSource `json:"credential_source,omitempty"`
+	Status           CloudAccountStatus    `json:"status"`
+	LastCheck        *CloudAccessCheck     `json:"last_check,omitempty"`
 	// DependentServers counts servers created through this account whose
 	// instance may still exist (derived, responses only).
 	DependentServers int `json:"dependent_servers"`
@@ -195,6 +200,9 @@ func (a *CloudAccount) Validate() error {
 }
 
 // CloudAccountRequest connects an account (POST /api/v1/cloud-accounts).
+// CredentialRef names a configured credential (controller.cloud.credentials)
+// or a stored credential entered in the console (POST /api/v1/credentials
+// with kind cloud.aws|cloud.azure|cloud.gcp; ref = its scred_ ID).
 type CloudAccountRequest struct {
 	Schema        string        `json:"schema"`
 	Provider      CloudProvider `json:"provider"`
@@ -217,6 +225,153 @@ func (r *CloudAccountRequest) Validate() error {
 		return Errorf(CodeInvalidArgument, "credential_ref %q: 1-63 lowercase letters, digits, '.', '_' or '-'", r.CredentialRef).WithField("credential_ref")
 	}
 	return nil
+}
+
+// CloudCredentialSource says where a credential_ref is defined.
+type CloudCredentialSource string
+
+const (
+	CredentialFromConfig  CloudCredentialSource = "config"
+	CredentialFromConsole CloudCredentialSource = "console" // a stored credential (internal/secrets)
+)
+
+// Stored-credential kinds for cloud accounts; their data is the matching
+// secret type below.
+const (
+	CredentialKindAWS   = "cloud.aws"
+	CredentialKindAzure = "cloud.azure"
+	CredentialKindGCP   = "cloud.gcp"
+)
+
+// CloudCredentialKind maps a provider to its stored-credential kind (""
+// when the provider has none).
+func CloudCredentialKind(p CloudProvider) string {
+	switch p {
+	case CloudAWS:
+		return CredentialKindAWS
+	case CloudAzure:
+		return CredentialKindAzure
+	case CloudGCP:
+		return CredentialKindGCP
+	}
+	return ""
+}
+
+// CloudAWSSecret is an IAM user access key (kind cloud.aws; card 31 file
+// format).
+type CloudAWSSecret struct {
+	AccessKeyID     string `json:"access_key_id"`
+	SecretAccessKey string `json:"secret_access_key"`
+	// SessionToken is for temporary keys; they stop working when they
+	// expire, so long-lived IAM user keys are recommended.
+	SessionToken string `json:"session_token,omitempty"`
+	// Regions limits the catalog (default: every enabled region).
+	Regions []string `json:"regions,omitempty"`
+}
+
+// CloudAzureSecret is a service principal with a client secret (kind
+// cloud.azure; card 32).
+type CloudAzureSecret struct {
+	TenantID       string   `json:"tenant_id"`
+	ClientID       string   `json:"client_id"`
+	ClientSecret   string   `json:"client_secret"`
+	SubscriptionID string   `json:"subscription_id,omitempty"`
+	ResourceGroup  string   `json:"resource_group"`
+	Locations      []string `json:"locations,omitempty"`
+}
+
+// CloudGCPSecret is a service account JSON key file, pasted whole (kind
+// cloud.gcp; card 33).
+type CloudGCPSecret struct {
+	ServiceAccountKey string   `json:"service_account_key"`
+	Zones             []string `json:"zones,omitempty"`
+}
+
+// MaxCloudSecretKey bounds a pasted GCP key file.
+const MaxCloudSecretKey = 16 << 10
+
+var (
+	awsKeyIDRe    = regexp.MustCompile(`^[A-Z0-9]{16,128}$`)
+	guidRe        = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	azureTenantRe = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[a-z0-9][a-z0-9.-]{1,250}\.[a-z]{2,})$`)
+	azureRGRe     = regexp.MustCompile(`^[A-Za-z0-9._()-]{0,89}[A-Za-z0-9_()-]$`)
+	cloudPlaceRe  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,39}$`)
+)
+
+// secretField names a field of the stored-credential data ("data.<name>");
+// messages never carry values.
+func secretField(name, why string) *Error {
+	f := "data." + name
+	return Errorf(CodeInvalidArgument, "%s: %s", f, why).WithField(f)
+}
+
+func validPlaces(field string, list []string) error {
+	if len(list) > 64 {
+		return secretField(field, "at most 64 entries")
+	}
+	for _, s := range list {
+		if !cloudPlaceRe.MatchString(s) {
+			return secretField(field, "entries must be provider region, location or zone names")
+		}
+	}
+	return nil
+}
+
+// Validate checks the AWS key's shape.
+func (a *CloudAWSSecret) Validate() error {
+	switch {
+	case !awsKeyIDRe.MatchString(a.AccessKeyID):
+		return secretField("access_key_id", "16-128 uppercase letters and digits (for example AKIA...)")
+	case len(a.SecretAccessKey) < 16 || len(a.SecretAccessKey) > 256 || strings.ContainsAny(a.SecretAccessKey, " \r\n\t"):
+		return secretField("secret_access_key", "required, 16-256 characters without spaces")
+	case len(a.SessionToken) > 4096 || strings.ContainsAny(a.SessionToken, " \r\n\t"):
+		return secretField("session_token", "at most 4096 characters without spaces")
+	}
+	return validPlaces("regions", a.Regions)
+}
+
+// Validate checks the Azure service principal's shape.
+func (a *CloudAzureSecret) Validate() error {
+	switch {
+	case !azureTenantRe.MatchString(a.TenantID):
+		return secretField("tenant_id", "directory (tenant) ID GUID or domain")
+	case !guidRe.MatchString(a.ClientID):
+		return secretField("client_id", "application (client) ID GUID")
+	case len(a.ClientSecret) < 8 || len(a.ClientSecret) > 1024 || strings.ContainsAny(a.ClientSecret, "\r\n"):
+		return secretField("client_secret", "required, 8-1024 characters on one line")
+	case a.SubscriptionID != "" && !guidRe.MatchString(a.SubscriptionID):
+		return secretField("subscription_id", "subscription ID GUID")
+	case !azureRGRe.MatchString(a.ResourceGroup):
+		return secretField("resource_group", "name of an existing resource group")
+	}
+	return validPlaces("locations", a.Locations)
+}
+
+// Validate checks the GCP key file's shape.
+func (g *CloudGCPSecret) Validate() error {
+	if len(g.ServiceAccountKey) > MaxCloudSecretKey {
+		return secretField("service_account_key", "key file is larger than 16 KiB")
+	}
+	var k struct {
+		Type        string `json:"type"`
+		ProjectID   string `json:"project_id"`
+		PrivateKey  string `json:"private_key"`
+		ClientEmail string `json:"client_email"`
+	}
+	if err := json.Unmarshal([]byte(g.ServiceAccountKey), &k); err != nil {
+		return secretField("service_account_key", "paste the whole service account JSON key file")
+	}
+	switch {
+	case k.Type != "service_account":
+		return secretField("service_account_key", `type must be "service_account" (a service account key file)`)
+	case k.ClientEmail == "" || !strings.Contains(k.ClientEmail, "@"):
+		return secretField("service_account_key", "client_email missing")
+	case k.ProjectID == "":
+		return secretField("service_account_key", "project_id missing")
+	case !strings.Contains(k.PrivateKey, "PRIVATE KEY-----"):
+		return secretField("service_account_key", "private_key missing")
+	}
+	return validPlaces("zones", g.Zones)
 }
 
 // CloudOption is one selectable catalog entry (image, network). Regions,
@@ -298,7 +453,7 @@ func (d CloudDisk) MonthlyUSDMicros(gib int) (int64, bool) {
 }
 
 // CloudCatalog is what an account can provision
-// (meridian.cloud_catalog/v1, GET /api/v1/cloud-accounts/{id}/catalog).
+// (eridian.cloud_catalog/v1, GET /api/v1/cloud-accounts/{id}/catalog).
 type CloudCatalog struct {
 	Schema    string        `json:"schema"`
 	AccountID string        `json:"account_id"`
@@ -465,7 +620,7 @@ func (r *CloudProvisionRequest) Prefix() string {
 }
 
 // CloudEstimate is the monthly cost of a provisioning request
-// (meridian.cloud_estimate/v1). Amounts are micro-USD, excluding traffic.
+// (eridian.cloud_estimate/v1). Amounts are micro-USD, excluding traffic.
 type CloudEstimate struct {
 	Schema    string        `json:"schema"`
 	AccountID string        `json:"account_id"`
@@ -541,7 +696,7 @@ func (s CloudServerState) MayExist() bool {
 	return s != CloudServerPending && s != CloudServerDeleted
 }
 
-// CloudServer is one server of a provision (meridian.cloud_server/v1 when
+// CloudServer is one server of a provision (eridian.cloud_server/v1 when
 // listed as an account dependent).
 type CloudServer struct {
 	Schema      string `json:"schema,omitempty"` // set in dependent listings only
@@ -575,7 +730,7 @@ type CloudServer struct {
 	SetupError string `json:"setup_error,omitempty"`
 }
 
-// CloudProvision is one provisioning request (meridian.cloud_provision/v1,
+// CloudProvision is one provisioning request (eridian.cloud_provision/v1,
 // resource kind "cloud_provision", ID cprv_...). It never carries
 // credentials or invitation tokens.
 type CloudProvision struct {

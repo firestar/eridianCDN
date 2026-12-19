@@ -11,13 +11,14 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
 )
 
-// writeEvidence stores v as <MERIDIAN_EVIDENCE_DIR>/<name>.json when set.
+// writeEvidence stores v as <ERIDIAN_EVIDENCE_DIR>/<name>.json when set.
 func writeEvidence(t *testing.T, name string, v any) {
 	t.Helper()
-	dir := os.Getenv("MERIDIAN_EVIDENCE_DIR")
+	dir := config.Env(nil, "EVIDENCE_DIR")
 	if dir == "" {
 		return
 	}
@@ -38,7 +39,7 @@ func startReplicator(t *testing.T, b *node, sh apiv1.NodeShare) *Replicator {
 		Node: apiv1.NodeIdentity{ID: b.id, Membership: apiv1.MembershipApproved}, Shares: []apiv1.NodeShare{sh}}}
 	r := &Replicator{Creds: b.creds, Snapshots: snap, Shares: b.shares, Inventory: staticIndex{b.ix},
 		StatePath: filepath.Join(t.TempDir(), StateFile), MinFree: 1}
-	if os.Getenv("MERIDIAN_DEBUG") != "" {
+	if config.Env(nil, "DEBUG") != "" {
 		r.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -64,7 +65,7 @@ func TestReplicationScale(t *testing.T) {
 		t.Skip("scale test")
 	}
 	big, bigSize, small := 4, 4<<20, 300
-	if os.Getenv("MERIDIAN_SCALE") != "" {
+	if config.Env(nil, "SCALE") != "" {
 		big, bigSize, small = 16, 16<<20, 5000
 	}
 	const receivers = 3

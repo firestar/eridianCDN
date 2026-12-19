@@ -56,7 +56,7 @@ func ChunkSize(size int64) int64 {
 }
 
 // FileManifest describes one file version for a chunked transfer
-// (meridian.file_manifest/v1): its size, content hash and the SHA-256 of
+// (eridian.file_manifest/v1): its size, content hash and the SHA-256 of
 // every ChunkSize slice in order (the last may be shorter).
 type FileManifest struct {
 	Schema    string    `json:"schema"`

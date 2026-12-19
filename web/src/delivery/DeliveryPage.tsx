@@ -1,8 +1,10 @@
 // Delivery section (cards 17, 29): publish a share or proxy origin as a
-// service, manage origins, domains and certificates, roll out changes in
-// stages, route services through zone lookups and test URLs end to end
-// (with failure simulations). Tabs are addressed by hash like the Servers
-// views, so console search lands on them.
+// service, manage origins, domains and certificates and roll out changes in
+// stages. The service list comes first; ?service=… on the Services tab opens
+// one service as a detail page. Tabs are addressed by hash like the Servers
+// views, so console search lands on them. Zone routing and URL tests live on
+// the Zones page (ZonesPage.tsx); old /delivery#zones and #test links
+// redirect there.
 
 import { useCallback, useEffect, useState, type Ref } from "react";
 import { can } from "../access";
@@ -10,31 +12,34 @@ import type { ApiError } from "../api/client";
 import type { Session } from "../api/types";
 import { ErrorState } from "../components/States";
 import type { Section } from "../nav";
-import { PageHeading } from "../pages";
-import { linkHandler, useLocation } from "../router";
+import { linkHandler, navigate, useLocation } from "../router";
 import { useLabels } from "../servers/common";
 import { toApiError } from "../setup";
-import { delivery, type Certificate, type DeliveryService, type ZoneRoute } from "./api";
+import { PageHeader } from "../ui";
+import { delivery, type Certificate, type DeliveryService, type ServiceRate, type ZoneRoute } from "./api";
+import "./delivery.css";
 import { DomainsView } from "./Domains";
 import { OriginsView } from "./Origins";
 import { RolloutsView } from "./Rollouts";
-import { RouteTestView } from "./RouteTest";
-import { ServicesView } from "./Services";
-import { ZonesView } from "./Zones";
+import { ServiceDetail, ServicesView } from "./Services";
+import { DELIVERY, ZONES } from "./serviceModel";
 
-export const DELIVERY = "/delivery";
+export { DELIVERY, ZONES };
+
+/** Delivery hashes that moved to the Zones page. */
+const MOVED = ["zones", "test"];
 
 const tabs = [
   { id: "services", title: "Services" },
   { id: "origins", title: "Origins" },
   { id: "domains", title: "Domains" },
   { id: "rollouts", title: "Rollouts" },
-  { id: "zones", title: "Zones" },
-  { id: "test", title: "Test a URL" },
 ] as const;
 
 export interface DeliveryData {
   services: DeliveryService[];
+  /** Request rate and egress per service ID; absent for services with no reported usage. */
+  rates: Record<string, ServiceRate>;
   zones: ZoneRoute[];
   certificates: Certificate[];
   error: ApiError | null;
@@ -43,8 +48,15 @@ export interface DeliveryData {
   serviceName: (id: string) => string;
 }
 
-function useDelivery(readsZones: boolean): DeliveryData {
-  const [data, setData] = useState<{ services: DeliveryService[]; zones: ZoneRoute[]; certificates: Certificate[] }>({ services: [], zones: [], certificates: [] });
+interface Loaded {
+  services: DeliveryService[];
+  rates: Record<string, ServiceRate>;
+  zones: ZoneRoute[];
+  certificates: Certificate[];
+}
+
+export function useDelivery(readsZones: boolean): DeliveryData {
+  const [data, setData] = useState<Loaded>({ services: [], rates: {}, zones: [], certificates: [] });
   const [error, setError] = useState<ApiError | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [nonce, setNonce] = useState(0);
@@ -52,14 +64,15 @@ function useDelivery(readsZones: boolean): DeliveryData {
     const ctl = new AbortController();
     // Zones are infrastructure (cluster.read); customer-scoped members see services only.
     Promise.all([
-      delivery.services(ctl.signal),
+      delivery.servicesWithRates(ctl.signal),
       readsZones ? delivery.zones(ctl.signal) : Promise.resolve([]),
       delivery.certificates(ctl.signal),
     ]).then(
-      ([services, zones, certificates]) => {
+      ([{ services, rates }, zones, certificates]) => {
         if (ctl.signal.aborted) return;
         setData({
           services: services.sort((a, b) => a.name.localeCompare(b.name)),
+          rates,
           zones: zones.sort((a, b) => a.hostname.localeCompare(b.hostname)),
           certificates: certificates.sort((a, b) => a.name.localeCompare(b.name)),
         });
@@ -83,14 +96,35 @@ export function DeliveryPage({ section, session, headingRef }: { section: Sectio
   const labels = useLabels();
   const readsZones = can(session, "cluster.read");
   const data = useDelivery(readsZones);
-  const shown = tabs.filter((t) => readsZones || (t.id !== "zones" && t.id !== "test"));
-  const tab = shown.find((t) => t.id === loc.hash)?.id ?? "services";
+  const moved = readsZones && MOVED.includes(loc.hash);
+  useEffect(() => {
+    if (moved) navigate(`${ZONES}${loc.search ? `?${loc.search}` : ""}#${loc.hash}`, { replace: true });
+  }, [moved, loc.search, loc.hash]);
+  const tab = tabs.find((t) => t.id === loc.hash)?.id ?? "services";
   const q = new URLSearchParams(loc.search);
+  if (moved) return null;
+  const serviceId = q.get("service") ?? "";
+  // Deep links (?service=…) from servers, shares and audit open the service itself.
+  const detail = tab === "services" && serviceId ? data.services.find((s) => s.id === serviceId) : undefined;
+  const errors = (
+    <>
+      {data.error ? <ErrorState error={data.error} onRetry={data.reload} /> : null}
+      {labels.error ? <ErrorState error={labels.error} onRetry={labels.reload} /> : null}
+    </>
+  );
+  if (detail) {
+    return (
+      <>
+        {errors}
+        <ServiceDetail key={detail.id} s={detail} session={session} labels={labels} data={data} headingRef={headingRef} />
+      </>
+    );
+  }
   return (
     <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
+      <PageHeader ref={headingRef} title={section.title} summary={section.summary} />
       <nav className="tabs" aria-label="Delivery views">
-        {shown.map((t) => {
+        {tabs.map((t) => {
           const href = `${DELIVERY}#${t.id}`;
           return (
             <a key={t.id} href={href} aria-current={tab === t.id ? "page" : undefined} onClick={linkHandler(href)}>
@@ -99,14 +133,11 @@ export function DeliveryPage({ section, session, headingRef }: { section: Sectio
           );
         })}
       </nav>
-      {data.error ? <ErrorState error={data.error} onRetry={data.reload} /> : null}
-      {labels.error ? <ErrorState error={labels.error} onRetry={labels.reload} /> : null}
-      {tab === "services" ? <ServicesView session={session} labels={labels} data={data} focusId={q.get("service") ?? ""} /> : null}
+      {errors}
+      {tab === "services" ? <ServicesView session={session} labels={labels} data={data} focusId={serviceId} /> : null}
       {tab === "origins" ? <OriginsView session={session} labels={labels} data={data} /> : null}
       {tab === "domains" ? <DomainsView session={session} data={data} /> : null}
-      {tab === "rollouts" ? <RolloutsView session={session} labels={labels} data={data} draftId={q.get("draft") ?? ""} serviceId={q.get("service") ?? ""} /> : null}
-      {tab === "zones" ? <ZonesView session={session} labels={labels} data={data} serviceId={q.get("service") ?? ""} /> : null}
-      {tab === "test" ? <RouteTestView labels={labels} data={data} initialZone={q.get("zone") ?? ""} initialPath={q.get("path") ?? ""} /> : null}
+      {tab === "rollouts" ? <RolloutsView session={session} labels={labels} data={data} draftId={q.get("draft") ?? ""} serviceId={serviceId} /> : null}
     </>
   );
 }

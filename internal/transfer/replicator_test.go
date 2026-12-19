@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func runReplicator(t *testing.T, b *node, sh apiv1.NodeShare) *Replicator {
@@ -295,7 +295,7 @@ func TestStateInventoryApply(t *testing.T) {
 	share, peer := apiv1.NewID(apiv1.PrefixShare), apiv1.NewID(apiv1.PrefixNode)
 	h := "sha256:" + strings.Repeat("0", 64)
 	doc := func(full bool, gen, base uint64, entries string) string {
-		b := `{"schema":"meridian.inventory/v1","node_id":"` + peer + `","share_id":"` + share + `","generation":` + itoa(gen)
+		b := `{"schema":"eridian.inventory/v1","node_id":"` + peer + `","share_id":"` + share + `","generation":` + itoa(gen)
 		if full {
 			b += `,"full":true`
 		} else {

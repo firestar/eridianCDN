@@ -7,11 +7,11 @@ import "fmt"
 
 // Fleet schema identifiers.
 const (
-	SchemaFleetNode            = "meridian.fleet_node/v1"
-	SchemaFleetPage            = "meridian.fleet_page/v1"
-	SchemaFleetAction          = "meridian.fleet_action/v1"
-	SchemaFleetActionResult    = "meridian.fleet_action_result/v1"
-	SchemaNodeServicePlacement = "meridian.node_service_placement/v1"
+	SchemaFleetNode            = "eridian.fleet_node/v1"
+	SchemaFleetPage            = "eridian.fleet_page/v1"
+	SchemaFleetAction          = "eridian.fleet_action/v1"
+	SchemaFleetActionResult    = "eridian.fleet_action_result/v1"
+	SchemaNodeServicePlacement = "eridian.node_service_placement/v1"
 )
 
 // Fleet limits.
@@ -27,7 +27,7 @@ const (
 // FleetSiteNone filters nodes without a site (site=none).
 const FleetSiteNone = "none"
 
-// FleetNode is one inventory row (meridian.fleet_node/v1): the node, its
+// FleetNode is one inventory row (eridian.fleet_node/v1): the node, its
 // live health and how many share memberships it holds.
 type FleetNode struct {
 	Schema string       `json:"schema"`
@@ -53,7 +53,7 @@ type FleetCounts struct {
 	Unknown        int `json:"unknown"`
 }
 
-// FleetPage is GET /api/v1/fleet (meridian.fleet_page/v1). Items are sorted
+// FleetPage is GET /api/v1/fleet (eridian.fleet_page/v1). Items are sorted
 // by name then ID; NextCursor is opaque and empty on the last page.
 type FleetPage struct {
 	Schema     string      `json:"schema"`
@@ -175,7 +175,7 @@ type FleetActionTarget struct {
 }
 
 // FleetAction applies one operation to many nodes
-// (meridian.fleet_action/v1, POST /api/v1/fleet/actions). Each node is
+// (eridian.fleet_action/v1, POST /api/v1/fleet/actions). Each node is
 // changed independently with its own revision check; one failure does not
 // stop the others.
 type FleetAction struct {
@@ -245,7 +245,7 @@ type FleetActionItem struct {
 	Error  *Error `json:"error,omitempty"`
 }
 
-// FleetActionResult reports a bulk action (meridian.fleet_action_result/v1),
+// FleetActionResult reports a bulk action (eridian.fleet_action_result/v1),
 // items in request order.
 type FleetActionResult struct {
 	Schema    string            `json:"schema"`
@@ -256,7 +256,7 @@ type FleetActionResult struct {
 }
 
 // NodeServicePlacement is how one published service selecting a node
-// treats it (meridian.node_service_placement/v1,
+// treats it (eridian.node_service_placement/v1,
 // GET /api/v1/nodes/{id}/services).
 type NodeServicePlacement struct {
 	Schema      string      `json:"schema"`

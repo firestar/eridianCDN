@@ -1,4 +1,4 @@
-import { forwardRef, type Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { can } from "./access";
 import { api } from "./api/client";
 import type { Session, VersionInfo } from "./api/types";
@@ -7,51 +7,32 @@ import { ops } from "./ops/api";
 import { eventSummary, subjectHref } from "./ops/model";
 import { useApi, type Connection } from "./hooks";
 import type { Section } from "./nav";
-import { FleetOverview } from "./network/FleetOverview";
+import { Entry, EntryList, FleetOverview } from "./network/FleetOverview";
 import { linkHandler } from "./router";
 import { useLabels } from "./servers/common";
+import { Card, PageHeader, StatusDot, utcClock, type Tone } from "./ui";
 
-export const PageHeading = forwardRef<HTMLHeadingElement, { title: string; summary?: string }>(function PageHeading(
-  { title, summary },
-  ref,
-) {
-  return (
-    <div className="page-head">
-      <h1 ref={ref} tabIndex={-1}>
-        {title}
-      </h1>
-      {summary ? <p className="muted">{summary}</p> : null}
-    </div>
-  );
-});
+/** Page title row; the shared PageHeader (title, summary, back, actions). */
+export const PageHeading = PageHeader;
 
+/** Build facts of the controller. Wire schema names are internal and never listed. */
 function VersionPanel({ v }: { v: VersionInfo }) {
+  const built = Date.parse(v.build_date);
   const rows: [string, string][] = [
     ["Version", v.version],
-    ["Commit", v.commit],
-    ["Built", v.build_date],
+    ["Commit", v.commit.slice(0, 12)],
+    ["Built", Number.isNaN(built) ? v.build_date : new Date(built).toLocaleDateString()],
     ["Platform", `${v.platform.os}/${v.platform.arch}`],
-    ["Go", v.go_version],
     ["API", v.api_version],
   ];
   return (
-    <dl className="kv">
+    <dl className="kv compact">
       {rows.map(([k, val]) => (
         <div key={k}>
           <dt>{k}</dt>
           <dd>{val || "—"}</dd>
         </div>
       ))}
-      <div>
-        <dt>Schemas</dt>
-        <dd>
-          <ul className="chips" aria-label="Supported schemas">
-            {v.schemas.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ul>
-        </dd>
-      </div>
     </dl>
   );
 }
@@ -63,9 +44,44 @@ const connLabel: Record<Connection["kind"], string> = {
   unreachable: "Unreachable",
   offline: "Browser offline",
 };
+const connTone: Record<Connection["kind"], Tone> = {
+  connecting: "muted",
+  ok: "good",
+  degraded: "warn",
+  unreachable: "bad",
+  offline: "bad",
+};
+
+/** Small card: controller health and the build it runs. */
+function ControllerCard({ conn, recheck }: { conn: Connection; recheck: () => void }) {
+  const [version, reload] = useApi((signal) => api.version(signal));
+  return (
+    <Card
+      title="Controller"
+      titleId="area-controller"
+      actions={
+        <StatusDot tone={connTone[conn.kind]}>
+          {connLabel[conn.kind]}
+          {conn.kind === "degraded" ? ` · ${conn.health.status}` : ""}
+        </StatusDot>
+      }
+    >
+      {version.state === "loading" ? <Loading label="Loading controller build" /> : null}
+      {version.state === "error" ? (
+        <ErrorState
+          error={version.error}
+          onRetry={() => {
+            reload();
+            recheck();
+          }}
+        />
+      ) : null}
+      {version.state === "ready" ? <VersionPanel v={version.data} /> : null}
+    </Card>
+  );
+}
 
 export function Overview({
-  section,
   session,
   conn,
   recheck,
@@ -77,102 +93,93 @@ export function Overview({
   recheck: () => void;
   headingRef: Ref<HTMLHeadingElement>;
 }) {
-  const [version, reload] = useApi((signal) => api.version(signal));
   const fleet = can(session, "cluster.read");
   const edit = can(session, "cluster.edit");
+  const controller = <ControllerCard conn={conn} recheck={recheck} />;
+  const activity = can(session, "audit.read") ? <RecentActivity /> : null;
   return (
     <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
-      {edit ? (
-        <div className="actions page-actions" aria-label="Quick actions" role="group">
-          <a className="button" href="/servers#enrollment" onClick={linkHandler("/servers#enrollment")}>
-            Add server
-          </a>
-          <a className="button primary" href="/shares#create" onClick={linkHandler("/shares#create")}>
-            Create share
-          </a>
+      <PageHeading
+        ref={headingRef}
+        title="Cluster overview"
+        actions={
+          edit ? (
+            <>
+              <a className="button" href="/servers#enrollment" onClick={linkHandler("/servers#enrollment")}>
+                Add server
+              </a>
+              <a className="button primary" href="/shares#create" onClick={linkHandler("/shares#create")}>
+                + Create share
+              </a>
+            </>
+          ) : undefined
+        }
+      />
+      {fleet ? (
+        <FleetPanels session={session} controller={controller} activity={activity} />
+      ) : (
+        <div className="ov">
+          <div className="ov-cols">
+            <div className="ov-col">{activity}</div>
+            <div className="ov-col">{controller}</div>
+          </div>
         </div>
-      ) : null}
-      {fleet ? <FleetPanels /> : null}
-      <div className="grid">
-        <section className="panel" aria-labelledby="area-controller">
-          <h2 id="area-controller" tabIndex={-1}>
-            Controller status
-          </h2>
-          <p className="health-line">
-            Health: <span className={`dot dot-${conn.kind}`} aria-hidden="true" />
-            <strong>{connLabel[conn.kind]}</strong>
-            {conn.kind === "ok" || conn.kind === "degraded" ? <span className="muted"> · {conn.health.status}</span> : null}
-          </p>
-          {version.state === "loading" ? <Loading label="Loading controller build" /> : null}
-          {version.state === "error" ? (
-            <ErrorState
-              error={version.error}
-              onRetry={() => {
-                reload();
-                recheck();
-              }}
-            />
-          ) : null}
-          {version.state === "ready" ? <VersionPanel v={version.data} /> : null}
-        </section>
-        {can(session, "audit.read") ? <RecentActivity /> : null}
-      </div>
+      )}
     </>
   );
 }
 
-/** Latest audit events with links to their subjects (preview "Recent activity"). */
+/** Latest audit events with links to their subjects (design "Recent activity"). */
 function RecentActivity() {
   const [events, reload] = useApi((signal) => ops.audit({}, undefined, signal));
   const href = "/operations#audit";
   return (
-    <section className="panel stack" aria-labelledby="area-activity">
-      <h2 id="area-activity" tabIndex={-1}>
-        Recent activity
-      </h2>
+    <Card
+      title="Recent activity"
+      titleId="area-activity"
+      flush
+      actions={
+        <a href={href} onClick={linkHandler(href)}>
+          View audit log
+        </a>
+      }
+    >
       {events.state === "loading" ? <Loading label="Loading activity" /> : null}
       {events.state === "error" ? <ErrorState error={events.error} onRetry={reload} /> : null}
       {events.state === "ready" && events.data.items.length === 0 ? <Empty title="No activity yet" /> : null}
       {events.state === "ready" && events.data.items.length ? (
-        <ul className="link-list">
+        <EntryList label="Recent activity">
           {events.data.items.slice(0, 6).map((ev) => {
             const s = eventSummary(ev);
             // Job events read "Succeeded" on a job timeline; name the job here.
             const title = ev.type.startsWith("job.") ? `Job ${s.title.charAt(0).toLowerCase()}${s.title.slice(1)}` : s.title;
-            const to = subjectHref(ev.subject);
+            const at = new Date(ev.time);
             return (
-              <li key={ev.id}>
-                {to ? (
-                  <a href={to} onClick={linkHandler(to)}>
-                    {title}
-                  </a>
-                ) : (
-                  title
-                )}{" "}
-                <span className="muted small">
-                  <time dateTime={ev.time}>{new Date(ev.time).toLocaleString()}</time>
-                  {s.detail ? ` · ${s.detail}` : ""}
-                </span>
-              </li>
+              <Entry
+                key={ev.id}
+                {...(subjectHref(ev.subject) ? { to: subjectHref(ev.subject) } : {})}
+                tone={s.bad ? "bad" : "muted"}
+                title={title}
+                detail={
+                  <>
+                    <time dateTime={ev.time} title={at.toLocaleString()}>
+                      {at.toISOString().slice(0, 10)} {utcClock(at)} UTC
+                    </time>
+                    {s.detail ? ` · ${s.detail}` : ""}
+                  </>
+                }
+              />
             );
           })}
-        </ul>
+        </EntryList>
       ) : null}
-      <a href={href} onClick={linkHandler(href)}>
-        View audit log
-      </a>
-    </section>
+    </Card>
   );
 }
 
-function FleetPanels() {
+function FleetPanels({ session, controller, activity }: { session: Session; controller: ReactNode; activity: ReactNode }) {
   const labels = useLabels();
-  return (
-    <div className="stack wide overview-fleet">
-      <FleetOverview labels={labels} />
-    </div>
-  );
+  return <FleetOverview labels={labels} session={session} controller={controller} activity={activity} />;
 }
 
 export function SectionPage({ section, headingRef }: { section: Section; headingRef: Ref<HTMLHeadingElement> }) {

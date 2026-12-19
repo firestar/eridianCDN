@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
-	"meridian/internal/inventory"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
+	"eridian/internal/inventory"
+	"eridian/internal/store"
 )
 
 const pass = "correct horse battery staple"
@@ -240,7 +240,7 @@ func TestVerifyRejectsDamage(t *testing.T) {
 	db.Close()
 	st, _ := store.Inspect(ctx, snap)
 	m := apiv1.BackupManifest{Schema: apiv1.SchemaBackupManifest, Kind: apiv1.BackupFull, CreatedAt: time.Now().UTC(),
-		MeridianVersion: "test", SchemaVersion: st.Version, Migrations: st.Applied}
+		EridianVersion: "test", SchemaVersion: st.Version, Migrations: st.Applied}
 	ms := []member{{name: memberDB, path: snap}}
 	f, _ := digest(ms[0])
 	m.Files = []apiv1.BackupFile{f}

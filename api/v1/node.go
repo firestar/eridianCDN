@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Role is a function a Meridian process performs. One executable runs one or
+// Role is a function an Eridian process performs. One executable runs one or
 // more roles.
 type Role string
 
@@ -90,7 +90,7 @@ type NodeIdentity struct {
 	Membership  MembershipState `json:"membership"`
 	Delivery    DeliveryState   `json:"delivery"`
 	Maintenance bool            `json:"maintenance"`
-	Version     string          `json:"version"` // Meridian build version on the node
+	Version     string          `json:"version"` // Eridian build version on the node
 	EnrolledAt  time.Time       `json:"enrolled_at"`
 	Revision    uint64          `json:"revision"` // see Revision; bumps on every controller write
 	// PeerAddress is where share peers reach the node's peer-transfer
@@ -99,6 +99,9 @@ type NodeIdentity struct {
 	// Listeners are the node's client-facing listeners (lookup, edge) as
 	// last reported in a heartbeat (card 17).
 	Listeners []NodeListener `json:"listeners,omitempty"`
+	// EnrollmentDirection records how the node joined (v25 console);
+	// empty for nodes enrolled before it was recorded.
+	EnrollmentDirection EnrollmentDirection `json:"enrollment_direction,omitempty"`
 }
 
 var (

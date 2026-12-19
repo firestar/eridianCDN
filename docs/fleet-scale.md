@@ -1,4 +1,4 @@
-# Fleet scale and resilience (card 40)
+# Fleet scale and resilience
 
 Reproducible 500-node, 13-site validation of the control plane, lookups,
 replication and fleet history, with the bottlenecks it found, what was
@@ -20,8 +20,8 @@ go run ./tools/fleetbench -dir dist/bench/run500 -n 500 -offline \
   -out docs/evidence/fleet-scale/control.json
 
 # lookups, replication, 24 h history (default sizes are small and part of go test;
-# MERIDIAN_SCALE=1 runs them at 500 nodes / 275 MiB / 24 h x 500)
-MERIDIAN_SCALE=1 MERIDIAN_EVIDENCE_DIR=$PWD/docs/evidence/fleet-scale go test -count=1 -v -timeout 30m \
+# ERIDIAN_SCALE=1 runs them at 500 nodes / 275 MiB / 24 h x 500)
+ERIDIAN_SCALE=1 ERIDIAN_EVIDENCE_DIR=$PWD/docs/evidence/fleet-scale go test -count=1 -v -timeout 30m \
   -run 'TestLookupScale|TestLookupProbeCapacity|TestReplicationScale|TestScale24h' \
   ./internal/routing/ ./internal/transfer/ ./internal/telemetry/
 ```
@@ -35,7 +35,7 @@ Nothing leaves 127.0.0.1; no secrets; the work directory is wiped first.
 
 ## What the workload is
 
-`tools/fleetbench` uses only production paths: `meridian run` as the
+`tools/fleetbench` uses only production paths: `eridian run` as the
 controller, owner via the setup API, every node enrolled over the
 mutual-TLS node listener with its own key (`enroll.Client`), bulk approve
 / site / group / release through `/api/v1/fleet/actions`, share
@@ -53,7 +53,7 @@ each node is in 3–4 shares with ~330–500 members), 26 lookups.
 
 ## Results — control plane (500 agents, `control.json`)
 
-Baseline before the card 40 fixes: `control-before.json` (same workload).
+Baseline before tuning: `control-before.json` (same workload).
 
 | Measure | Before | After |
 |---|---|---|
@@ -69,7 +69,7 @@ Baseline before the card 40 fixes: `control-before.json` (same workload).
 | SQLite busy / locked errors, write errors | 0 / 0 | 0 / 0 |
 | Controller RSS: steady / peak (VmHWM) | 254–305 / 368 MiB | 402–404 / 535 MiB (parallel rebuilds) |
 | Controller RSS just after a restart, 500 connected | 206 MiB | 201 MiB |
-| Controller DB after the run (`meridian.db` / `telemetry.db`) | 6.3 MiB / — | 6.4 MiB / 1.0 MiB |
+| Controller databases after the run (main / `telemetry.db`) | 6.3 MiB / — | 6.4 MiB / 1.0 MiB |
 | Snapshot per node / whole fleet | not recorded | 186–197 KiB / 91 MiB |
 
 Resilience (same runs; FRA = 39 nodes):
@@ -93,7 +93,7 @@ would have pushed reconnects past the 60 s stale grace. Each node that
 leaves or rejoins changes the `lost` flag in every share-mate's snapshot
 (see limits); rejoining spread over 60 s instead of 12 s cost 2.4× the
 revision bumps. This bench serves no content: delivery through a
-controller outage is covered by milestone 18 (2 nodes), not at 500.
+controller outage is covered by the two-node install-to-delivery test (`docs/milestone-18.md`), not at 500.
 
 SQLite contention: the controller store has one writer connection, so
 writes queue in-process instead of failing; no `SQLITE_BUSY` / `database
@@ -102,7 +102,7 @@ the snapshot rebuild each write triggered (fixes 1–2 below), not the
 database. Heartbeats write only on transitions plus one batched flush of
 every dirty node row per 30 s.
 
-## Results — bounded snapshots with share peer sets (card 40 follow-up, `control-peersets.json`)
+## Results — bounded snapshots with share peer sets (`control-peersets.json`)
 
 Same workload and host, `go run ./tools/fleetbench -n 500 -offline
 -out docs/evidence/fleet-scale/control-peersets.json` (agents advertise
@@ -123,7 +123,7 @@ snapshot as a full set or a delta since the acknowledged revision
 | Partition FRA (39 nodes) until offline, then heal: snapshot revisions bumped | 1 500 by offline, 6 499 total (~1.2 GiB of snapshots) | **0 / 0** |
 | … control bytes all 500 agents received over the partition (incl. 25 s keep-alive polls) | not recorded | 20.7 MiB (10.4 MiB until offline); 17 662 deltas, 0 full sets |
 | … heal to all online and in sync | 11.9 s | 9.4 s |
-| Controller SIGKILL within ~1 s of the heal, 30 s down: reconnect max / snapshot bumps | 9.9 s / 0 | 9.7 s / 0; 0.52 MiB peer sets (1 166 deltas, 0 full; was 74 MiB / 1 179 full before follow-up 2) |
+| Controller SIGKILL within ~1 s of the heal, 30 s down: reconnect max / snapshot bumps | 9.9 s / 0 | 9.7 s / 0; 0.52 MiB peer sets (1 166 deltas, 0 full) |
 | Controller SIGTERM restart: reconnect max / bytes | 1.2 s / — | 1.0 s / 0.2 MiB (0 peer set updates: persisted epoch/revision still current; was 1 500 confirmations) |
 | Controller RSS steady / peak | 402–404 / 535 MiB | 143 / 150 MiB |
 
@@ -167,7 +167,7 @@ One read_write source, three receive_only nodes at once, 16 × 16 MiB +
 - First full copy 5.2 s (52.8 MiB/s per receiver); all three 5.5 s
   (149.8 MiB/s aggregate from one source, 2 728 files/s). 0 corrupt
   chunks, 0 failures. CPU-bound on loopback (TLS + SHA-256); a real WAN
-  link will be the limit. Per-node and per-share limits (card 36) apply.
+  link will be the limit. Per-node and per-share limits apply.
 - Repair after local loss: 502 files (10 %) deleted on one receiver after
   its scanner had indexed them: **before**, nothing came back within 60 s
   (only the hourly replan re-checked them; `TestReplicatorRepairsLocalLoss`
@@ -188,42 +188,17 @@ simulated minute to the history database:
   links 0.08 ms, link 24 h 0.01 ms. Reload after restart 1.9 s with the
   day intact.
 
-## Bottlenecks found and fixed
+## Limits
 
-1. **Every API write rebuilt every snapshot, one after another**
-   (`control.reconcileAfterWrite` → `Reconcile` under `recMu`, ~0.5 s at
-   500 nodes): 4 writers got 2 writes/s at 2.2 s each. Now
-   `reconcileCovering` returns once any rebuild that read the event log
-   after the write has finished, so queued writers share one
-   (`internal/control/service.go`, test
-   `TestConcurrentWritesPublishTheirEffect`).
-2. **Rebuilds held the node-state lock while building 500 snapshots**, so
-   every heartbeat and health read waited (heartbeat p50 224 ms under
-   writes). Snapshots are now built outside `s.mu` and in parallel
-   (`buildAll`); revisions/hashes still only change under `recMu`.
-3. **Lookup probe pool fixed at 8 workers**: at 500 edges and 200 ms RTT
-   health expired for 138 edges. Pool now `items/4` within [8, 256],
-   resized every step (`routing.probeWorkers`).
-4. **Files lost locally waited for the hourly replan** before being fetched
-   again. The replicator now checks the local index delta every step and
-   queues deleted paths a peer holds (`Replicator.repairLocal`,
-   `state.markPaths`).
-5. **Agent reconnect backoff capped at 1 min**: after a controller
-   restart or healed partition, nodes took up to a minute to come back —
-   at the 60 s stale grace — and rejoins spread over many rebuilds. Cap now
-   10 s (`control.defaultMaxBackoff`).
-
-## Limits that still stand (before any scale claim)
-
-- **Peer sets are O(share size) per member** (card 40 follow-up, see
+- **Peer sets are O(share size) per member** (see
   above). Snapshots no longer carry peers, but each member still holds
   its shares' full peer sets (the consumer view is unchanged: 186–197 KiB
   per node, 91 MiB fleet, downloaded once per agent and kept on disk).
   Placement needs every same-site member and senders authorize every
   receiver, so a member cannot use a smaller list without changing
-  placement and authorization. A liveness flip costs one entry per
+  (bench: 0 full sets, 0.52 MiB). Still full:
   share-mate, not a snapshot.
-- **Peer sets after a controller crash** (fixed in follow-up 2): each
+- **Peer sets after a controller crash**: each
   share's epoch, revision, entry fingerprints and last 512 change-log
   entries are persisted in `control_peer_sets` with every rebuild, before
   agents see the revision, so a SIGKILLed controller keeps serving deltas
@@ -233,13 +208,13 @@ simulated minute to the history database:
   was rolled back by a restore (hash check). Snapshot revisions never
   move on restart.
 - **Older agents** (no `peer_sets` capability) still get inline peers and
-  keep the pre-follow-up costs for themselves.
+  keep their original costs.
 - **Write latency** ~52 ms at 500 nodes, 4 cores (one rebuild, now cheap);
   ~76 writes/s with 4 writers.
 - **Controller memory** ~140 MiB RSS steady, 150 MiB peak at 500 nodes
   (was ~400 / 535 MiB with inline peers). Plan ≥512 MiB.
 - **Clients see failures for up to one probe interval** (5 s) after edges
-  die (card 18b); 9.6 % of redirects in that window at 10 % edge loss.
+  die; 9.6 % of redirects in that window at 10 % edge loss.
 - **Lookup probe pool** keeps health fresh up to ~1 s RTT at ≤1 024
   tracked items; beyond the 256-worker cap, probe intervals stretch.
 - **Files removed before their first scan** (between promotion and the

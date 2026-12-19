@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/cloud"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/cloud"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/store"
 )
 
 // tokenFromScript extracts the invitation token the Linux first-boot
 // script writes to its private token file.
 func tokenFromScript(s string) string {
-	_, rest, ok := strings.Cut(s, "<<'MERIDIAN_TOKEN_EOF'\n")
+	_, rest, ok := strings.Cut(s, "<<'ERIDIAN_TOKEN_EOF'\n")
 	if !ok {
 		return ""
 	}
@@ -66,12 +66,12 @@ func TestProvisionThroughEngine(t *testing.T) {
 	defer stopBoot()
 	m.onInsert = func(inst mockInst) {
 		tok := tokenFromScript(inst.Script)
-		if !strings.Contains(inst.Script, "url='"+callback+"'") || !strings.HasPrefix(tok, "mrdn1.") {
+		if !strings.Contains(inst.Script, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
 			t.Errorf("bad startup script for %s", inst.Name)
 			return
 		}
 		c := enroll.NewClient(filepath.Join(dir, "nodes", inst.Name), callback, nil)
-		if _, err := c.Enroll(bootCtx, tok, enroll.EnrollInfo{Hostname: inst.Name, Name: inst.Body.Labels["meridian-server"],
+		if _, err := c.Enroll(bootCtx, tok, enroll.EnrollInfo{Hostname: inst.Name, Name: inst.Body.Labels["eridian-server"],
 			Platform: apiv1.Platform{OS: "linux", Arch: "amd64"}, Roles: []apiv1.Role{apiv1.RoleAgent}, Version: "0.0.0-test"}); err != nil && bootCtx.Err() == nil {
 			t.Errorf("enroll %s: %v", inst.Name, err)
 		}
@@ -141,7 +141,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		if sv.State != apiv1.CloudServerEnrolled || sv.Membership != apiv1.MembershipPending || sv.Delivery != apiv1.DeliveryHeld || sv.InstanceID != insts[i].Name {
 			t.Fatalf("server %d: %+v", i, sv)
 		}
-		if insts[i].Name != instanceName(p.ID+"-"+string(rune('1'+i))) || insts[i].Body.Labels["meridian-provision"] != p.ID {
+		if insts[i].Name != instanceName(p.ID+"-"+string(rune('1'+i))) || insts[i].Body.Labels["eridian-provision"] != p.ID {
 			t.Fatalf("instance %d: %s %v", i, insts[i].Name, insts[i].Body.Labels)
 		}
 	}
@@ -209,7 +209,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		return nil
 	})
 	for _, b := range blobs {
-		for _, s := range []string{keyPEM[60:100], "mrdn1.", "ya29."} {
+		for _, s := range []string{keyPEM[60:100], "erdn1.", "ya29."} {
 			if strings.Contains(b, s) {
 				t.Fatalf("secret %q leaked into %s", s, b)
 			}

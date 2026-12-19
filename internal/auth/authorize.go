@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"slices"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Permission is an action checked before an API handler runs. Feature cards
@@ -173,12 +173,12 @@ func (s *Service) CheckCustomer(r *http.Request, perm Permission, id string, kin
 	if !ok {
 		return errNoSession
 	}
-	if AllowedCustomer(p.User, perm, id) {
+	if p.allowed(perm) && ScopeOf(p.User).Has(id) {
 		return nil
 	}
 	s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
-		Client(r).data(map[string]any{"permission": string(perm), "method": r.Method, "path": truncate(r.URL.Path, 256),
-			"reason": "out_of_scope", "kind": string(kind), "resource_id": truncate(resourceID, 128)})))
+		denyData(r, p, map[string]any{"permission": string(perm), "reason": "out_of_scope", "kind": string(kind),
+			"resource_id": truncate(resourceID, 128)})))
 	return apiv1.Errorf(apiv1.CodeNotFound, "%s %s not found", kind, resourceID).
 		WithDetail("kind", string(kind)).WithDetail("resource_id", resourceID)
 }
@@ -191,12 +191,11 @@ func (s *Service) RequireInfrastructure(r *http.Request, perm Permission, what s
 	if !ok {
 		return errNoSession
 	}
-	if Allowed(p.User, perm) && ScopeOf(p.User).All() {
+	if p.allowed(perm) && ScopeOf(p.User).All() {
 		return nil
 	}
 	s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
-		Client(r).data(map[string]any{"permission": string(perm), "method": r.Method, "path": truncate(r.URL.Path, 256),
-			"reason": "needs_infrastructure_scope"})))
+		denyData(r, p, map[string]any{"permission": string(perm), "reason": "needs_infrastructure_scope"})))
 	return apiv1.Errorf(apiv1.CodePermissionDenied, "%s needs %s with infrastructure scope", what, perm).
 		WithDetail("permission", string(perm))
 }

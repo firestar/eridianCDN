@@ -231,7 +231,7 @@ export function formProblems(f: ProvisionForm, c: CloudCatalog | null): Record<s
     else if (seen.has(s.share_id)) out[`share${i}`] = "This share is already assigned.";
     seen.add(s.share_id);
     const abs = win ? /^[A-Za-z]:[\\/]/.test(s.path) : s.path.startsWith("/");
-    if (!abs) out[`path${i}`] = win ? "Absolute Windows folder, e.g. D:\\meridian\\web" : "Absolute folder, e.g. /srv/meridian/web";
+    if (!abs) out[`path${i}`] = win ? "Absolute Windows folder, e.g. D:\\eridian\\web" : "Absolute folder, e.g. /srv/eridian/web";
   });
   return out;
 }

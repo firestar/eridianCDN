@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/store"
 )
 
 // Reports gives the controller's live view of what nodes report about
@@ -29,6 +29,13 @@ type Options struct {
 	// are rebuilt at once (control.Service.Notify); the control service
 	// also notices writes on its own within a second.
 	Changed func()
+	// TransferRate gives a share's live receive rate in bytes per second
+	// (v25 console; telemetry.Service.ShareRate). nil or !ok: unknown.
+	TransferRate func(shareID string) (float64, bool)
+	// MovedAt gives when a member last received bytes for a share (v25
+	// console stalled transfers; telemetry.Service.ShareMovedAt). nil:
+	// stalled counts are left out.
+	MovedAt func(nodeID, shareID string) (time.Time, bool)
 }
 
 // Service manages shares and memberships on the controller. Every write is

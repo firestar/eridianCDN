@@ -18,11 +18,11 @@ import (
 
 // Agent settings schemas.
 const (
-	SchemaAgentSettings           = "meridian.agent_settings/v1"            // PUT body, stored record
-	SchemaGroupAgentSettings      = "meridian.group_agent_settings/v1"      // GET /api/v1/groups/{id}/agent-settings
-	SchemaNodeAgentSettings       = "meridian.node_agent_settings/v1"       // GET /api/v1/nodes/{id}/agent-settings
-	SchemaAgentSettingsList       = "meridian.agent_settings_list/v1"       // GET /api/v1/agent-settings
-	SchemaAgentSettingsValidation = "meridian.agent_settings_validation/v1" // POST .../agent-settings/validate
+	SchemaAgentSettings           = "eridian.agent_settings/v1"            // PUT body, stored record
+	SchemaGroupAgentSettings      = "eridian.group_agent_settings/v1"      // GET /api/v1/groups/{id}/agent-settings
+	SchemaNodeAgentSettings       = "eridian.node_agent_settings/v1"       // GET /api/v1/nodes/{id}/agent-settings
+	SchemaAgentSettingsList       = "eridian.agent_settings_list/v1"       // GET /api/v1/agent-settings
+	SchemaAgentSettingsValidation = "eridian.agent_settings_validation/v1" // POST .../agent-settings/validate
 )
 
 // ResourceAgentSettings holds one record per group or node.
@@ -36,7 +36,7 @@ const (
 )
 
 // AgentSettings is one group's defaults or one node's overrides
-// (meridian.agent_settings/v1). Unset (nil) fields inherit. Revision is
+// (eridian.agent_settings/v1). Unset (nil) fields inherit. Revision is
 // the stored record's revision (0: never written).
 type AgentSettings struct {
 	Schema   string `json:"schema"`
@@ -342,7 +342,7 @@ const (
 	AgentNotDelivered AgentApplyState = "not_delivered" // not approved: snapshots carry no settings
 )
 
-// NodeAgentSettings is one node's view (meridian.node_agent_settings/v1):
+// NodeAgentSettings is one node's view (eridian.node_agent_settings/v1):
 // its override, its groups (the defaults group choices), the defaults
 // group in use, the resolved values with their sources and whether the
 // node applied them.
@@ -360,7 +360,7 @@ type NodeAgentSettings struct {
 }
 
 // GroupAgentSettings is one group's view
-// (meridian.group_agent_settings/v1).
+// (eridian.group_agent_settings/v1).
 type GroupAgentSettings struct {
 	Schema   string        `json:"schema"`
 	GroupID  string        `json:"group_id"`
@@ -382,7 +382,7 @@ type AgentSettingsRecord struct {
 }
 
 // AgentSettingsList lists every group's and node's record
-// (meridian.agent_settings_list/v1).
+// (eridian.agent_settings_list/v1).
 type AgentSettingsList struct {
 	Schema         string                `json:"schema"`
 	Groups         []AgentSettingsRecord `json:"groups"`
@@ -391,7 +391,7 @@ type AgentSettingsList struct {
 }
 
 // AgentSettingsValidation answers a proposed change
-// (meridian.agent_settings_validation/v1); nothing is stored. Changes are
+// (eridian.agent_settings_validation/v1); nothing is stored. Changes are
 // the record's changed knobs; Affected the nodes whose resolved values
 // change.
 type AgentSettingsValidation struct {

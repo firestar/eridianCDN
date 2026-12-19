@@ -6,17 +6,16 @@ import (
 	"os"
 	"path/filepath"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
 )
 
 // ServiceName is the Windows service name; DisplayName is shown in services.msc.
 const (
-	ServiceName = "MeridianNode"
-	DisplayName = "Meridian Node"
-	Description = "Meridian file replication and CDN node (agent, lookup, edge roles)."
+	ServiceName = "EridianNode"
+	DisplayName = "Eridian Node"
+	Description = "Eridian file replication and CDN node (agent, lookup, edge roles)."
 )
-
 // ConfigureOptions are the installer's inputs for a node configuration.
 type ConfigureOptions struct {
 	Path          string // configuration file to write
@@ -151,4 +150,4 @@ func removeIfExists(p string) error {
 }
 
 // LogPath is the service log file under the data directory.
-func LogPath(dataDir string) string { return filepath.Join(dataDir, "logs", "meridian.log") }
+func LogPath(dataDir string) string { return filepath.Join(dataDir, "logs", "eridian.log") }

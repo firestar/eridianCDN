@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.site/v1",
+  "schema": "eridian.site/v1",
   "id": "site_08000000000000000000000008",
   "name": "San Francisco",
   "description": "SFO rack 2",

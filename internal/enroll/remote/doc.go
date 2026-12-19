@@ -1,4 +1,4 @@
-// Package remote implements Meridian-initiated enrollment (card 22): the
+// Package remote implements Eridian-initiated enrollment (card 22): the
 // controller connects out to an explicitly configured target
 // (controller.remote_enroll.targets) and has it enroll through the normal
 // invitation callback (internal/enroll), so the node arrives pending with
@@ -7,7 +7,7 @@
 // Transports:
 //   - agent: a preinstalled, not yet enrolled node with accept_enrollment
 //     configured. Mutual TLS; the controller pins the node key
-//     (host_key = `meridian identity` fingerprint), the node pins the
+//     (host_key = `eridian identity` fingerprint), the node pins the
 //     cluster CA (accept_enrollment.controller_ca). See Acceptor.
 //   - ssh: installs a signed .deb/.rpm. The host key must match the pinned
 //     OpenSSH SHA256 fingerprint before authentication.

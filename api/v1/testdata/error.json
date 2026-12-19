@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.error/v1",
+  "schema": "eridian.error/v1",
   "error": {
     "code": "revision_mismatch",
     "message": "share changed",

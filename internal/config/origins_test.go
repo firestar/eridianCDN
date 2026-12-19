@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Card 26: proxy origin settings on edges and the controller.

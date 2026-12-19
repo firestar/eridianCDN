@@ -1,5 +1,5 @@
 // Command fleetbench is the reproducible control-plane scale and resilience
-// run of card 40: a real controller (`meridian run`, as a separate child
+// run of card 40: a real controller (`eridian run`, as a separate child
 // process so its memory is measured alone and it can be SIGKILLed) and N
 // real control-stream agents (default 500) in 13 sites, each enrolled over
 // the mutual-TLS node listener with its own key. Every site's agents reach
@@ -52,12 +52,12 @@ import (
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/buildinfo"
-	"meridian/internal/cli"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/buildinfo"
+	"eridian/internal/cli"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
 )
 
 const childEnv = "FLEETBENCH_CHILD"
@@ -239,7 +239,7 @@ func (b *bench) run(ctx context.Context) {
 
 func (b *bench) writeConfig() {
 	cfg := map[string]any{
-		"schema": "meridian.config/v1", "roles": []string{"controller"}, "data_dir": b.data,
+		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": b.data,
 		"log":        map[string]string{"level": "info"},
 		"controller": map[string]any{"listen": *listen, "node_listen": *nodeAddr, "public_url": "http://" + *listen},
 	}
@@ -437,7 +437,7 @@ func (b *bench) setup(ctx context.Context) {
 			if si > 0 && (i+si)%3 == 2 {
 				continue
 			}
-			items = append(items, apiv1.ShareAssignmentItem{NodeID: nd.id, Role: apiv1.ShareReceiveOnly, Path: "/srv/meridian/" + sh.Name})
+			items = append(items, apiv1.ShareAssignmentItem{NodeID: nd.id, Role: apiv1.ShareReceiveOnly, Path: "/srv/eridian/" + sh.Name})
 		}
 		c.mustDo("POST", "/api/v1/shares/"+sh.ID+"/assignments", apiv1.ShareAssignment{Schema: apiv1.SchemaShareAssignment, Assign: items}, nil)
 	}

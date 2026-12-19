@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/shares"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/shares"
 )
 
 // TestPublishEndToEnd publishes a share through the service API exactly as
@@ -140,7 +140,7 @@ func TestPublishEndToEnd(t *testing.T) {
 
 	web := filepath.Join(dir, "srv", "web")
 	os.MkdirAll(filepath.Join(web, "public"), 0o755)
-	os.WriteFile(filepath.Join(web, "public", "app.js"), []byte("console.log('meridian')"), 0o644)
+	os.WriteFile(filepath.Join(web, "public", "app.js"), []byte("console.log('eridian')"), 0o644)
 	os.WriteFile(filepath.Join(web, "private.txt"), []byte("not published"), 0o644)
 	r = owner.do("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "web"}, nil)
 	var share apiv1.Share
@@ -206,11 +206,11 @@ func TestPublishEndToEnd(t *testing.T) {
 		}
 	}
 	delivery(apiv1.DeliveryActive, 2)
-	if body := waitStatus(200, "/static/app.js"); body != "console.log('meridian')" {
+	if body := waitStatus(200, "/static/app.js"); body != "console.log('eridian')" {
 		t.Fatalf("content: %q", body)
 	}
 	if code, body, h := get("cdn.example.test", "/static/app.js", map[string]string{"Range": "bytes=0-6"}); code != 206 || body != "console" ||
-		h.Get("Content-Range") != "bytes 0-6/23" {
+		h.Get("Content-Range") != "bytes 0-6/22" {
 		t.Fatalf("range: %d %q %v", code, body, h)
 	}
 	// Outside the origin subfolder, other hosts and other prefixes: 404.

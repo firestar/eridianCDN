@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/control"
-	"meridian/internal/enroll"
-	"meridian/internal/httpapi"
-	"meridian/internal/publish"
-	"meridian/internal/shares"
-	"meridian/internal/tenancy"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/control"
+	"eridian/internal/enroll"
+	"eridian/internal/httpapi"
+	"eridian/internal/publish"
+	"eridian/internal/shares"
+	"eridian/internal/tenancy"
 )
 
 // TestTenancyEndToEnd runs two customers on one shared agent+edge node,

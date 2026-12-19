@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // RedactedValue replaces secret values in event data.
@@ -20,15 +20,19 @@ var secretKeyParts = []string{
 	"password", "passwd", "passphrase", "secret", "token", "apikey",
 	"privatekey", "credential", "authorization", "cookie", "accesskey",
 	"bearer", "otp", "pin",
+	// Console cloud credentials (v25): service_account_key carries a GCP
+	// key file; the others are covered by secret/token/accesskey.
+	"serviceaccountkey",
 }
 
 // secretValuePrefixes catch secrets that arrive under innocent keys.
 var secretValuePrefixes = []string{"-----BEGIN ", "Bearer ", "Basic "}
 
-// secretValueParts are secret markers anywhere in a value: private keys
-// and node invitation tokens (mrdn1.<secret>.<ca>, internal/enroll), which
-// also travel inside join commands and URLs.
-var secretValueParts = []string{"PRIVATE KEY-----", "mrdn1."}
+// secretValueParts are secret markers anywhere in a value: private keys,
+// node invitation tokens (erdn1.<secret>.<ca>, internal/enroll), which
+// also travel inside join commands and URLs, and API credential secrets
+// (erdk1_..., internal/auth, card MCP1).
+var secretValueParts = []string{"PRIVATE KEY-----", "erdn1.", apiv1.APICredentialTokenPrefix}
 
 func secretKey(k string) bool {
 	n := strings.NewReplacer("_", "", "-", "", ".", "").Replace(strings.ToLower(k))

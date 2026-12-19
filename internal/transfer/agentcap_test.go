@@ -3,7 +3,7 @@ package transfer
 import (
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestAgentTransferCap (card 42b): the node's per-transfer cap tightens

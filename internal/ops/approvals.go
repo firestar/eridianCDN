@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 const approvalColumns = `id, rule_id, alert_id, action, node_id, reason, state, requested_at, expires_at, decided_at, decided_by, note, job_id, peer_node_id`

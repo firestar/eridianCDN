@@ -14,19 +14,19 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/httpapi"
 )
 
 // Route traces (card 17). The controller signs a short-lived token with
 // the cluster CA key naming one host and request URI; a lookup that
 // verifies it against its pinned CA answers that request as usual but
-// returns its decision (meridian.route_trace/v1) as the body. Without a
+// returns its decision (eridian.route_trace/v1) as the body. Without a
 // valid token nothing changes, so clients cannot learn edge state.
 
 const (
 	traceTokenPrefix = "mrt1"
-	traceDomain      = "meridian-trace/v1\n"
+	traceDomain      = "eridian-trace/v1\n"
 	// TraceTokenTTL is how long a token is accepted.
 	TraceTokenTTL = time.Minute
 )
@@ -38,7 +38,7 @@ type traceClaims struct {
 	// Sim is a failure simulation (card 29) applied to this request only.
 	Sim *simClaims `json:"s,omitempty"`
 	// List asks for the route's entries below the request path instead
-	// of a decision (meridian.route_files/v1).
+	// of a decision (eridian.route_files/v1).
 	List bool `json:"l,omitempty"`
 }
 

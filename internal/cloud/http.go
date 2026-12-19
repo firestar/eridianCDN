@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error {
@@ -47,19 +47,24 @@ func writeRev(w http.ResponseWriter, status int, rev uint64, doc any) {
 // Routes registers the operator API (session + CSRF, behind
 // auth.Service.Protect; cluster.read / cluster.edit):
 //
-//	GET    /api/v1/cloud-providers                         Page[meridian.cloud_provider/v1]
-//	GET    /api/v1/cloud-accounts                          Page[meridian.cloud_account/v1]
-//	POST   /api/v1/cloud-accounts                          meridian.cloud_account_request/v1 -> 201 (access checked first)
+//	GET    /api/v1/cloud-providers                         Page[eridian.cloud_provider/v1]
+//	GET    /api/v1/cloud-accounts                          Page[eridian.cloud_account/v1]
+//	POST   /api/v1/cloud-accounts                          eridian.cloud_account_request/v1 -> 201 (access checked first;
+//	                                                       credential_ref: config name or stored credential scred_ ID)
+//
+// Credentials entered in the console are managed by the generic
+// /api/v1/credentials API (internal/secrets, kinds cloud.aws|azure|gcp).
+//
 //	GET    /api/v1/cloud-accounts/{id}                     + ETag
 //	DELETE /api/v1/cloud-accounts/{id}                     If-Match; refused while servers or provisions depend on it
 //	POST   /api/v1/cloud-accounts/{id}/check               If-Match optional
 //	POST   /api/v1/cloud-accounts/{id}/disconnect          If-Match
 //	POST   /api/v1/cloud-accounts/{id}/reconnect           If-Match (access checked first)
-//	GET    /api/v1/cloud-accounts/{id}/catalog             meridian.cloud_catalog/v1
-//	GET    /api/v1/cloud-accounts/{id}/dependents          Page[meridian.cloud_server/v1]
-//	POST   /api/v1/cloud-provisions/estimate               meridian.cloud_provision_request/v1 -> meridian.cloud_estimate/v1
-//	POST   /api/v1/cloud-provisions                        meridian.cloud_provision_request/v1 -> 201 (200 on idempotent replay)
-//	GET    /api/v1/cloud-provisions                        Page[meridian.cloud_provision/v1] (account_id, after, limit)
+//	GET    /api/v1/cloud-accounts/{id}/catalog             eridian.cloud_catalog/v1
+//	GET    /api/v1/cloud-accounts/{id}/dependents          Page[eridian.cloud_server/v1]
+//	POST   /api/v1/cloud-provisions/estimate               eridian.cloud_provision_request/v1 -> eridian.cloud_estimate/v1
+//	POST   /api/v1/cloud-provisions                        eridian.cloud_provision_request/v1 -> 201 (200 on idempotent replay)
+//	GET    /api/v1/cloud-provisions                        Page[eridian.cloud_provision/v1] (account_id, after, limit)
 //	GET    /api/v1/cloud-provisions/{id}                   + ETag
 //	POST   /api/v1/cloud-provisions/{id}/cancel            If-Match
 //	POST   /api/v1/cloud-provisions/{id}/retry             If-Match

@@ -1,12 +1,12 @@
 {
-  "schema": "meridian.service_rollout/v1",
+  "schema": "eridian.service_rollout/v1",
   "id": "rol_14000000000000000000000014",
   "service_id": "svc_10000000000000000000000010",
   "draft_id": "sdr_0w00000000000000000000000w",
   "from_revision": 2,
   "to_revision": 3,
   "previous": {
-    "schema": "meridian.service/v1",
+    "schema": "eridian.service/v1",
     "id": "svc_10000000000000000000000010",
     "name": "media",
     "domains": [

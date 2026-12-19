@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
-	"meridian/internal/cloud/fake"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
+	"eridian/internal/cloud/fake"
 )
 
 func detail(err error, key string) string {
@@ -105,7 +105,7 @@ func TestProvisionEnrollsServersHeldUntilApproved(t *testing.T) {
 		}
 	}
 	insts := f.fp.Instances()
-	if len(insts) != 2 || insts[0].Request.Tags["meridian-provision"] != p.ID || insts[0].Request.DiskGiB != 128 {
+	if len(insts) != 2 || insts[0].Request.Tags["eridian-provision"] != p.ID || insts[0].Request.DiskGiB != 128 {
 		t.Fatalf("instances: %+v", insts)
 	}
 	got, _ := f.svc.GetAccount(f.ctx, a.ID)

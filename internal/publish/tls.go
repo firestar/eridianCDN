@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // CertFile is a PEM certificate chain and its private key on disk

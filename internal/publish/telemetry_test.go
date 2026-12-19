@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Edge telemetry (card 35): served requests, bytes, 5xx answers, latency

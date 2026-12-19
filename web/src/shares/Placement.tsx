@@ -1,18 +1,20 @@
-// Replica placement (card 12 status, card 25 view): storage cost against
-// full replication, per-site coverage, under-replication, repair progress
-// and surplus awaiting eviction, plus a policy editor whose dry-run plan
-// shows the planned movement before anything changes.
+// Replica placement (card 12 status, card 25 view): the policy, storage
+// cost against full replication, repair and eviction, per-zone coverage
+// and the members of one zone. The policy is edited in a dialog whose
+// dry-run plan shows the planned movement before anything changes.
 
 import { useEffect, useMemo, useState } from "react";
 import type { ApiError } from "../api/client";
 import { Limits, shares as sharesApi, type PlacementStatus, type SharePlacement } from "../api/shares";
 import { Combobox } from "../components/Combobox";
-import { Empty, ErrorState, Loading } from "../components/States";
+import { Empty, Loading } from "../components/States";
 import { linkHandler } from "../router";
 import { ago, nodePath } from "../servers/common";
 import { Field, InlineError, toApiError } from "../setup";
+import { Card, Dialog, Meter, StatusBadge } from "../ui";
 import {
   allNodes,
+  copiesSummary,
   formatBytes,
   formatCount,
   lostText,
@@ -31,123 +33,131 @@ import {
 } from "./model";
 import type { ShareCtx } from "./ShareDetail";
 
-function Meter({ value, label }: { value: number; label: string }) {
-  return (
-    <div className="meter" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} aria-label={label}>
-      <span style={{ width: `${value}%` }} />
-    </div>
-  );
-}
+const zoneName = (z: { site_id: string; site_name?: string }) => z.site_name || (z.site_id ? z.site_id : "No site");
 
 export function Placement({ ctx }: { ctx: ShareCtx }) {
-  const { share, placement: st, edit } = ctx;
+  const { share, placement: st, edit, labels } = ctx;
   const [zone, setZone] = useState<string | null>(null);
-  if (!st) return <Loading label="Loading placement" />;
+  const [editing, setEditing] = useState(false);
+  if (!st)
+    return (
+      <section aria-labelledby="area-placement">
+        <div className="sh-section-head">
+          <h2 id="area-placement" tabIndex={-1}>
+            Placement
+          </h2>
+        </div>
+        <Loading label="Loading placement" />
+      </section>
+    );
   const r = repairProgress(st);
   const saved = st.full_bytes > 0 ? 100 - percent(st.planned_bytes, st.full_bytes) : 0;
   const members = st.zones.reduce((n, z) => n + z.members, 0);
   const overCap = allNodes(st).filter((n) => n.over_capacity);
   const zoneObj = st.zones.find((z) => z.site_id === zone) ?? null;
+  const pol = share.policy.placement;
+  const names = (ids: string[] | undefined, nameOf: (id: string) => string) => (ids?.length ? ids.map(nameOf).join(", ") : "All");
 
   return (
-    <div className="stack wide">
-      <h2 id="area-placement" tabIndex={-1}>
-        Placement and repair
-      </h2>
-      <p className="muted">
-        Each site places its copies independently. With a copy count, every file is kept on that many available receiving members per site,
-        chosen by stable hashing, so losing a server moves only the files it held. Placement decides storage only; publishing is separate.
-      </p>
-      {members === 0 ? <Empty title="No members">Add servers on the Members tab; placement starts with the first receiving member.</Empty> : null}
-      <div className="grid">
-        <section className="panel stack" aria-labelledby="pl-policy-h">
-          <h3 id="pl-policy-h">Policy</h3>
-          <p>
-            <strong>{placementSummary(share.policy.placement)}</strong>
-          </p>
-          <p className="badges">
-            {st.under_replicated ? <span className="badge badge-bad">Under-replicated</span> : <span className="badge badge-good">Fully placed</span>}
-            {st.insufficient_zones ? <span className="badge badge-bad">{st.insufficient_zones} site(s) short of members</span> : null}
-            {st.over_capacity_nodes ? <span className="badge badge-warn">{st.over_capacity_nodes} server(s) over capacity</span> : null}
-          </p>
-          <p className="muted small">Status from member reports · generated {ago(st.generated_at)}</p>
-        </section>
-        <section className="panel stack" aria-labelledby="pl-cost-h">
-          <h3 id="pl-cost-h">Storage cost</h3>
-          <dl className="kv">
-            <div>
-              <dt>Logical size</dt>
-              <dd>
-                {formatBytes(st.logical_bytes)} · {formatCount(st.logical_files)} files
-              </dd>
-            </div>
-            <div>
-              <dt>Full replication</dt>
-              <dd>{formatBytes(st.full_bytes)}</dd>
-            </div>
-            <div>
-              <dt>This policy</dt>
-              <dd>
-                {formatBytes(st.planned_bytes)}
-                {saved > 0 ? <span className="ok-text"> · {saved}% less</span> : null}
-              </dd>
-            </div>
-          </dl>
-          <Meter value={percent(st.planned_bytes, st.full_bytes)} label="Planned storage as a share of full replication" />
-        </section>
-        <section className="panel stack" aria-labelledby="pl-repair-h">
-          <h3 id="pl-repair-h">Repair progress</h3>
-          <p>
-            <strong>{r.progress}%</strong> of planned bytes held on available members
-          </p>
-          <Meter value={r.progress} label="Repair progress" />
-          <dl className="kv">
-            <div>
-              <dt>Pending paths</dt>
-              <dd>
-                {formatCount(r.pending)} on {r.repairing} server(s)
-              </dd>
-            </div>
-            <div>
-              <dt>Held / planned</dt>
-              <dd>
-                {formatBytes(r.held)} / {formatBytes(r.expected)}
-              </dd>
-            </div>
-            <div>
-              <dt>Surplus copies</dt>
-              <dd>{formatCount(r.surplus)} awaiting eviction</dd>
-            </div>
-          </dl>
-          <p className="muted small">Surplus copies are removed only after every designated holder in their site has verified its copy.</p>
-        </section>
+    <>
+      <div className="sh-section-head">
+        <div className="sh-section-title">
+          <h2 id="area-placement" tabIndex={-1}>
+            Placement
+          </h2>
+          <StatusBadge tone={st.mode === "hashed" ? "good" : "muted"}>{st.mode === "hashed" ? "Hashed" : "Full"}</StatusBadge>
+          {share.paused ? <StatusBadge tone="warn">Share paused</StatusBadge> : null}
+        </div>
+        {edit ? (
+          <div className="actions">
+            <button type="button" onClick={() => setEditing(true)}>
+              Edit placement
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {members === 0 ? <Empty title="No members">Assign servers to this share to place data; placement starts with the first receiving member.</Empty> : null}
+      <div className="sh-grid2">
+        <Card title="Placement policy" level={3}>
+          <div className="sh-lines">
+            <p>{pol?.copies ? `${copiesSummary(pol)} · stable hash` : "Full · every eligible member"}</p>
+            <p>
+              <span className="sh-k">Zones · </span>
+              {names(pol?.site_ids, labels.siteName)}
+            </p>
+            <p>
+              <span className="sh-k">Groups · </span>
+              {names(pol?.group_ids, labels.groupName)}
+            </p>
+            <p className="badges">
+              {st.under_replicated ? <StatusBadge tone="bad">Under-replicated</StatusBadge> : <StatusBadge tone="good">Fully placed</StatusBadge>}
+              {st.insufficient_zones ? <StatusBadge tone="bad">{st.insufficient_zones} zone(s) short of members</StatusBadge> : null}
+              {st.over_capacity_nodes ? <StatusBadge tone="warn">{st.over_capacity_nodes} server(s) over capacity</StatusBadge> : null}
+            </p>
+            <p className="muted small">
+              Each zone ranks its share members per file. Losing a server moves only the files it held. Placement decides storage only;
+              publishing is separate. Status from member reports · generated {ago(st.generated_at)}.
+            </p>
+          </div>
+        </Card>
+        <Card title="Storage cost" level={3} meta={saved > 0 ? <b className="tone-good">{saved}% lower</b> : "Same as full"}>
+          <div className="sh-lines">
+            <Meter label="Full replication" value={st.full_bytes > 0 ? 100 : 0} max={100} tone="muted" display={formatBytes(st.full_bytes)} />
+            <Meter label="Current policy" value={percent(st.planned_bytes, st.full_bytes)} max={100} display={formatBytes(st.planned_bytes)} />
+            <p className="muted small">
+              {formatBytes(st.logical_bytes)} logical · {formatCount(st.logical_files)} files
+            </p>
+          </div>
+        </Card>
       </div>
 
-      <section className="panel stack wide" aria-labelledby="pl-zones-h">
-        <h3 id="pl-zones-h">Coverage by site</h3>
-        {st.zones.length === 0 ? <p className="muted">No receiving members.</p> : null}
-        {st.zones.length ? (
+      <Card title="Repair & eviction" level={3}>
+        <div className="sh-lines">
+          <p className="sh-repair-state">
+            <b className={r.pending ? "tone-warn" : "tone-good"}>{r.pending ? `${formatCount(r.pending)} paths in repair on ${r.repairing} server(s)` : "No repairs"}</b>
+            <span>{formatCount(r.surplus)} awaiting eviction</span>
+          </p>
+          {r.pending ? (
+            <Meter label="Planned bytes held on available members" value={r.progress} max={100} display={`${formatBytes(r.held)} / ${formatBytes(r.expected)}`} />
+          ) : (
+            <p className="muted">
+              All target copies verified · {formatBytes(r.held)} of {formatBytes(r.expected)} held.
+            </p>
+          )}
+          <p className="muted small">Surplus copies stay until every target copy in their zone passes verification.</p>
+        </div>
+      </Card>
+
+      <Card title="Coverage by zone" level={3} flush>
+        {st.zones.length === 0 ? (
+          <div className="ui-card-body">
+            <p className="muted">No receiving members.</p>
+          </div>
+        ) : (
           <div className="table-wrap">
-            <table className="table compact">
-              <caption className="visually-hidden">Placement coverage by site</caption>
+            <table className="table sh-table">
+              <caption className="visually-hidden">Placement coverage by zone</caption>
               <thead>
                 <tr>
-                  <th scope="col">Site</th>
+                  <th scope="col">Zone</th>
                   <th scope="col">State</th>
                   <th scope="col" className="num">
                     Members
                   </th>
                   <th scope="col" className="num">
-                    Available / eligible
+                    Available
                   </th>
                   <th scope="col" className="num">
-                    Copies (target)
+                    Copies per file
                   </th>
                   <th scope="col" className="num col-opt">
                     Planned
                   </th>
                   <th scope="col" className="num col-opt">
-                    Pending
+                    Repairing
+                  </th>
+                  <th scope="col" className="num col-opt">
+                    Surplus
                   </th>
                   <th scope="col">
                     <span className="visually-hidden">Inspect</span>
@@ -158,12 +168,13 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
                 {st.zones.map((z) => {
                   const h = zoneHealthText[zoneHealth(z)];
                   const pending = z.nodes.reduce((n, x) => n + x.pending, 0);
-                  const name = z.site_name || (z.site_id ? z.site_id : "No site");
+                  const surplus = z.nodes.reduce((n, x) => n + x.surplus, 0);
+                  const name = zoneName(z);
                   return (
                     <tr key={z.site_id || "none"} aria-selected={zone === z.site_id}>
-                      <td>{name}</td>
+                      <th scope="row">{name}</th>
                       <td>
-                        <span className={`badge badge-${h.tone}`}>{h.text}</span>
+                        <StatusBadge tone={h.tone}>{h.text}</StatusBadge>
                       </td>
                       <td className="num">{z.members}</td>
                       <td className="num">
@@ -171,14 +182,18 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
                         {z.lost ? <span className="bad-text"> ({z.lost} lost)</span> : null}
                       </td>
                       <td className="num">
-                        {z.effective_copies} ({st.mode === "full" ? "all" : z.copies})
+                        {z.effective_copies}
+                        {st.mode === "hashed" && z.effective_copies !== z.copies ? <span className="bad-text"> of {z.copies}</span> : null}
                       </td>
                       <td className="num col-opt">{formatBytes(z.planned_bytes)}</td>
-                      <td className="num col-opt">{formatCount(pending)}</td>
+                      <td className={`num col-opt${pending ? " tone-warn" : ""}`}>{formatCount(pending)}</td>
+                      <td className="num col-opt">{formatCount(surplus)}</td>
                       <td>
-                        <button type="button" aria-pressed={zone === z.site_id} aria-label={`Inspect ${name}`} onClick={() => setZone(zone === z.site_id ? null : z.site_id)}>
-                          {zone === z.site_id ? "Hide" : "Inspect"}
-                        </button>
+                        <div className="sh-row-actions">
+                          <button type="button" aria-pressed={zone === z.site_id} aria-label={`Inspect ${name}`} onClick={() => setZone(zone === z.site_id ? null : z.site_id)}>
+                            {zone === z.site_id ? "Hide" : "Inspect"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -186,17 +201,17 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
               </tbody>
             </table>
           </div>
-        ) : null}
-        {overCap.length ? (
-          <p className="bad-text small">
-            Over capacity: {overCap.slice(0, 5).map((n) => n.name || n.node_id).join(", ")}
-            {overCap.length > 5 ? ` and ${overCap.length - 5} more` : ""}. Bytes still to place exceed their free space.
-          </p>
-        ) : null}
-      </section>
+        )}
+      </Card>
+      {overCap.length ? (
+        <p className="bad-text small">
+          Over capacity: {overCap.slice(0, 5).map((n) => n.name || n.node_id).join(", ")}
+          {overCap.length > 5 ? ` and ${overCap.length - 5} more` : ""}. Bytes still to place exceed their free space.
+        </p>
+      ) : null}
       {zoneObj ? <ZoneNodes st={st} siteId={zoneObj.site_id} /> : null}
-      {edit ? <PolicyEditor ctx={ctx} current={st} /> : <p className="muted">Changing placement needs cluster edit access.</p>}
-    </div>
+      {editing ? <PolicyEditor ctx={ctx} current={st} onClose={() => setEditing(false)} /> : null}
+    </>
   );
 }
 
@@ -205,12 +220,11 @@ function ZoneNodes({ st, siteId }: { st: PlacementStatus; siteId: string }) {
   const [page, setPage] = useState(0);
   const nodes = [...z.nodes].sort((a, b) => Number(b.eligible) - Number(a.eligible) || (a.name ?? a.node_id).localeCompare(b.name ?? b.node_id));
   const pg = pageOf(nodes, page, 50);
-  const name = z.site_name || (z.site_id ? z.site_id : "No site");
+  const name = zoneName(z);
   return (
-    <section className="panel stack wide" aria-labelledby="pl-nodes-h">
-      <h3 id="pl-nodes-h">Members in {name}</h3>
+    <Card title={`Members in ${name}`} level={3} flush>
       <div className="table-wrap">
-        <table className="table compact">
+        <table className="table compact sh-table">
           <caption className="visually-hidden">Placement per member in {name}</caption>
           <thead>
             <tr>
@@ -236,25 +250,31 @@ function ZoneNodes({ st, siteId }: { st: PlacementStatus; siteId: string }) {
           <tbody>
             {pg.items.map((n) => (
               <tr key={n.node_id}>
-                <td>
+                <td className="sh-name">
                   <a href={nodePath(n.node_id)} onClick={linkHandler(nodePath(n.node_id))}>
                     {n.name || n.node_id}
                   </a>
-                  <div className="muted small">
+                  <span className="sh-sub">
                     {roleText[n.role]} · {memberStateText[n.state]}
-                  </div>
+                  </span>
                 </td>
                 <td>
                   <span className="badges">
-                    {!n.eligible ? <span className="badge badge-muted">Not eligible</span> : n.lost ? <span className="badge badge-bad">{lostText[n.lost_reason ?? ""] ?? "Lost"}</span> : <span className="badge badge-good">Holder</span>}
-                    {n.over_capacity ? <span className="badge badge-warn">Over capacity</span> : null}
+                    {!n.eligible ? (
+                      <StatusBadge tone="muted">Not eligible</StatusBadge>
+                    ) : n.lost ? (
+                      <StatusBadge tone="bad">{lostText[n.lost_reason ?? ""] ?? "Lost"}</StatusBadge>
+                    ) : (
+                      <StatusBadge tone="good">Holder</StatusBadge>
+                    )}
+                    {n.over_capacity ? <StatusBadge tone="warn">Over capacity</StatusBadge> : null}
                   </span>
-                  {n.reported_at ? <div className="muted small">reported {ago(n.reported_at)}</div> : <div className="muted small">no report yet</div>}
+                  <span className="sh-sub">{n.reported_at ? `reported ${ago(n.reported_at)}` : "no report yet"}</span>
                 </td>
                 <td className="num">{formatBytes(n.expected_bytes)}</td>
                 <td className="num">
                   {formatBytes(n.bytes)}
-                  <div className="muted small">{formatCount(n.files)} files</div>
+                  <span className="sh-sub">{formatCount(n.files)} files</span>
                 </td>
                 <td className="num col-opt">{n.free_bytes ? formatBytes(n.free_bytes) : "—"}</td>
                 <td className="num">{formatCount(n.pending)}</td>
@@ -265,7 +285,7 @@ function ZoneNodes({ st, siteId }: { st: PlacementStatus; siteId: string }) {
         </table>
       </div>
       {pg.pages > 1 ? (
-        <nav className="pager" aria-label="Site member pages">
+        <nav className="pager" aria-label="Zone member pages">
           <button type="button" disabled={pg.page === 0} onClick={() => setPage(pg.page - 1)}>
             Previous
           </button>
@@ -277,7 +297,7 @@ function ZoneNodes({ st, siteId }: { st: PlacementStatus; siteId: string }) {
           </button>
         </nav>
       ) : null}
-    </section>
+    </Card>
   );
 }
 
@@ -297,8 +317,8 @@ function Chips({ ids, nameOf, onRemove, label }: { ids: string[]; nameOf: (id: s
   );
 }
 
-function PolicyEditor({ ctx, current }: { ctx: ShareCtx; current: PlacementStatus }) {
-  const { share, busy, run, labels } = ctx;
+function PolicyEditor({ ctx, current, onClose }: { ctx: ShareCtx; current: PlacementStatus; onClose: () => void }) {
+  const { share, busy, attempt, labels } = ctx;
   const base = share.policy.placement ?? { copies: 0 };
   const [copies, setCopies] = useState(base.copies);
   const [siteIds, setSiteIds] = useState<string[]>(base.site_ids ?? []);
@@ -339,90 +359,108 @@ function PolicyEditor({ ctx, current }: { ctx: ShareCtx; current: PlacementStatu
       setPlanning(false);
     }
   };
-  const apply = () =>
-    run("Placement policy applied. Existing copies stay until the new holders verify theirs.", async () => {
+  const apply = async () => {
+    const err = await attempt("Placement policy applied; existing copies stay until the new holders verify theirs", async () => {
       const policy = { ...share.policy };
       if (normalized) policy.placement = normalized;
       else delete policy.placement;
       await sharesApi.update(share.id, share.revision, { name: share.name, ...(share.description ? { description: share.description } : {}), policy });
-    }).then((ok) => ok && setPlan(null));
+    });
+    setError(err);
+    if (!err) onClose();
+  };
 
-  const siteOpts = labels.sites.filter((s) => !siteIds.includes(s.id)).map((s) => ({ value: s.id, label: s.name, hint: s.id }));
-  const groupOpts = labels.groups.filter((g) => !groupIds.includes(g.id)).map((g) => ({ value: g.id, label: g.name, hint: g.id }));
+  const siteOpts = labels.sites.filter((s) => !siteIds.includes(s.id)).map((s) => ({ value: s.id, label: s.name }));
+  const groupOpts = labels.groups.filter((g) => !groupIds.includes(g.id)).map((g) => ({ value: g.id, label: g.name }));
 
   return (
-    <section className="panel stack wide" aria-labelledby="pl-edit-h">
-      <h3 id="pl-edit-h">Change placement</h3>
-      <div className="grid">
-        <div className="stack">
-          <Field label="Copies per site" hint="Full keeps every file on every eligible receiving member.">
-            {(p) => (
-              <select {...p} value={copies} onChange={(e) => setCopies(Number(e.target.value))}>
-                <option value={0}>Full replication</option>
-                {Array.from({ length: Limits.maxCopies }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n} {n === 1 ? "copy" : "copies"} per site
-                  </option>
-                ))}
-              </select>
-            )}
-          </Field>
+    <Dialog
+      open
+      size="lg"
+      title={`Placement policy · ${share.name}`}
+      onClose={onClose}
+      dismissible={!busy}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="button" disabled={planning || tooMany || busy} onClick={() => void preview()}>
+            {planning ? "Planning…" : "Preview plan"}
+          </button>
+          <button type="button" className="primary" disabled={busy || !changed || !plan || tooMany} onClick={() => void apply()} title={!plan ? "Preview the plan first" : undefined}>
+            Apply placement
+          </button>
+        </>
+      }
+    >
+      <div className="sh-dialog-body">
+        <Field label="Copies" hint="Full keeps every file on every eligible receiving member.">
+          {(p) => (
+            <select {...p} value={copies} onChange={(e) => setCopies(Number(e.target.value))}>
+              <option value={0}>Full · every eligible member</option>
+              {Array.from({ length: Limits.maxCopies }, (_, i) => i + 1).map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? "copy" : "copies"} per zone · stable hash
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <div className="sh-dialog-grid">
+          <div className="stack">
+            <p className="label-like">Only zones</p>
+            <Chips ids={siteIds} nameOf={labels.siteName} label="zones" onRemove={(id) => setSiteIds(siteIds.filter((x) => x !== id))} />
+            {siteOpts.length ? (
+              <div className="form-row">
+                <Field label="Add zone">{(p) => <Combobox id={p.id} value={addSite} options={siteOpts} onChange={setAddSite} placeholder="Search zones" />}</Field>
+                <button
+                  type="button"
+                  disabled={!addSite}
+                  onClick={() => {
+                    setSiteIds([...siteIds, addSite]);
+                    setAddSite("");
+                  }}
+                >
+                  Add
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <div className="stack">
+            <p className="label-like">Only groups</p>
+            <Chips ids={groupIds} nameOf={labels.groupName} label="groups" onRemove={(id) => setGroupIds(groupIds.filter((x) => x !== id))} />
+            {groupOpts.length ? (
+              <div className="form-row">
+                <Field label="Add group">{(p) => <Combobox id={p.id} value={addGroup} options={groupOpts} onChange={setAddGroup} placeholder="Search groups" />}</Field>
+                <button
+                  type="button"
+                  disabled={!addGroup}
+                  onClick={() => {
+                    setGroupIds([...groupIds, addGroup]);
+                    setAddGroup("");
+                  }}
+                >
+                  Add
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
-        <div className="stack">
-          <p className="label-like">Only sites</p>
-          <Chips ids={siteIds} nameOf={labels.siteName} label="sites" onRemove={(id) => setSiteIds(siteIds.filter((x) => x !== id))} />
-          {siteOpts.length ? (
-            <div className="form-row">
-              <Field label="Add site">{(p) => <Combobox id={p.id} value={addSite} options={siteOpts} onChange={setAddSite} placeholder="Search sites" />}</Field>
-              <button
-                type="button"
-                disabled={!addSite}
-                onClick={() => {
-                  setSiteIds([...siteIds, addSite]);
-                  setAddSite("");
-                }}
-              >
-                Add
-              </button>
-            </div>
-          ) : null}
-        </div>
-        <div className="stack">
-          <p className="label-like">Only groups</p>
-          <Chips ids={groupIds} nameOf={labels.groupName} label="groups" onRemove={(id) => setGroupIds(groupIds.filter((x) => x !== id))} />
-          {groupOpts.length ? (
-            <div className="form-row">
-              <Field label="Add group">{(p) => <Combobox id={p.id} value={addGroup} options={groupOpts} onChange={setAddGroup} placeholder="Search groups" />}</Field>
-              <button
-                type="button"
-                disabled={!addGroup}
-                onClick={() => {
-                  setGroupIds([...groupIds, addGroup]);
-                  setAddGroup("");
-                }}
-              >
-                Add
-              </button>
-            </div>
-          ) : null}
-        </div>
+        <p className="muted small">
+          Proposed: <strong>{[copiesSummary(normalized ?? undefined), ...placementSummary(normalized ?? undefined).split(" · ").slice(1)].join(" · ")}</strong>
+          {changed ? "" : " (same as now)"}. Members outside the filters keep what they have but receive nothing new. Preview the plan, then
+          apply.
+        </p>
+        {tooMany ? (
+          <p className="field-error">
+            At most {Limits.maxFilters} zones and {Limits.maxFilters} groups.
+          </p>
+        ) : null}
+        <InlineError error={error} />
+        {movement && plan ? <PlanView m={movement} plan={plan} /> : null}
       </div>
-      <p className="muted small">
-        Proposed: <strong>{placementSummary(normalized ?? undefined)}</strong>
-        {changed ? "" : " (same as now)"}. Members outside the filters keep what they have but receive nothing new.
-      </p>
-      {tooMany ? <p className="field-error">At most {Limits.maxFilters} sites and {Limits.maxFilters} groups.</p> : null}
-      <InlineError error={error} />
-      <div className="actions">
-        <button type="button" disabled={planning || tooMany} onClick={() => void preview()}>
-          {planning ? "Planning…" : "Preview plan"}
-        </button>
-        <button type="button" className="primary" disabled={busy || !changed || !plan || tooMany} onClick={() => void apply()} title={!plan ? "Preview the plan first" : undefined}>
-          Apply placement
-        </button>
-      </div>
-      {movement && plan ? <PlanView m={movement} plan={plan} /> : null}
-    </section>
+    </Dialog>
   );
 }
 
@@ -431,7 +469,7 @@ function PlanView({ m, plan }: { m: MovementSummary; plan: PlacementStatus }) {
   const rows = all ? m.rows : m.rows.slice(0, 20);
   return (
     <div className="stack wide" aria-live="polite" aria-labelledby="pl-plan-h">
-      <h4 id="pl-plan-h">Planned movement (dry run)</h4>
+      <h3 id="pl-plan-h">Planned movement (dry run)</h3>
       <dl className="kv">
         <div>
           <dt>Planned storage</dt>
@@ -450,7 +488,7 @@ function PlanView({ m, plan }: { m: MovementSummary; plan: PlacementStatus }) {
         <div>
           <dt>Coverage</dt>
           <dd>
-            {plan.insufficient_zones ? <span className="bad-text">{plan.insufficient_zones} site(s) would be under-replicated</span> : "Every site can hold its copies"}
+            {plan.insufficient_zones ? <span className="bad-text">{plan.insufficient_zones} zone(s) would be under-replicated</span> : "Every zone can hold its copies"}
             {plan.over_capacity_nodes ? <span className="bad-text"> · {plan.over_capacity_nodes} server(s) over capacity</span> : null}
           </dd>
         </div>
@@ -464,7 +502,7 @@ function PlanView({ m, plan }: { m: MovementSummary; plan: PlacementStatus }) {
               <tr>
                 <th scope="col">Server</th>
                 <th scope="col" className="col-opt">
-                  Site
+                  Zone
                 </th>
                 <th scope="col" className="num">
                   Now
@@ -481,9 +519,11 @@ function PlanView({ m, plan }: { m: MovementSummary; plan: PlacementStatus }) {
               {rows.map((r) => (
                 <tr key={r.node_id}>
                   <td>
-                    {r.name}
-                    {r.eligibility !== "same" ? <span className={`badge badge-${r.eligibility === "gains" ? "good" : "muted"}`}>{r.eligibility === "gains" ? "becomes eligible" : "no longer eligible"}</span> : null}
-                    {r.overCapacity ? <span className="badge badge-warn">over capacity</span> : null}
+                    {r.name}{" "}
+                    {r.eligibility !== "same" ? (
+                      <StatusBadge tone={r.eligibility === "gains" ? "good" : "muted"}>{r.eligibility === "gains" ? "becomes eligible" : "no longer eligible"}</StatusBadge>
+                    ) : null}
+                    {r.overCapacity ? <StatusBadge tone="warn">over capacity</StatusBadge> : null}
                   </td>
                   <td className="col-opt">{r.site_name}</td>
                   <td className="num">{formatBytes(r.before)}</td>

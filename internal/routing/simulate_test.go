@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestLookupSimulation (card 29): a signed simulation fails edges for the
@@ -150,7 +150,7 @@ func TestLookupSimulation(t *testing.T) {
 	if code, _ := list("/other/"); code != http.StatusNotFound {
 		t.Fatalf("listing outside route: %d", code)
 	}
-	if code, _ := list("/share/test/.meridian/"); code != http.StatusNotFound {
+	if code, _ := list("/share/test/.eridian/"); code != http.StatusNotFound {
 		t.Fatalf("hidden listing: %d", code)
 	}
 }

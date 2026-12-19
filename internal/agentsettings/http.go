@@ -6,9 +6,9 @@ import (
 	"mime"
 	"net/http"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/httpapi"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/httpapi"
 )
 
 const maxBody = 16 << 10
@@ -50,11 +50,11 @@ func write(w http.ResponseWriter, rev uint64, v any) {
 // Routes registers the agent settings API on the controller's /api/ mux
 // (behind auth.Service.Protect; session + CSRF):
 //
-//	GET  /api/v1/agent-settings                        cluster.read  meridian.agent_settings_list/v1
-//	GET  /api/v1/groups/{id}/agent-settings            cluster.read  meridian.group_agent_settings/v1 + ETag
-//	POST /api/v1/groups/{id}/agent-settings/validate   cluster.read  meridian.agent_settings/v1 -> meridian.agent_settings_validation/v1
-//	PUT  /api/v1/groups/{id}/agent-settings            cluster.edit  If-Match + meridian.agent_settings/v1 -> meridian.group_agent_settings/v1
-//	(same under /api/v1/nodes/{id}/agent-settings with meridian.node_agent_settings/v1)
+//	GET  /api/v1/agent-settings                        cluster.read  eridian.agent_settings_list/v1
+//	GET  /api/v1/groups/{id}/agent-settings            cluster.read  eridian.group_agent_settings/v1 + ETag
+//	POST /api/v1/groups/{id}/agent-settings/validate   cluster.read  eridian.agent_settings/v1 -> eridian.agent_settings_validation/v1
+//	PUT  /api/v1/groups/{id}/agent-settings            cluster.edit  If-Match + eridian.agent_settings/v1 -> eridian.group_agent_settings/v1
+//	(same under /api/v1/nodes/{id}/agent-settings with eridian.node_agent_settings/v1)
 //
 // If-Match may be omitted only before the first write; PUT with no fields
 // set clears the record (inherit everything).

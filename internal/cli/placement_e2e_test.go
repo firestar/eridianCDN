@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // TestSelectiveAndFullReplicationWithoutPublishing (card 25) runs a
-// controller and three agents as `meridian run` processes. One send-only
+// controller and three agents as `eridian run` processes. One send-only
 // source holds eight files; two receive-only members join a share placed
 // with one copy per site, so every file lands on exactly one receiver.
 // Switching the same share to full replication through the API then puts
@@ -42,11 +42,11 @@ func TestSelectiveAndFullReplicationWithoutPublishing(t *testing.T) {
 		os.Chtimes(filepath.Join(srcDir, name), old, old)
 	}
 
-	os.WriteFile(filepath.Join(dir, "ctl.json"), []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,
+	os.WriteFile(filepath.Join(dir, "ctl.json"), []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,
 		"shutdown_timeout":"5s","controller":{"listen":%q,"node_listen":%q}}`, filepath.Join(dir, "controller"), apiAddr, nodeAddr)), 0o600)
 	agentCfg := func(name string) string {
 		p := filepath.Join(dir, name+".json")
-		os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["agent"],"data_dir":%q,
+		os.WriteFile(p, []byte(fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["agent"],"data_dir":%q,
 			"shutdown_timeout":"5s","controller_url":"https://%s","agent":{"listen":%q,"scan_interval":"10s","transfer":{"min_free_bytes":1}}}`,
 			filepath.Join(dir, name), nodeAddr, freePort(t))), 0o600)
 		return p

@@ -22,7 +22,7 @@ const (
 	PrefixUser     = "usr"
 	PrefixInvite   = "inv"
 	PrefixSession  = "ses"
-	// PrefixRemoteEnroll identifies Meridian-initiated enrollments (card 22).
+	// PrefixRemoteEnroll identifies Eridian-initiated enrollments (card 22).
 	PrefixRemoteEnroll = "renr"
 	// PrefixTeamInvite identifies team member invitations (card 20); node
 	// enrollment invitations use PrefixInvite.
@@ -35,8 +35,9 @@ var idPrefixes = map[string]bool{
 	PrefixCustomer: true, PrefixUser: true, PrefixInvite: true, PrefixSession: true,
 	PrefixRemoteEnroll: true, PrefixTeamInvite: true, PrefixCertificate: true,
 	PrefixCloudAccount: true, PrefixCloudProvision: true, PrefixDraft: true, PrefixRollout: true,
-	PrefixAutomationRule: true, PrefixAlert: true, PrefixApproval: true, PrefixNotification: true,
-	PrefixLinkPolicy: true,
+	PrefixLinkPolicy: true, PrefixAPICredential: true, PrefixMCPGrant: true, PrefixMCPClient: true,
+	PrefixStoredCredential: true,
+	PrefixAutomationRule:   true, PrefixAlert: true, PrefixApproval: true, PrefixNotification: true,
 }
 
 const idAlphabet = "0123456789abcdefghjkmnpqrstvwxyz" // Crockford, lowercase

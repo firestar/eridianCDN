@@ -73,6 +73,11 @@ export function formatRate(bps?: number): string {
   if (!bps) return "Unlimited";
   return `${formatBytes(bps)}/s`;
 }
+/** Measured transfer rate ("12 MiB/s"); undefined when no member reported one. */
+export function transferText(bps?: number): string | undefined {
+  if (bps === undefined || !Number.isFinite(bps) || bps < 0) return undefined;
+  return bps === 0 ? "0 B/s" : `${formatBytes(bps)}/s`;
+}
 
 /** MiB/s form value -> bytes/s (0 = unlimited); NaN when invalid. */
 export function parseMiBs(text: string): number {
@@ -194,6 +199,27 @@ export function scheduleSummary(p: SharePolicy): string {
   if (!ws.length) return "Time windows (none)";
   const one = (w: ScheduleWindow) => `${w.days?.length ? w.days.join(",") : "daily"} ${w.start}–${w.end}`;
   return `${ws.slice(0, 2).map(one).join("; ")}${ws.length > 2 ? ` +${ws.length - 2} more` : ""} UTC`;
+}
+
+/** Bandwidth limits in words: "80 MiB/s per transfer · 200 MiB/s per server" or "Unlimited". */
+export function bandwidthSummary(p: SharePolicy): string {
+  const t = p.bandwidth.per_transfer_bytes_per_second;
+  const n = p.bandwidth.per_node_bytes_per_second;
+  if (!t && !n) return "Unlimited bandwidth";
+  return [t ? `${formatRate(t)} per transfer` : "", n ? `${formatRate(n)} per server` : ""].filter(Boolean).join(" · ");
+}
+
+/** Retention in words: "10 versions · 14 days retained". */
+export function retentionSummary(p: SharePolicy): string {
+  const { versions, days } = p.retention;
+  if (!versions || !days) return "No versions retained";
+  return `${versions} ${versions === 1 ? "version" : "versions"} · ${days} ${days === 1 ? "day" : "days"} retained`;
+}
+
+/** Copy count alone, in the design's words: "Full replication" or "2 copies per zone". */
+export function copiesSummary(p?: SharePlacement): string {
+  if (!p || p.copies === 0) return "Full replication";
+  return `${p.copies} ${p.copies === 1 ? "copy" : "copies"} per zone`;
 }
 
 export function placementSummary(p?: SharePlacement): string {
@@ -371,7 +397,7 @@ export function pathHint(os: string, path: string): string | undefined {
   const p = path.trim();
   if (!p) return "Enter the folder on the server.";
   if (os === "windows") return /^[A-Za-z]:[\\/]./.test(p) ? undefined : "Windows paths start with a drive, like D:\\Sync\\share (no UNC paths).";
-  return p.startsWith("/") ? undefined : "Linux paths are absolute, like /srv/meridian/share.";
+  return p.startsWith("/") ? undefined : "Linux paths are absolute, like /srv/eridian/share.";
 }
 
 /** One member folder change in a bulk path edit. */
@@ -400,6 +426,11 @@ export function resolvePath(template: string, server: string, site: string): str
   };
   return template.trim().replaceAll("{server}", seg(server)).replaceAll("{site}", seg(site));
 }
+/** Fills {share} in a folder template used for several shares at once. */
+export function shareFolder(template: string, shareName: string): string {
+  return template.trim().replaceAll("{share}", shareName);
+}
+
 
 /**
  * Folder changes for the chosen members: each member's platform template

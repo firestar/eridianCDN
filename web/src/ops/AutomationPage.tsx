@@ -1,19 +1,21 @@
-// Automation section (card 38): rule list and editor with dry runs, the
+// Automation section (card 38, v25 design): rule rows with inline preview,
+// edit, enable/disable and delete; the rule editor dialog with a dry-run
+// preview of affected servers; the safeguards that bound automation; the
 // approval queue and cluster-wide alert/automation settings. Rules act on
 // directional link and server conditions; new rules start in dry run.
 // ?rule=<id>|new opens the editor; ?link=from|to or ?node=<id> prefill a
 // new rule's scope (links from Network and server pages).
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import { can } from "../access";
 import type { ApiError } from "../api/client";
-import type { Page, Session } from "../api/types";
+import type { EridianEvent, Page, Session } from "../api/types";
 import { Combobox } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
 import { MultiPick } from "../delivery/MultiPick";
 import type { Section } from "../nav";
 import { useNodeNames, type NodeNames } from "../network/NetworkPage";
-import { PageHeading } from "../pages";
+import { Card, Dialog, EntryList, EntryRow, PageHeader, ReviewDialog, StatusBadge, useToast } from "../ui";
 import { navigate, useLocation } from "../router";
 import { ConfirmButton, nodePath, useLabels, usePoll, when, type Labels } from "../servers/common";
 import { Field, InlineError, toApiError } from "../setup";
@@ -24,6 +26,7 @@ import {
   APPROVAL_STATES,
   approvalTone,
   auditHref,
+  auditListHref,
   AUTOMATION,
   CONDITIONS,
   DELIVERIES,
@@ -45,7 +48,7 @@ import {
   THROTTLE_MAX,
   THROTTLE_MIN,
 } from "./model";
-import { Badge, Link, MoreButton, Notice, Tabs, usePaged } from "./ui";
+import { Badge, EventList, Link, MoreButton, Notice, Tabs, usePaged } from "./ui";
 
 const tabs = [
   { id: "rules", title: "Rules" },
@@ -86,7 +89,7 @@ export function AutomationPage({ section, session, headingRef }: { section: Sect
   const p = new URLSearchParams(loc.search);
   return (
     <>
-      <PageHeading ref={headingRef} title={section.title} summary={section.summary} />
+      <PageHeader ref={headingRef} title={section.title} summary={section.summary} />
       <Tabs label="Automation views" tabs={tabs} current={tab} hrefOf={(id) => `${AUTOMATION}#${id}`} />
       {labels.error ? <ErrorState error={labels.error} onRetry={labels.reload} /> : null}
       {tab === "rules" ? (
@@ -126,10 +129,17 @@ function RulesView({
 }) {
   const edit = can(session, "cluster.edit");
   const audit = can(session, "audit.read");
+  const toast = useToast();
   const [rules, setRules] = useState<AutomationRule[] | null>(null);
+  const [settings, setSettings] = useState<OpsSettings | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [nonce, setNonce] = useState(0);
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(""); // rule ID being changed, or "pause"
+  const [opError, setOpError] = useState<ApiError | null>(null);
+  const [preview, setPreview] = useState<{ rule: AutomationRule; dry: DryRun | null; error: ApiError | null } | null>(null);
+  const [removing, setRemoving] = useState<AutomationRule | null>(null);
+  const [pauseAsk, setPauseAsk] = useState(false);
   useEffect(() => {
     const ctl = new AbortController();
     ops.rules(ctl.signal).then(
@@ -140,71 +150,107 @@ function RulesView({
       },
       (e: unknown) => !ctl.signal.aborted && setError(toApiError(e)),
     );
+    // Safeguards are shown when readable; the rule list does not depend on them.
+    ops.settings(ctl.signal).then((s) => !ctl.signal.aborted && setSettings(s), () => undefined);
     return () => ctl.abort();
   }, [nonce]);
   const reload = () => setNonce((n) => n + 1);
-  const openRule = (id: string) => navigate(id ? `${AUTOMATION}?rule=${encodeURIComponent(id)}#rules` : `${AUTOMATION}#rules`);
+  const ruleHref = (id: string) => (id ? `${AUTOMATION}?rule=${encodeURIComponent(id)}#rules` : `${AUTOMATION}#rules`);
+  const openRule = (id: string) => navigate(ruleHref(id));
+
+  const act = async (key: string, fn: () => Promise<string>) => {
+    setBusy(key);
+    setOpError(null);
+    setNotice("");
+    try {
+      const msg = await fn();
+      setNotice(msg);
+      toast({ tone: "good", title: msg });
+      setRemoving(null);
+      setPauseAsk(false);
+      reload();
+    } catch (e) {
+      const ae = toApiError(e);
+      setOpError(ae);
+      if (ae.code === "revision_mismatch") reload();
+    } finally {
+      setBusy("");
+    }
+  };
+  const toggle = (r: AutomationRule) =>
+    act(r.id, async () => {
+      const saved = await ops.updateRule(r.id, r.revision, ruleSpecOf({ ...ruleFormOf(r), enabled: !r.enabled }));
+      return `Rule “${saved.name}” ${saved.enabled ? "enabled" : "disabled"}.`;
+    });
+  const remove = (r: AutomationRule) =>
+    act(r.id, async () => {
+      await ops.deleteRule(r.id, r.revision);
+      return `Rule “${r.name}” deleted.`;
+    });
+  const togglePause = () =>
+    act("pause", async () => {
+      if (!settings) return "";
+      const s = await ops.putSettings({ ...settings, automation_paused: !settings.automation_paused });
+      setSettings(s);
+      return s.automation_paused ? "Rules paused." : "Rules resumed.";
+    });
+  const openPreview = (r: AutomationRule) => {
+    setPreview({ rule: r, dry: null, error: null });
+    ops.dryRunRule(r.id).then(
+      (dry) => setPreview((p) => (p && p.rule.id === r.id ? { ...p, dry } : p)),
+      (e: unknown) => setPreview((p) => (p && p.rule.id === r.id ? { ...p, error: toApiError(e) } : p)),
+    );
+  };
 
   const current = open && open !== "new" ? rules?.find((r) => r.id === open) : undefined;
+  const paused = settings?.automation_paused ?? false;
+  // Saved or deleted: back to the list, where the row shows the result.
+  const editorDone = (msg: string) => {
+    setNotice(msg);
+    toast({ tone: "good", title: msg });
+    reload();
+    openRule("");
+  };
   return (
     <div className="stack wide">
-      <section className="panel" aria-labelledby="area-rules">
-        <div className="row-between">
-          <h2 id="area-rules" tabIndex={-1}>
-            Automation rules
-          </h2>
-          {edit && open !== "new" ? (
-            <button type="button" className="primary" onClick={() => openRule("new")}>
-              New rule
-            </button>
+      <Card
+        title={settings ? `Rules · ${paused ? "Paused" : "Enabled"}` : "Rules"}
+        titleId="area-rules"
+        meta={rules?.length ? `${rules.filter((r) => r.enabled).length} of ${rules.length} enabled` : undefined}
+        flush
+        actions={
+          edit ? (
+            <>
+              {settings ? (
+                <button type="button" disabled={!!busy} onClick={() => setPauseAsk(true)}>
+                  {paused ? "Resume rules" : "Pause rules"}
+                </button>
+              ) : null}
+              <button type="button" className="primary" onClick={() => openRule("new")}>
+                New rule
+              </button>
+            </>
+          ) : undefined
+        }
+      >
+        <div className="ops-pad">
+          <p className="muted ops-summary">
+            A rule acts after enough consecutive samples of its condition. Cooldown, budget and hourly limits bound how often it acts; new rules start in dry run.
+          </p>
+          {paused ? (
+            <p className="notice" role="status">
+              Automation is paused: rules keep evaluating and opening alerts, but no automated action runs.
+            </p>
           ) : null}
+          <Notice text={notice} />
+          <InlineError error={removing || pauseAsk ? null : opError} />
+          {error ? <ErrorState error={error} onRetry={reload} /> : null}
         </div>
-        <p className="muted">
-          A rule watches directional links or servers in its scope and, after enough consecutive samples, alerts, puts a server into maintenance, drains it, or has a
-          server redial, route around or throttle a link, or rescan its shares. Cooldown, budget and hourly limits bound how often it acts.
-        </p>
-        <Notice text={notice} />
-        {error ? <ErrorState error={error} onRetry={reload} /> : null}
         {!rules && !error ? <Loading label="Loading rules" /> : null}
-        {open === "new" && edit ? (
-          <RuleEditor
-            key={`new-${prefillLink}-${prefillNode}`}
-            rule={null}
-            session={session}
-            labels={labels}
-            names={names}
-            prefillLink={prefillLink}
-            prefillNode={prefillNode}
-            onDone={(msg, id) => {
-              setNotice(msg);
-              reload();
-              openRule(id ?? "");
-            }}
-            onClose={() => openRule("")}
-          />
-        ) : null}
         {open && open !== "new" && rules && !current ? (
           <Empty title="Rule not found" action={<button type="button" onClick={() => openRule("")}>Back to rules</button>}>
             It may have been deleted.
           </Empty>
-        ) : null}
-        {current ? (
-          <RuleEditor
-            key={`${current.id}-${current.revision}`}
-            rule={current}
-            session={session}
-            labels={labels}
-            names={names}
-            prefillLink=""
-            prefillNode=""
-            onDone={(msg, id) => {
-              setNotice(msg);
-              reload();
-              openRule(id ?? "");
-            }}
-            onClose={() => openRule("")}
-            onStale={reload}
-          />
         ) : null}
         {rules && !rules.length ? (
           <Empty title="No automation rules yet">
@@ -212,55 +258,173 @@ function RulesView({
           </Empty>
         ) : null}
         {rules?.length ? (
-          <div className="table-wrap">
-            <table className="table">
-              <caption className="visually-hidden">Automation rules</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Rule</th>
-                  <th scope="col">Mode</th>
-                  <th scope="col">Limits</th>
-                  <th scope="col">Notify</th>
-                  <th scope="col">Related</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rules.map((r) => (
-                  <tr key={r.id} aria-selected={open === r.id || undefined}>
-                    <td className="break">
-                      <button type="button" className="link" onClick={() => openRule(r.id)} aria-label={`${edit ? "Edit" : "View"} rule ${r.name}`}>
-                        {r.name}
-                      </button>
-                      <div className="small muted">{ruleSummary(r, scopeText(r.scope, labels, names))}</div>
-                    </td>
-                    <td>
-                      <div className="badges">
-                        {r.enabled ? null : <Badge tone="muted">Disabled</Badge>}
-                        {r.mode === "dry_run" ? <Badge tone="warn">Dry run</Badge> : <Badge tone="good">Enforcing</Badge>}
-                        {r.require_approval ? <Badge tone="muted">Needs approval</Badge> : null}
-                      </div>
-                    </td>
-                    <td className="small">
-                      cooldown {duration(r.cooldown_seconds)} · budget {r.budget} · {r.max_actions_per_hour}/h
-                    </td>
-                    <td className="small">{deliveryLabel(r.delivery)}</td>
-                    <td className="small nowrap">
-                      <Link to={alertsHref({ rule: r.id, state: "" })}>Alerts</Link>
-                      {audit ? (
-                        <>
-                          {" · "}
-                          <Link to={auditHref("automation_rule", r.id)}>History</Link>
-                        </>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <EntryList label="Automation rules">
+            {rules.map((r) => (
+              <EntryRow
+                key={r.id}
+                tone={!r.enabled ? "muted" : r.mode === "dry_run" ? "warn" : "good"}
+                primary={r.name}
+                to={ruleHref(r.id)}
+                secondary={
+                  <>
+                    {ruleSummary(r, scopeText(r.scope, labels, names))} · {duration(r.cooldown_seconds)} cooldown · budget {r.budget} · {r.max_actions_per_hour}/h ·{" "}
+                    {deliveryLabel(r.delivery)} · <Link to={alertsHref({ rule: r.id, state: "" })}>Alerts</Link>
+                    {audit ? (
+                      <>
+                        {" · "}
+                        <Link to={auditHref("automation_rule", r.id)}>History</Link>
+                      </>
+                    ) : null}
+                  </>
+                }
+                meta={
+                  <span className="ops-row-meta">
+                    {r.enabled ? null : <StatusBadge>Disabled</StatusBadge>}
+                    {r.mode === "dry_run" ? <StatusBadge tone="warn">Dry run</StatusBadge> : <StatusBadge tone="good">Enforcing</StatusBadge>}
+                    {r.require_approval ? <StatusBadge>Needs approval</StatusBadge> : null}
+                  </span>
+                }
+                actions={
+                  <>
+                    <button type="button" aria-label={`Preview matches of rule ${r.name}`} onClick={() => openPreview(r)}>
+                      Preview matches
+                    </button>
+                    <button type="button" aria-label={`${edit ? "Edit" : "View"} rule ${r.name}`} onClick={() => openRule(r.id)}>
+                      {edit ? "Edit" : "View"}
+                    </button>
+                    {edit ? (
+                      <>
+                        <button type="button" disabled={!!busy} aria-label={`${r.enabled ? "Disable" : "Enable"} rule ${r.name}`} onClick={() => void toggle(r)}>
+                          {r.enabled ? "Disable" : "Enable"}
+                        </button>
+                        <button
+                          type="button"
+                          className="danger"
+                          disabled={!!busy}
+                          aria-label={`Delete rule ${r.name}`}
+                          onClick={() => {
+                            setOpError(null);
+                            setRemoving(r);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </>
+                    ) : null}
+                  </>
+                }
+              />
+            ))}
+          </EntryList>
         ) : null}
-      </section>
+      </Card>
+
+      <div className="ops-grid">
+        {settings ? (
+          <Card title="Safeguards" actions={<Link to={`${AUTOMATION}#settings`}>{edit ? "Change" : "View settings"}</Link>}>
+            <dl className="ops-facts">
+              <dt>Automated actions</dt>
+              <dd>{paused ? <StatusBadge tone="warn">Paused</StatusBadge> : <StatusBadge tone="good">Enabled</StatusBadge>}</dd>
+              <dt>Fleet limit, all rules</dt>
+              <dd>{settings.max_actions_per_hour.toLocaleString()} actions per hour</dd>
+              <dt>Approvals expire after</dt>
+              <dd>{duration(settings.approval_ttl_seconds)}</dd>
+              <dt>Notification emails</dt>
+              <dd>{settings.email_configured ? `${settings.max_emails_per_hour.toLocaleString()} per hour` : "Email not configured"}</dd>
+            </dl>
+            <p className="muted small">Each rule adds its own cooldown, per-server budget and hourly limit, shown on its row.</p>
+          </Card>
+        ) : null}
+        {audit ? <ActivityCard names={names} rules={rules ?? []} nonce={nonce} /> : null}
+      </div>
+
+      {open === "new" && edit ? (
+        <RuleEditor
+          key={`new-${prefillLink}-${prefillNode}`}
+          rule={null}
+          session={session}
+          labels={labels}
+          names={names}
+          prefillLink={prefillLink}
+          prefillNode={prefillNode}
+          onDone={editorDone}
+          onClose={() => openRule("")}
+        />
+      ) : null}
+      {current ? (
+        <RuleEditor
+          key={`${current.id}-${current.revision}`}
+          rule={current}
+          session={session}
+          labels={labels}
+          names={names}
+          prefillLink=""
+          prefillNode=""
+          onDone={editorDone}
+          onClose={() => openRule("")}
+          onStale={reload}
+        />
+      ) : null}
+
+      <Dialog open={!!preview} title={preview ? `Preview matches · ${preview.rule.name}` : "Preview matches"} size="lg" onClose={() => setPreview(null)}>
+        {preview?.error ? <ErrorState error={preview.error} onRetry={() => openPreview(preview.rule)} /> : null}
+        {preview && !preview.dry && !preview.error ? <Loading label="Evaluating the rule" /> : null}
+        {preview?.dry ? <DryRunResult dry={preview.dry} names={names} /> : null}
+      </Dialog>
+      <ReviewDialog
+        open={!!removing}
+        title="Delete rule"
+        changes={removing ? [{ label: "Rule", before: removing.name, after: "Deleted" }] : []}
+        impact="Open alerts from this rule resolve and its pending approvals are rejected. This cannot be undone."
+        confirmLabel="Delete rule"
+        danger
+        busy={!!busy}
+        error={removing && opError ? opError.message : undefined}
+        onConfirm={() => removing && void remove(removing)}
+        onClose={() => setRemoving(null)}
+      />
+      <ReviewDialog
+        open={pauseAsk}
+        title={paused ? "Resume rules" : "Pause rules"}
+        changes={[{ label: "Automated actions", before: paused ? "Paused" : "Enabled", after: paused ? "Enabled" : "Paused" }]}
+        impact={
+          paused
+            ? "Enforcing rules act again on their next matching sample, within their cooldowns and budgets."
+            : "Every rule keeps evaluating and opening alerts; no server is put into maintenance, drained or told to act while paused."
+        }
+        confirmLabel={paused ? "Resume rules" : "Pause rules"}
+        busy={busy === "pause"}
+        error={pauseAsk && opError ? opError.message : undefined}
+        onConfirm={() => void togglePause()}
+        onClose={() => setPauseAsk(false)}
+      />
     </div>
+  );
+}
+
+/** Latest automation events (triggers, actions, approvals) beside the rules. */
+function ActivityCard({ names, rules, nonce }: { names: NodeNames; rules: AutomationRule[]; nonce: number }) {
+  const [events, setEvents] = useState<EridianEvent[] | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    ops.audit({ type: "automation." }, undefined, ctl.signal).then(
+      (p) => !ctl.signal.aborted && setEvents((p.items ?? []).slice(0, 8)),
+      () => !ctl.signal.aborted && setEvents([]),
+    );
+    return () => ctl.abort();
+  }, [nonce]);
+  return (
+    <Card title="Event log" actions={<Link to={auditListHref({ type: "automation." })}>Audit log</Link>} flush>
+      {events === null ? <Loading label="Loading automation events" /> : null}
+      {events && !events.length ? <p className="ops-pad muted">No automated activity recorded yet.</p> : null}
+      {events?.length ? (
+        <EventList
+          events={events}
+          label="Latest automation events"
+          subjectName={(s) => (s.kind === "node" ? names.name(s.id) : s.kind === "automation_rule" ? rules.find((r) => r.id === s.id)?.name : undefined)}
+        />
+      ) : null}
+    </Card>
   );
 }
 
@@ -314,11 +478,7 @@ function RuleEditor({
   const [dryBusy, setDryBusy] = useState(false);
   const [linkFrom, setLinkFrom] = useState("");
   const [linkTo, setLinkTo] = useState("");
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    heading.current?.scrollIntoView({ block: "start" });
-  }, []);
+  const formId = useId();
 
   const errors = ruleFormErrors(f);
   const shown = touched ? errors : {};
@@ -406,22 +566,49 @@ function RuleEditor({
   );
 
   return (
-    <section className="panel rule-editor" aria-labelledby="rule-editor-h">
-      <div className="row-between">
-        <h3 id="rule-editor-h" tabIndex={-1} ref={heading}>
-          {rule ? (edit ? `Edit rule · ${rule.name}` : `Rule · ${rule.name}`) : "New automation rule"}
-        </h3>
-        <button type="button" className="ghost" onClick={onClose}>
-          Close editor
-        </button>
-      </div>
+    <Dialog
+      open
+      title={rule ? (edit ? `Edit rule · ${rule.name}` : `Rule · ${rule.name}`) : "New automation rule"}
+      onClose={onClose}
+      size="lg"
+      dismissible={!busy}
+      footer={
+        <>
+          <button type="button" onClick={() => void runDry()} disabled={dryBusy}>
+            {dryBusy ? "Evaluating…" : "Preview affected servers"}
+          </button>
+          {rule ? (
+            <button type="button" onClick={() => void runStored()} disabled={dryBusy} title="Uses the saved rule with its live samples, cooldowns and budgets">
+              Preview saved rule
+            </button>
+          ) : null}
+          {edit && rule ? (
+            <ConfirmButton
+              label="Delete rule"
+              confirmLabel="Delete this rule"
+              message="Open alerts from it resolve and pending approvals are rejected."
+              disabled={busy}
+              onConfirm={() => void remove()}
+            />
+          ) : null}
+          <button type="button" onClick={onClose} disabled={busy}>
+            {edit ? "Cancel" : "Close"}
+          </button>
+          {edit ? (
+            <button type="submit" form={formId} className="primary" disabled={busy}>
+              {busy ? "Saving…" : rule ? "Save rule" : "Create rule"}
+            </button>
+          ) : null}
+        </>
+      }
+    >
       {rule ? (
         <p className="muted small">
-          {rule.id} · revision {rule.revision} · updated {when(rule.updated_at)}
+          Revision {rule.revision} · updated {when(rule.updated_at)}
           {rule.updated_by ? ` by ${rule.updated_by}` : ""}
         </p>
       ) : null}
-      <form className="form-grid" onSubmit={save} noValidate aria-describedby="rule-review">
+      <form id={formId} className="form-grid" onSubmit={save} noValidate aria-describedby="rule-review">
         <Field label="Name" error={err("name")}>
           {(p) => <input {...p} value={f.name} maxLength={128} disabled={!edit} onChange={(e) => set("name", e.target.value)} />}
         </Field>
@@ -603,34 +790,10 @@ function RuleEditor({
         </p>
         <InlineError error={opError} />
         {opError?.code === "revision_mismatch" ? <p className="muted small">Someone else changed this rule; the editor reloaded the latest version.</p> : null}
-        <div className="form-actions">
-          <button type="button" onClick={() => void runDry()} disabled={dryBusy}>
-            {dryBusy ? "Evaluating…" : rule ? "Dry run these settings" : "Dry run"}
-          </button>
-          {rule ? (
-            <button type="button" onClick={() => void runStored()} disabled={dryBusy} title="Uses the saved rule with its live samples, cooldowns and budgets">
-              Dry run saved rule
-            </button>
-          ) : null}
-          {edit ? (
-            <button type="submit" className="primary" disabled={busy}>
-              {busy ? "Saving…" : rule ? "Save rule" : "Create rule"}
-            </button>
-          ) : null}
-          {edit && rule ? (
-            <ConfirmButton
-              label="Delete rule"
-              confirmLabel="Delete this rule"
-              message="Open alerts from it resolve and pending approvals are rejected."
-              disabled={busy}
-              onConfirm={() => void remove()}
-            />
-          ) : null}
-        </div>
       </form>
       {dryError ? <ErrorState error={dryError} /> : null}
       {dry ? <DryRunResult dry={dry} names={names} /> : null}
-    </section>
+    </Dialog>
   );
 }
 
@@ -745,11 +908,8 @@ function ApprovalsView({ session, names }: { session: Session; names: NodeNames 
 
   return (
     <div className="stack wide">
-      <section className="panel" aria-labelledby="area-approvals">
-        <h2 id="area-approvals" tabIndex={-1}>
-          Approvals
-        </h2>
-        <p className="muted">Actions from rules that require approval wait here until approved, rejected or expired.</p>
+      <Card title="Approvals" titleId="area-approvals">
+        <p className="muted ops-summary">Actions from rules that require approval wait here until approved, rejected or expired.</p>
         <div className="filters" role="search" aria-label="Filter approvals">
           <Field label="State">
             {(p) => (
@@ -821,7 +981,7 @@ function ApprovalsView({ session, names }: { session: Session; names: NodeNames 
           </ul>
         ) : null}
         <MoreButton paged={paged} label="approvals" />
-      </section>
+      </Card>
     </div>
   );
 }
@@ -905,13 +1065,11 @@ function SettingsView({ session }: { session: Session }) {
 
   return (
     <div className="stack wide">
-      <section className="panel" aria-labelledby="area-settings">
-        <h2 id="area-settings" tabIndex={-1}>
-          Alert and automation settings
-        </h2>
-        <p className="muted small">
-          {cur.revision ? `Revision ${cur.revision} · updated ${when(cur.updated_at)}${cur.updated_by ? ` by ${cur.updated_by}` : ""}` : "Built-in defaults (never changed)."}
-        </p>
+      <Card
+        title="Alert and automation settings"
+        titleId="area-settings"
+        meta={cur.revision ? `revision ${cur.revision} · updated ${when(cur.updated_at)}${cur.updated_by ? ` by ${cur.updated_by}` : ""}` : "built-in defaults"}
+      >
         <form className="form-grid" onSubmit={save} noValidate>
           <fieldset className="field form-wide">
             <legend>Automation</legend>
@@ -984,7 +1142,7 @@ function SettingsView({ session }: { session: Session }) {
             <p className="muted small form-wide">Changing these settings needs the cluster edit permission.</p>
           )}
         </form>
-      </section>
+      </Card>
     </div>
   );
 }

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Query limits.
@@ -38,13 +38,29 @@ func (s *Service) span(r apiv1.TelemetryRange, w time.Duration) (from, to int64,
 	}
 	d := r.Duration()
 	if d == 0 {
-		return 0, 0, apiv1.Errorf(apiv1.CodeInvalidArgument, "range must be %s, %s or %s", apiv1.Range1h, apiv1.Range6h, apiv1.Range24h).WithField("range")
+		return 0, 0, apiv1.Errorf(apiv1.CodeInvalidArgument, "range must be %s, %s, %s or %s", apiv1.Range15m, apiv1.Range1h, apiv1.Range6h, apiv1.Range24h).WithField("range")
 	}
 	d = min(d, s.opts.Retention)
 	now := s.opts.Now()
 	to = epochOf(now, w)
-	from = to - int64(d/w) + 1
+	from = to - max(int64(d/w), 1) + 1
 	return from, to, nil
+}
+
+// nodeWidth is the node history width for r: the 15m range reads the
+// 60 s history (fine), every other range the Bucket history.
+func (s *Service) nodeWidth(r apiv1.TelemetryRange) (time.Duration, bool) {
+	if r == apiv1.Range15m {
+		return FineBucket, true
+	}
+	return s.opts.Bucket, false
+}
+
+func (ns *nodeSeries) at(ep int64, fine bool) *nodeBucket {
+	if fine {
+		return ns.fine.at(ep)
+	}
+	return ns.hist.at(ep)
 }
 
 func ms(us uint64, n uint64) float64 {
@@ -63,13 +79,23 @@ func nodePoint(b *nodeBucket, at time.Time) apiv1.NodePoint {
 	c := b.C
 	p.Requests, p.Bytes, p.Errors = c[cRequests], c[cBytes], c[cErrors]
 	p.LatencyMs = ms(c[cLatencyUs], c[cRequests])
+	p.LatencyP95Ms = p95(b.H)
 	p.CacheHits, p.CacheMisses, p.CacheBypass = c[cHits]+c[cStale]+c[cRevalidated], c[cMisses], c[cBypass]
 	p.ReplicatedFiles, p.ReplicatedBytes, p.ReplicationFails = c[cFiles], c[cReplBytes], c[cReplFails]
 	if b.HasDisk {
 		p.DiskUsedRatio = math.Round(b.DiskUsed*10000) / 10000
 	}
+	p.CPURatio, p.MemRatio = roundPtr(b.CPU), roundPtr(b.Mem)
 	p.InFlight, p.Gap = b.InFlight, b.Gap
 	return p
+}
+
+func roundPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	r := round(*v, 10000)
+	return &r
 }
 
 func (s *Service) skewed(off time.Duration) bool {
@@ -82,7 +108,8 @@ func (s *Service) Node(id string, r apiv1.TelemetryRange) (apiv1.NodeTelemetry, 
 	if err := apiv1.ValidateID(id, apiv1.PrefixNode); err != nil {
 		return apiv1.NodeTelemetry{}, err.(*apiv1.Error).WithField("id")
 	}
-	from, to, err := s.span(r, s.opts.Bucket)
+	w, fine := s.nodeWidth(r)
+	from, to, err := s.span(r, w)
 	if err != nil {
 		return apiv1.NodeTelemetry{}, err
 	}
@@ -90,7 +117,7 @@ func (s *Service) Node(id string, r apiv1.TelemetryRange) (apiv1.NodeTelemetry, 
 		r = apiv1.Range1h
 	}
 	out := apiv1.NodeTelemetry{Schema: apiv1.SchemaNodeTelemetry, NodeID: id, Range: r,
-		BucketSeconds: int(s.opts.Bucket / time.Second), Points: make([]apiv1.NodePoint, 0, to-from+1)}
+		BucketSeconds: int(w / time.Second), Points: make([]apiv1.NodePoint, 0, to-from+1)}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ns := s.nodes[id]
@@ -103,16 +130,17 @@ func (s *Service) Node(id string, r apiv1.TelemetryRange) (apiv1.NodeTelemetry, 
 	for ep := from; ep <= to; ep++ {
 		var b *nodeBucket
 		if ns != nil {
-			b = ns.hist.at(ep)
+			b = ns.at(ep, fine)
 		}
-		out.Points = append(out.Points, nodePoint(b, epochStart(ep, s.opts.Bucket)))
+		out.Points = append(out.Points, nodePoint(b, epochStart(ep, w)))
 	}
 	return out, nil
 }
 
 // Fleet returns fleet-wide history over r plus current counts.
 func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
-	from, to, err := s.span(r, s.opts.Bucket)
+	w, fine := s.nodeWidth(r)
+	from, to, err := s.span(r, w)
 	if err != nil {
 		return apiv1.FleetTelemetry{}, err
 	}
@@ -120,7 +148,7 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 		r = apiv1.Range1h
 	}
 	now := s.opts.Now()
-	out := apiv1.FleetTelemetry{Schema: apiv1.SchemaFleetTelemetry, Range: r, BucketSeconds: int(s.opts.Bucket / time.Second),
+	out := apiv1.FleetTelemetry{Schema: apiv1.SchemaFleetTelemetry, Range: r, BucketSeconds: int(w / time.Second),
 		Points: make([]apiv1.NodePoint, 0, to-from+1), Dropped: s.dropped.Load()}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,6 +156,7 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 	// Per-site summaries (card 36).
 	type siteAcc struct {
 		sum              counters
+		h                []uint64
 		nodes, reporting int
 		last             time.Time
 	}
@@ -153,30 +182,41 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 	}
 	for ep := from; ep <= to; ep++ {
 		var (
-			sum      nodeBucket
-			disk     float64
-			disks    int
-			inFlight int64
-			nodes    int
-			gap      bool
+			sum               nodeBucket
+			disk, cpu, mem    float64
+			disks, cpus, mems int
+			inFlight          int64
+			nodes             int
+			gap               bool
 		)
 		for _, ns := range s.nodes {
-			b := ns.hist.at(ep)
+			b := ns.at(ep, fine)
 			if b == nil || b.Samples == 0 {
 				continue
 			}
 			nodes++
 			sum.C.add(b.C)
-			sites[siteKey(ns.site)].sum.add(b.C)
+			addH(&sum.H, b.H)
+			acc := sites[siteKey(ns.site)]
+			acc.sum.add(b.C)
+			addH(&acc.h, b.H)
 			if b.HasDisk {
 				disk += b.DiskUsed
 				disks++
 				lastDisk[ns.id] = b.DiskUsed
 			}
+			if b.CPU != nil {
+				cpu += *b.CPU
+				cpus++
+			}
+			if b.Mem != nil {
+				mem += *b.Mem
+				mems++
+			}
 			inFlight += b.InFlight
 			gap = gap || b.Gap
 		}
-		at := epochStart(ep, s.opts.Bucket)
+		at := epochStart(ep, w)
 		if nodes == 0 {
 			out.Points = append(out.Points, apiv1.NodePoint{At: at, Missing: true})
 			continue
@@ -185,6 +225,14 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 		p := nodePoint(&sum, at)
 		if disks > 0 {
 			p.DiskUsedRatio = math.Round(disk/float64(disks)*10000) / 10000
+		}
+		if cpus > 0 {
+			v := cpu / float64(cpus)
+			p.CPURatio = roundPtr(&v)
+		}
+		if mems > 0 {
+			v := mem / float64(mems)
+			p.MemRatio = roundPtr(&v)
 		}
 		p.InFlight, p.Gap, p.Nodes = inFlight, gap, nodes
 		out.Points = append(out.Points, p)
@@ -205,7 +253,7 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 		acc, c := sites[id], sites[id].sum
 		st := apiv1.SiteTelemetry{SiteID: id, Nodes: acc.nodes, Reporting: acc.reporting,
 			Requests: c[cRequests], Bytes: c[cBytes], Errors: c[cErrors], LatencyMs: ms(c[cLatencyUs], c[cRequests]),
-			CacheHits: c[cHits] + c[cStale] + c[cRevalidated], CacheMisses: c[cMisses],
+			LatencyP95Ms: p95(acc.h), CacheHits: c[cHits] + c[cStale] + c[cRevalidated], CacheMisses: c[cMisses],
 			ReplicatedBytes: c[cReplBytes], ReplicationFails: c[cReplFails]}
 		if d := disks[id]; d[1] > 0 {
 			st.DiskUsedRatio = math.Round(d[0]/d[1]*10000) / 10000

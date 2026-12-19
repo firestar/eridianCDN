@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.share_placement/v1",
+  "schema": "eridian.share_placement/v1",
   "share_id": "share_0g00000000000000000000000g",
   "mode": "hashed",
   "placement": {

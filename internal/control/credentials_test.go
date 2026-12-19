@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/auth"
-	"meridian/internal/publish"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
+	"eridian/internal/publish"
+	"eridian/internal/store"
 )
 
 // TestHeldCredentialRefs (card 26c): a proxy service stored with another

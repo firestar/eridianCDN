@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.notification_inbox/v1",
+  "schema": "eridian.notification_inbox/v1",
   "items": [
     {
-      "schema": "meridian.notification/v1",
+      "schema": "eridian.notification/v1",
       "id": "ntf_04000000000000000000000004",
       "kind": "alert_opened",
       "severity": "warning",

@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.service/v1",
+  "schema": "eridian.service/v1",
   "id": "svc_0m00000000000000000000000m",
   "name": "web_site",
   "description": "public site",

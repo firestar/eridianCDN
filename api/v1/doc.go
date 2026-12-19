@@ -1,11 +1,11 @@
-// Package v1 holds Meridian's version 1 wire contracts: the JSON documents
+// Package v1 holds Eridian's version 1 wire contracts: the JSON documents
 // exchanged between the controller, agents, lookup and edge roles, and the
 // console API client.
 //
 // Compatibility rules for every type in this package:
 //
 //   - Each top-level document carries a "schema" field such as
-//     "meridian.node/v1". The suffix is the major version.
+//     "eridian.node/v1". The suffix is the major version.
 //   - Within a major version only additive changes are allowed: new optional
 //     fields and new enum values. Readers ignore unknown fields so a newer
 //     controller can talk to an older agent during a rolling upgrade.

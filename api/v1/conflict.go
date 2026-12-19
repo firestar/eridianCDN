@@ -13,11 +13,11 @@ import (
 
 // Schema identifiers (card 24).
 const (
-	SchemaShareConflicts     = "meridian.share_conflicts/v1"
-	SchemaShareVersions      = "meridian.share_versions/v1"
-	SchemaShareAction        = "meridian.share_action/v1"
-	SchemaShareActionRequest = "meridian.share_action_request/v1"
-	SchemaShareActionList    = "meridian.share_action_list/v1"
+	SchemaShareConflicts     = "eridian.share_conflicts/v1"
+	SchemaShareVersions      = "eridian.share_versions/v1"
+	SchemaShareAction        = "eridian.share_action/v1"
+	SchemaShareActionRequest = "eridian.share_action_request/v1"
+	SchemaShareActionList    = "eridian.share_action_list/v1"
 )
 
 // ResourceShareAction is an operator restore/resolve request (sact_...).
@@ -276,7 +276,7 @@ type ShareActionResult struct {
 }
 
 // ShareActionRequest asks a member to restore or resolve
-// (meridian.share_action_request/v1).
+// (eridian.share_action_request/v1).
 type ShareActionRequest struct {
 	Schema     string             `json:"schema"`
 	NodeID     string             `json:"node_id"`
@@ -303,7 +303,7 @@ func (r *ShareActionRequest) Validate() error {
 var fixedActionID = PrefixShareAction + "_" + strings.Repeat("0", idSuffixLen)
 
 // ShareActionRecord is a stored action and its outcome
-// (meridian.share_action/v1, resource "share_action").
+// (eridian.share_action/v1, resource "share_action").
 type ShareActionRecord struct {
 	Schema     string           `json:"schema"`
 	ShareID    string           `json:"share_id"`
@@ -337,7 +337,7 @@ func (r *ShareActionRecord) Validate() error {
 }
 
 // ShareActionList lists a share's actions, newest first
-// (meridian.share_action_list/v1).
+// (eridian.share_action_list/v1).
 type ShareActionList struct {
 	Schema  string              `json:"schema"`
 	ShareID string              `json:"share_id"`
@@ -351,7 +351,7 @@ type NodeConflict struct {
 }
 
 // ShareConflicts lists the open conflicts members last reported
-// (meridian.share_conflicts/v1). Total counts every open conflict, Items
+// (eridian.share_conflicts/v1). Total counts every open conflict, Items
 // at most MaxReportedConflicts per member.
 type ShareConflicts struct {
 	Schema  string         `json:"schema"`
@@ -367,7 +367,7 @@ type NodeVersion struct {
 }
 
 // ShareVersions lists retained versions members last reported
-// (meridian.share_versions/v1), optionally for one node and path.
+// (eridian.share_versions/v1), optionally for one node and path.
 type ShareVersions struct {
 	Schema  string        `json:"schema"`
 	ShareID string        `json:"share_id"`

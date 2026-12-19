@@ -3,8 +3,8 @@ package controller
 import (
 	"context"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/shares"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/shares"
 )
 
 // ShareMemberSet returns the node IDs of share's members (card 42c: the

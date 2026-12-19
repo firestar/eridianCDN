@@ -6,8 +6,8 @@ import (
 	"errors"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // Self-service account management (card 20): profile, password, MFA.
@@ -49,6 +49,39 @@ func (s *Service) checkPassword(ctx context.Context, p *Principal, password stri
 		return errBadPassword
 	}
 	return nil
+}
+
+// Reauthenticate confirms the signed-in browser user before a sensitive
+// write (stored credentials, v25): the current password under the sign-in
+// throttle and, when MFA is on, a fresh TOTP or recovery code (consumed).
+// API-credential (bearer) callers are refused. It returns the factor used.
+func (s *Service) Reauthenticate(ctx context.Context, p *Principal, password, code string, c ClientInfo) (string, error) {
+	if p == nil {
+		return "", apiv1.NewError(apiv1.CodeUnauthenticated, "sign in first")
+	}
+	if err := browserOnly(p); err != nil {
+		return "", err
+	}
+	if password == "" {
+		return "", apiv1.NewError(apiv1.CodeInvalidArgument, "enter your current password to confirm").WithField("password")
+	}
+	if err := s.checkPassword(ctx, p, password, c); err != nil {
+		if errors.Is(err, errBadPassword) {
+			return "", apiv1.NewError(apiv1.CodePermissionDenied, "current password is incorrect").WithField("password")
+		}
+		return "", err
+	}
+	st, err := s.Store()
+	if err != nil {
+		return "", err
+	}
+	var factor string
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		factor, err = s.reauth(tx, p, code, c)
+		return err
+	})
+	return factor, err
 }
 
 // secondFactor consumes code for p inside tx, throttling failures.

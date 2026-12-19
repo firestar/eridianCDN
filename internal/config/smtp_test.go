@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 func smtpConfig(t *testing.T) *Config {
@@ -14,7 +14,7 @@ func smtpConfig(t *testing.T) *Config {
 	dir := t.TempDir()
 	c := Example([]apiv1.Role{apiv1.RoleController})
 	c.DataDir = filepath.Join(dir, "data")
-	c.Controller.SMTP = &SMTP{Host: "smtp.example.com", From: "Meridian <alerts@example.com>", Username: "meridian",
+	c.Controller.SMTP = &SMTP{Host: "smtp.example.com", From: "Eridian <alerts@example.com>", Username: "eridian",
 		PasswordFile: filepath.Join(dir, "smtp-password"), Timeout: Duration(10 * time.Second)}
 	return c
 }

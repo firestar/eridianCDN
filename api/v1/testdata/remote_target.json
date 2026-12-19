@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.remote_target/v1",
+  "schema": "eridian.remote_target/v1",
   "name": "win-01",
   "transport": "winrm",
   "address": "10.0.8.1:5986",
@@ -9,7 +9,7 @@
     "os": "windows",
     "arch": "amd64"
   },
-  "package": "Meridian-Node-1.0.0-x64.msi",
+  "package": "Eridian-Node-1.0.0-x64.msi",
   "roles": [
     "agent",
     "edge"

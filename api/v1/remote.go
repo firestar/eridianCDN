@@ -7,8 +7,8 @@ import (
 	"unicode/utf8"
 )
 
-// Meridian-initiated enrollment (card 22). Direction is relative to
-// Meridian: instead of an operator running `meridian enroll` on the host,
+// Eridian-initiated enrollment (card 22). Direction is relative to
+// Eridian: instead of an operator running `eridian enroll` on the host,
 // the controller connects out to an explicitly configured target — a
 // preinstalled agent (transport "agent"), or a host it installs a signed
 // agent package on over SSH or WinRM — verifies the host's identity against
@@ -89,7 +89,7 @@ var targetNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 func ValidTargetName(s string) bool { return targetNameRe.MatchString(s) }
 
 // RemoteTarget is a configured target as shown to operators
-// (meridian.remote_target/v1, GET /api/v1/remote-targets). It never carries
+// (eridian.remote_target/v1, GET /api/v1/remote-targets). It never carries
 // credentials, only the credential's reference name.
 type RemoteTarget struct {
 	Schema    string          `json:"schema"`
@@ -130,8 +130,8 @@ type RemotePackage struct {
 	Signer string `json:"signer"` // "sha256:<hex>" of the trusted signing key
 }
 
-// RemoteEnrollment is one Meridian-initiated enrollment
-// (meridian.remote_enrollment/v1, resource kind "remote_enrollment", ID
+// RemoteEnrollment is one Eridian-initiated enrollment
+// (eridian.remote_enrollment/v1, resource kind "remote_enrollment", ID
 // renr_...). It never carries the invitation token or credentials.
 type RemoteEnrollment struct {
 	Schema    string          `json:"schema"`
@@ -249,7 +249,7 @@ func (r *RemoteEnrollmentRequest) Attempts() int {
 // AgentEnrollRequest is what the controller sends to a preinstalled agent's
 // enrollment listener (POST /agent/v1/enroll, mutual TLS). The agent checks
 // the token's CA pin against its configured controller CA, enrolls through
-// its controller_url and answers with its meridian.enrollment/v1.
+// its controller_url and answers with its eridian.enrollment/v1.
 type AgentEnrollRequest struct {
 	Schema string `json:"schema"`
 	Token  string `json:"token"`

@@ -36,8 +36,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
 // Credential is the credential file format (controller.cloud.credentials
@@ -82,8 +82,8 @@ var DefaultVMSizes = []string{
 }
 
 // AdminUsername is the local administrator of created servers (never
-// "meridian": the Linux package's service account has that name).
-const AdminUsername = "meridianadmin"
+// "eridian": the Linux package's service account has that name).
+const AdminUsername = "eridianadmin"
 
 // Disk SKUs.
 const (
@@ -185,7 +185,7 @@ func New(opts Options) *Provider {
 	return &Provider{opts: opts, log: opts.Logger,
 		c: &client{http: opts.HTTPClient, ep: endpoints{login: opts.LoginURL, management: opts.ManagementURL, prices: opts.PricesURL},
 			now: opts.Now, attempts: opts.Attempts, backoff: opts.Backoff, poll: opts.PollInterval, maxPoll: opts.MaxPoll,
-			userAgent: "meridian-controller", tokens: map[string]cachedToken{}},
+			userAgent: "eridian-controller", tokens: map[string]cachedToken{}},
 		subs: map[string]string{}, catalog: map[string]cachedCatalog{}, prices: map[string]cachedPrices{}}
 }
 
@@ -338,7 +338,7 @@ const (
 	pipType  = "/providers/Microsoft.Network/publicIPAddresses/"
 	diskType = "/providers/Microsoft.Compute/disks/"
 	depType  = "/providers/Microsoft.Resources/deployments/"
-	extName  = "meridian-bootstrap"
+	extName  = "eridian-bootstrap"
 )
 
 // instanceName maps the engine token ("<cprv_…>-<index>[-g<gen>]") to the
@@ -549,7 +549,7 @@ func parseSize(id string) (sizeRef, bool) {
 
 // imageRef is a catalog image ID: a marketplace URN
 // "<publisher>:<offer>:<sku>:<version>" or "image:<resource group>:<name>"
-// for a managed image tagged meridian-image.
+// for a managed image tagged eridian-image.
 type imageRef struct {
 	Publisher, Offer, SKU, Version string
 	Group, Name                    string // managed image
@@ -695,7 +695,7 @@ func armArch(a string) string {
 	return "amd64"
 }
 
-// managedArch reads the meridian-image tag ("arm64" marks Arm images;
+// managedArch reads the eridian-image tag ("arm64" marks Arm images;
 // managed images do not record their architecture).
 func managedArch(tags map[string]string) string {
 	for k, v := range tags {
@@ -767,7 +767,7 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		return cloud.Instance{}, classify(err)
 	}
 	if d != nil {
-		if d.Tags["meridian-token"] != req.Token {
+		if d.Tags["eridian-token"] != req.Token {
 			return cloud.Instance{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure: deployment %s exists and was not made for this server", name))
 		}
 		switch st := deploymentState(d); st {
@@ -884,7 +884,7 @@ func computerName(name, nodeName, os string) string {
 // password are secureString parameters, which Resource Manager never
 // returns.
 func (p *Provider) deploymentBody(s *session, name string, req cloud.CreateRequest, size sizeRef, im imageInfo, nw networkRef, script string) (map[string]any, error) {
-	tags := map[string]string{"meridian-token": req.Token}
+	tags := map[string]string{"eridian-token": req.Token}
 	for k, v := range req.Tags {
 		tags[k] = v
 	}
@@ -1036,7 +1036,7 @@ func (p *Provider) Find(ctx context.Context, cred cloud.Credential, region, toke
 	if err != nil {
 		return nil, classify(err)
 	}
-	if d != nil && d.Tags["meridian-token"] != token {
+	if d != nil && d.Tags["eridian-token"] != token {
 		return nil, nil
 	}
 	inst, err := p.state(ctx, s, name, d)
@@ -1052,7 +1052,7 @@ func (p *Provider) Get(ctx context.Context, cred cloud.Credential, region, id st
 		return nil, err
 	}
 	if !locationRe.MatchString(region) || !instanceRe.MatchString(id) {
-		return nil, invalid("instance_id", "azure: %q in %q is not a Meridian server", id, region)
+		return nil, invalid("instance_id", "azure: %q in %q is not an Eridian server", id, region)
 	}
 	d, err := s.getDeployment(ctx, id)
 	if err != nil {
@@ -1087,7 +1087,7 @@ func (p *Provider) state(ctx context.Context, s *session, name string, d *deploy
 	_, err := s.do(ctx, http.MethodGet, s.rgPath()+vmType+name, url.Values{"api-version": {computeVersion}, "$expand": {"instanceView"}}, nil, &vm)
 	if statusOf(err) == http.StatusNotFound {
 		if d != nil {
-			// Deployed, then the VM was deleted outside Meridian.
+			// Deployed, then the VM was deleted outside Eridian.
 			return &cloud.Instance{ID: name, State: cloud.InstanceTerminated}, nil
 		}
 		return nil, nil
@@ -1155,7 +1155,7 @@ func (p *Provider) Delete(ctx context.Context, cred cloud.Credential, region, id
 		return err
 	}
 	if !locationRe.MatchString(region) || !instanceRe.MatchString(id) {
-		return invalid("instance_id", "azure: %q in %q is not a Meridian server", id, region)
+		return invalid("instance_id", "azure: %q in %q is not an Eridian server", id, region)
 	}
 	return classify(p.remove(ctx, s, id))
 }

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // Defaults.
@@ -105,6 +105,8 @@ type sample struct {
 	offset           time.Duration
 	inFlight         int64
 	rep              *apiv1.TelemetryReport
+	usage            []apiv1.ServiceUsage
+	shares           map[string]uint64 // share -> cumulative received bytes (reported only)
 }
 
 // Service is the controller's telemetry collector ("controller.telemetry").
@@ -136,6 +138,8 @@ type Service struct {
 	// slow are per-link degraded-latency thresholds from link policies
 	// (card 42c, SetSlowThresholds), by directional node pair.
 	slow map[linkKey]time.Duration
+	// console holds the v25 console data (rates, incidents).
+	console consoleState
 
 	once  sync.Once
 	ready chan struct{}
@@ -183,7 +187,15 @@ func (s *Service) Observe(node, site string, hb apiv1.Heartbeat, received time.T
 		return
 	}
 	sm := &sample{node: node, site: site, boot: hb.BootID, seq: hb.Seq, at: received,
-		offset: hb.SentAt.Sub(received), inFlight: hb.InFlight, rep: hb.Telemetry}
+		offset: hb.SentAt.Sub(received), inFlight: hb.InFlight, rep: hb.Telemetry, usage: hb.Usage}
+	for _, r := range hb.Shares {
+		if r.ReceivedBytes != nil {
+			if sm.shares == nil {
+				sm.shares = map[string]uint64{}
+			}
+			sm.shares[r.ShareID] = *r.ReceivedBytes
+		}
+	}
 	s.pmu.Lock()
 	switch old := s.pending[node]; {
 	case old != nil:
@@ -227,6 +239,7 @@ func (s *Service) Drain() int {
 	for _, id := range ids {
 		s.applySafe(p[id])
 	}
+	s.evalIncidentsLocked()
 	return len(p)
 }
 
@@ -278,7 +291,7 @@ func (s *Service) apply(sm *sample) {
 			s.dropped.Add(1)
 			return
 		}
-		ns = &nodeSeries{id: sm.node, hist: newNodeRing(s.nb), links: map[string]apiv1.LinkCounters{}}
+		ns = &nodeSeries{id: sm.node, hist: newNodeRing(s.nb), fine: newNodeRing(fineSlots), links: map[string]apiv1.LinkCounters{}}
 		s.nodes[sm.node] = ns
 	}
 	known := ns.boot != ""
@@ -290,8 +303,9 @@ func (s *Service) apply(sm *sample) {
 	ep := max(epochOf(sm.at, s.opts.Bucket), ns.lastEp)
 	cur := countersOf(sm.rep)
 	b := ns.hist.claim(ep, func(b *nodeBucket, e int64) { b.Epoch = e })
+	var d counters
 	if known {
-		d := cur
+		d = cur
 		if sameBoot {
 			d = cur.since(ns.base)
 		}
@@ -305,6 +319,7 @@ func (s *Service) apply(sm *sample) {
 		b.HasDisk, b.DiskUsed = true, 1-float64(min(d.FreeBytes, d.TotalBytes))/float64(d.TotalBytes)
 	}
 	b.InFlight = sm.inFlight
+	s.applyConsole(ns, sm, b, d, known, sameBoot)
 	markDirty(s.dirtyNodes, ns.id, ep)
 
 	next := make(map[string]apiv1.LinkCounters, len(sm.rep.Links))

@@ -44,7 +44,7 @@ type Invitation struct {
 	UsedAt    *time.Time      `json:"used_at,omitempty"`
 	NodeID    string          `json:"node_id,omitempty"` // node that used it
 	RevokedAt *time.Time      `json:"revoked_at,omitempty"`
-	// Token is the secret to pass to `meridian enroll --token`. It embeds
+	// Token is the secret to pass to `eridian enroll --token`. It embeds
 	// the cluster CA fingerprint so the agent can authenticate the
 	// controller on first contact. Shown once.
 	Token string `json:"token,omitempty"`

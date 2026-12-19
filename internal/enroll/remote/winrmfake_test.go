@@ -18,8 +18,8 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/enroll"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/enroll"
 )
 
 // fakeWinRM is an in-process WinRM HTTPS endpoint emulating a Windows
@@ -178,13 +178,13 @@ func psUnq(s string) string { return strings.ReplaceAll(s, "''", "'") }
 func (w *fakeWinRM) run(ctx context.Context, c *fakeCmd) (string, string, int) {
 	sc := c.script
 	switch {
-	case strings.Contains(sc, "# meridian:arch"):
+	case strings.Contains(sc, "# eridian:arch"):
 		return "AMD64", "", 0
-	case strings.Contains(sc, "# meridian:mktemp"):
-		d := `C:\Users\Administrator\AppData\Local\Temp\meridian-enroll-` + randHex(16)
+	case strings.Contains(sc, "# eridian:mktemp"):
+		d := `C:\Users\Administrator\AppData\Local\Temp\eridian-enroll-` + randHex(16)
 		w.dirs[d] = true
 		return d, "", 0
-	case strings.Contains(sc, "# meridian:write"):
+	case strings.Contains(sc, "# eridian:write"):
 		path := psUnq(psOpenRe.FindStringSubmatch(sc)[1])
 		var data []byte
 		for _, l := range strings.Split(string(c.stdin), "\n") {
@@ -202,14 +202,14 @@ func (w *fakeWinRM) run(ctx context.Context, c *fakeCmd) (string, string, int) {
 		}
 		w.files[path] = data
 		return "", "", 0
-	case strings.Contains(sc, "# meridian:sha256"):
+	case strings.Contains(sc, "# eridian:sha256"):
 		data, ok := w.files[psUnq(psLiteralRe.FindStringSubmatch(sc)[1])]
 		if !ok {
 			return "", "not found", 1
 		}
 		sum := sha256.Sum256(data)
 		return hex.EncodeToString(sum[:]), "", 0
-	case strings.Contains(sc, "# meridian:cleanup"):
+	case strings.Contains(sc, "# eridian:cleanup"):
 		dir := psUnq(psLiteralRe.FindStringSubmatch(sc)[1])
 		delete(w.dirs, dir)
 		for p := range w.files {
@@ -219,7 +219,7 @@ func (w *fakeWinRM) run(ctx context.Context, c *fakeCmd) (string, string, int) {
 		}
 		w.removed = append(w.removed, dir)
 		return "", "", 0
-	case strings.Contains(sc, "# meridian:install-windows"):
+	case strings.Contains(sc, "# eridian:install-windows"):
 		w.scripts = append(w.scripts, sc)
 		msi := psUnq(psMsiRe.FindStringSubmatch(sc)[1])
 		if _, ok := w.files[msi]; !ok {
@@ -236,7 +236,7 @@ func (w *fakeWinRM) run(ctx context.Context, c *fakeCmd) (string, string, int) {
 		cl := enroll.NewClient(w.nodeDir, url, nil)
 		e, err := cl.Enroll(ctx, token, nodeInfoNamed("win-host", name, apiv1.Platform{OS: "windows", Arch: "amd64"}))
 		if err != nil {
-			return "meridian enroll: " + err.Error(), "", exitEnrollFailed
+			return "eridian enroll: " + err.Error(), "", exitEnrollFailed
 		}
 		w.enrolled = e.Fingerprint
 		return "Enrolled as " + e.NodeID + "\r\nNode key fingerprint: " + e.Fingerprint + "\r\n", "", 0

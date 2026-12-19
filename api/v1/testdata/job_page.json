@@ -1,8 +1,8 @@
 {
-  "schema": "meridian.job_page/v1",
+  "schema": "eridian.job_page/v1",
   "items": [
     {
-      "schema": "meridian.job/v1",
+      "schema": "eridian.job/v1",
       "id": "job_04000000000000000000000004",
       "type": "ops.action",
       "state": "failed",

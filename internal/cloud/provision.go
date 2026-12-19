@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"strconv"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 func decodeProvision(res store.Resource) (apiv1.CloudProvision, error) {
@@ -126,7 +126,7 @@ func estimate(a apiv1.CloudAccount, c apiv1.CloudCatalog, req apiv1.CloudProvisi
 		return apiv1.CloudEstimate{}, inv("size", "size %q is priced for %s images but image %q runs %s", size.ID, size.OS, img.ID, cmp.Or(img.OS, "an unknown OS"))
 	}
 	if img.OS != "" && img.OS != "linux" && img.OS != "windows" {
-		return apiv1.CloudEstimate{}, inv("image", "image %q runs %s; Meridian nodes run on linux or windows", img.ID, img.OS)
+		return apiv1.CloudEstimate{}, inv("image", "image %q runs %s; Eridian nodes run on linux or windows", img.ID, img.OS)
 	}
 	if req.DiskGiB < c.Disk.MinGiB || (c.Disk.MaxGiB > 0 && req.DiskGiB > c.Disk.MaxGiB) {
 		return apiv1.CloudEstimate{}, inv("disk_gib", "disk_gib must be %d-%d for %s", c.Disk.MinGiB, c.Disk.MaxGiB, c.Disk.Type)

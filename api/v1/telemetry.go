@@ -18,10 +18,10 @@ import (
 
 // Telemetry document schemas.
 const (
-	SchemaNodeTelemetry  = "meridian.node_telemetry/v1"   // GET /api/v1/nodes/{id}/telemetry
-	SchemaFleetTelemetry = "meridian.fleet_telemetry/v1"  // GET /api/v1/telemetry
-	SchemaLinkHealthPage = "meridian.link_health_page/v1" // GET /api/v1/telemetry/links
-	SchemaLinkTelemetry  = "meridian.link_telemetry/v1"   // GET /api/v1/telemetry/links/{from}/{to}
+	SchemaNodeTelemetry  = "eridian.node_telemetry/v1"   // GET /api/v1/nodes/{id}/telemetry
+	SchemaFleetTelemetry = "eridian.fleet_telemetry/v1"  // GET /api/v1/telemetry
+	SchemaLinkHealthPage = "eridian.link_health_page/v1" // GET /api/v1/telemetry/links
+	SchemaLinkTelemetry  = "eridian.link_telemetry/v1"   // GET /api/v1/telemetry/links/{from}/{to}
 )
 
 // MaxTelemetryLinks bounds the links one heartbeat reports.
@@ -36,9 +36,69 @@ type TelemetryReport struct {
 	Cache       *CacheCounters       `json:"cache,omitempty"`
 	Replication *ReplicationCounters `json:"replication,omitempty"`
 	Disk        *DiskGauge           `json:"disk,omitempty"`
+	// Host are CPU and memory gauges (v25 console); omitted by older
+	// agents and where the platform cannot measure them.
+	Host *HostGauge `json:"host,omitempty"`
 	// Links are the peers this node pulled from: data flows
 	// peer_id -> this node.
 	Links []LinkCounters `json:"links,omitempty"`
+}
+
+// HostGauge is the node's CPU and memory use at send time (0-1). A nil
+// ratio was not measured (first sample, unsupported platform).
+type HostGauge struct {
+	CPURatio *float64 `json:"cpu_ratio,omitempty"`
+	MemRatio *float64 `json:"mem_ratio,omitempty"`
+}
+
+// LatencyBoundsMs are the upper bounds (inclusive, milliseconds) of the
+// edge latency histogram buckets; EdgeCounters.LatencyBuckets has one
+// more slot for durations above the last bound.
+var LatencyBoundsMs = []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
+
+// LatencyBucketIndex returns the histogram slot of a duration in
+// milliseconds.
+func LatencyBucketIndex(msec float64) int {
+	for i, b := range LatencyBoundsMs {
+		if msec <= b {
+			return i
+		}
+	}
+	return len(LatencyBoundsMs)
+}
+
+// LatencyQuantile estimates quantile q (0-1) in milliseconds from
+// histogram counts h (slots of LatencyBoundsMs plus overflow), linearly
+// interpolated inside the slot that holds it; the overflow slot reports
+// the last bound. ok is false for an empty histogram.
+func LatencyQuantile(h []uint64, q float64) (float64, bool) {
+	var total uint64
+	for _, n := range h {
+		total += n
+	}
+	if total == 0 {
+		return 0, false
+	}
+	rank := q * float64(total)
+	var seen float64
+	for i, n := range h {
+		if n == 0 {
+			continue
+		}
+		if seen+float64(n) >= rank {
+			if i >= len(LatencyBoundsMs) {
+				return LatencyBoundsMs[len(LatencyBoundsMs)-1], true
+			}
+			lo := 0.0
+			if i > 0 {
+				lo = LatencyBoundsMs[i-1]
+			}
+			hi := LatencyBoundsMs[i]
+			return lo + (hi-lo)*(rank-seen)/float64(n), true
+		}
+		seen += float64(n)
+	}
+	return LatencyBoundsMs[len(LatencyBoundsMs)-1], true
 }
 
 // EdgeCounters meter published-content requests that passed every
@@ -49,6 +109,9 @@ type EdgeCounters struct {
 	Errors   uint64 `json:"errors"` // 5xx answers
 	// LatencyMicros is the sum of request durations (monotonic clock).
 	LatencyMicros uint64 `json:"latency_us"`
+	// LatencyBuckets are cumulative request counts per LatencyBoundsMs
+	// slot plus overflow (v25 console, p95); omitted by older agents.
+	LatencyBuckets []uint64 `json:"latency_buckets,omitempty"`
 }
 
 // CacheCounters meter proxy cache answers by X-Cache state (card 26).
@@ -118,6 +181,16 @@ func (t *TelemetryReport) Validate() error {
 	if d := t.Disk; d != nil && d.FreeBytes > d.TotalBytes && d.TotalBytes != 0 {
 		return NewError(CodeInvalidArgument, "free_bytes exceed total_bytes").WithField("telemetry.disk")
 	}
+	if e := t.Edge; e != nil && len(e.LatencyBuckets) > len(LatencyBoundsMs)+1 {
+		return Errorf(CodeInvalidArgument, "at most %d latency buckets", len(LatencyBoundsMs)+1).WithField("telemetry.edge.latency_buckets")
+	}
+	if h := t.Host; h != nil {
+		for f, v := range map[string]*float64{"cpu_ratio": h.CPURatio, "mem_ratio": h.MemRatio} {
+			if v != nil && !(*v >= 0 && *v <= 1) {
+				return NewError(CodeInvalidArgument, "ratio must be between 0 and 1").WithField("telemetry.host." + f)
+			}
+		}
+	}
 	return nil
 }
 
@@ -125,6 +198,7 @@ func (t *TelemetryReport) Validate() error {
 type TelemetryRange string
 
 const (
+	Range15m TelemetryRange = "15m" // 60 s buckets, controller memory only
 	Range1h  TelemetryRange = "1h"
 	Range6h  TelemetryRange = "6h"
 	Range24h TelemetryRange = "24h"
@@ -133,6 +207,8 @@ const (
 // Duration is the span of r; 0 for unknown ranges.
 func (r TelemetryRange) Duration() time.Duration {
 	switch r {
+	case Range15m:
+		return 15 * time.Minute
 	case Range1h:
 		return time.Hour
 	case Range6h:
@@ -152,27 +228,34 @@ type NodePoint struct {
 	Missing bool      `json:"missing,omitempty"`
 	// Nodes is the number of nodes that reported in the bucket (fleet
 	// history only).
-	Nodes            int     `json:"nodes,omitempty"`
-	Requests         uint64  `json:"requests"`
-	Bytes            uint64  `json:"bytes"`
-	Errors           uint64  `json:"errors"`
-	LatencyMs        float64 `json:"latency_ms"` // mean request duration
-	CacheHits        uint64  `json:"cache_hits"` // hits + stale + revalidated
-	CacheMisses      uint64  `json:"cache_misses"`
-	CacheBypass      uint64  `json:"cache_bypass"`
-	ReplicatedFiles  uint64  `json:"replicated_files"`
-	ReplicatedBytes  uint64  `json:"replicated_bytes"`
-	ReplicationFails uint64  `json:"replication_failures"`
+	Nodes     int     `json:"nodes,omitempty"`
+	Requests  uint64  `json:"requests"`
+	Bytes     uint64  `json:"bytes"`
+	Errors    uint64  `json:"errors"`
+	LatencyMs float64 `json:"latency_ms"` // mean request duration
+	// LatencyP95Ms is the bucket's p95 request duration from the agents'
+	// latency histograms; nil when no node in the bucket sent one.
+	LatencyP95Ms     *float64 `json:"latency_p95_ms,omitempty"`
+	CacheHits        uint64   `json:"cache_hits"` // hits + stale + revalidated
+	CacheMisses      uint64   `json:"cache_misses"`
+	CacheBypass      uint64   `json:"cache_bypass"`
+	ReplicatedFiles  uint64   `json:"replicated_files"`
+	ReplicatedBytes  uint64   `json:"replicated_bytes"`
+	ReplicationFails uint64   `json:"replication_failures"`
 	// DiskUsedRatio is the last disk gauge in the bucket (0-1; the
 	// fleet's is the mean over reporting nodes with a disk gauge).
 	DiskUsedRatio float64 `json:"disk_used_ratio"`
 	InFlight      int64   `json:"in_flight"` // last (fleet: sum of last)
+	// CPURatio and MemRatio are the last host gauges in the bucket (fleet:
+	// mean over nodes that reported one); nil when none was reported.
+	CPURatio *float64 `json:"cpu_ratio,omitempty"`
+	MemRatio *float64 `json:"mem_ratio,omitempty"`
 	// Gap: the first sample in the bucket followed a gap longer than two
 	// buckets, so its differences span the missing time.
 	Gap bool `json:"gap,omitempty"`
 }
 
-// NodeTelemetry is one node's history (meridian.node_telemetry/v1).
+// NodeTelemetry is one node's history (eridian.node_telemetry/v1).
 type NodeTelemetry struct {
 	Schema        string         `json:"schema"`
 	NodeID        string         `json:"node_id"`
@@ -190,7 +273,7 @@ type NodeTelemetry struct {
 	Points        []NodePoint `json:"points"`
 }
 
-// FleetTelemetry is the fleet-wide history (meridian.fleet_telemetry/v1).
+// FleetTelemetry is the fleet-wide history (eridian.fleet_telemetry/v1).
 type FleetTelemetry struct {
 	Schema        string         `json:"schema"`
 	Range         TelemetryRange `json:"range"`
@@ -221,6 +304,7 @@ type SiteTelemetry struct {
 	Bytes            uint64     `json:"bytes"`
 	Errors           uint64     `json:"errors"`
 	LatencyMs        float64    `json:"latency_ms"`
+	LatencyP95Ms     *float64   `json:"latency_p95_ms,omitempty"` // nil: no histograms
 	CacheHits        uint64     `json:"cache_hits"`
 	CacheMisses      uint64     `json:"cache_misses"`
 	ReplicatedBytes  uint64     `json:"replicated_bytes"`
@@ -283,7 +367,7 @@ type LinkHealth struct {
 	SlowMs int `json:"slow_ms,omitempty"`
 }
 
-// LinkHealthPage lists links (meridian.link_health_page/v1), sorted by
+// LinkHealthPage lists links (eridian.link_health_page/v1), sorted by
 // from, then to; next_cursor continues. Untracked counts node links not
 // kept because the controller's link bound was reached (site links still
 // include them).
@@ -306,7 +390,7 @@ type LinkPoint struct {
 }
 
 // LinkTelemetry is one directional link's history
-// (meridian.link_telemetry/v1).
+// (eridian.link_telemetry/v1).
 type LinkTelemetry struct {
 	Schema        string         `json:"schema"`
 	Health        LinkHealth     `json:"health"`

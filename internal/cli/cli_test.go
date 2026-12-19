@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
 )
 
 // syncBuffer is a goroutine-safe bytes.Buffer.
@@ -42,7 +42,7 @@ func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
 
 func TestVersion(t *testing.T) {
 	code, out, _ := run(t, "version")
-	if code != ExitOK || !strings.HasPrefix(out, "meridian "+buildinfo.DevVersion) || !strings.Contains(out, "api v1") {
+	if code != ExitOK || !strings.HasPrefix(out, "eridian "+buildinfo.DevVersion) || !strings.Contains(out, "api v1") {
 		t.Fatalf("version: %d %q", code, out)
 	}
 	code, out, _ = run(t, "version", "--json")
@@ -59,7 +59,7 @@ func TestVersion(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	if code, out, _ := run(t, "help"); code != ExitOK || !strings.Contains(out, "meridian run") {
+	if code, out, _ := run(t, "help"); code != ExitOK || !strings.Contains(out, "eridian run") || strings.Contains(strings.ToLower(out), "m"+"eridian") {
 		t.Errorf("help: %d", code)
 	}
 	for _, args := range [][]string{nil, {"bogus"}, {"config"}, {"config", "nope"}, {"run", "--nope"}, {"run", "--role", "proxy"}} {
@@ -92,7 +92,7 @@ func TestConfigExampleValidates(t *testing.T) {
 
 func TestConfigValidateFailures(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "bad.json")
-	os.WriteFile(p, []byte(`{"schema":"meridian.config/v1","roles":["edge"],"data_dir":"rel","edge":{"listen":"x"}}`), 0o600)
+	os.WriteFile(p, []byte(`{"schema":"eridian.config/v1","roles":["edge"],"data_dir":"rel","edge":{"listen":"x"}}`), 0o600)
 
 	code, _, errOut := run(t, "config", "validate", "--config", p)
 	if code != ExitConfig || !strings.Contains(errOut, "data_dir") || !strings.Contains(errOut, "edge.listen") {
@@ -117,7 +117,7 @@ func TestConfigValidateFailures(t *testing.T) {
 		t.Fatalf("run with bad config: %d", code)
 	}
 
-	// MERIDIAN_CONFIG supplies the default path.
+	// ERIDIAN_CONFIG supplies the default path.
 	t.Setenv(EnvConfig, p)
 	if code, _, _ := run(t, "config", "validate"); code != ExitConfig {
 		t.Fatalf("env path not used: %d", code)
@@ -140,7 +140,7 @@ func TestRunAllRolesGracefulShutdown(t *testing.T) {
 	ctlAddr, lookupAddr, edgeAddr, agentAddr := freePort(t), freePort(t), freePort(t), freePort(t)
 	dataDir := filepath.Join(t.TempDir(), "data")
 	cfg := fmt.Sprintf(`{
-  "schema": "meridian.config/v1",
+  "schema": "eridian.config/v1",
   "roles": ["controller", "agent", "lookup", "edge"],
   "data_dir": %q,
   "shutdown_timeout": "5s",
@@ -150,7 +150,7 @@ func TestRunAllRolesGracefulShutdown(t *testing.T) {
   "lookup": {"listen": %q},
   "edge": {"listen": %q}
 }`, dataDir, ctlAddr, agentAddr, lookupAddr, edgeAddr)
-	p := filepath.Join(t.TempDir(), "meridian.json")
+	p := filepath.Join(t.TempDir(), "eridian.json")
 	os.WriteFile(p, []byte(cfg), 0o600)
 
 	var stdout, stderr syncBuffer
@@ -209,7 +209,7 @@ func TestRunAllRolesGracefulShutdown(t *testing.T) {
 		t.Fatal("did not shut down")
 	}
 	logs := stderr.String()
-	for _, want := range []string{`"msg":"shutdown complete"`, `"msg":"meridian stopped"`} {
+	for _, want := range []string{`"msg":"shutdown complete"`, `"msg":"eridian stopped"`} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("log missing %s", want)
 		}
@@ -232,9 +232,9 @@ func TestRunStartupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	cfg := fmt.Sprintf(`{"schema":"meridian.config/v1","roles":["controller"],"data_dir":%q,"controller":{"listen":%q}}`,
+	cfg := fmt.Sprintf(`{"schema":"eridian.config/v1","roles":["controller"],"data_dir":%q,"controller":{"listen":%q}}`,
 		t.TempDir(), ln.Addr().String())
-	p := filepath.Join(t.TempDir(), "meridian.json")
+	p := filepath.Join(t.TempDir(), "eridian.json")
 	os.WriteFile(p, []byte(cfg), 0o600)
 	code, _, errOut := run(t, "run", "--config", p)
 	if code != ExitError || !strings.Contains(errOut, "controller.api") {

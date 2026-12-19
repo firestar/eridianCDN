@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
+	apiv1 "eridian/api/v1"
 )
 
 // errOriginForbidden: the origin resolved to an address outside the

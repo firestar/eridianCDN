@@ -7,7 +7,7 @@ import (
 
 func sampleCluster() *Cluster {
 	done := t0.Add(time.Hour)
-	return &Cluster{Schema: SchemaCluster, ID: ClusterID, Name: "Meridian West", CreatedAt: t0, Revision: 5,
+	return &Cluster{Schema: SchemaCluster, ID: ClusterID, Name: "Eridian West", CreatedAt: t0, Revision: 5,
 		Setup: ClusterSetup{Mode: SetupSingleHost, InvitationID: fixedID(PrefixInvite, 3), NodeID: fixedID(PrefixNode, 1),
 			ShareID: fixedID(PrefixShare, 4), CompletedAt: &done, CompletedBy: fixedID(PrefixUser, 5)}}
 }
@@ -16,15 +16,15 @@ func TestSetupGolden(t *testing.T) {
 	c := sampleCluster()
 	w := &SetupWizard{Schema: SchemaSetupWizard, Completed: true, Current: StepFinish, Cluster: c, Revision: c.Revision,
 		NodeListener: true, ControllerURL: "https://ctl.example.internal:7404", LocalNode: SetupLocalNode{Available: true, NodeID: c.Setup.NodeID},
-		Steps: []SetupStep{{ID: StepOwner, State: StepDone}, {ID: StepCluster, State: StepDone, Detail: "Meridian West"},
+		Steps: []SetupStep{{ID: StepOwner, State: StepDone}, {ID: StepCluster, State: StepDone, Detail: "Eridian West"},
 			{ID: StepJoin, State: StepDone}, {ID: StepApprove, State: StepDone}, {ID: StepShare, State: StepDone}, {ID: StepFinish, State: StepDone}},
-		Commands: []SetupCommand{{ID: "linux-status", Purpose: "validate", Platform: "linux", Title: "Show state", Command: "sudo -u meridian meridian node status"}}}
+		Commands: []SetupCommand{{ID: "linux-status", Purpose: "validate", Platform: "linux", Title: "Show state", Command: "sudo -u eridian eridian node status"}}}
 	checkGolden(t, "cluster.json", SchemaCluster, c, func() any { return &Cluster{} })
 	checkGolden(t, "setup_wizard.json", SchemaSetupWizard, w, func() any { return &SetupWizard{} })
 }
 
 func TestSetupValidate(t *testing.T) {
-	for name, ok := range map[string]bool{"Meridian West": true, "": false, " x": false, "x ": false, "a\nb": false,
+	for name, ok := range map[string]bool{"Eridian West": true, "": false, " x": false, "x ": false, "a\nb": false,
 		string(make([]byte, 65)): false, "ünïcode ok": true} {
 		if err := ValidateClusterName(name); (err == nil) != ok {
 			t.Errorf("%q: %v", name, err)

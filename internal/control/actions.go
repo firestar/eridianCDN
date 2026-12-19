@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // pendingShareActions lists the pending share actions (card 24) by

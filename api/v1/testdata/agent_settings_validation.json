@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.agent_settings_validation/v1",
+  "schema": "eridian.agent_settings_validation/v1",
   "valid": true,
   "errors": [],
   "warnings": [

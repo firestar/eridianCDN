@@ -1,9 +1,9 @@
 {
-  "schema": "meridian.group_agent_settings/v1",
+  "schema": "eridian.group_agent_settings/v1",
   "group_id": "grp_04000000000000000000000004",
   "name": "core",
   "settings": {
-    "schema": "meridian.agent_settings/v1",
+    "schema": "eridian.agent_settings/v1",
     "revision": 1,
     "transfer_cap_mib_per_second": 100,
     "report_interval_seconds": 10,

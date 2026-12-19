@@ -14,13 +14,13 @@ import (
 	"sync"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/config"
-	"meridian/internal/control"
-	"meridian/internal/httpapi"
-	"meridian/internal/lifecycle"
-	"meridian/internal/publish"
-	"meridian/internal/routing"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/config"
+	"eridian/internal/control"
+	"eridian/internal/httpapi"
+	"eridian/internal/lifecycle"
+	"eridian/internal/publish"
+	"eridian/internal/routing"
 )
 
 // Services returns the edge's lifecycle services: "edge.http" on

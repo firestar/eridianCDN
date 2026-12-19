@@ -4,8 +4,8 @@
 # Usage: scripts/package-linux.sh [outdir]        (default: dist)
 # Env:   VERSION, COMMIT, SOURCE_DATE_EPOCH as in scripts/build.sh
 #
-# Output: <outdir>/meridian_<version>_<amd64|arm64>.deb
-#         <outdir>/meridian-<ver>-<rel>.<x86_64|aarch64>.rpm  and PACKAGES.sha256
+# Output: <outdir>/eridian_<version>_<amd64|arm64>.deb
+#         <outdir>/eridian-<ver>-<rel>.<x86_64|aarch64>.rpm  and PACKAGES.sha256
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +21,7 @@ rm -f "$out"/*.deb "$out"/*.rpm "$out"/PACKAGES.sha256
 tool=$out/.mkpkg
 CGO_ENABLED=0 go build -trimpath -o "$tool" ./tools/mkpkg
 for arch in amd64 arm64; do
-	"$tool" --binary "$out/meridian-$VERSION-linux-$arch" --arch "$arch" \
+	"$tool" --binary "$out/eridian-$VERSION-linux-$arch" --arch "$arch" \
 		--version "$VERSION" --src packaging/linux --out "$out"
 done
 rm -f "$tool"

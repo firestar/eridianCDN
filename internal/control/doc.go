@@ -4,8 +4,8 @@
 // group membership, maintenance and drain.
 //
 // Wire: agents long-poll POST /node/v1/control on the controller's mutual-TLS
-// node listener with a meridian.heartbeat/v1 document. The controller
-// records liveness and health, then answers with meridian.control/v1 as soon
+// node listener with an eridian.heartbeat/v1 document. The controller
+// records liveness and health, then answers with eridian.control/v1 as soon
 // as the node's desired snapshot revision differs from the revision the
 // heartbeat acknowledged, or after wait_seconds. Every request is at once a
 // heartbeat, an acknowledgment and the next poll, so one outbound HTTPS

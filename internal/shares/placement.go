@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	replicas "meridian/internal/placement"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	replicas "eridian/internal/placement"
+	"eridian/internal/store"
 )
 
 // Liveness says why a membership does not count for replica placement

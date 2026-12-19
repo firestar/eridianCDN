@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 // nodeMembers returns node id's memberships (IDs "<node>.<share>" are

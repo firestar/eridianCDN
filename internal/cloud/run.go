@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/store"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
 )
 
 func (s *Service) worker(ctx context.Context, n int) {
@@ -238,7 +238,7 @@ func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv a
 	cctx, cancel := s.call(ctx)
 	inst, err := pr.Create(cctx, cred, CreateRequest{
 		Token: token, Name: sv.Name, Region: p.Region, Image: p.Image, Size: p.Size, Network: p.Network, DiskGiB: p.DiskGiB,
-		Tags:      map[string]string{"meridian-provision": p.ID, "meridian-server": sv.Name, "meridian-account": p.AccountID},
+		Tags:      map[string]string{"eridian-provision": p.ID, "eridian-server": sv.Name, "eridian-account": p.AccountID},
 		Bootstrap: Bootstrap{CallbackURL: s.cfg.CallbackURL, Token: inv.Token, NodeName: sv.Name, Roles: p.Roles, Packages: s.packages()},
 	})
 	cancel()

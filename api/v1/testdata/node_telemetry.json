@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.node_telemetry/v1",
+  "schema": "eridian.node_telemetry/v1",
   "node_id": "node_04000000000000000000000004",
   "range": "1h",
   "bucket_seconds": 300,

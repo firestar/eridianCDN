@@ -1,5 +1,5 @@
 // Package store is the controller's durable state in one local SQLite file
-// (<data_dir>/controller/meridian.db, see Path).
+// (<data_dir>/controller/eridian.db, see Path).
 //
 //   - Migrations: ordered, checksummed, one transaction each. A failed
 //     migration rolls back completely and leaves the previous version usable;

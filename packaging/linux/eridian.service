@@ -1,0 +1,53 @@
+[Unit]
+Description=Eridian file replication and CDN
+Documentation=file:///usr/share/doc/eridian/README.md
+ConditionPathExists=/etc/eridian/eridian.json
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=eridian
+Group=eridian
+ExecStart=/usr/bin/eridian run --config /etc/eridian/eridian.json
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60s
+LimitNOFILE=65536
+UMask=0027
+
+# State lives in /var/lib/eridian (systemd creates and owns it).
+StateDirectory=eridian
+StateDirectoryMode=0750
+
+# Least privilege. Every Eridian listener uses an unprivileged port, so the
+# service needs no capabilities. Share roots outside /var/lib/eridian need a
+# drop-in with ReadWritePaths= (see /usr/share/doc/eridian/README.md). The
+# second /srv entry keeps share roots of an adopted install writable.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=-/srv/eridian
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

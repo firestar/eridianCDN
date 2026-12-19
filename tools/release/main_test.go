@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"meridian/internal/enroll/remote"
+	"eridian/internal/enroll/remote"
 )
 
 // goBinary builds a tiny Go program so the SBOM has real build info.
@@ -53,8 +53,8 @@ const lockJSON = `{"lockfileVersion":3,"packages":{
 
 func TestSBOMDeterministicAndComplete(t *testing.T) {
 	dir := t.TempDir()
-	bin := goBinary(t, dir, "meridian-1.0.0-rc.1-linux-"+runtime.GOARCH)
-	deb := filepath.Join(dir, "meridian_1.0.0-rc.1_"+runtime.GOARCH+".deb")
+	bin := goBinary(t, dir, "eridian-1.0.0-rc.1-linux-"+runtime.GOARCH)
+	deb := filepath.Join(dir, "eridian_1.0.0-rc.1_"+runtime.GOARCH+".deb")
 	must(t, os.WriteFile(deb, []byte("deb"), 0o644))
 	lock := filepath.Join(dir, "package-lock.json")
 	must(t, os.WriteFile(lock, []byte(lockJSON), 0o644))
@@ -122,12 +122,12 @@ func testKey(t *testing.T) (ed25519.PrivateKey, ed25519.PublicKey, string) {
 func candidate(t *testing.T, checks string) (string, ed25519.PrivateKey, string) {
 	dir := t.TempDir()
 	priv, _, pubText := testKey(t)
-	for _, n := range []string{"meridian_1.0.0_amd64.deb", "meridian-1.0.0-1.x86_64.rpm", "meridian-1.0.0-linux-amd64", "sbom.spdx.json"} {
+	for _, n := range []string{"eridian_1.0.0_amd64.deb", "eridian-1.0.0-1.x86_64.rpm", "eridian-1.0.0-linux-amd64", "sbom.spdx.json"} {
 		must(t, os.WriteFile(filepath.Join(dir, n), []byte(n), 0o644))
 		must(t, remote.SignPackage(filepath.Join(dir, n), priv))
 	}
 	// An unsigned artifact must be reported.
-	must(t, os.WriteFile(filepath.Join(dir, "meridian-1.0.0-windows-amd64.exe"), []byte("exe"), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "eridian-1.0.0-windows-amd64.exe"), []byte("exe"), 0o644))
 	cf := filepath.Join(dir, "checks.tsv")
 	must(t, os.WriteFile(cf, []byte(checks), 0o644))
 	must(t, run([]string{"manifest", "-dir", dir, "-version", "1.0.0", "-pub", pubText, "-checks", cf}, &bytes.Buffer{}))
@@ -193,7 +193,7 @@ func TestManifestClassifiesTargets(t *testing.T) {
 	}
 	notes, err := os.ReadFile(filepath.Join(dir, "RELEASE-NOTES.md"))
 	must(t, err)
-	for _, s := range []string{"Publication: **WITHHELD**", "TEST KEY", "UNSIGNED artifacts (no valid .sig): meridian-1.0.0-windows-amd64.exe",
+	for _, s := range []string{"Publication: **WITHHELD**", "TEST KEY", "UNSIGNED artifacts (no valid .sig): eridian-1.0.0-windows-amd64.exe",
 		"windows-amd64-msi: NOT BUILT", "linux-amd64-bin: FAILED smoke:linux-amd64-bin", "no format-native signatures",
 		"check FAILED: native:windows-amd64-authenticode no cert"} {
 		if !strings.Contains(string(notes), s) {
@@ -205,7 +205,7 @@ func TestManifestClassifiesTargets(t *testing.T) {
 func TestManifestMSIPrereleaseGap(t *testing.T) {
 	dir := t.TempDir()
 	_, pub, pubText := testKey(t)
-	must(t, os.WriteFile(filepath.Join(dir, "Meridian-Node-1.0.0-rc.2-x64.msi"), []byte("msi"), 0o644))
+	must(t, os.WriteFile(filepath.Join(dir, "Eridian-Node-1.0.0-rc.2-x64.msi"), []byte("msi"), 0o644))
 	checks := []Check{{ID: "lifecycle:windows-amd64-msi", Status: "pass"}, {ID: "upgrade-rollback:windows-amd64-msi", Status: "pass"}}
 	m, err := buildManifest(dir, "1.0.0-rc.2", "c", 0, pubText, "test", pub, checks)
 	must(t, err)
@@ -215,7 +215,7 @@ func TestManifestMSIPrereleaseGap(t *testing.T) {
 			msi = tg
 		}
 	}
-	if msi.Status != "verified" || msi.Artifact != "Meridian-Node-1.0.0-rc.2-x64.msi" {
+	if msi.Status != "verified" || msi.Artifact != "Eridian-Node-1.0.0-rc.2-x64.msi" {
 		t.Fatalf("msi target %+v", msi)
 	}
 	if !strings.Contains(strings.Join(m.Gaps, "\n"), "windows-amd64-msi: MSI ProductVersion drops the pre-release (1.0.0-rc.2 -> 1.0.0)") {
@@ -242,7 +242,7 @@ func TestVerifyDir(t *testing.T) {
 	if err := run([]string{"verify", "-dir", dir, "-pub", pubText}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "windows-amd64.exe") {
 		t.Fatalf("unsigned exe passed verify: %v", err)
 	}
-	must(t, remote.SignPackage(filepath.Join(dir, "meridian-1.0.0-windows-amd64.exe"), priv))
+	must(t, remote.SignPackage(filepath.Join(dir, "eridian-1.0.0-windows-amd64.exe"), priv))
 	if err := run([]string{"verify", "-dir", dir, "-pub", pubText}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -253,12 +253,12 @@ func TestVerifyDir(t *testing.T) {
 		t.Fatal("verified with a foreign key")
 	}
 	// Tampered artifact.
-	deb := filepath.Join(dir, "meridian_1.0.0_amd64.deb")
+	deb := filepath.Join(dir, "eridian_1.0.0_amd64.deb")
 	must(t, os.WriteFile(deb, []byte("evil"), 0o644))
 	if err := run([]string{"verify", "-dir", dir, "-pub", pubText}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "mismatch") {
 		t.Fatalf("tamper not detected: %v", err)
 	}
-	must(t, os.WriteFile(deb, []byte("meridian_1.0.0_amd64.deb"), 0o644))
+	must(t, os.WriteFile(deb, []byte("eridian_1.0.0_amd64.deb"), 0o644))
 	// Unlisted extra file.
 	must(t, os.WriteFile(filepath.Join(dir, "extra.bin"), []byte("x"), 0o644))
 	if err := run([]string{"verify", "-dir", dir, "-pub", pubText}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "not listed") {

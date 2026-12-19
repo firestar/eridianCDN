@@ -1,4 +1,4 @@
-// Package cli implements the `meridian` command line.
+// Package cli implements the `eridian` command line.
 package cli
 
 import (
@@ -12,19 +12,19 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"runtime"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/lifecycle"
-	"meridian/internal/roles"
-	"meridian/internal/roles/agent"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/lifecycle"
+	"eridian/internal/roles"
+	"eridian/internal/roles/agent"
 )
 
 // Exit codes.
@@ -36,56 +36,56 @@ const (
 )
 
 // EnvConfig overrides the default configuration path.
-const EnvConfig = "MERIDIAN_CONFIG"
+const EnvConfig = "ERIDIAN_CONFIG"
 
-const usage = `Meridian — self-hosted file replication and CDN.
+const usage = `Eridian — self-hosted file replication and CDN.
 
 Usage:
-  meridian run [--config PATH] [--role ROLE[,ROLE]]   run the configured roles
-  meridian enroll --token TOKEN [--config PATH] [--name NAME] [--force]
-                                                      enroll this node with an invitation
-  meridian identity [--config PATH]                   print (creating if needed) this node's key fingerprint
-                                                      for pinning a preinstalled agent (remote_enroll host_key)
-  meridian node status [--config PATH] [--json]       this node's enrollment, certificate and cluster state
-                                                      (exit 0 when approved and ready)
-  meridian config validate [--config PATH] [--role ROLE[,ROLE]] [--json]
-  meridian config example [--role ROLE[,ROLE]] [--controller-url URL]
-                                                      print a starter configuration
-  meridian configure --roles ROLES --controller-url URL [--config PATH] [--data-dir DIR] [--overwrite]
-                                                      write a node configuration (installers)
-  meridian service install|uninstall|start|stop|status|run [--config PATH]
-                                                      Windows service management
-  meridian backup create --out FILE [--config PATH] [--passphrase-file FILE] [--no-keys] [--json]
-                                                      consistent controller backup (CA key encrypted)
-  meridian backup verify --in FILE [--passphrase-file FILE] [--json]
-                                                      validate an archive without restoring it
-  meridian backup restore --in FILE [--config PATH] [--passphrase-file FILE] [--force] [--json]
-                                                      restore controller state (controller stopped)
-  meridian upgrade check [--config PATH] [--json]     can this build run on the existing data?
-  meridian setup-url [--config PATH]                  print the console URL for first-time owner setup
-  meridian version [--json]                           print build information
-  meridian help
+  eridian run [--config PATH] [--role ROLE[,ROLE]]   run the configured roles
+  eridian enroll --token TOKEN [--config PATH] [--name NAME] [--force]
+                                                     enroll this node with an invitation
+  eridian identity [--config PATH]                   print (creating if needed) this node's key fingerprint
+                                                     for pinning a preinstalled agent (remote_enroll host_key)
+  eridian node status [--config PATH] [--json]       this node's enrollment, certificate and cluster state
+                                                     (exit 0 when approved and ready)
+  eridian config validate [--config PATH] [--role ROLE[,ROLE]] [--json]
+  eridian config example [--role ROLE[,ROLE]] [--controller-url URL]
+                                                     print a starter configuration
+  eridian configure --roles ROLES --controller-url URL [--config PATH] [--data-dir DIR] [--overwrite]
+                                                     write a node configuration (installers)
+  eridian service install|uninstall|start|stop|status|run [--config PATH]
+                                                     Windows service management
+  eridian backup create --out FILE [--config PATH] [--passphrase-file FILE] [--no-keys] [--json]
+                                                     consistent controller backup (CA key encrypted)
+  eridian backup verify --in FILE [--passphrase-file FILE] [--json]
+                                                     validate an archive without restoring it
+  eridian backup restore --in FILE [--config PATH] [--passphrase-file FILE] [--force] [--json]
+                                                     restore controller state (controller stopped)
+  eridian upgrade check [--config PATH] [--json]     can this build run on the existing data?
+  eridian setup-url [--config PATH]                  print the console URL for first-time owner setup
+  eridian mcp stdio [--url URL] [--credential-file FILE] [--ca-file FILE]
+                                                     serve MCP on stdin/stdout with an API credential from
+                                                     $ERIDIAN_API_CREDENTIAL_FILE or $ERIDIAN_API_CREDENTIAL
+  eridian version [--json]                           print build information
+  eridian help
 
 Roles: controller, agent, lookup, edge.
-Config path: --config, else $MERIDIAN_CONFIG, else %s.
+Config path: --config, else $ERIDIAN_CONFIG, else %s.
 
 Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.
 `
 
-// DefaultConfigPath returns the platform's default configuration file.
-func DefaultConfigPath() string {
-	if p := os.Getenv(EnvConfig); p != "" {
-		return p
-	}
-	if runtime.GOOS == "windows" {
-		return `C:\ProgramData\Meridian\meridian.json`
-	}
-	return "/etc/meridian/meridian.json"
-}
+// DefaultConfigPath returns the platform's default configuration file: the
+// canonical location, or the one an existing installation already uses.
+func DefaultConfigPath() string { return config.DefaultConfigPath(os.Getenv) }
 
 // App holds the process streams; tests substitute buffers.
 type App struct {
 	Stdout, Stderr io.Writer
+	// Stdin feeds `eridian mcp stdio` (nil: os.Stdin).
+	Stdin io.Reader
+	// Getenv replaces os.Getenv for `eridian mcp stdio` in tests.
+	Getenv func(string) string
 	// Signals lists the OS signals that trigger graceful shutdown.
 	Signals []os.Signal
 }
@@ -113,7 +113,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.cmdIdentity(args[1:])
 	case "config":
 		if len(args) < 2 {
-			fmt.Fprintln(a.Stderr, "meridian config: want validate or example")
+			fmt.Fprintln(a.Stderr, "eridian config: want validate or example")
 			return ExitUsage
 		}
 		switch args[1] {
@@ -122,7 +122,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		case "example":
 			return a.cmdExample(args[2:])
 		}
-		fmt.Fprintf(a.Stderr, "meridian config: unknown subcommand %q\n", args[1])
+		fmt.Fprintf(a.Stderr, "eridian config: unknown subcommand %q\n", args[1])
 		return ExitUsage
 	case "configure":
 		return a.cmdConfigure(args[1:])
@@ -134,13 +134,15 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.cmdUpgrade(ctx, args[1:])
 	case "setup-url":
 		return a.cmdSetupURL(args[1:])
+	case "mcp":
+		return a.cmdMCP(ctx, args[1:])
 	case "version", "--version":
 		return a.cmdVersion(args[1:])
 	case "help", "-h", "--help":
 		a.printUsage(a.Stdout)
 		return ExitOK
 	}
-	fmt.Fprintf(a.Stderr, "meridian: unknown command %q\n\n", args[0])
+	fmt.Fprintf(a.Stderr, "eridian: unknown command %q\n\n", args[0])
 	a.printUsage(a.Stderr)
 	return ExitUsage
 }
@@ -170,7 +172,7 @@ func (r *roleList) Set(v string) error {
 }
 
 func (a *App) newFlags(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet("meridian "+name, flag.ContinueOnError)
+	fs := flag.NewFlagSet("eridian "+name, flag.ContinueOnError)
 	fs.SetOutput(a.Stderr)
 	return fs
 }
@@ -188,7 +190,7 @@ func (a *App) cmdVersion(args []string) int {
 		_ = enc.Encode(v)
 		return ExitOK
 	}
-	fmt.Fprintf(a.Stdout, "meridian %s (commit %s, built %s) %s %s/%s api %s\n",
+	fmt.Fprintf(a.Stdout, "eridian %s (commit %s, built %s) %s %s/%s api %s\n",
 		v.Version, v.Commit, v.BuildDate, v.GoVersion, v.Platform.OS, v.Platform.Arch, v.APIVersion)
 	return ExitOK
 }
@@ -234,7 +236,7 @@ func (a *App) cmdSetupURL(args []string) int {
 		return ExitConfig
 	}
 	if cfg.Controller == nil {
-		fmt.Fprintln(a.Stderr, "meridian setup-url: configuration has no controller role")
+		fmt.Fprintln(a.Stderr, "eridian setup-url: configuration has no controller role")
 		return ExitConfig
 	}
 	host, port, err := net.SplitHostPort(cfg.Controller.Listen)
@@ -311,7 +313,7 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 // handleSignals is set, an OS signal arrives).
 func (a *App) runRoles(ctx context.Context, cfg *config.Config, log *slog.Logger, handleSignals bool) int {
 	v := buildinfo.Get()
-	log.Info("meridian starting", "version", v.Version, "commit", v.Commit, "roles", fmt.Sprint(cfg.Roles), "pid", os.Getpid())
+	log.Info("eridian starting", "version", v.Version, "commit", v.Commit, "roles", fmt.Sprint(cfg.Roles), "pid", os.Getpid())
 
 	if err := roles.Prepare(cfg); err != nil {
 		log.Error("startup failed", "err", err)
@@ -334,16 +336,16 @@ func (a *App) runRoles(ctx context.Context, cfg *config.Config, log *slog.Logger
 
 	g := &lifecycle.Group{Logger: log, ShutdownTimeout: time.Duration(cfg.ShutdownTimeout)}
 	if err := g.Run(ctx, svcs...); err != nil {
-		log.Error("meridian stopped with errors", "err", err)
+		log.Error("eridian stopped with errors", "err", err)
 		return ExitError
 	}
-	log.Info("meridian stopped")
+	log.Info("eridian stopped")
 	return ExitOK
 }
 
 // EnvEnrollToken supplies the invitation token without putting it on the
 // command line.
-const EnvEnrollToken = "MERIDIAN_ENROLL_TOKEN"
+const EnvEnrollToken = "ERIDIAN_ENROLL_TOKEN"
 
 func (a *App) cmdEnroll(ctx context.Context, args []string) int {
 	fs := a.newFlags("enroll")
@@ -370,38 +372,38 @@ func (a *App) cmdEnroll(ctx context.Context, args []string) int {
 		}
 	}
 	if len(nodeRoles) == 0 {
-		fmt.Fprintln(a.Stderr, "meridian enroll: configuration has no node role (agent, lookup or edge)")
+		fmt.Fprintln(a.Stderr, "eridian enroll: configuration has no node role (agent, lookup or edge)")
 		return ExitConfig
 	}
 	tok := strings.TrimSpace(*token)
 	if tok == "" && *tokenFile != "" {
 		b, err := os.ReadFile(*tokenFile)
 		if err != nil {
-			fmt.Fprintf(a.Stderr, "meridian enroll: %v\n", err)
+			fmt.Fprintf(a.Stderr, "eridian enroll: %v\n", err)
 			return ExitUsage
 		}
 		tok = strings.TrimSpace(string(b))
 	}
 	if tok == "" {
-		tok = strings.TrimSpace(os.Getenv(EnvEnrollToken))
+		tok = strings.TrimSpace(config.Env(os.Getenv, "ENROLL_TOKEN"))
 	}
 	if tok == "" {
-		fmt.Fprintln(a.Stderr, "meridian enroll: an invitation token is required (--token, --token-file or $"+EnvEnrollToken+")")
+		fmt.Fprintln(a.Stderr, "eridian enroll: an invitation token is required (--token, --token-file or $"+EnvEnrollToken+")")
 		return ExitUsage
 	}
 	if agent.ControllerURL(cfg) == "" {
-		fmt.Fprintln(a.Stderr, "meridian enroll: set controller_url (or controller.node_listen when the controller runs in this process)")
+		fmt.Fprintln(a.Stderr, "eridian enroll: set controller_url (or controller.node_listen when the controller runs in this process)")
 		return ExitConfig
 	}
 	host := *hostname
 	if host == "" {
 		if host, err = os.Hostname(); err != nil {
-			fmt.Fprintf(a.Stderr, "meridian enroll: %v (pass --hostname)\n", err)
+			fmt.Fprintf(a.Stderr, "eridian enroll: %v (pass --hostname)\n", err)
 			return ExitError
 		}
 	}
 	if err := roles.Prepare(cfg); err != nil {
-		fmt.Fprintf(a.Stderr, "meridian enroll: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian enroll: %v\n", err)
 		return ExitError
 	}
 	code := a.enroll(ctx, cfg, *force, tok, enroll.EnrollInfo{
@@ -411,7 +413,7 @@ func (a *App) cmdEnroll(ctx context.Context, args []string) int {
 	// Run as root, the node directory must still belong to the service
 	// user (the data directory owner), success or not.
 	if err := matchDataOwner(filepath.Join(cfg.DataDir, roles.NodeDir), cfg.DataDir); err != nil {
-		fmt.Fprintf(a.Stderr, "meridian enroll: node directory owner: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian enroll: node directory owner: %v\n", err)
 		return ExitError
 	}
 	return code
@@ -421,7 +423,7 @@ func (a *App) enroll(ctx context.Context, cfg *config.Config, force bool, tok st
 	c := agent.Enrollment(cfg, newLogger(a.Stderr, cfg.Log))
 	if force {
 		if err := c.Reset(); err != nil {
-			fmt.Fprintf(a.Stderr, "meridian enroll: %v\n", err)
+			fmt.Fprintf(a.Stderr, "eridian enroll: %v\n", err)
 			return ExitError
 		}
 	}
@@ -429,13 +431,13 @@ func (a *App) enroll(ctx context.Context, cfg *config.Config, force bool, tok st
 	defer cancel()
 	e, err := c.Enroll(ctx, tok, info)
 	if err != nil {
-		fmt.Fprintf(a.Stderr, "meridian enroll: %v\n", err)
+		fmt.Fprintf(a.Stderr, "eridian enroll: %v\n", err)
 		return ExitError
 	}
 	fmt.Fprintf(a.Stdout, "Enrolled as %s (membership %s, delivery %s).\n", e.NodeID, e.Membership, e.Delivery)
 	fmt.Fprintf(a.Stdout, "Node key fingerprint: %s\n", e.Fingerprint)
 	fmt.Fprintln(a.Stdout, "An operator must confirm this fingerprint when approving the node. Delivery stays held until an operator releases it.")
-	fmt.Fprintln(a.Stdout, "Start (or restart) `meridian run` on this host; it collects the certificate once the node is approved.")
+	fmt.Fprintln(a.Stdout, "Start (or restart) `eridian run` on this host; it collects the certificate once the node is approved.")
 	return ExitOK
 }
 

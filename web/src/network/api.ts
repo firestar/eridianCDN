@@ -6,20 +6,22 @@ import { api } from "../api/client";
 import type { Connectivity } from "../api/types";
 
 export const NetSchemas = {
-  fleet: "meridian.fleet_telemetry/v1",
-  node: "meridian.node_telemetry/v1",
-  linkPage: "meridian.link_health_page/v1",
-  link: "meridian.link_telemetry/v1",
-  settings: "meridian.transport_settings/v1",
-  transport: "meridian.transport/v1",
-  validation: "meridian.transport_validation/v1",
-  rollback: "meridian.transport_rollback/v1",
-  linkPolicy: "meridian.link_policy/v1",
-  linkPolicyRequest: "meridian.link_policy_request/v1",
-  linkPolicyPage: "meridian.link_policy_page/v1",
+  fleet: "eridian.fleet_telemetry/v1",
+  node: "eridian.node_telemetry/v1",
+  linkPage: "eridian.link_health_page/v1",
+  link: "eridian.link_telemetry/v1",
+  settings: "eridian.transport_settings/v1",
+  transport: "eridian.transport/v1",
+  validation: "eridian.transport_validation/v1",
+  rollback: "eridian.transport_rollback/v1",
+  linkPolicy: "eridian.link_policy/v1",
+  linkPolicyRequest: "eridian.link_policy_request/v1",
+  linkPolicyPage: "eridian.link_policy_page/v1",
+  cdnEvents: "eridian.cdn_event_page/v1",
 } as const;
 
-export type TelemetryRange = "1h" | "6h" | "24h";
+/** "15m" is newer than the others: controllers without it answer 400 and the Overview falls back to 1h. */
+export type TelemetryRange = "15m" | "1h" | "6h" | "24h";
 export const RANGES: { value: TelemetryRange; label: string }[] = [
   { value: "1h", label: "Last hour" },
   { value: "6h", label: "Last 6 hours" },
@@ -37,6 +39,8 @@ export interface NodePoint {
   bytes: number;
   errors: number;
   latency_ms: number;
+  /** 95th percentile of request latency; absent on controllers that only keep the mean. */
+  latency_p95_ms?: number;
   cache_hits: number;
   cache_misses: number;
   cache_bypass: number;
@@ -73,6 +77,7 @@ export interface SiteTelemetry {
   bytes: number;
   errors: number;
   latency_ms: number;
+  latency_p95_ms?: number;
   cache_hits: number;
   cache_misses: number;
   replicated_bytes: number;
@@ -285,6 +290,65 @@ export interface Transport {
   nodes: TransportNode[];
 }
 
+// ---- overview additions (docs/console-data-contract.md); every new field is optional ----
+
+/** Latency incident of one site (GET /api/v1/telemetry/events), newest first. */
+export interface CDNEvent {
+  id: string;
+  at: string;
+  site_id: string;
+  kind: "latency.open" | "latency.escalate" | "latency.recover";
+  severity: "warning" | "critical" | "info";
+  latency_ms: number;
+  latency_p95_ms?: number;
+  threshold_ms: number;
+  requests: number;
+}
+
+export interface CDNEventPage {
+  schema: string;
+  items: CDNEvent[];
+  next_cursor?: string;
+}
+
+/** One share as the Overview shows it; rate and conflicts are absent on older controllers. */
+export interface ShareLive {
+  id: string;
+  name: string;
+  paused: boolean;
+  /** Bytes received per second by the share's members (last 5 minutes). */
+  transfer_bps?: number;
+  conflicts?: number;
+}
+
+export interface ShareOverview {
+  shares: ShareLive[];
+  /** Shares with at least one open conflict; undefined when the controller does not count them. */
+  withConflicts?: number;
+}
+
+interface SharePage {
+  items: { id: string; name: string; paused: boolean }[];
+  next_cursor?: string;
+  stats?: Record<string, { transfer_bps?: number; conflicts?: number }>;
+  shares_with_conflicts?: number;
+}
+
+/** Site location and impact fields the controller may add to a site. */
+/** POST /api/v1/config/retry-reachable: online servers woken to fetch the current revision. */
+export interface ConfigRetry {
+  schema: string;
+  revision: number;
+  retried: string[];
+  skipped: { node_id: string; reason: "offline" | "stale" | "unknown" | "in_sync" }[];
+}
+export interface SiteGeo {
+  city?: string;
+  latitude?: number;
+  longitude?: number;
+  shares_affected?: number;
+}
+
 const enc = encodeURIComponent;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 const clean = (q: Record<string, string | number | undefined>) => {
@@ -322,7 +386,37 @@ export const net = {
     api.get<LinkTelemetry>(`/api/v1/telemetry/links/${enc(from)}/${enc(to)}`, { query: { range }, schema: NetSchemas.link, ...sig(signal) }),
   siteLink: (from: string, to: string, range: TelemetryRange, signal?: AbortSignal) =>
     api.get<LinkTelemetry>(`/api/v1/telemetry/site-links/${enc(from)}/${enc(to)}`, { query: { range }, schema: NetSchemas.link, ...sig(signal) }),
+  /** Latency incidents, newest first. Controllers without the feed answer 404. */
+  cdnEvents: (limit = 20, signal?: AbortSignal) =>
+    api.get<CDNEventPage>("/api/v1/telemetry/events", { query: { limit }, schema: NetSchemas.cdnEvents, ...sig(signal) }),
+  /** Every share with its live transfer rate and open conflicts, where reported. */
+  async shareOverview(signal?: AbortSignal): Promise<ShareOverview> {
+    const shares: ShareLive[] = [];
+    let withConflicts: number | undefined;
+    let after: string | undefined;
+    do {
+      const p = await api.get<SharePage>("/api/v1/shares", { query: clean({ limit: 1000, after }), ...sig(signal) });
+      for (const s of p.items) {
+        const st = p.stats?.[s.id];
+        shares.push({
+          id: s.id,
+          name: s.name,
+          paused: s.paused,
+          ...(st?.transfer_bps !== undefined ? { transfer_bps: st.transfer_bps } : {}),
+          ...(st?.conflicts !== undefined ? { conflicts: st.conflicts } : {}),
+        });
+      }
+      if (p.shares_with_conflicts !== undefined) withConflicts = p.shares_with_conflicts;
+      after = p.next_cursor || undefined;
+    } while (after && shares.length < 10_000);
+    return { shares, ...(withConflicts !== undefined ? { withConflicts } : {}) };
+  },
 
+  /** Wake every online server that is behind so it fetches its configuration now (cluster.edit). */
+  async retryReachable(): Promise<ConfigRetry> {
+    const r = (await api.request<ConfigRetry>("POST", "/api/v1/config/retry-reachable", { schema: "eridian.config_retry_result/v1" })).data;
+    return { ...r, retried: r.retried ?? [], skipped: r.skipped ?? [] };
+  },
   linkPolicies: (q: { node?: string; peer?: string }, after?: string, limit = 100, signal?: AbortSignal) =>
     api.get<LinkPolicyPage>("/api/v1/link-policies", { query: clean({ ...q, after, limit }), schema: NetSchemas.linkPolicyPage, ...sig(signal) }),
   /** The policy joining a and b (either order), or null. */

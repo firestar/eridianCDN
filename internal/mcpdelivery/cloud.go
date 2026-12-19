@@ -1,0 +1,407 @@
+package mcpdelivery
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	apiv1 "eridian/api/v1"
+	"eridian/internal/mcpserver"
+)
+
+// CloudOverview lists providers and connected accounts.
+type CloudOverview struct {
+	Providers []apiv1.CloudProviderInfo `json:"providers"`
+	Accounts  []apiv1.CloudAccount      `json:"accounts"`
+	Note      string                    `json:"note"`
+}
+
+// CloudAccountIn names an account.
+type CloudAccountIn struct {
+	AccountID  string `json:"account_id" jsonschema:"cloud account ID (cacct_...)"`
+	Catalog    bool   `json:"catalog,omitempty" jsonschema:"include regions, images, sizes with list prices, networks and disk pricing"`
+	Dependents bool   `json:"dependents,omitempty" jsonschema:"include servers created through the account that may still exist"`
+}
+
+// CloudAccountDetail is an account with optional catalog and dependents.
+type CloudAccountDetail struct {
+	Account    apiv1.CloudAccount  `json:"account"`
+	Catalog    *apiv1.CloudCatalog `json:"catalog,omitempty"`
+	Dependents []apiv1.CloudServer `json:"dependents,omitempty"`
+}
+
+// CloudAccountActionIn changes an account's connection.
+type CloudAccountActionIn struct {
+	AccountID        string `json:"account_id" jsonschema:"cloud account ID (cacct_...)"`
+	Action           string `json:"action" jsonschema:"check re-validates access; disconnect blocks new provisioning; reconnect allows it again; delete removes the account"`
+	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the account is still at this revision"`
+	Confirm          string `json:"confirm,omitempty"`
+}
+
+// CloudAccountPreview is an account action's reach.
+type CloudAccountPreview struct {
+	Account    apiv1.CloudAccount  `json:"account"`
+	Dependents []apiv1.CloudServer `json:"dependents"`
+}
+
+// CloudAccountResult is the account after the action (absent when deleted).
+type CloudAccountResult struct {
+	Account *apiv1.CloudAccount `json:"account,omitempty"`
+	Deleted bool                `json:"deleted,omitempty"`
+}
+
+// PlacementIn places new servers.
+type PlacementIn struct {
+	SiteID   string   `json:"site_id,omitempty" jsonschema:"site the new nodes join (site_...)"`
+	GroupIDs []string `json:"group_ids,omitempty" jsonschema:"groups the new nodes join (grp_...)"`
+}
+
+// ShareAssignmentIn adds new servers to a share.
+type ShareAssignmentIn struct {
+	ShareID string `json:"share_id" jsonschema:"share (share_...)"`
+	Role    string `json:"role" jsonschema:"read_write, receive_only or send_only"`
+	Path    string `json:"path" jsonschema:"absolute folder on the new servers (/srv/... or C:\\...)"`
+}
+
+// ProvisionIn asks for cloud servers.
+type ProvisionIn struct {
+	AccountID   string              `json:"account_id" jsonschema:"cloud account ID (cacct_...)"`
+	Region      string              `json:"region" jsonschema:"catalog region ID"`
+	Image       string              `json:"image" jsonschema:"catalog image ID"`
+	Size        string              `json:"size" jsonschema:"catalog size ID"`
+	Network     string              `json:"network" jsonschema:"catalog network ID"`
+	DiskGiB     int                 `json:"disk_gib" jsonschema:"boot disk size"`
+	Quantity    int                 `json:"quantity" jsonschema:"number of servers"`
+	NamePrefix  string              `json:"name_prefix,omitempty" jsonschema:"nodes are named <prefix>-<n> (default cloud)"`
+	Roles       []string            `json:"roles,omitempty" jsonschema:"roles installed (default agent; never controller)"`
+	MaxAttempts int                 `json:"max_attempts,omitempty" jsonschema:"attempts before the provision fails (default 3)"`
+	Placement   *PlacementIn        `json:"placement,omitempty"`
+	Shares      []ShareAssignmentIn `json:"shares,omitempty" jsonschema:"shares each new server joins once approved"`
+	Confirm     string              `json:"confirm,omitempty"`
+}
+
+// ProvisionPreview is what provisioning creates and costs.
+type ProvisionPreview struct {
+	Account  apiv1.CloudAccount          `json:"account"`
+	Request  apiv1.CloudProvisionRequest `json:"request"`
+	Estimate apiv1.CloudEstimate         `json:"estimate"`
+}
+
+// ProvisionsIn lists provisions.
+type ProvisionsIn struct {
+	AccountID string `json:"account_id,omitempty" jsonschema:"only provisions of this account"`
+	Cursor    string `json:"cursor,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// ProvisionIDIn names a provision.
+type ProvisionIDIn struct {
+	ProvisionID string `json:"provision_id" jsonschema:"provision ID (cprv_...)"`
+}
+
+// ProvisionActionIn acts on a provision.
+type ProvisionActionIn struct {
+	ProvisionID      string `json:"provision_id" jsonschema:"provision ID (cprv_...)"`
+	Action           string `json:"action" jsonschema:"cancel stops it and deletes servers not yet enrolled; retry runs it again; remove_server deletes one server"`
+	ServerIndex      int    `json:"server_index,omitempty" jsonschema:"1-based server index (remove_server)"`
+	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the provision is still at this revision"`
+	Confirm          string `json:"confirm,omitempty"`
+}
+
+func (m *module) cloud(r *mcpserver.Registry) {
+	g := mcpserver.GroupDelivery
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_accounts", Title: "Cloud providers and accounts", Group: g,
+		Permissions: []string{permClusterRead}, ReadOnly: true,
+		Description: "List cloud providers this build supports (with the names of configured credential references, never their contents) " +
+			"and connected cloud accounts with status, last access check, dependent servers and active provisions."},
+		func(ctx context.Context, c *mcpserver.Call, _ struct{}) (CloudOverview, error) {
+			var out CloudOverview
+			var pp apiv1.Page[apiv1.CloudProviderInfo]
+			if err := get(ctx, c, "/api/v1/cloud-providers", nil, &pp); err != nil {
+				return out, err
+			}
+			var ap apiv1.Page[apiv1.CloudAccount]
+			if err := get(ctx, c, "/api/v1/cloud-accounts", nil, &ap); err != nil {
+				return out, err
+			}
+			out.Providers, out.Accounts = orEmpty(pp.Items), orEmpty(ap.Items)
+			out.Note = "Accounts are connected in the console (Cloud > Accounts): credentials never pass through MCP."
+			return out, nil
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account", Title: "Cloud account detail", Group: g,
+		Permissions: []string{permClusterRead}, ReadOnly: true,
+		Description: "Show one cloud account, optionally with its catalog (regions, images, sizes with monthly list prices, networks, " +
+			"disk pricing) and the servers created through it that may still exist."},
+		func(ctx context.Context, c *mcpserver.Call, in CloudAccountIn) (CloudAccountDetail, error) {
+			if err := validID(in.AccountID, apiv1.PrefixCloudAccount, "account_id"); err != nil {
+				return CloudAccountDetail{}, err
+			}
+			var out CloudAccountDetail
+			p := "/api/v1/cloud-accounts/" + esc(in.AccountID)
+			if err := get(ctx, c, p, nil, &out.Account); err != nil {
+				return out, err
+			}
+			if in.Catalog {
+				out.Catalog = &apiv1.CloudCatalog{}
+				if err := get(ctx, c, p+"/catalog", nil, out.Catalog); err != nil {
+					return CloudAccountDetail{}, err
+				}
+			}
+			if in.Dependents {
+				var dp apiv1.Page[apiv1.CloudServer]
+				if err := get(ctx, c, p+"/dependents", nil, &dp); err != nil {
+					return CloudAccountDetail{}, err
+				}
+				out.Dependents = orEmpty(dp.Items)
+			}
+			return out, nil
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_action", Title: "Check, disconnect, reconnect or delete a cloud account", Group: g,
+		Permissions: []string{permClusterEdit}, Destructive: true,
+		Description: "check re-validates the account's access and reconnect allows provisioning again (both apply at once). disconnect " +
+			"(blocks new provisioning; existing servers stay managed) and delete (refused while servers or provisions depend on it) return " +
+			"the impact and a confirmation code first; call again with confirm=<code>.",
+		Schema: schemas(confirmSchema, enumOf("action", "check", "disconnect", "reconnect", "delete"))}, m.accountAction)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provision", Title: "Provision cloud servers", Group: g,
+		Permissions: []string{permClusterEdit},
+		Description: "Create cloud servers that install Eridian and enroll (pending, delivery held, until an operator approves them). " +
+			"BILLABLE: without confirm returns the provider's monthly list-price estimate and a confirmation code and creates nothing; " +
+			"present the cost to the user and call again with the same arguments and confirm=<code> only after they approve. A confirmed " +
+			"call is idempotent: repeating it returns the same provision.",
+		Schema: schemas(confirmSchema, enumOf("roles", string(apiv1.RoleAgent), string(apiv1.RoleEdge), string(apiv1.RoleLookup)),
+			shareRoleEnum)}, m.provision)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provisions", Title: "List cloud provisions", Group: g,
+		Permissions: []string{permClusterRead}, ReadOnly: true, Schema: mcpserver.PageSchema,
+		Description: "List provisioning requests (newest state, servers, estimate, errors), optionally of one account. Paginated."},
+		func(ctx context.Context, c *mcpserver.Call, in ProvisionsIn) (mcpserver.Page[apiv1.CloudProvision], error) {
+			q := url.Values{}
+			if in.AccountID != "" {
+				if err := validID(in.AccountID, apiv1.PrefixCloudAccount, "account_id"); err != nil {
+					return mcpserver.Page[apiv1.CloudProvision]{}, err
+				}
+				q.Set("account_id", in.AccountID)
+			}
+			return mcpserver.ListControllerPage[apiv1.CloudProvision](ctx, c.Controller, "/api/v1/cloud-provisions", q, in.Cursor, in.Limit)
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provision_status", Title: "Cloud provision detail", Group: g,
+		Permissions: []string{permClusterRead}, ReadOnly: true,
+		Description: "Show one provision: state and step, attempts, each server's state, node ID and fingerprint (confirm it when " +
+			"approving the node), cleanup progress and errors."},
+		func(ctx context.Context, c *mcpserver.Call, in ProvisionIDIn) (apiv1.CloudProvision, error) {
+			if err := validID(in.ProvisionID, apiv1.PrefixCloudProvision, "provision_id"); err != nil {
+				return apiv1.CloudProvision{}, err
+			}
+			var p apiv1.CloudProvision
+			err := get(ctx, c, "/api/v1/cloud-provisions/"+esc(in.ProvisionID), nil, &p)
+			return p, err
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provision_action", Title: "Cancel, retry or trim a provision", Group: g,
+		Permissions: []string{permClusterEdit}, Destructive: true,
+		Description: "cancel a provision (deletes servers that are not kept), retry a failed one (creates servers again: billable), or " +
+			"remove_server one server (deletes its instance). Returns the impact and a confirmation code first; call again with confirm=<code>.",
+		Schema: schemas(confirmSchema, enumOf("action", "cancel", "retry", "remove_server"))}, m.provisionAction)
+}
+
+func usd(micros int64) string { return fmt.Sprintf("$%.2f", float64(micros)/1e6) }
+
+func (m *module) accountAction(ctx context.Context, c *mcpserver.Call, in CloudAccountActionIn) (Change[CloudAccountPreview, CloudAccountResult], error) {
+	type out = Change[CloudAccountPreview, CloudAccountResult]
+	if err := validID(in.AccountID, apiv1.PrefixCloudAccount, "account_id"); err != nil {
+		return out{}, err
+	}
+	p := "/api/v1/cloud-accounts/" + esc(in.AccountID)
+	var pv CloudAccountPreview
+	if err := get(ctx, c, p, nil, &pv.Account); err != nil {
+		return out{}, err
+	}
+	a := pv.Account
+	if err := expect(apiv1.ResourceCloudAccount, a.ID, in.ExpectedRevision, a.Revision); err != nil {
+		return out{}, err
+	}
+	var dp apiv1.Page[apiv1.CloudServer]
+	if err := get(ctx, c, p+"/dependents", nil, &dp); err != nil {
+		return out{}, err
+	}
+	pv.Dependents = orEmpty(dp.Items)
+	imp := Impact{Action: in.Action + " cloud account " + a.ID + " (" + a.Name + ", " + string(a.Provider) + ")",
+		Summary: []string{fmt.Sprintf("status %s; %d dependent servers; %d active provisions", a.Status, a.DependentServers, a.ActiveProvisions)}}
+	direct := false
+	switch in.Action {
+	case "check":
+		direct = true
+		imp.Summary = append(imp.Summary, "re-validates the credentials with the provider; a failed check blocks provisioning")
+	case "reconnect":
+		direct = true
+		imp.Summary = append(imp.Summary, "re-validates access and allows new provisioning through the account")
+	case "disconnect":
+		imp.Disruptive = true
+		imp.Summary = append(imp.Summary, "blocks new provisioning and retries through the account; existing servers keep running and stay managed (cleanup still uses the credentials)")
+		if a.ActiveProvisions > 0 {
+			imp.Warnings = append(imp.Warnings, "active provisions cannot create further servers")
+		}
+	case "delete":
+		imp.Disruptive = true
+		imp.Summary = append(imp.Summary, "removes the account reference (the credential reference in the controller configuration stays)")
+		if a.DependentServers > 0 || a.ActiveProvisions > 0 || len(pv.Dependents) > 0 {
+			return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "cloud account %s still has %d dependent servers and %d active provisions; remove or cancel them first",
+				a.ID, max(a.DependentServers, len(pv.Dependents)), a.ActiveProvisions).WithField("account_id").WithDetail("reason", "has_dependents")
+		}
+	default:
+		return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q", in.Action).WithField("action")
+	}
+	return run(ctx, m, c, in.Confirm, plan[CloudAccountPreview, CloudAccountResult]{impact: imp, preview: pv, direct: direct,
+		bind: []any{a.ID, a.Revision, in.Action, len(pv.Dependents)},
+		apply: func(ctx context.Context, _ string) (CloudAccountResult, error) {
+			if in.Action == "delete" {
+				if err := send(ctx, c, http.MethodDelete, p, a.Revision, nil, nil); err != nil {
+					return CloudAccountResult{}, err
+				}
+				return CloudAccountResult{Deleted: true}, nil
+			}
+			rev := a.Revision
+			if in.Action == "check" && in.ExpectedRevision == 0 {
+				rev = 0 // a check may run on whatever revision is current
+			}
+			var res apiv1.CloudAccount
+			if err := post(ctx, c, p+"/"+in.Action, rev, nil, &res); err != nil {
+				return CloudAccountResult{}, err
+			}
+			return CloudAccountResult{Account: &res}, nil
+		}})
+}
+
+func (in *ProvisionIn) request() apiv1.CloudProvisionRequest {
+	req := apiv1.CloudProvisionRequest{Schema: apiv1.SchemaCloudProvisionRequest, AccountID: in.AccountID, Region: in.Region, Image: in.Image,
+		Size: in.Size, Network: in.Network, DiskGiB: in.DiskGiB, Quantity: in.Quantity, NamePrefix: in.NamePrefix, MaxAttempts: in.MaxAttempts}
+	for _, r := range in.Roles {
+		req.Roles = append(req.Roles, apiv1.Role(r))
+	}
+	if in.Placement != nil {
+		req.Placement = &apiv1.CloudPlacement{SiteID: in.Placement.SiteID, GroupIDs: in.Placement.GroupIDs}
+	}
+	for _, s := range in.Shares {
+		req.Shares = append(req.Shares, apiv1.CloudShareAssignment{ShareID: s.ShareID, Role: apiv1.ShareRole(s.Role), Path: s.Path})
+	}
+	return req
+}
+
+func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionIn) (Change[ProvisionPreview, apiv1.CloudProvision], error) {
+	type out = Change[ProvisionPreview, apiv1.CloudProvision]
+	req := in.request()
+	if err := req.Validate(); err != nil {
+		return out{}, err
+	}
+	var pv ProvisionPreview
+	if err := get(ctx, c, "/api/v1/cloud-accounts/"+esc(req.AccountID), nil, &pv.Account); err != nil {
+		return out{}, err
+	}
+	if pv.Account.Status != apiv1.CloudConnected {
+		return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "cloud account %s is %s; provisioning needs a connected account (run check or reconnect)",
+			pv.Account.ID, pv.Account.Status).WithField("account_id").WithDetail("reason", "account_not_connected")
+	}
+	if err := post(ctx, c, "/api/v1/cloud-provisions/estimate", 0, req, &pv.Estimate); err != nil {
+		return out{}, err
+	}
+	pv.Request = req
+	e := pv.Estimate
+	roles := req.ServerRoles()
+	rs := make([]string, len(roles))
+	for i, r := range roles {
+		rs[i] = string(r)
+	}
+	imp := Impact{Action: fmt.Sprintf("create %d %s server(s) in %s through %s (%s)", req.Quantity, req.Size, req.Region, pv.Account.Name, pv.Account.Provider),
+		Disruptive: false, Billable: true,
+		Summary: []string{
+			fmt.Sprintf("estimated %s per month in total (%s per server: compute %s + disk %s), list price excluding traffic and taxes",
+				usd(e.MonthlyUSDMicros), usd(e.PerServerUSDMicros), usd(e.ComputeUSDMicros), usd(e.DiskUSDMicros)),
+			fmt.Sprintf("image %s, %d GiB disk, network %s, roles %s, nodes named %s-<n>", req.Image, req.DiskGiB, req.Network, strings.Join(rs, ","), req.Prefix()),
+			"servers enroll pending with delivery held; nothing replicates or serves until an operator approves each node",
+		}}
+	if e.Note != "" {
+		imp.Warnings = append(imp.Warnings, e.Note)
+	}
+	return run(ctx, m, c, in.Confirm, plan[ProvisionPreview, apiv1.CloudProvision]{impact: imp, preview: pv,
+		bind: []any{req, e.MonthlyUSDMicros, e.Currency},
+		apply: func(ctx context.Context, code string) (apiv1.CloudProvision, error) {
+			r := req
+			r.ConfirmMonthlyUSDMicros = e.MonthlyUSDMicros
+			r.IdempotencyKey = idempotencyKey(code)
+			var p apiv1.CloudProvision
+			err := post(ctx, c, "/api/v1/cloud-provisions", 0, r, &p)
+			return p, err
+		}})
+}
+
+func (m *module) provisionAction(ctx context.Context, c *mcpserver.Call, in ProvisionActionIn) (Change[apiv1.CloudProvision, apiv1.CloudProvision], error) {
+	type out = Change[apiv1.CloudProvision, apiv1.CloudProvision]
+	if err := validID(in.ProvisionID, apiv1.PrefixCloudProvision, "provision_id"); err != nil {
+		return out{}, err
+	}
+	p := "/api/v1/cloud-provisions/" + esc(in.ProvisionID)
+	var pr apiv1.CloudProvision
+	if err := get(ctx, c, p, nil, &pr); err != nil {
+		return out{}, err
+	}
+	if err := expect(apiv1.ResourceCloudProvision, pr.ID, in.ExpectedRevision, pr.Revision); err != nil {
+		return out{}, err
+	}
+	if in.Action != "remove_server" && in.ServerIndex != 0 {
+		return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "server_index applies to remove_server only").WithField("server_index")
+	}
+	live := 0
+	for _, s := range pr.Servers {
+		if s.State.MayExist() {
+			live++
+		}
+	}
+	imp := Impact{Action: in.Action + " provision " + pr.ID, Disruptive: true,
+		Summary: []string{fmt.Sprintf("state %s; %d of %d servers may exist at the provider; estimate %s per month",
+			pr.State, live, pr.Quantity, usd(pr.Estimate.MonthlyUSDMicros))}}
+	path := p + "/" + in.Action
+	switch in.Action {
+	case "cancel":
+		imp.Summary = append(imp.Summary, "stops the provision; servers not yet enrolled are deleted at the provider, enrolled ones stay as pending nodes")
+	case "retry":
+		imp.Billable = true
+		imp.Summary = append(imp.Summary, "runs the provision again: failed servers are created again and billed (up to "+usd(pr.Estimate.MonthlyUSDMicros)+" per month in total)")
+	case "remove_server":
+		if in.ServerIndex < 1 || in.ServerIndex > len(pr.Servers) {
+			return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "server_index must be 1-%d", len(pr.Servers)).WithField("server_index")
+		}
+		s := pr.Servers[in.ServerIndex-1]
+		imp.Summary = append(imp.Summary, fmt.Sprintf("deletes server %d (%s, %s, instance %s) at the provider", s.Index, s.Name, s.State, orNone(s.InstanceID)))
+		if s.NodeID != "" {
+			imp.Warnings = append(imp.Warnings, "node "+s.NodeID+" enrolled from this server goes offline")
+		}
+		path = fmt.Sprintf("%s/servers/%d/remove", p, in.ServerIndex)
+	default:
+		return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q", in.Action).WithField("action")
+	}
+	return run(ctx, m, c, in.Confirm, plan[apiv1.CloudProvision, apiv1.CloudProvision]{impact: imp, preview: pr,
+		bind: []any{pr.ID, pr.Revision, in.Action, in.ServerIndex},
+		apply: func(ctx context.Context, _ string) (apiv1.CloudProvision, error) {
+			var res apiv1.CloudProvision
+			err := post(ctx, c, path, pr.Revision, nil, &res)
+			return res, err
+		}})
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}
+
+// shareRoleEnum lists the share roles of provision share assignments.
+func shareRoleEnum(in *jsonschema.Schema) {
+	s := in.Properties["shares"]
+	if s == nil || s.Items == nil || s.Items.Properties["role"] == nil {
+		panic("mcpdelivery: provision input has no shares[].role")
+	}
+	s.Items.Properties["role"].Enum = []any{string(apiv1.ShareReadWrite), string(apiv1.ShareReceiveOnly), string(apiv1.ShareSendOnly)}
+}

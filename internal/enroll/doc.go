@@ -1,7 +1,7 @@
 // Package enroll handles node enrollment: single-use invitations, identity
 // confirmation (api/v1.NodeIdentity.Fingerprint), mutual TLS certificates,
 // rotation and revocation. New nodes start pending with delivery held.
-// Incoming (agent calls back) is card 07; Meridian-initiated SSH/WinRM and
+// Incoming (agent calls back) is card 07; Eridian-initiated SSH/WinRM and
 // push to preinstalled agents is card 22 (internal/enroll/remote), which
 // ends in the same invitation callback.
 //
@@ -11,7 +11,7 @@
 // controller.node_listen). Later node-listener endpoints wrap handlers in
 // RequireNode / AuthenticateNode.
 //
-// Node side: Client (lifecycle "node.enroll", CLI `meridian enroll`) keeps
+// Node side: Client (lifecycle "node.enroll", CLI `eridian enroll`) keeps
 // the key, certificate and pinned CA in <data_dir>/node/identity and exposes
 // TLSConfig for other controller connections.
 package enroll

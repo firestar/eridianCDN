@@ -1,4 +1,4 @@
-# Security and tenant boundary review (card 41)
+# Security and tenant boundary review
 
 Scope: authorization, certificate trust, invitation lifecycle, secrets
 handling, filesystem boundaries, audit redaction, customer isolation.
@@ -17,11 +17,11 @@ server-side.
    (`internal/publish/scope.go`, used by `POST/PUT /api/v1/services`,
    `POST/PUT /api/v1/drafts`). Denials are audited (`access.denied`,
    `needs_infrastructure_scope`).
-   Card 26b binds refs to customers (`controller.origin_credentials`,
+   Refs are bound to customers (`controller.origin_credentials`,
    `internal/publish/credentials.go`): a service may use only its
    customer's refs whoever writes it, unowned services only operator refs;
    refusals are `failed_precondition` and audited
-   (`service.credential_refused`). Card 26c re-checks stored services on
+   (`service.credential_refused`). Stored services are re-checked on
    every snapshot rebuild against the current registry
    (`publish.HoldRefusedCredentials`): refused specs never reach edges,
    audited once (`delivery: held`).
@@ -36,8 +36,8 @@ server-side.
    creator to still hold `team.manage` (lookup and accept; audited reason
    `inviter_inactive`) (`internal/auth/team.go`).
 4. **Node invitation tokens in audit data.** Redaction matched secrets by
-   key name; an `mrdn1.` token under an innocent key or inside a join
-   command was kept. Values containing `mrdn1.` are now redacted
+   key name; an `erdn1.` token under an innocent key or inside a join
+   command was kept. Values containing `erdn1.` are now redacted
    (`internal/store/events.go`).
 
 Regression tests: `internal/roles/controller/security_routes_test.go`
@@ -90,3 +90,12 @@ Regression tests: `internal/roles/controller/security_routes_test.go`
 - The console still offers Resume and credential fields to scoped members;
   the API refuses them with a clear `permission_denied` message. Hiding
   them is a UI follow-up.
+- API credentials (`docs/api-credentials.md`): a bearer secret
+  is as strong as where it is stored; anyone holding it acts as the owner
+  within its grants until expiry, revocation or the owner's disablement.
+  Password changes and logout deliberately leave credentials alive (they
+  serve unattended clients); after a suspected account compromise revoke
+  them from My account or `DELETE /api/v1/users/{id}/api-credentials/{cid}`.
+  Bearer requests skip CSRF (browsers never attach the header on their
+  own) and are not rate limited (256-bit secrets). Read-only credentials
+  can still mark the owner's notifications read and run dry-runs.

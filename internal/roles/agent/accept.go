@@ -5,11 +5,11 @@ import (
 	"os"
 	"runtime"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/buildinfo"
-	"meridian/internal/config"
-	"meridian/internal/enroll"
-	"meridian/internal/enroll/remote"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/buildinfo"
+	"eridian/internal/config"
+	"eridian/internal/enroll"
+	"eridian/internal/enroll/remote"
 )
 
 // Acceptor returns the enrollment listener of a preinstalled node

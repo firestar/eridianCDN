@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	apiv1 "meridian/api/v1"
-	"meridian/internal/cloud"
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
 )
 
-const testInvite = "mrdn1.c2VjcmV0LWludml0ZS10b2tlbg.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+const testInvite = "erdn1.c2VjcmV0LWludml0ZS10b2tlbg.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 func testCred(extra string) cloud.Credential {
 	return cloud.Credential{Ref: "aws-test", Data: []byte(`{"access_key_id":"` + mockAccessKey + `","secret_access_key":"` + mockSecret + `"` + extra + `}`)}
@@ -22,7 +22,7 @@ func testCred(extra string) cloud.Credential {
 func linuxRequest(token string) cloud.CreateRequest {
 	return cloud.CreateRequest{Token: token, Name: "use-cloud-01", Region: "us-east-1", Image: amiUbuntu,
 		Size: "t3.medium@us-east-1", Network: subnetUSE, DiskGiB: 32,
-		Tags:      map[string]string{"meridian-provision": "cprv_test", "meridian-server": "use-cloud-01", "meridian-account": "cacct_test"},
+		Tags:      map[string]string{"eridian-provision": "cprv_test", "eridian-server": "use-cloud-01", "eridian-account": "cacct_test"},
 		Bootstrap: cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: testInvite, NodeName: "use-cloud-01", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}}}
 }
 
@@ -96,7 +96,7 @@ func TestCatalog(t *testing.T) {
 	if a := imgs[amiArm]; a.Arch != "arm64" {
 		t.Fatalf("arm: %+v", a)
 	}
-	if s := imgs[amiSelf]; s.OS != "linux" || !strings.Contains(s.Name, "meridian-node-1.2.0") {
+	if s := imgs[amiSelf]; s.OS != "linux" || !strings.Contains(s.Name, "eridian-node-1.2.0") {
 		t.Fatalf("own image: %+v", s)
 	}
 	sizes := map[string]apiv1.CloudSize{}
@@ -189,11 +189,11 @@ func TestCreateRequestShape(t *testing.T) {
 	for i := 1; f.Get("TagSpecification.1.Tag."+strconv.Itoa(i)+".Key") != ""; i++ {
 		tags[f.Get("TagSpecification.1.Tag."+strconv.Itoa(i)+".Key")] = f.Get("TagSpecification.1.Tag." + strconv.Itoa(i) + ".Value")
 	}
-	if tags["Name"] != "use-cloud-01" || tags["meridian-provision"] != "cprv_test" || tags["meridian-token"] != "cprv_test-1" || len(tags) != 5 {
+	if tags["Name"] != "use-cloud-01" || tags["eridian-provision"] != "cprv_test" || tags["eridian-token"] != "cprv_test-1" || len(tags) != 5 {
 		t.Fatalf("tags: %+v", tags)
 	}
 	for k, vs := range f {
-		if k != "UserData" && strings.Contains(strings.Join(vs, " "), "mrdn1.") {
+		if k != "UserData" && strings.Contains(strings.Join(vs, " "), "erdn1.") {
 			t.Fatalf("invitation token outside user data in %s", k)
 		}
 	}

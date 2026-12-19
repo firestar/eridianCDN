@@ -1,5 +1,5 @@
 {
-  "schema": "meridian.fleet_action/v1",
+  "schema": "eridian.fleet_action/v1",
   "action": "approve",
   "nodes": [
     {

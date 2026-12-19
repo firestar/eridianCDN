@@ -4,7 +4,7 @@
 // An archive (".mbak") is a gzip-compressed tar whose first member is
 // manifest.json (api/v1 BackupManifest), followed by
 //
-//	controller/meridian.db      VACUUM INTO snapshot (one read transaction)
+//	controller/eridian.db      VACUUM INTO snapshot (one read transaction)
 //	controller/ca/ca.crt        cluster CA certificate
 //	controller/ca/ca.key.enc    CA private key sealed with AES-256-GCM under a
 //	                            PBKDF2-SHA256 key from the operator passphrase
