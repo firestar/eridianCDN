@@ -70,7 +70,7 @@ func Client(r *http.Request) ClientInfo {
 	return ClientInfo{IP: host, UserAgent: r.UserAgent()}
 }
 
-func (s *Service) secure(r *http.Request) bool { return r.TLS != nil || s.opts.SecureCookies }
+func (s *Service) secure(r *http.Request) bool { return r.TLS != nil || s.secureFor(r) }
 
 func (s *Service) cookieName(r *http.Request) string {
 	if s.secure(r) {
@@ -80,11 +80,20 @@ func (s *Service) cookieName(r *http.Request) string {
 }
 
 func (s *Service) sessionToken(r *http.Request) string {
-	c, err := r.Cookie(s.cookieName(r))
-	if err != nil {
-		return ""
+	name := s.cookieName(r)
+	if c, err := r.Cookie(name); err == nil {
+		return c.Value
 	}
-	return c.Value
+	// While an https public URL is tried, a request via it whose Origin is
+	// absent and Host rewritten by a proxy picks the plain name: accept the
+	// Secure (__Host-) cookie too. Never the reverse (a plain cookie where
+	// Secure ones are required).
+	if name == CookieName && s.trial.Load() != nil {
+		if c, err := r.Cookie(SecureCookieName); err == nil {
+			return c.Value
+		}
+	}
+	return ""
 }
 
 func (s *Service) setCookie(w http.ResponseWriter, r *http.Request, token string, exp time.Time) {
@@ -123,7 +132,7 @@ func (s *Service) sameOrigin(r *http.Request) bool {
 	if strings.EqualFold(origin, scheme+"://"+r.Host) {
 		return true
 	}
-	for _, o := range s.opts.TrustedOrigins {
+	for _, o := range s.trustedOrigins() {
 		if strings.EqualFold(origin, strings.TrimSuffix(o, "/")) {
 			return true
 		}
@@ -338,11 +347,18 @@ func (s *Service) Routes(mux *http.ServeMux) {
 }
 
 // OriginOf returns the scheme://host[:port] origin of a URL, or "" when raw
-// is empty or not absolute.
+// is empty or not absolute. It is serialized as browsers send it in Origin:
+// lower case, without the scheme's default port (https://h:443 is
+// https://h), so a public URL written with an explicit default port still
+// matches (card ST5: public_url keep proof).
 func OriginOf(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	if p := u.Port(); (scheme == "http" && p == "80") || (scheme == "https" && p == "443") {
+		host = strings.TrimSuffix(host, ":"+p)
+	}
+	return scheme + "://" + host
 }

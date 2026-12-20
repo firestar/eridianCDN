@@ -32,13 +32,15 @@ import {
   type MovementSummary,
 } from "./model";
 import type { ShareCtx } from "./ShareDetail";
+import { PlacementWhatIf } from "./WhatIf";
 
 const zoneName = (z: { site_id: string; site_name?: string }) => z.site_name || (z.site_id ? z.site_id : "No site");
 
 export function Placement({ ctx }: { ctx: ShareCtx }) {
   const { share, placement: st, edit, labels } = ctx;
   const [zone, setZone] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  // Open editor and the policy it starts from (undefined = the share's).
+  const [editing, setEditing] = useState<{ initial?: SharePlacement | null } | null>(null);
   if (!st)
     return (
       <section aria-labelledby="area-placement">
@@ -70,7 +72,7 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
         </div>
         {edit ? (
           <div className="actions">
-            <button type="button" onClick={() => setEditing(true)}>
+            <button type="button" onClick={() => setEditing({})}>
               Edit placement
             </button>
           </div>
@@ -111,6 +113,7 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
         </Card>
       </div>
 
+      <PlacementWhatIf ctx={ctx} onApply={(p) => setEditing({ initial: p })} />
       <Card title="Repair & eviction" level={3}>
         <div className="sh-lines">
           <p className="sh-repair-state">
@@ -210,7 +213,7 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
         </p>
       ) : null}
       {zoneObj ? <ZoneNodes st={st} siteId={zoneObj.site_id} /> : null}
-      {editing ? <PolicyEditor ctx={ctx} current={st} onClose={() => setEditing(false)} /> : null}
+      {editing ? <PolicyEditor ctx={ctx} current={st} initial={editing.initial} onClose={() => setEditing(null)} /> : null}
     </>
   );
 }
@@ -317,9 +320,20 @@ function Chips({ ids, nameOf, onRemove, label }: { ids: string[]; nameOf: (id: s
   );
 }
 
-function PolicyEditor({ ctx, current, onClose }: { ctx: ShareCtx; current: PlacementStatus; onClose: () => void }) {
+function PolicyEditor({
+  ctx,
+  current,
+  initial,
+  onClose,
+}: {
+  ctx: ShareCtx;
+  current: PlacementStatus;
+  /** Start from this policy (the what-if's) instead of the share's; null = full replication. */
+  initial?: SharePlacement | null | undefined;
+  onClose: () => void;
+}) {
   const { share, busy, attempt, labels } = ctx;
-  const base = share.policy.placement ?? { copies: 0 };
+  const base = (initial === undefined ? share.policy.placement : initial) ?? { copies: 0 };
   const [copies, setCopies] = useState(base.copies);
   const [siteIds, setSiteIds] = useState<string[]>(base.site_ids ?? []);
   const [groupIds, setGroupIds] = useState<string[]>(base.group_ids ?? []);

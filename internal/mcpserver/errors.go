@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -125,6 +126,65 @@ func containsSecret(b []byte, s Secret) bool { return s.containsBytes(b) || toke
 // errSecretInOutput replaces a result that would have carried a secret.
 var errSecretInOutput = apiv1.NewError(apiv1.CodeInternal,
 	"the result was withheld because it contained an API credential secret")
+
+// errSecretInputInOutput replaces a result or error that would have
+// echoed secret input (ToolSpec.SecretInputs).
+var errSecretInputInOutput = apiv1.NewError(apiv1.CodeInternal,
+	"the result was withheld because it would have repeated secret input")
+
+// minSecretLen bounds the input values screened out of results: values of
+// secret-named keys from 4 characters, any other string in secret input
+// from 16 (shorter ones, such as a region, are not secret on their own).
+const (
+	minSecretNamedLen = 4
+	minSecretLen      = 16
+)
+
+// secretValues collects the string values inside the SecretInputs
+// properties of decoded arguments, raw and JSON-escaped, for screening.
+func secretValues(args any, names []string) [][]byte {
+	m, ok := args.(map[string]any)
+	if !ok || len(names) == 0 {
+		return nil
+	}
+	var out [][]byte
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch t := v.(type) {
+		case map[string]any:
+			for k, x := range t {
+				walk(k, x)
+			}
+		case []any:
+			for _, x := range t {
+				walk(key, x)
+			}
+		case string:
+			if len(t) >= minSecretLen || (len(t) >= minSecretNamedLen && secretName(key)) {
+				out = append(out, []byte(t))
+				if q, _ := json.Marshal(t); len(q) > 2 && string(q[1:len(q)-1]) != t {
+					out = append(out, q[1:len(q)-1])
+				}
+			}
+		}
+	}
+	for _, n := range names {
+		if v, ok := m[n]; ok {
+			walk(n, v)
+		}
+	}
+	return out
+}
+
+// holdsAny reports whether b contains any of vals.
+func holdsAny(b []byte, vals [][]byte) bool {
+	for _, v := range vals {
+		if bytes.Contains(b, v) {
+			return true
+		}
+	}
+	return false
+}
 
 // errorResult renders err as an isError tool result.
 func errorResult(err error, ac AuditContext) *mcp.CallToolResult {

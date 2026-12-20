@@ -130,6 +130,9 @@ func (r *Replicator) maintain(ctx context.Context, ix *inventory.Index, sh apiv1
 	if err := r.pruneRetained(ctx, sh, root); err != nil {
 		return err
 	}
+	if err := r.st.pruneDecisions(ctx, id); err != nil {
+		return err
+	}
 	// Figures for heartbeats.
 	cs, cn, err := r.st.openConflicts(ctx, id, apiv1.MaxReportedConflicts)
 	if err != nil {
@@ -160,6 +163,79 @@ func (r *Replicator) maintain(ctx context.Context, ix *inventory.Index, sh apiv1
 		r.Nudge()
 	}
 	return nil
+}
+
+// fileVersions lists this member's current versions of share's paths
+// that matter most (PG3): open conflicts and their copies, retained
+// paths, then the most recently changed files, at most
+// MaxReportedFileVersions, each with the last decision taken there.
+func (r *Replicator) fileVersions(ctx context.Context, ix *inventory.Index, share, self string) ([]apiv1.FileVersion, error) {
+	maxN := apiv1.MaxReportedFileVersions
+	var order []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p != "" && !seen[p] && len(order) < maxN {
+			seen[p] = true
+			order = append(order, p)
+		}
+	}
+	vs := &r.versions
+	vs.mu.Lock()
+	vs.init()
+	rep := vs.reports[share]
+	vs.mu.Unlock()
+	for _, c := range rep.Conflicts {
+		add(c.Path)
+		add(c.CopyPath)
+	}
+	for _, v := range rep.Versions {
+		add(v.Path)
+	}
+	recent, err := ix.Recent(ctx, share, maxN)
+	if err != nil {
+		return nil, err
+	}
+	rows := make(map[string]inventory.Row, len(recent))
+	for _, row := range recent {
+		rows[row.Path] = row
+		add(row.Path)
+	}
+	out := make([]apiv1.FileVersion, 0, len(order))
+	for _, p := range order {
+		row, ok := rows[p]
+		if !ok {
+			var has bool
+			if row, has, err = ix.Get(ctx, share, p); err != nil {
+				return nil, err
+			} else if !has {
+				continue
+			}
+		}
+		if row.Kind == apiv1.KindDir {
+			continue
+		}
+		fv := apiv1.FileVersion{Path: row.Path, Kind: row.Kind, Deleted: row.Deleted, Version: inventory.ToWire(row.Version, self)}
+		if fv.Version == nil {
+			fv.Version = apiv1.VersionVector{}
+		}
+		if !row.Deleted {
+			fv.Hash, fv.Size = row.Hash, row.Size
+			if row.MtimeNs != 0 {
+				t := time.Unix(0, row.MtimeNs).UTC()
+				fv.ModTime = &t
+			}
+		}
+		if fv.Decision, err = r.st.decision(ctx, share, p); err != nil {
+			return nil, err
+		}
+		// A local edit since the decision makes it history: the version
+		// held now is not what the decision adopted.
+		if d := fv.Decision; d != nil && d.Result != nil && d.Result.Compare(fv.Version) != apiv1.VersionEqual {
+			fv.Decision = nil
+		}
+		out = append(out, fv)
+	}
+	return out, nil
 }
 
 // addVersionReport copies share's conflict and retention figures into
@@ -279,7 +355,11 @@ func (r *Replicator) resolve(ctx context.Context, ix *inventory.Index, sh apiv1.
 		if h != c.CopyHash {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "conflict copy %s was edited since the conflict; resolve it by hand", c.CopyPath)
 		}
-		_, undo, err := r.retainFile(ctx, rt, sh, c.CopyPath, h, apiv1.RetainedRestored)
+		cpRow, _, err := ix.Get(ctx, sh.ShareID, c.CopyPath)
+		if err != nil {
+			return err
+		}
+		_, undo, err := r.retainFile(ctx, rt, sh, c.CopyPath, h, apiv1.RetainedRestored, restoredDecision(cpRow, r.selfID(), now))
 		if err != nil {
 			return err
 		}

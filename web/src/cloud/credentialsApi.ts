@@ -6,6 +6,7 @@
 
 import { api } from "../api/client";
 import type { Page } from "../api/types";
+import type { AccessHelp } from "./api";
 
 export const CredentialSchemas = {
   entry: "eridian.stored_credential/v1",
@@ -13,6 +14,8 @@ export const CredentialSchemas = {
   rotation: "eridian.stored_credential_rotation/v1",
   test: "eridian.stored_credential_test/v1",
   check: "eridian.credential_check/v1",
+  options: "eridian.credential_options/v1",
+  optionsUpdate: "eridian.credential_options_update/v1",
 } as const;
 
 export interface StoredCredential {
@@ -24,8 +27,41 @@ export interface StoredCredential {
   created_by: string;
   created_at: string;
   rotated_at?: string;
+  /** Last change of the non-secret options (v32). */
+  options_updated_at?: string;
   used_by: number;
 }
+
+/**
+ * Non-secret settings kept inside a stored credential (v32; GET/PATCH
+ * /api/v1/credentials/{id}/options). Editing them needs neither the secret
+ * nor a password: nothing secret passes.
+ */
+export interface CredentialOptions<T = Record<string, unknown>> {
+  schema: string;
+  id: string;
+  kind: string;
+  revision: number;
+  options: T;
+  options_updated_at?: string;
+  changed?: string[];
+}
+
+/** cloud.azure options with defaults resolved (api/v1 CloudAzureOptions). */
+export interface AzureOptions {
+  tenant_id: string;
+  client_id: string;
+  subscription_id?: string;
+  resource_group: string;
+  locations: string[];
+  vm_sizes: string[];
+  disk_sku: "Premium_LRS" | "StandardSSD_LRS" | "Standard_LRS";
+  public_ip: boolean;
+  ssh_public_key?: string;
+}
+
+/** Fields an Azure options update may set (absent: unchanged). */
+export type AzureOptionsPatch = Partial<Pick<AzureOptions, "locations" | "vm_sizes" | "disk_sku" | "public_ip" | "ssh_public_key">>;
 
 export interface CredentialCheck {
   schema: string;
@@ -33,8 +69,14 @@ export interface CredentialCheck {
   ok: boolean;
   account?: string;
   missing?: string[];
+  /** Permissions the check could not confirm either way (v30); shown as unverified, never as passed. */
+  unverified?: string[];
   error_code?: string;
   error?: string;
+  /** Data field the failure is about, e.g. "data.regions" (v28). */
+  field?: string;
+  /** Per-item help for missing entries, e.g. a link that enables an API (v28). */
+  help?: AccessHelp[];
 }
 
 /** Fresh re-authentication for create/rotate. */
@@ -81,5 +123,17 @@ export const credentials = {
   },
   async remove(e: StoredCredential): Promise<void> {
     await api.request("DELETE", `/api/v1/credentials/${enc(e.id)}`, { ifMatch: e.revision });
+  },
+  options: <T = Record<string, unknown>>(id: string) =>
+    api.get<CredentialOptions<T>>(`/api/v1/credentials/${enc(id)}/options`, { schema: CredentialSchemas.options }),
+  /** Merges non-secret options (If-Match: the entry's revision). */
+  async updateOptions<T = Record<string, unknown>>(o: CredentialOptions<T>, patch: object): Promise<CredentialOptions<T>> {
+    return (
+      await api.request<CredentialOptions<T>>("PATCH", `/api/v1/credentials/${enc(o.id)}/options`, {
+        body: { schema: CredentialSchemas.optionsUpdate, options: patch },
+        ifMatch: o.revision,
+        schema: CredentialSchemas.options,
+      })
+    ).data;
   },
 };

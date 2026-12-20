@@ -47,18 +47,44 @@ func checkPlacement(r *store.ReadTx, p *apiv1.SharePlacement, field string) erro
 // its policy, or under policy when override is set (a dry run: nothing
 // changes). Only members on approved nodes take part, as in snapshots.
 func (s *Service) Placement(ctx context.Context, id string, policy *apiv1.SharePlacement, override bool) (apiv1.SharePlacementStatus, error) {
-	if err := validID(id, apiv1.PrefixShare, "id"); err != nil {
-		return apiv1.SharePlacementStatus{}, err
-	}
 	if override && policy != nil {
 		if err := policy.Validate(); err != nil {
 			e := err.(*apiv1.Error)
 			return apiv1.SharePlacementStatus{}, e.WithField("placement." + e.Field)
 		}
 	}
-	st, err := s.store()
+	policy, in, sites, err := s.placementInputs(ctx, id, policy, override, nil)
 	if err != nil {
 		return apiv1.SharePlacementStatus{}, err
+	}
+	return replicas.Status(id, policy, in, sites, time.Now()), nil
+}
+
+// PlacementWhatIf plans req's policy over share id's members plus
+// req's hypothetical servers and compares copy counts (PG6). A dry run:
+// nothing changes.
+func (s *Service) PlacementWhatIf(ctx context.Context, id string, req apiv1.PlacementWhatIfRequest) (apiv1.PlacementWhatIf, error) {
+	req.Schema = apiv1.SchemaPlacementWhatIfRequest
+	if err := req.Validate(); err != nil {
+		return apiv1.PlacementWhatIf{}, err
+	}
+	policy, in, sites, err := s.placementInputs(ctx, id, req.Placement, true, req.ExtraServers)
+	if err != nil {
+		return apiv1.PlacementWhatIf{}, err
+	}
+	return replicas.WhatIf(id, policy, in, req.ExtraServers, req.CompareCopies, sites, time.Now()), nil
+}
+
+// placementInputs loads what placement needs of share id: the policy (the
+// share's unless override), its members on approved nodes with their live
+// state and reports, and site names. extra's sites and groups must exist.
+func (s *Service) placementInputs(ctx context.Context, id string, policy *apiv1.SharePlacement, override bool, extra []apiv1.PlacementExtraServers) (*apiv1.SharePlacement, []replicas.StatusMember, map[string]string, error) {
+	if err := validID(id, apiv1.PrefixShare, "id"); err != nil {
+		return nil, nil, nil, err
+	}
+	st, err := s.store()
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	var (
 		members []apiv1.ShareMember
@@ -74,6 +100,18 @@ func (s *Service) Placement(ctx context.Context, id string, policy *apiv1.ShareP
 			policy = sh.Policy.Placement
 		} else if err := checkPlacement(r, policy, "placement."); err != nil {
 			return err
+		}
+		for i, x := range extra {
+			f := fmt.Sprintf("extra_servers[%d].", i)
+			if err := checkPlacement(r, &apiv1.SharePlacement{SiteIDs: []string{x.SiteID}}, f); err != nil {
+				if e, ok := err.(*apiv1.Error); ok {
+					return e.WithField(f + "site_id")
+				}
+				return err
+			}
+			if err := checkPlacement(r, &apiv1.SharePlacement{GroupIDs: x.GroupIDs}, f); err != nil {
+				return err
+			}
 		}
 		suffix := "." + id
 		if err := listAll(r, apiv1.ResourceShareMember, "", func(res store.Resource) (bool, error) {
@@ -109,7 +147,7 @@ func (s *Service) Placement(ctx context.Context, id string, policy *apiv1.ShareP
 		})
 	})
 	if err != nil {
-		return apiv1.SharePlacementStatus{}, err
+		return nil, nil, nil, err
 	}
 	live, _ := s.opts.Reports.(Liveness)
 	in := make([]replicas.StatusMember, 0, len(members))
@@ -133,5 +171,5 @@ func (s *Service) Placement(ctx context.Context, id string, policy *apiv1.ShareP
 		}
 		in = append(in, sm)
 	}
-	return replicas.Status(id, policy, in, sites, time.Now()), nil
+	return policy, in, sites, nil
 }

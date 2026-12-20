@@ -54,6 +54,9 @@ type Options struct {
 	// ACME enables managed certificates; nil leaves them pending with an
 	// explanation.
 	ACME *ACME
+	// LiveACME returns the current ACME settings (card ST2 runtime
+	// settings; nil result: off). When set it replaces ACME.
+	LiveACME func() *ACME
 	// Acks lets issuance wait until edges have the HTTP-01 challenge.
 	Acks Acks
 	Now  func() time.Time

@@ -227,8 +227,12 @@ type NodeRoute struct {
 	PathPrefix      string          `json:"path_prefix"`
 	Listeners       []ListenerKind  `json:"listeners"`
 	ShareID         string          `json:"share_id"`
-	OriginPath      string          `json:"origin_path,omitempty"`
-	IndexDocument   string          `json:"index_document,omitempty"`
+	// Proxy: the service has a proxy origin (card PG4). There is no replica
+	// index to consult: every serving, healthy edge of the route can answer
+	// any path (it fetches from the origin or its cache). ShareID is empty.
+	Proxy         bool   `json:"proxy,omitempty"`
+	OriginPath    string `json:"origin_path,omitempty"`
+	IndexDocument string `json:"index_document,omitempty"`
 	// Exclusions are the origin share's exclusion patterns; lookups answer
 	// 404 for excluded paths like edges do.
 	Exclusions       []string         `json:"exclusions,omitempty"`
@@ -271,8 +275,12 @@ func (r *NodeRoute) validate() error {
 		return Errorf(CodeInvalidArgument, "unknown suspension %q", r.Suspended).WithField("suspended")
 	}
 	// The binding shares the service's rules; the name is not delivered.
-	// Routes always point at share replicas (never proxy origins).
-	if err := validateBinding("route", []string{r.Hostname}, r.PathPrefix, r.Listeners, r.ShareID, r.OriginPath, r.IndexDocument, r.PolicyTTLSeconds, false); err != nil {
+	// Share routes point at share replicas; proxy routes (card PG4) carry
+	// no share and route by edge state and health only.
+	if r.Proxy && (r.ShareID != "" || r.OriginPath != "" || len(r.Exclusions) > 0) {
+		return NewError(CodeInvalidArgument, "a proxy route has no share, origin path or exclusions").WithField("share_id")
+	}
+	if err := validateBinding("route", []string{r.Hostname}, r.PathPrefix, r.Listeners, r.ShareID, r.OriginPath, r.IndexDocument, r.PolicyTTLSeconds, r.Proxy); err != nil {
 		return err
 	}
 	if _, err := CompileExclusions(r.Exclusions); err != nil {

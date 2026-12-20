@@ -21,8 +21,8 @@ import (
 func TestToolCoverage(t *testing.T) {
 	reg := mcpserver.NewRegistry(mcpmodules.All()...)
 	docs := reg.ToolDocs()
-	if len(docs) != 51 {
-		t.Errorf("%d tools served, want 51 (3 core, 18 fleet, 28 delivery, 2 guide); update docs/mcp-guide.md when this changes", len(docs))
+	if len(docs) != 78 {
+		t.Errorf("%d tools served, want 78 (3 core, 38 fleet, 35 delivery, 2 guide); update docs/mcp-guide.md when this changes", len(docs))
 	}
 	served := map[string]bool{}
 	groups := map[string]bool{}

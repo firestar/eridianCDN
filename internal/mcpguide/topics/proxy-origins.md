@@ -20,10 +20,16 @@ are refused unless listed in `edge.allow_origin_networks`. The controller
 separately refuses endpoint IP literals outside
 `controller.allow_origin_networks`. Redirects are relayed, never followed.
 
-**Credentials.** Key files live on the edges only:
-`edge.origin_credentials: [{name, file}]`, JSON with `access_key_id`,
-`secret_access_key` and optional `session_token`, re-read when changed. They
-never reach the controller. `controller.origin_credentials` binds names to
-customers: an owned service may use only names listing its customer, an
-unowned service only names bound to no customer. An unknown name fails the
-endpoint with `502`.
+**Credentials.** Store object-storage keys on the controller as stored
+credentials of kind `origin.s3` (Delivery > Origins > Origin credentials;
+password required) and set the endpoint's credential to the stored
+credential (`scred_...`) or its name. The controller sends the keys over
+the node mTLS connection only to edges serving a service that uses them;
+edges keep them in memory and drop them when the service leaves. List them
+(metadata only) with `eridian_origin_credentials`. Legacy key files
+(`edge.origin_credentials: [{name, file}]`, JSON with `access_key_id`,
+`secret_access_key`, optional `session_token`) still work until imported
+("Import from edge"). Name-to-customer bindings (`origins.credentials`)
+still apply: an owned service may use only names listing its customer, an
+unowned service only names bound to no customer; a stored credential is
+bound like its name. An unknown name fails the endpoint with `502`.

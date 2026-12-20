@@ -1,0 +1,9 @@
+{
+  "schema": "eridian.cloud_settings/v1",
+  "revision": 2,
+  "high_cost_threshold_usd_micros": 1000000000,
+  "catalog_ttl_seconds": 600,
+  "price_ttl_seconds": 86400,
+  "updated_at": "2026-12-20T10:00:00Z",
+  "updated_by": "usr_0123456789abcdefghjkmnpqr0"
+}

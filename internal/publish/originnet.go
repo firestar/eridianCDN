@@ -50,12 +50,16 @@ func originTransport(allow []netip.Prefix) *http.Transport {
 	}
 }
 
-// credStore resolves credential_ref names to key files, re-reading a file
-// when it changes (rotation needs no restart).
+// credStore resolves credential_ref names to keys: stored credentials the
+// controller pushed (card ST3; by ID, or by name for imported file
+// credentials; memory only), else key files, re-reading a file when it
+// changes (rotation needs no restart).
 type credStore struct {
 	files map[string]string
 	mu    sync.Mutex
 	cache map[string]cachedCred
+	// stored are pushed credentials by ID and by name.
+	stored, storedByName map[string]awsCredential
 }
 
 type cachedCred struct {
@@ -64,7 +68,27 @@ type cachedCred struct {
 	cred awsCredential
 }
 
+// setStored replaces the pushed credentials.
+func (c *credStore) setStored(byID, byName map[string]awsCredential) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stored, c.storedByName = byID, byName
+}
+
 func (c *credStore) get(name string) (awsCredential, error) {
+	c.mu.Lock()
+	if cr, ok := c.stored[name]; ok {
+		c.mu.Unlock()
+		return cr, nil
+	}
+	if cr, ok := c.storedByName[name]; ok {
+		c.mu.Unlock()
+		return cr, nil
+	}
+	c.mu.Unlock()
+	if apiv1.IsStoredCredentialRef(name) {
+		return awsCredential{}, fmt.Errorf("stored credential %s has not reached this edge yet", name)
+	}
 	file, ok := c.files[name]
 	if !ok {
 		return awsCredential{}, fmt.Errorf("credential_ref %q is not configured on this edge (edge.origin_credentials)", name)

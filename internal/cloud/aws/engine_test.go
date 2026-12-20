@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 	m := newMock(t)
 	bootCtx, stopBoot := context.WithCancel(ctx)
 	defer stopBoot()
-	m.onRun = func(inst mockInst) {
+	m.OnRun = func(inst mockInst) {
 		m.setState(inst.ID, "running")
 		tok := tokenFromUserData(inst.UserData)
 		if !strings.Contains(inst.UserData, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
@@ -80,7 +81,9 @@ func TestProvisionThroughEngine(t *testing.T) {
 	if err := os.WriteFile(credFile, testCred(`,"regions":["us-east-1"]`).Data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "aws-main", Provider: apiv1.CloudAWS, File: credFile}}}
+	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "aws-main", Provider: apiv1.CloudAWS, File: credFile}},
+		// Public images need a first-boot package (fixture URL, never fetched).
+		Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: "https://pkg.example.test/eridian_amd64.deb", SHA256: strings.Repeat("ab", 32)}}}
 	svc := cloud.New(auth.Static(st), en, cfg, cloud.Options{Providers: []cloud.Provider{m.provider()},
 		Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, Retry: 30 * time.Millisecond,
 		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second})
@@ -108,16 +111,42 @@ func TestProvisionThroughEngine(t *testing.T) {
 	if err != nil || est.PerServerUSDMicros != 32_928_000 || est.MonthlyUSDMicros != 65_856_000 {
 		t.Fatalf("estimate: %+v %v", est, err)
 	}
+	// The inbound firewall (card CS7): default role agent -> the managed
+	// agent group, created in the subnet's VPC, open to the internet.
+	if fw := est.Firewall; fw == nil || len(fw.Entries) != 1 || fw.Entries[0].Name != "eridian-nodes-agent" ||
+		fw.Entries[0].Action != apiv1.CloudFirewallCreate || !fw.Entries[0].Public || !slices.Equal(fw.Entries[0].Ports, []int{7401}) {
+		t.Fatalf("estimate firewall: %+v", est.Firewall)
+	}
+	// A private subnet without NAT is allowed but warned about.
+	iso := req
+	iso.Network = subnetIso
+	if w, err := svc.Estimate(ctx, iso); err != nil || !slices.ContainsFunc(w.Warnings, func(x apiv1.CloudWarning) bool { return x.Code == "network_no_egress" }) {
+		t.Fatalf("no-NAT subnet warning: %+v %v", w.Warnings, err)
+	}
+	if slices.ContainsFunc(est.Warnings, func(x apiv1.CloudWarning) bool { return x.Code == "network_no_egress" }) {
+		t.Fatal("public subnet warned")
+	}
+	// The catalog v2 region list and region catalog come from the adapter.
+	regions, err := svc.RegionList(ctx, acc.ID)
+	if err != nil || len(regions.Regions) != 1 || regions.Regions[0].ID != "us-east-1" || !regions.Regions[0].Available {
+		t.Fatalf("region list: %+v %v", regions, err)
+	}
 	m.set(func(m *mockAWS) {
-		m.fail["RunInstances"] = []mockFail{{503, "RequestLimitExceeded"}}
-		m.lose["RunInstances"] = 1
+		m.Fail["RunInstances"] = []mockFail{{Status: 503, Code: "RequestLimitExceeded"}}
+		m.Lose["RunInstances"] = 1
 	})
 	req.ConfirmMonthlyUSDMicros = est.MonthlyUSDMicros
 	p, created, err := svc.CreateProvision(ctx, owner, req)
 	if err != nil || !created {
 		t.Fatalf("create: %v", err)
 	}
+	if p.Firewall == nil || p.Firewall.Entries[0].Name != "eridian-nodes-agent" || p.Estimate.Firewall != nil {
+		t.Fatalf("recorded firewall: %+v (estimate %+v)", p.Firewall, p.Estimate.Firewall)
+	}
 	p = waitFor(t, svc, p.ID, func(p apiv1.CloudProvision) bool { return p.State == apiv1.CloudAwaitingApproval })
+	if p.Firewall == nil || m.group(vpcUSE, p.Firewall.Entries[0].Name) == nil {
+		t.Fatalf("stored firewall / planned group not created: %+v", p.Firewall)
+	}
 	insts := m.instances()
 	if len(insts) != 2 {
 		t.Fatalf("instances: %d", len(insts))

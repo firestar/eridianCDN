@@ -202,6 +202,11 @@ func (g *Guide) Search(query string, opt SearchOptions) (Results, error) {
 		if a.d.kind != b.d.kind {
 			return a.d.kind == KindTopic
 		}
+		// Shallower keys first ("transport.concurrency" before the ST2
+		// "settings.cloud.concurrency"), then by name.
+		if da, db := strings.Count(a.d.id, "."), strings.Count(b.d.id, "."); da != db {
+			return da < db
+		}
 		return a.d.id < b.d.id
 	})
 	res.Total = len(full)

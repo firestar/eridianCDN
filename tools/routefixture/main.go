@@ -34,6 +34,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,6 +50,7 @@ var (
 	email    = flag.String("email", "owner@route.test", "owner email")
 	password = flag.String("password", "route-fixture-password", "owner password (fixture only)")
 	publish  = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
+	proxy    = flag.Bool("proxy", false, "also run a local HTTP origin and publish proxy service \"media\" (media.route.test, edge cache 60s) to SFO and LAX; allows 127.0.0.0/8 origins")
 )
 
 type node struct {
@@ -73,12 +75,17 @@ func main() {
 		return fmt.Sprintf("%s:%d", *host, port-1)
 	}
 	apiAddr, nodeAddr := next(), next()
+	originNets := []string{}
+	if *proxy {
+		originNets = []string{"127.0.0.0/8"}
+	}
 
 	ctlCfg := filepath.Join(abs, "controller.json")
 	writeJSON(ctlCfg, map[string]any{
 		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": filepath.Join(abs, "controller"),
-		"log":        map[string]string{"level": "warn"},
-		"controller": map[string]any{"listen": apiAddr, "node_listen": nodeAddr, "public_url": "http://" + apiAddr},
+		"log": map[string]string{"level": "warn"},
+		"controller": map[string]any{"listen": apiAddr, "node_listen": nodeAddr, "public_url": "http://" + apiAddr,
+			"allow_origin_networks": originNets},
 	})
 	nodes := []*node{
 		{name: "sfo-edge-01", site: "SFO", roles: []string{"agent", "edge"}, shareRole: apiv1.ShareReadWrite, release: true},
@@ -95,7 +102,7 @@ func main() {
 		if n.shareRole != "" {
 			cfg["agent"] = map[string]any{"listen": next(), "scan_interval": "10s"}
 			listens[n.name] = next()
-			cfg["edge"] = map[string]any{"listen": listens[n.name]}
+			cfg["edge"] = map[string]any{"listen": listens[n.name], "allow_origin_networks": originNets}
 		} else {
 			listens[n.name] = next()
 			cfg["lookup"] = map[string]any{"listen": listens[n.name]}
@@ -196,6 +203,23 @@ func main() {
 	// A second share that is replicated but never published.
 	var other apiv1.Share
 	c.mustDo("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "backups"}, &other)
+	if *proxy {
+		originAddr := next()
+		startOrigin(originAddr)
+		var sv apiv1.Service
+		c.mustDo("POST", "/api/v1/services", apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: "media", Domains: []string{"media.route.test"},
+			Listeners: []apiv1.ListenerKind{apiv1.ListenerHTTP}, Cache: &apiv1.CachePolicy{DefaultTTLSeconds: 60},
+			Origin: apiv1.ServiceOrigin{Kind: apiv1.OriginProxy, Endpoints: []apiv1.OriginEndpoint{
+				{Name: "local-origin", Kind: apiv1.EndpointUpstream, URL: "http://" + originAddr}}},
+			Targets: apiv1.ServiceTargets{SiteIDs: []string{sites["SFO"].ID, sites["LAX"].ID}}}, &sv)
+		// Its own edge domain: edge host names are per node, and the share
+		// zone's cdn.route.test hosts already route "/" to the web service.
+		var z apiv1.ZoneRoute
+		c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: sites["SFO"].ID,
+			Hostname: "media.sfo.route.test", EdgeDomain: "media-cdn.route.test", LookupNodeIDs: []string{nodes[3].id, nodes[4].id},
+			FallbackSiteID: sites["LAX"].ID}, &z)
+		log.Printf("proxy service %s (origin http://%s), zone %s", sv.ID, originAddr, z.ID)
+	}
 
 	if *publish {
 		var sv apiv1.Service
@@ -304,4 +328,29 @@ func must(err error) {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// startOrigin serves a tiny upstream for the proxy service (-proxy): every
+// path answers a small text body with an ETag and max-age=60, so edges
+// cache it (X-Cache MISS, then HIT) and revalidate after a purge.
+func startOrigin(addr string) {
+	var hits sync.Map
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		n, _ := hits.LoadOrStore(r.URL.Path, new(atomic.Int64))
+		body := fmt.Sprintf("origin copy of %s (origin request %d)\n", r.URL.Path, n.(*atomic.Int64).Add(1))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("ETag", fmt.Sprintf("%q", "v1-"+r.URL.Path))
+		io.WriteString(w, body)
+	})
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("origin: %v", err)
+		}
+	}()
 }

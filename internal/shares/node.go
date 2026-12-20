@@ -250,8 +250,19 @@ func (n *Node) evaluateLocked() bool {
 	if n.DataDir != "" {
 		used = append(used, taken{resolve(n.DataDir), "the Eridian data directory"})
 	}
-	roots := slices.Clone(n.Static)
+	// Card ST3: agent.roots is deprecated; the controller imports each
+	// entry as a membership. A membership of the same share at the same
+	// folder takes the entry over (no restart, index kept).
+	static := make([]inventory.Root, 0, len(n.Static))
 	for _, r := range n.Static {
+		if !slices.ContainsFunc(shares, func(sh apiv1.NodeShare) bool {
+			return sh.ShareID == r.ShareID && resolve(filepath.FromSlash(sh.Path)) == resolve(r.Path)
+		}) {
+			static = append(static, r)
+		}
+	}
+	roots := slices.Clone(static)
+	for _, r := range static {
 		used = append(used, taken{resolve(r.Path), "agent.roots entry for " + r.ShareID})
 	}
 	var reports []apiv1.ShareReport
@@ -270,8 +281,8 @@ func (n *Node) evaluateLocked() bool {
 			return nil
 		}
 		var c check
-		if i := slices.IndexFunc(n.Static, func(r inventory.Root) bool { return r.ShareID == sh.ShareID }); i >= 0 {
-			c = check{state: apiv1.MemberRejected, msg: "share is configured statically in agent.roots at " + n.Static[i].Path}
+		if i := slices.IndexFunc(static, func(r inventory.Root) bool { return r.ShareID == sh.ShareID }); i >= 0 {
+			c = check{state: apiv1.MemberRejected, msg: "share is configured statically in agent.roots at " + static[i].Path}
 		} else if o := overlap(resolveNear(filepath.FromSlash(sh.Path))); o != nil {
 			// Checked before touching the filesystem, so a conflicting
 			// folder is never created.
@@ -305,7 +316,13 @@ func (n *Node) evaluateLocked() bool {
 			used = append(used, taken{c.real, "share " + sh.ShareID})
 		}
 		states[sh.ShareID] = c.state
-		reports = append(reports, apiv1.ShareReport{ShareID: sh.ShareID, MemberRevision: sh.MemberRevision, State: c.state, Message: c.msg})
+		rep := apiv1.ShareReport{ShareID: sh.ShareID, MemberRevision: sh.MemberRevision, State: c.state, Message: c.msg}
+		// Card ST2: whether the folder lies on a writable mount for this
+		// process (systemd ReadWritePaths); the console warns otherwise.
+		if w, root, known := writableAt(filepath.FromSlash(sh.Path)); known {
+			rep.Writable, rep.WritableRoot = &w, root
+		}
+		reports = append(reports, rep)
 		if c.state != n.states[sh.ShareID] {
 			n.log().Info("share folder state", "share", sh.ShareID, "path", sh.Path, "state", c.state, "detail", c.msg)
 		}

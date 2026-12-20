@@ -39,13 +39,21 @@ const (
 	// PermSetupManage runs the first-install wizard (card 14). No role is
 	// granted it, so only owners hold it.
 	PermSetupManage Permission = "setup.manage"
+	// PermCredentialSecretWrite lets an API credential (or remote MCP
+	// grant) stand in for re-authentication when it writes secret material:
+	// stored-credential create/rotate/test, credential imports and
+	// trust/secret settings keys (card "ST4 gap: MCP create/rotate").
+	// Browser sessions still confirm with a fresh password (+MFA); the
+	// step-up for bearer callers happened when the owner issued the
+	// credential with this grant (password + MFA). Never a default grant.
+	PermCredentialSecretWrite Permission = "credentials.secret_write"
 )
 
 // AllPermissions lists every permission, for effective-permission reports.
 var AllPermissions = []Permission{
 	PermAuditRead, PermTeamRead, PermTeamManage, PermClusterRead, PermClusterEdit,
 	PermCustomerRead, PermCustomerEdit, PermCustomerManage, PermServiceRead, PermServiceEdit,
-	PermSetupManage,
+	PermSetupManage, PermCredentialSecretWrite,
 }
 
 // rolePermissions grants permissions to non-owner roles. Owners hold every
@@ -54,7 +62,7 @@ var rolePermissions = map[apiv1.UserRole]map[Permission]bool{
 	apiv1.UserOperator: {
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
 		PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
-		PermServiceRead: true, PermServiceEdit: true,
+		PermServiceRead: true, PermServiceEdit: true, PermCredentialSecretWrite: true,
 	},
 	apiv1.UserViewer: {
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true,

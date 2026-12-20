@@ -48,6 +48,11 @@ type State struct {
 	Membership    apiv1.MembershipState `json:"membership"`
 	Delivery      apiv1.DeliveryState   `json:"delivery"`
 	UpdatedAt     time.Time             `json:"updated_at"`
+	// ControllerURLs are the controller URLs the controller pushed (card
+	// ST5), preferred first; FileURL the file's controller_url then (a
+	// later edit of the file wins again).
+	ControllerURLs []string `json:"controller_urls,omitempty"`
+	FileURL        string   `json:"file_url,omitempty"`
 }
 
 // Client is the agent side of enrollment. It owns the node key and
@@ -73,6 +78,8 @@ type Client struct {
 	cert   *tls.Certificate // CA-issued
 	ca     *x509.Certificate
 	tr     *http.Transport
+	// urlIdx selects the controller URL candidate in use (card ST5).
+	urlIdx int
 	// firstPin is the invitation's CA pin while no CA is stored yet.
 	firstPin string
 }
@@ -338,10 +345,7 @@ func (c *Client) closeIdle() {
 }
 
 func (c *Client) url(p string) (string, error) {
-	base := c.ControllerURL
-	if c.state != nil && base == "" {
-		base = c.state.ControllerURL
-	}
+	base := c.baseLocked()
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", apiv1.Errorf(apiv1.CodeInvalidArgument, "controller_url must be an https URL of the controller node listener, got %q", base)
@@ -354,6 +358,7 @@ func (c *Client) url(p string) (string, error) {
 func (c *Client) call(ctx context.Context, method, p string, body, out any) (int, error) {
 	c.mu.Lock()
 	u, err := c.url(p)
+	base := c.baseLocked()
 	c.mu.Unlock()
 	if err != nil {
 		return 0, err
@@ -378,6 +383,9 @@ func (c *Client) call(ctx context.Context, method, p string, body, out any) (int
 	req.Header.Set("Accept", "application/json")
 	resp, err := (&http.Client{Transport: c.transport()}).Do(req)
 	if err != nil {
+		if ctx.Err() == nil {
+			c.ControllerUnreachable(base)
+		}
 		return 0, apiv1.Wrap(apiv1.CodeUnavailable, err, "controller unreachable")
 	}
 	defer resp.Body.Close()

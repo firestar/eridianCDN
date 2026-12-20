@@ -1,0 +1,5 @@
+{
+  "schema": "eridian.settings_rollback/v1",
+  "revision": 1,
+  "note": "undo"
+}

@@ -15,6 +15,7 @@ export const GRANTABLE = [
   "customer.manage",
   "service.read",
   "service.edit",
+  "credentials.secret_write",
 ] as const;
 
 /** Lifetimes offered in the form (days); the API accepts 1-365. */

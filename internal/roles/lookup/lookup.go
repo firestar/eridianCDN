@@ -16,6 +16,7 @@ import (
 	"eridian/internal/enroll"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
+	"eridian/internal/listenslot"
 	"eridian/internal/publish"
 	"eridian/internal/routing"
 )
@@ -38,9 +39,12 @@ func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, log *sl
 		return m
 	}
 	svcs := []lifecycle.Service{lk}
+	// Card ST5: listeners run in slots so their address can move as a
+	// trial (nodesettings.Listeners).
 	if cfg.Lookup.Listen != "" {
 		health := httpapi.NewHealth(apiv1.RoleLookup)
-		svcs = append(svcs, &httpapi.Server{Label: "lookup.http", Addr: cfg.Lookup.Listen, Handler: mux(health), Health: health, Logger: log})
+		svcs = append(svcs, listenslot.NewHTTP(&httpapi.Server{Label: "lookup.http", Addr: cfg.Lookup.Listen, Handler: mux(health),
+			Health: health, Logger: log}, apiv1.NodeKeyListenLookup))
 	}
 	if cfg.Lookup.TLSListen != "" {
 		health := httpapi.NewHealth(apiv1.RoleLookup)
@@ -49,14 +53,16 @@ func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, log *sl
 		for _, c := range cfg.Lookup.Certificates {
 			files = append(files, publish.CertFile{CertFile: c.CertFile, KeyFile: c.KeyFile})
 		}
-		svcs = append(svcs, lifecycle.Func{N: srv.Name(), F: func(ctx context.Context) error {
+		ls := listenslot.NewHTTP(srv, apiv1.NodeKeyListenLookupTLS)
+		ls.Before = func(ctx context.Context) error {
 			tc, err := lk.ServerTLS(files)
 			if err != nil {
 				return err
 			}
 			srv.TLSConfig = tc
-			return srv.Run(ctx)
-		}})
+			return nil
+		}
+		svcs = append(svcs, ls)
 	}
 	return svcs
 }

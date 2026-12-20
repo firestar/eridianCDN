@@ -42,6 +42,11 @@ func TestOriginGolden(t *testing.T) {
 		{"service_cache.json", SchemaServiceCache, sampleServiceCache(), func() any { return &ServiceCache{} }},
 		{"cache_purge_request.json", SchemaCachePurgeRequest, &CachePurgeRequest{Schema: SchemaCachePurgeRequest,
 			Paths: []string{"/v/a.mp4"}, Prefixes: []string{"/v/thumbs/"}}, func() any { return &CachePurgeRequest{} }},
+		{"cache_purge_preview.json", SchemaCachePurgePreview, &CachePurgePreview{Schema: SchemaCachePurgePreview,
+			ServiceID: fixedID(PrefixService, 8), ServiceName: "media", Domains: []string{"media.example.com"}, Applies: true,
+			Scope: PurgeScopePrefixes, Prefixes: []string{"/v/thumbs/"}, CurrentSeq: 5, NextSeq: 6,
+			Summary: []string{"invalidates every entry under 1 path prefix on every edge serving media.example.com"}},
+			func() any { return &CachePurgePreview{} }},
 	} {
 		t.Run(c.file, func(t *testing.T) { checkGolden(t, c.file, c.schema, c.doc, c.fresh) })
 	}

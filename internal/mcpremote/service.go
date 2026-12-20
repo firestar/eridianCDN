@@ -27,12 +27,15 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+
+	"eridian/internal/httpapi"
 	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -67,7 +70,12 @@ const (
 // Options configure a Service.
 type Options struct {
 	// Config is controller.mcp; PublicURL controller.public_url (issuer).
-	Config    *config.MCP
+	Config *config.MCP
+	// Live returns the current controller.mcp from the runtime settings
+	// (card ST2). With Live the service always exists and its routes are
+	// always mounted; they answer 404 while mcp.enabled is off, so turning
+	// MCP on or off needs no restart. It replaces Config.
+	Live      func() *config.MCP
 	PublicURL string
 	Auth      *auth.Service
 	Store     auth.StoreSource
@@ -83,10 +91,10 @@ type Service struct {
 	cfg      config.MCP
 	log      *slog.Logger
 	now      func() time.Time
-	issuer   string
-	resource string
-	prmURL   string
-	origins  map[string]bool
+	// ep are the issuer, resource, metadata URL and allowed origins,
+	// derived from controller.public_url; replaced when it changes (card
+	// ST5, SetPublicURL).
+	ep atomic.Pointer[endpoints]
 	reg      *mcpserver.Registry
 	keys     keyring
 
@@ -101,11 +109,71 @@ type Service struct {
 	// (BeginShutdown): open event streams end so draining is not held up.
 	stopping chan struct{}
 	stopOnce sync.Once
+
+	// off closes when MCP is turned off at runtime (Reconfigured): open
+	// event streams end. Replaced when it is turned on again.
+	off   chan struct{}
+	wasOn bool
 }
 
-// New returns the service, or nil when controller.mcp is not enabled.
+// conf is the live controller.mcp (never nil).
+func (s *Service) conf() *config.MCP {
+	if s.opts.Live != nil {
+		if c := s.opts.Live(); c != nil {
+			return c
+		}
+		return &config.MCP{}
+	}
+	return &s.cfg
+}
+
+// Enabled reports whether the endpoint answers now.
+func (s *Service) Enabled() bool { return s != nil && s.conf().Enabled }
+
+// Reconfigured is called after the settings changed (clustersettings
+// OnChange): turning MCP off ends open event streams at once.
+func (s *Service) Reconfigured() {
+	if s == nil {
+		return
+	}
+	on := s.Enabled()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.wasOn && !on {
+		close(s.off)
+		s.off = make(chan struct{})
+		s.log.Info("remote MCP endpoint turned off; open MCP sessions ended")
+	} else if !s.wasOn && on {
+		s.log.Info("remote MCP endpoint turned on", "resource", s.resource())
+	}
+	s.wasOn = on
+}
+
+func (s *Service) offChan() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.off
+}
+
+// gate answers 404 while MCP is off (routes stay mounted).
+func (s *Service) gate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.Enabled() {
+			httpapi.WriteError(w, apiv1.NewError(apiv1.CodeNotFound, "the remote MCP endpoint is turned off (Settings > Remote MCP)"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// New returns the service, or nil when controller.mcp is not enabled and
+// no Live source is given.
 func New(o Options) *Service {
-	if o.Config == nil || !o.Config.Enabled {
+	if o.Live != nil {
+		if o.Config = o.Live(); o.Config == nil {
+			o.Config = &config.MCP{}
+		}
+	} else if o.Config == nil || !o.Config.Enabled {
 		return nil
 	}
 	if o.Logger == nil {
@@ -114,27 +182,51 @@ func New(o Options) *Service {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	issuer := strings.TrimSuffix(o.PublicURL, "/")
+	s := &Service{
+		opts: o, cfg: *o.Config, log: o.Logger, now: func() time.Time { return o.Now().UTC() },
+		reg:   mcpserver.NewRegistry(o.Modules...),
+		codes: map[string]*authCode{}, regs: map[string][]time.Time{}, stopping: make(chan struct{}),
+		off: make(chan struct{}), wasOn: o.Config.Enabled,
+	}
+	s.SetPublicURL(o.PublicURL)
+	return s
+}
+
+// endpoints derive from the public URL.
+type endpoints struct {
+	issuer, resource, prmURL string
+	origins                  map[string]bool
+}
+
+// SetPublicURL derives the issuer, MCP resource and allowed origins from
+// publicURL (controller.public_url changed from the console, card ST5).
+// Tokens and grants issued for the old resource stop verifying: MCP
+// clients authorize again.
+func (s *Service) SetPublicURL(publicURL string) {
+	if s == nil {
+		return
+	}
+	issuer := strings.TrimSuffix(publicURL, "/")
 	if u, err := url.Parse(issuer); err == nil {
 		u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
 		issuer = u.String()
 	}
-	s := &Service{
-		opts: o, cfg: *o.Config, log: o.Logger, now: func() time.Time { return o.Now().UTC() },
-		issuer: issuer, resource: issuer + MCPPath, prmURL: issuer + PRMetadataPath + MCPPath,
-		origins: map[string]bool{strings.ToLower(auth.OriginOf(issuer)): true},
-		reg:     mcpserver.NewRegistry(o.Modules...),
-		codes:   map[string]*authCode{}, regs: map[string][]time.Time{}, stopping: make(chan struct{}),
+	e := &endpoints{issuer: issuer, resource: issuer + MCPPath, prmURL: issuer + PRMetadataPath + MCPPath,
+		origins: map[string]bool{strings.ToLower(auth.OriginOf(issuer)): true}}
+	for _, og := range s.opts.Config.AllowedOrigins {
+		e.origins[strings.ToLower(strings.TrimSuffix(og, "/"))] = true
 	}
-	for _, og := range o.Config.AllowedOrigins {
-		s.origins[strings.ToLower(strings.TrimSuffix(og, "/"))] = true
-	}
-	return s
+	s.ep.Store(e)
 }
 
 // Issuer is the OAuth issuer identifier; Resource the MCP resource URI.
-func (s *Service) Issuer() string   { return s.issuer }
-func (s *Service) Resource() string { return s.resource }
+func (s *Service) Issuer() string   { return s.ep.Load().issuer }
+func (s *Service) Resource() string { return s.ep.Load().resource }
+
+func (s *Service) issuer() string               { return s.ep.Load().issuer }
+func (s *Service) resource() string             { return s.ep.Load().resource }
+func (s *Service) prmURL() string               { return s.ep.Load().prmURL }
+func (s *Service) origins() map[string]bool     { return s.ep.Load().origins }
 
 // Name implements lifecycle.Service.
 func (s *Service) Name() string { return "controller.mcp" }
@@ -165,8 +257,9 @@ func (s *Service) Run(ctx context.Context) error {
 	if err := s.keys.load(ctx, st, s.now()); err != nil {
 		return err
 	}
-	s.log.Info("remote MCP endpoint enabled", "resource", s.resource, "issuer", s.issuer,
-		"dynamic_registration", s.cfg.DynamicRegistrationEnabled(), "configured_clients", len(s.cfg.Clients))
+	c := s.conf()
+	s.log.Info("remote MCP endpoint ready", "enabled", c.Enabled, "resource", s.resource(), "issuer", s.issuer(),
+		"dynamic_registration", c.DynamicRegistrationEnabled(), "configured_clients", len(c.Clients))
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
@@ -200,20 +293,23 @@ func (s *Service) ready(ctx context.Context) (*store.Store, error) {
 
 // Mount registers the public endpoints on the controller's top-level mux.
 // api is the full controller handler; tools call it in process.
+// Every route is mounted even while MCP is off and gated at request time
+// (card ST2), except revocation, which always works.
 func (s *Service) Mount(mux *http.ServeMux, api http.Handler) {
 	s.api = api
 	s.mcp = s.mcpHandler()
-	mux.Handle("GET "+PRMetadataPath+MCPPath, s.prmHandler())
-	mux.Handle("GET "+PRMetadataPath, s.prmHandler())
-	mux.Handle("GET "+ASMetadataPath, s.public(http.HandlerFunc(s.serveASMetadata)))
-	mux.Handle("GET "+JWKSPath, s.public(http.HandlerFunc(s.serveJWKS)))
+	g := s.gate
+	mux.Handle("GET "+PRMetadataPath+MCPPath, g(s.prmHandler()))
+	mux.Handle("GET "+PRMetadataPath, g(s.prmHandler()))
+	mux.Handle("GET "+ASMetadataPath, g(s.public(http.HandlerFunc(s.serveASMetadata))))
+	mux.Handle("GET "+JWKSPath, g(s.public(http.HandlerFunc(s.serveJWKS))))
 	for _, p := range []string{TokenPath, RegisterPath, RevokePath} {
 		mux.Handle("OPTIONS "+p, s.cors(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 	}
-	mux.Handle("POST "+TokenPath, s.cors(http.HandlerFunc(s.serveToken)))
+	mux.Handle("POST "+TokenPath, g(s.cors(http.HandlerFunc(s.serveToken))))
 	mux.Handle("POST "+RevokePath, s.cors(http.HandlerFunc(s.serveRevoke)))
-	mux.Handle("POST "+RegisterPath, s.cors(http.HandlerFunc(s.serveRegister)))
-	mux.Handle(MCPPath, s.cors(s.mcp))
+	mux.Handle("POST "+RegisterPath, g(s.cors(http.HandlerFunc(s.serveRegister))))
+	mux.Handle(MCPPath, g(s.cors(s.mcp)))
 }
 
 // ---- clients ----
@@ -228,7 +324,7 @@ type client struct {
 
 // lookupClient finds a configured or registered client.
 func (s *Service) lookupClient(ctx context.Context, id string) (*client, error) {
-	for _, c := range s.cfg.Clients {
+	for _, c := range s.conf().Clients {
 		if c.ID == id {
 			return &client{ID: c.ID, Name: c.Name, Kind: apiv1.MCPClientConfigured, RedirectURIs: c.RedirectURIs}, nil
 		}
@@ -479,7 +575,7 @@ func (s *Service) newSession(req *http.Request, ti *tokenInfo) *mcp.Server {
 		}
 		return auth.WithDelegated(ctx, p), nil
 	}
-	ctl := &mcpserver.HandlerController{API: s.api, Attach: attach, URL: s.issuer, RemoteAddr: req.RemoteAddr}
+	ctl := &mcpserver.HandlerController{API: s.api, Attach: attach, URL: s.issuer(), RemoteAddr: req.RemoteAddr}
 	server, _ := s.reg.NewServer(req.Context(), mcpserver.SessionOptions{
 		Controller: ctl, Transport: "streamable-http", Logger: s.log.With("component", "mcp"),
 		Identity: func(ctx context.Context) (*apiv1.CredentialIdentity, error) { return s.identity(ctx, grantID, userID) },

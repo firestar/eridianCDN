@@ -6,10 +6,13 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ApiError } from "../api/client";
-import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { cloud, credentialKind, type CloudAccount, type CloudProviderInfo } from "./api";
+import { CopyButton, Field, fieldError, InlineError, toApiError } from "../setup";
+import { cloud, credentialKind, type AccessHelp, type CloudAccount, type CloudProviderInfo, type CloudReadiness, type ReadinessCheck } from "./api";
 import { credentials, type CredentialCheck, type Reauth } from "./credentialsApi";
 import {
+  AWS_KEY_HINT,
+  AZURE_DISK_SKUS,
+  type AzureDiskSku,
   buildSecret,
   emptySecretForm,
   formField,
@@ -17,7 +20,10 @@ import {
   GUIDES,
   isSecretProvider,
   placesLabel,
+  SECRET_FIELDS,
   SECRET_PROVIDERS,
+  withoutSecrets,
+  type CopyBlock,
   type SecretErrors,
   type SecretForm,
   type SecretProvider,
@@ -36,6 +42,8 @@ const STEPS: { id: Step; title: string }[] = [
 const secretInput = { autoComplete: "new-password", spellCheck: false, autoCapitalize: "off", autoCorrect: "off", "data-1p-ignore": true, "data-lpignore": "true" } as const;
 const plainInput = { autoComplete: "off", spellCheck: false, autoCapitalize: "off", autoCorrect: "off" } as const;
 
+/** Form fields holding text (rendered as text inputs). */
+type TextKey = { [K in keyof SecretForm]: SecretForm[K] extends string ? (string extends SecretForm[K] ? K : never) : never }[keyof SecretForm];
 function mergedErrors(provider: SecretProvider, local: SecretErrors, e: ApiError | null): SecretErrors {
   const f = formField(provider, e?.field);
   return f && e ? { ...local, [f]: e.message } : local;
@@ -93,7 +101,7 @@ export function SecretFields({
   errors: SecretErrors;
   idPrefix: string;
 }) {
-  const text = (key: keyof SecretForm, label: string, opts: { secret?: boolean; hint?: ReactNode; placeholder?: string; required?: boolean } = {}) => (
+  const text = (key: TextKey, label: string, opts: { secret?: boolean; hint?: ReactNode; placeholder?: string; required?: boolean } = {}) => (
     <Field label={label} hint={opts.hint} error={errors[key]}>
       {(p) => (
         <input
@@ -117,7 +125,7 @@ export function SecretFields({
   if (provider === "aws") {
     return (
       <>
-        {text("awsKeyId", "Access key ID", { placeholder: "AKIA…" })}
+        {text("awsKeyId", "Access key ID", { placeholder: AWS_KEY_HINT, hint: "AKIA… for an IAM user; ASIA… for temporary keys (then the session token is required)." })}
         {text("awsSecret", "Secret access key", { secret: true })}
         {text("awsSession", "Session token (optional)", { secret: true, required: false, hint: "Only for temporary keys; they stop working when they expire." })}
         {places}
@@ -132,7 +140,53 @@ export function SecretFields({
         {text("azureSecret", "Client secret value", { secret: true })}
         {text("azureSubscription", "Subscription ID (optional)", { required: false, hint: "Empty when the principal sees exactly one enabled subscription." })}
         {text("azureGroup", "Resource group", { placeholder: "eridian-nodes", hint: "Existing group that will hold every server resource." })}
+        {text("azureSshKey", "SSH public key (optional)", {
+          required: false,
+          placeholder: "ssh-ed25519 AAAA… you@host",
+          hint: "Installed for the Linux administrator (eridianadmin) so you can sign in over SSH. Empty: nobody can sign in; password sign-in is always off.",
+        })}
         {places}
+        <fieldset className="stack">
+          <legend className="small">Server options</legend>
+          <p className="muted small">VM sizes are limited per account: after connecting, open the account's Settings (allowed sizes).</p>
+          <Field
+            label="OS disk type"
+            hint="Premium SSD needs a size with Premium storage support; choose Standard SSD or Standard HDD to offer the other sizes too."
+            error={errors.azureDiskSku}
+          >
+            {(p) => (
+              <select
+                {...p}
+                name={`${idPrefix}-azureDiskSku`}
+                value={form.azureDiskSku || "Premium_LRS"}
+                onChange={(e) => set({ azureDiskSku: e.target.value === "Premium_LRS" ? "" : (e.target.value as AzureDiskSku) })}
+              >
+                {AZURE_DISK_SKUS.map((d) => (
+                  <option key={d.value} value={d.value}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+          <div className="field">
+            <label className="inline-check">
+              <input
+                name={`${idPrefix}-azurePublicIp`}
+                type="checkbox"
+                role="switch"
+                aria-describedby={`${idPrefix}-azurePublicIp-hint`}
+                checked={form.azurePublicIp}
+                onChange={(e) => set({ azurePublicIp: e.target.checked })}
+              />{" "}
+              Public IPv4 address per server
+            </label>
+            <p id={`${idPrefix}-azurePublicIp-hint`} className="field-hint">
+              On: each server gets a static public IPv4 (priced in). Off: the subnet needs outbound internet access (NAT gateway or firewall).
+            </p>
+            {errors.azurePublicIp ? <p className="field-error">{errors.azurePublicIp}</p> : null}
+          </div>
+        </fieldset>
       </>
     );
   }
@@ -183,49 +237,184 @@ function Stepper({ step }: { step: Step }) {
     </ol>
   );
 }
-function CheckResult({ chk }: { chk: CredentialCheck }) {
+
+/** Outcome of Test connection. */
+export function CheckResult({ chk }: { chk: CredentialCheck }) {
+  const unverified = chk.unverified?.length ? <UnverifiedList items={chk.unverified} /> : null;
   if (chk.ok) {
     return (
-      <p className="notice" role="status">
-        Connection works{chk.account ? (
-          <>
-            {" "}
-            · reaches <code>{chk.account}</code>
-          </>
-        ) : null}
-        . Confirm with your password and save to connect the account.
-      </p>
+      <div className="stack">
+        <p className="notice" role="status">
+          Connection works{chk.account ? (
+            <>
+              {" "}
+              · reaches <code>{chk.account}</code>
+            </>
+          ) : null}
+          . Confirm with your password and save to connect the account.
+        </p>
+        {unverified}
+      </div>
+    );
+  }
+  // Authentication worked but permissions are missing: say what was
+  // reached and list what is missing once (the message only counts them).
+  if (chk.account && chk.missing?.length) {
+    return (
+      <div className="form-error stack" role="alert">
+        <p>
+          Reached <code>{chk.account}</code>; missing permissions:
+        </p>
+        <MissingList missing={chk.missing} help={chk.help} />
+        {unverified}
+        <p className="small">Add them to the policy or role from the guide (Back → Prepare access), then test again. Nothing was created.</p>
+      </div>
     );
   }
   return (
-    <div className="form-error" role="alert">
+    <div className="form-error stack" role="alert">
       <p>
         Connection failed: {chk.error ?? "the provider rejected the credentials"} {chk.error_code ? <code>{chk.error_code}</code> : null}
       </p>
-      {chk.missing?.length ? (
-        <p>
-          Missing permissions:{" "}
-          {chk.missing.map((m) => (
-            <code key={m}>{m} </code>
-          ))}
-        </p>
-      ) : null}
+      {chk.missing?.length ? <MissingList missing={chk.missing} help={chk.help} /> : null}
     </div>
   );
 }
 
+/** Permissions the check could not confirm (neither allowed nor clearly denied): never shown as passed. */
+export function UnverifiedList({ items }: { items: string[] }) {
+  return (
+    <div className="unverified-list">
+      <p className="small">
+        <strong>Not verified</strong> (the provider gave no clear answer to the dry-run check):
+      </p>
+      <ul className="missing-list">
+        {items.map((m) => (
+          <li key={m}>
+            <code>{m}</code>
+          </li>
+        ))}
+      </ul>
+      <p className="small">Make sure the policy from the guide grants them; a refusal at provisioning time names the action.</p>
+    </div>
+  );
+}
+
+/** Missing permissions or APIs, each with its help text and link when the provider gave one. */
+export function MissingList({ missing, help }: { missing: string[]; help?: AccessHelp[] }) {
+  return (
+    <ul className="missing-list">
+      {missing.map((m) => {
+        const h = help?.find((x) => x.item === m);
+        return (
+          <li key={m}>
+            <code>{m}</code>
+            {h ? (
+              <span className="small">
+                {" — "}
+                {h.text}
+                {h.url ? (
+                  <>
+                    {" "}
+                    <a href={h.url} target="_blank" rel="noreferrer noopener">
+                      Open in the provider console<span className="visually-hidden"> (opens a new tab)</span>
+                    </a>
+                  </>
+                ) : null}
+              </span>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A policy, role or script to copy, with an accessible, keyboard-operable copy button. */
+export function CopyBlockView({ block }: { block: CopyBlock }) {
+  const labelId = `copy-${block.id}-label`;
+  return (
+    <section className="copy-block" aria-labelledby={labelId}>
+      <div className="copy-block-head">
+        <h5 id={labelId}>
+          {block.label}
+          {block.filename ? (
+            <span className="muted small">
+              {" "}
+              · save as <code>{block.filename}</code>
+            </span>
+          ) : null}
+        </h5>
+        <CopyButton text={block.text} label={block.label} />
+      </div>
+      {block.hint ? <p className="muted small">{block.hint}</p> : null}
+      <pre className="copy-block-text" tabIndex={0} aria-labelledby={labelId} data-language={block.language}>
+        <code>{block.text}</code>
+      </pre>
+    </section>
+  );
+}
+
+const readinessIcon: Record<ReadinessCheck["status"], string> = { ok: "✓", warning: "!", blocking: "✕" };
+const readinessWord: Record<ReadinessCheck["status"], string> = { ok: "OK", warning: "Warning", blocking: "Blocking" };
+
+/** The controller's provisioning readiness as a checklist with how-to-fix text. */
+export function ReadinessList({ readiness, only }: { readiness: CloudReadiness; only?: ReadinessCheck["status"][] }) {
+  const checks = only ? readiness.checks.filter((c) => only.includes(c.status)) : readiness.checks;
+  return (
+    <ul className="readiness-list">
+      {checks.map((c) => (
+        <li key={c.id} className={`readiness-${c.status}`}>
+          <span className="readiness-icon" aria-hidden="true">
+            {readinessIcon[c.status]}
+          </span>
+          <span className="stack-tight">
+            <span>
+              <span className="visually-hidden">{readinessWord[c.status]}: </span>
+              <strong>{c.title}</strong>
+            </span>
+            {c.detail ? <span className="small">{c.detail}</span> : null}
+            {c.status !== "ok" && c.fix ? (
+              <span className="small">
+                <strong>How to fix:</strong> {c.fix}
+              </span>
+            ) : null}
+            {c.status !== "ok" && (c.config_key || c.doc) ? (
+              <span className="muted small">
+                {c.config_key ? (
+                  <>
+                    Setting <code>{c.config_key}</code>
+                  </>
+                ) : null}
+                {c.config_key && c.doc ? " · " : null}
+                {c.doc ? (
+                  <>
+                    See <code>{c.doc}</code>
+                  </>
+                ) : null}
+              </span>
+            ) : null}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 const emptyReauth = (): Reauth => ({ password: "", code: "" });
 
 /** The stepped "Add cloud account" flow. */
 export function AddCloudAccount({
   providers,
   accounts,
+  readiness,
   onSaved,
   onCancel,
   onUseConfig,
 }: {
   providers: CloudProviderInfo[];
   accounts: CloudAccount[];
+  /** Controller provisioning readiness (GET /cloud-providers), shown as a checklist in the guide. */
+  readiness?: CloudReadiness;
   onSaved: (a: CloudAccount) => void;
   onCancel: () => void;
   onUseConfig?: () => void;
@@ -242,6 +431,8 @@ export function AddCloudAccount({
   const [tested, setTested] = useState<{ at: number; chk: CredentialCheck } | null>(null);
   const [busy, setBusy] = useState<"" | "test" | "save">("");
   const [error, setError] = useState<ApiError | null>(null);
+  // Shown on the credentials step after a save or test sent the user back.
+  const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [step]);
   // Forget secrets when the flow closes.
@@ -283,36 +474,52 @@ export function AddCloudAccount({
     setError(null);
     const at = edits;
     try {
-      setTested({ at, chk: await credentials.test(kind, data) });
+      const chk = await credentials.test(kind, data);
+      setTested({ at, chk });
+      // A failure about one credential field (data.regions ...): show it
+      // next to that input.
+      const f = !chk.ok ? formField(provider, chk.field) : undefined;
+      if (f) {
+        setErrors((x) => ({ ...x, [f]: chk.error ?? "The provider rejected this value." }));
+        setNotice("The provider rejected one of the values below; correct it, then continue and test again.");
+        setStep("credentials");
+      }
     } catch (e) {
-      fail(e);
+      const ae = fail(e);
+      if (isDataError(provider, ae)) setStep("credentials");
     } finally {
       setBusy("");
     }
   };
 
   // Save = store the credential (re-authenticated), then connect the account
-  // with it; if connecting fails the just-stored credential is removed.
+  // with it; if connecting fails the just-stored credential is removed and
+  // the user goes back to the credentials step: the secret was wiped from
+  // the form after storing, so it must be entered (and tested) again.
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const data = validated();
     if (!data || !passed || !name.trim() || !reauth.password) return;
     setBusy("save");
     setError(null);
+    let stored: Awaited<ReturnType<typeof credentials.create>> | null = null;
     try {
-      const stored = await credentials.create(kind, `${name.trim()} (${providerLabel(provider)})`, data, reauth);
-      setForm(emptySecretForm());
+      stored = await credentials.create(kind, `${name.trim()} (${providerLabel(provider)})`, data, reauth);
+      setForm(withoutSecrets);
       setReauth(emptyReauth());
-      try {
-        onSaved(await cloud.connect(provider, name.trim(), stored.id));
-      } catch (err) {
-        await credentials.remove(stored).catch(() => undefined);
-        setEdits((n) => n + 1); // the secret was cleared: enter it again
-        throw err;
-      }
+      onSaved(await cloud.connect(provider, name.trim(), stored.id));
     } catch (err) {
       const ae = fail(err);
-      if (isDataError(provider, ae)) setStep("credentials");
+      if (stored) {
+        await credentials.remove(stored).catch(() => undefined);
+        setEdits((n) => n + 1); // invalidates the passed test
+        setTested(null);
+        const secret = SECRET_FIELDS[provider][0]!;
+        setErrors((x) => ({ ...mergedErrors(provider, x, ae), [secret]: "Enter it again: it was cleared after the failed save." }));
+        const why = /[.!?]$/.test(ae.message) ? ae.message : `${ae.message}.`;
+        setNotice(`Connecting the account failed: ${why} For safety the secret was cleared. Enter it again, then test and save.`);
+        setStep("credentials");
+      } else if (isDataError(provider, ae)) setStep("credentials");
     } finally {
       setBusy("");
     }
@@ -322,7 +529,10 @@ export function AddCloudAccount({
     e.preventDefault();
     if (step === "provider") setStep("guide");
     else if (step === "guide") setStep("credentials");
-    else if (step === "credentials" && validated()) setStep("name");
+    else if (step === "credentials" && validated()) {
+      setNotice("");
+      setStep("name");
+    }
   };
   const back = () => setStep(STEPS[Math.max(0, STEPS.findIndex((s) => s.id === step) - 1)]!.id);
   const cancel = () => {
@@ -376,29 +586,61 @@ export function AddCloudAccount({
         ) : null}
 
         {step === "guide" ? (
-          <div className="stack">
+          <div className="stack cloud-guide">
             <h4 ref={heading} tabIndex={-1}>
               Prepare {providerLabel(provider)} access
             </h4>
             <p>
-              Create {guide.identity} for Eridian. The controller checks access before saving and never creates anything during the check.
+              Create {guide.identity} for Eridian with the permissions below. The controller checks access before saving and never creates anything
+              during the check.
             </p>
+            {readiness ? (
+              <section className="stack-tight" aria-labelledby="cloud-ready-h">
+                <h5 id="cloud-ready-h">This controller</h5>
+                <p className="muted small">New servers must reach the controller to enroll. Fix warnings before provisioning; accounts can be added now.</p>
+                <ReadinessList readiness={readiness} />
+              </section>
+            ) : null}
+            <h5>Steps</h5>
             <ol className="steps-plain">
               {guide.steps.map((s) => (
                 <li key={s}>{s}</li>
               ))}
             </ol>
-            <details>
-              <summary>Minimum permissions</summary>
-              <ul className="link-list">
+            {guide.services?.length ? (
+              <section aria-labelledby="cloud-guide-services">
+                <h5 id="cloud-guide-services">APIs to enable</h5>
+                <ul className="perm-list">
+                  {guide.services.map((s) => (
+                    <li key={s}>
+                      <code>{s}</code>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+            <section aria-labelledby="cloud-guide-perms">
+              <h5 id="cloud-guide-perms">
+                Permissions ({guide.permissions.length}) <span className="muted small">the access check looks for exactly these</span>
+              </h5>
+              <ul className="perm-list">
                 {guide.permissions.map((p) => (
                   <li key={p}>
                     <code>{p}</code>
                   </li>
                 ))}
               </ul>
-            </details>
-            {guide.note ? <p className="muted small">{guide.note}</p> : null}
+            </section>
+            {guide.copyBlocks.map((b) => (
+              <CopyBlockView key={b.id} block={b} />
+            ))}
+            {guide.notes.length ? (
+              <ul className="muted small guide-notes">
+                {guide.notes.map((n) => (
+                  <li key={n}>{n}</li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         ) : null}
 
@@ -411,6 +653,11 @@ export function AddCloudAccount({
               Stored only on the controller (encrypted, owner-only file); never shown again, returned by the API or written to logs and audit
               events.
             </p>
+            {notice ? (
+              <p className="form-error" role="alert">
+                {notice}
+              </p>
+            ) : null}
             <SecretFields provider={provider} form={form} set={set} errors={errors} idPrefix="add" />
           </div>
         ) : null}
@@ -512,7 +759,8 @@ export function RotateCredentials({ a, onDone, onCancel }: { a: CloudAccount; on
     <form className="issued stack" onSubmit={submit} autoComplete="off" noValidate aria-label={`Rotate credentials of ${a.name}`}>
       <p>
         <strong>Rotate credentials of {a.name}.</strong> The new credentials must pass the access check and reach the same{" "}
-        {providerLabel(provider)} account; the old secret is replaced only then. Other accounts using the same stored credential change too.
+        {providerLabel(provider)} account; the old secret is replaced only then. Other accounts using the same stored credential change too. Every
+        field below is replaced, including the optional ones (empty means the default).
       </p>
       <SecretFields provider={provider} form={form} set={set} errors={errors} idPrefix={`rot-${a.id}`} />
       <ReauthFields value={reauth} set={setReauth} error={error} idPrefix={`rot-${a.id}`} />

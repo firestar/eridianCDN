@@ -21,6 +21,13 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
+	"eridian/internal/agentsettings"
+	"eridian/internal/certs"
+	"eridian/internal/config"
+	"eridian/internal/enroll/remote"
+	"eridian/internal/linkpolicy"
+	"eridian/internal/secrets"
+	"eridian/internal/clustersettings"
 	"eridian/internal/control"
 	"eridian/internal/enroll"
 	"eridian/internal/fleet"
@@ -32,6 +39,7 @@ import (
 	"eridian/internal/shares"
 	"eridian/internal/store"
 	"eridian/internal/telemetry"
+	"eridian/internal/transport"
 )
 
 const ownerPassword = "correct horse battery"
@@ -63,6 +71,7 @@ type fixture struct {
 	owner  apiv1.User
 	clk    *clock
 	reg    *mcpserver.Registry
+	reps   *reportOverlay
 
 	mu    sync.Mutex
 	links []apiv1.LinkHealth
@@ -88,7 +97,8 @@ func newFixture(t *testing.T) *fixture {
 	if err := ctl.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	sh := shares.New(auth.Static(st), shares.Options{Reports: ctl})
+	f.reps = &reportOverlay{Service: ctl, reps: map[string]map[string]apiv1.ShareReport{}, conn: map[string]apiv1.Connectivity{}}
+	sh := shares.New(auth.Static(st), shares.Options{Reports: f.reps})
 	fl := fleet.New(auth.Static(st), ctl, f.en, sh, fleet.Options{})
 	// ?share= on link lists: the share's member nodes (as the controller wires it).
 	tel := telemetry.New(telemetry.Options{Path: filepath.Join(dir, telemetry.FileName),
@@ -126,6 +136,35 @@ func newFixture(t *testing.T) *fixture {
 	tel.Routes(api, a)
 	pub.NodeRoutes(api, a)
 	f.ops.Routes(api, a)
+	// Runtime settings (card ST1); trust/secret keys and file-credential
+	// imports re-authenticate like the controller.
+	reauth := func(r *http.Request, pw, code string) (string, error) {
+		p, _ := auth.PrincipalFrom(r.Context())
+		return a.Reauthenticate(r.Context(), p, pw, code, auth.Client(r))
+	}
+	clustersettings.New(auth.Static(st), clustersettings.Options{Changed: ctl.Notify, Acks: ctl.SettingsAcks, Reauth: reauth}).Routes(api, a)
+	// Card ST4: every settings document the MCP settings tools edit.
+	transport.New(auth.Static(st), transport.Options{Changed: ctl.Notify, Acks: ctl.TransportAcks}).Routes(api, a)
+	agentsettings.New(auth.Static(st), agentsettings.Options{Changed: ctl.Notify, Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds,
+		Config: ctl.NodeConfig}).Routes(api, a)
+	linkpolicy.New(auth.Static(st), linkpolicy.Options{Changed: ctl.Notify}).Routes(api, a)
+	certs.New(auth.Static(st), certs.Options{}).Routes(api, a)
+	remote.New(auth.Static(st), f.en, &config.RemoteEnroll{Targets: []config.RemoteTarget{{Name: "edge-pre-1", Transport: apiv1.RemoteAgent,
+		Address: "127.0.0.1:9", HostKey: "SHA256:" + strings.Repeat("A", 43)}}}, remote.Options{Poll: time.Hour}).Routes(api, a)
+	sec := secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(dir, "controller", secrets.DirName), Reauth: reauth})
+	clustersettings.RegisterKinds(sec)
+	sec.Routes(api, a)
+	// The audit log by subject (roles/controller eventsHandler subset).
+	api.Handle("GET /api/v1/events", a.Require(auth.PermAuditRead, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		evs, err := st.Events(r.Context(), store.EventQuery{Desc: q.Get("order") == "desc",
+			Subject: apiv1.Subject{Kind: apiv1.ResourceKind(q.Get("subject_kind")), ID: q.Get("subject_id")}})
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, apiv1.Page[apiv1.Event]{Items: append([]apiv1.Event{}, evs...)})
+	})))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apiv1.Errorf(apiv1.CodeNotFound, "no route for %s %s", r.Method, r.URL.Path))
 	})
@@ -154,6 +193,47 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// reportOverlay stands in for agent heartbeats: node reports and
+// connectivity set by a test replace the control service's for that node
+// (shares.Options.Reports; LostReason and the rest come from control).
+type reportOverlay struct {
+	*control.Service
+	mu   sync.Mutex
+	reps map[string]map[string]apiv1.ShareReport
+	conn map[string]apiv1.Connectivity
+}
+
+func (o *reportOverlay) ShareReports(id string) (map[string]apiv1.ShareReport, time.Time) {
+	o.mu.Lock()
+	r, ok := o.reps[id]
+	o.mu.Unlock()
+	if ok {
+		return r, time.Now()
+	}
+	return o.Service.ShareReports(id)
+}
+
+func (o *reportOverlay) Connectivity(id string) (apiv1.Connectivity, time.Time) {
+	o.mu.Lock()
+	c, ok := o.conn[id]
+	o.mu.Unlock()
+	if ok {
+		return c, time.Now()
+	}
+	return o.Service.Connectivity(id)
+}
+
+// report sets node's report for its share and its connectivity.
+func (f *fixture) report(node string, c apiv1.Connectivity, rep apiv1.ShareReport) {
+	f.reps.mu.Lock()
+	defer f.reps.mu.Unlock()
+	if f.reps.reps[node] == nil {
+		f.reps.reps[node] = map[string]apiv1.ShareReport{}
+	}
+	f.reps.reps[node][rep.ShareID] = rep
+	f.reps.conn[node] = c
+
+}
 func (f *fixture) do(method, path string, body any, bearer string) (*http.Response, []byte) {
 	f.t.Helper()
 	var rd io.Reader
@@ -308,11 +388,13 @@ type change[I, R any] = mcpfleet.ChangeResult[I, R]
 // callable; eridian_discover explains the missing permission.
 func TestDiscoveryFollowsGrants(t *testing.T) {
 	f := newFixture(t)
-	reader := f.connect(f.issue("reader").Token)
-	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit").Token)
+	reader := f.connect(f.issue("reader", "cluster.read", "service.read").Token)
+	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit").Token)
 
 	writes := []string{"eridian_share_update", "eridian_share_pause", "eridian_share_member", "eridian_alert_acknowledge",
-		"eridian_job_control", "eridian_fleet_action"}
+		"eridian_job_control", "eridian_fleet_action", "eridian_settings_set", "eridian_settings_rollback",
+		"eridian_link_policy_change", "eridian_certificate_change", "eridian_remote_enrollment_change", "eridian_credential_change",
+		"eridian_listen_change"}
 	rn, en := toolNames(t, reader), toolNames(t, editor)
 	for _, name := range mcpfleet.ToolNames {
 		write := slices.Contains(writes, name)
@@ -332,7 +414,7 @@ func TestDiscoveryFollowsGrants(t *testing.T) {
 		t.Fatalf("discover total %d available %d", d.Total, d.Available)
 	}
 	for _, it := range d.Items {
-		if slices.Contains(writes, it.Name) && (it.Available || !slices.Contains(it.Missing, "cluster.edit") || it.ReadOnly) {
+		if slices.Contains(writes, it.Name) && (it.Available || len(it.Missing) != 1 || !strings.HasSuffix(it.Missing[0], ".edit") || it.ReadOnly) {
 			t.Errorf("discover %+v", it)
 		}
 		if !slices.Contains(writes, it.Name) && !it.ReadOnly {
@@ -370,7 +452,8 @@ func TestInventoryAndFleetActions(t *testing.T) {
 	n1, n2, n3 := f.enroll("edge-01"), f.enroll("edge-02"), f.enroll("edge-03")
 
 	es := call[mcpfleet.EnrollmentOutput](t, cs, "eridian_enrollment_status", map[string]any{})
-	if es.Counts.Pending != 3 || len(es.Pending) != 3 || es.RemoteUnavailable == "" || es.Next == "" {
+	// The fixture serves remote enrollment (card ST4), so it is available.
+	if es.Counts.Pending != 3 || len(es.Pending) != 3 || es.RemoteUnavailable != "" || len(es.Remote) != 0 || es.Next == "" {
 		t.Fatalf("enrollment = %+v", es)
 	}
 	for _, p := range es.Pending {

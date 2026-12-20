@@ -22,7 +22,7 @@ import (
 func (s *Service) registerKinds(sec *secrets.Service) {
 	for _, p := range []apiv1.CloudProvider{apiv1.CloudAWS, apiv1.CloudAzure, apiv1.CloudGCP} {
 		p := p
-		sec.Register(secrets.Kind{
+		k := secrets.Kind{
 			Name:    apiv1.CloudCredentialKind(p),
 			Prepare: func(data json.RawMessage) ([]byte, error) { return renderSecret(p, data) },
 			Check: func(ctx context.Context, data []byte) apiv1.CredentialCheck {
@@ -38,10 +38,79 @@ func (s *Service) registerKinds(sec *secrets.Service) {
 				list, err := s.accountsUsing(r, id)
 				return len(list), err
 			},
-		})
+		}
+		if p == apiv1.CloudAzure {
+			// v32: server options edited without the client secret.
+			k.Options = azureOptions
+			k.MergeOptions = mergeAzureOptions
+			k.OptionsChanged = s.optionsChanged
+		}
+		sec.Register(k)
 	}
 }
 
+// azureOptions returns the non-secret options of stored Azure data.
+func azureOptions(data []byte) (json.RawMessage, error) {
+	var a apiv1.CloudAzureSecret
+	if err := json.Unmarshal(data, &a); err != nil {
+		return nil, apiv1.NewError(apiv1.CodeInternal, "stored Azure credential is unreadable")
+	}
+	return json.Marshal(a.AzureOptions())
+}
+
+// mergeAzureOptions applies an apiv1.CloudAzureOptionsPatch (strict: any
+// other field, the client secret included, is refused) and re-validates.
+func mergeAzureOptions(data []byte, patch json.RawMessage) ([]byte, []string, error) {
+	var a apiv1.CloudAzureSecret
+	if err := json.Unmarshal(data, &a); err != nil {
+		return nil, nil, apiv1.NewError(apiv1.CodeInternal, "stored Azure credential is unreadable")
+	}
+	var p apiv1.CloudAzureOptionsPatch
+	dec := json.NewDecoder(bytes.NewReader(patch))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, nil, apiv1.NewError(apiv1.CodeInvalidArgument,
+			"options may only set locations, disk_sku, public_ip and ssh_public_key (vm_sizes only to [] to clear it); use Rotate credentials for anything else").WithField("options")
+	}
+	if p.VMSizes != nil && len(*p.VMSizes) > 0 {
+		return nil, nil, errVMSizesMoved("options.vm_sizes")
+	}
+	changed := p.Apply(&a)
+	if err := a.Validate(); err != nil {
+		if ae, ok := err.(*apiv1.Error); ok && strings.HasPrefix(ae.Field, "data.") {
+			f := "options." + strings.TrimPrefix(ae.Field, "data.")
+			return nil, nil, apiv1.NewError(ae.Code, f+strings.TrimPrefix(ae.Message, ae.Field)).WithField(f)
+		}
+		return nil, nil, err
+	}
+	out, err := json.Marshal(a)
+	return out, changed, err
+}
+
+// optionsChanged drops cached catalogs and prices of every account using
+// the credential (sizes, disk prices and the public IP charge change) and
+// records the change on each account.
+func (s *Service) optionsChanged(ctx context.Context, actor apiv1.Actor, e apiv1.StoredCredential, changed []string) {
+	st, err := s.store()
+	if err != nil {
+		return
+	}
+	var ids []string
+	_ = st.View(ctx, func(r *store.ReadTx) error {
+		list, err := s.accountsUsing(r, e.ID)
+		for _, a := range list {
+			ids = append(ids, a.ID)
+		}
+		return err
+	})
+	for _, id := range ids {
+		s.InvalidateCatalog(id)
+		if _, err := st.Append(context.WithoutCancel(ctx), controllerEvent("cloud_account.options_changed", actor,
+			apiv1.Subject{Kind: apiv1.ResourceCloudAccount, ID: id}, map[string]any{"stored_credential": e.ID, "changed": changed})); err != nil {
+			s.log.Warn("audit cloud account options change failed", "account", id, "err", err)
+		}
+	}
+}
 func decodeStrict(data json.RawMessage, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -49,6 +118,13 @@ func decodeStrict(data json.RawMessage, v any) error {
 		return apiv1.NewError(apiv1.CodeInvalidArgument, "data does not match the fields of this credential kind").WithField("data")
 	}
 	return nil
+}
+
+// errVMSizesMoved refuses a VM size list in an Azure credential: sizes are
+// the account's allowed_sizes setting (ST2 gap).
+func errVMSizesMoved(field string) error {
+	return apiv1.Errorf(apiv1.CodeInvalidArgument, "%s: VM sizes are no longer kept in the credential; set allowed sizes in the cloud account's settings (allowed_sizes)", field).
+		WithField(field).WithDetail("reason", "moved_to_account_settings")
 }
 
 // renderSecret validates provider secret data and returns the adapter's
@@ -68,6 +144,9 @@ func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
 		var a apiv1.CloudAzureSecret
 		if err := decodeStrict(data, &a); err != nil {
 			return nil, err
+		}
+		if len(a.VMSizes) > 0 {
+			return nil, errVMSizesMoved("data.vm_sizes")
 		}
 		if err := a.Validate(); err != nil {
 			return nil, err
@@ -95,11 +174,12 @@ func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
 
 func toCredentialCheck(c apiv1.CloudAccessCheck) apiv1.CredentialCheck {
 	return apiv1.CredentialCheck{Schema: apiv1.SchemaCredentialCheck, CheckedAt: c.CheckedAt, OK: c.OK, Account: c.ProviderAccount,
-		Missing: c.Missing, ErrorCode: c.ErrorCode, Error: c.Error}
+		Missing: c.Missing, Unverified: c.Unverified, ErrorCode: c.ErrorCode, Error: c.Error, Field: c.Field, Help: c.Help}
 }
 
 func toAccessCheck(c apiv1.CredentialCheck) apiv1.CloudAccessCheck {
-	return apiv1.CloudAccessCheck{CheckedAt: c.CheckedAt, OK: c.OK, ProviderAccount: c.Account, Missing: c.Missing, ErrorCode: c.ErrorCode, Error: c.Error}
+	return apiv1.CloudAccessCheck{CheckedAt: c.CheckedAt, OK: c.OK, ProviderAccount: c.Account, Missing: c.Missing, Unverified: c.Unverified,
+		ErrorCode: c.ErrorCode, Error: c.Error, Field: c.Field, Help: c.Help}
 }
 
 // providerOfKind maps a stored-credential kind back to its provider.
@@ -113,7 +193,7 @@ func providerOfKind(kind string) (apiv1.CloudProvider, bool) {
 
 // credentialSource resolves ref: config first, then a stored credential.
 func (s *Service) credentialSource(r *store.ReadTx, ref string) (apiv1.CloudProvider, apiv1.CloudCredentialSource, bool, error) {
-	if c, ok := s.cfg.Credential(ref); ok {
+	if c, ok := s.conf().Credential(ref); ok {
 		return c.Provider, apiv1.CredentialFromConfig, true, nil
 	}
 	if s.opts.Secrets == nil {
@@ -188,6 +268,9 @@ func (s *Service) rotated(ctx context.Context, actor apiv1.Actor, e apiv1.Stored
 		return err
 	})
 	ac := toAccessCheck(chk)
+	for _, id := range ids {
+		s.InvalidateCatalog(id) // new material may see other regions, sizes or prices
+	}
 	for _, id := range ids {
 		if _, err := s.updateAccount(ctx, actor, id, 0, "cloud account credentials rotated", func(_ *store.Tx, a *apiv1.CloudAccount) ([]apiv1.Event, error) {
 			a.LastCheck = &ac

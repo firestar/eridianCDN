@@ -14,6 +14,8 @@ type StatusMember struct {
 	// Report is the node's last report for the share (nil: none).
 	Report     *apiv1.ShareReport
 	ReportedAt time.Time
+	// Hypothetical: a what-if server (PG6), not a real node.
+	Hypothetical bool
 }
 
 // Status computes a share's placement and capacity plan under policy
@@ -62,7 +64,7 @@ func Status(shareID string, policy *apiv1.SharePlacement, members []StatusMember
 		for _, id := range z.Members {
 			m := byID[id]
 			n := apiv1.PlacementNode{NodeID: id, Name: m.Name, Role: m.Role, State: apiv1.MemberPending,
-				Eligible: plan.Eligible(id), Lost: m.LostReason != "", LostReason: m.LostReason}
+				Eligible: plan.Eligible(id), Lost: m.LostReason != "", LostReason: m.LostReason, Hypothetical: m.Hypothetical}
 			if n.Eligible && !n.Lost && pz.Available > 0 {
 				n.ExpectedBytes = st.LogicalBytes * int64(pz.EffectiveCopies) / int64(pz.Available)
 			}

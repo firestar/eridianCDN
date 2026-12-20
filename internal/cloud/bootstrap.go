@@ -9,11 +9,21 @@ import (
 	apiv1 "eridian/api/v1"
 )
 
-// packages returns the configured first-boot packages.
+// packages returns the first-boot packages: the custom ones from the
+// settings (cloud.packages), then the signed release feed's for any
+// platform and format not already covered (card ST2).
 func (s *Service) packages() []Package {
-	out := make([]Package, 0, len(s.cfg.Packages))
-	for _, p := range s.cfg.Packages {
+	custom := s.conf().Packages
+	out := make([]Package, 0, len(custom)+5)
+	have := map[string]bool{}
+	for _, p := range custom {
 		out = append(out, Package{OS: p.OS, Arch: p.Arch, Format: p.Format(), URL: p.URL, SHA256: p.SHA256})
+		have[p.OS+"/"+p.Arch+"/"+p.Format()] = true
+	}
+	for _, p := range s.opts.Feed.Packages() {
+		if !have[p.OS+"/"+p.Arch+"/"+p.Format] {
+			out = append(out, p)
+		}
 	}
 	return out
 }

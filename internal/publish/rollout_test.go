@@ -530,3 +530,100 @@ func TestDraftValidation(t *testing.T) {
 		t.Fatalf("routed change: %+v", pv)
 	}
 }
+
+// TestPreviewRolloutIsThePlan (card PG5): the rollout dry run stores
+// nothing and lists exactly the node plan StartRollout then freezes, for
+// the console's plan presets and a named canary; a draft StartRollout
+// would refuse is reported as blocked, an invalid strategy as an error.
+func TestPreviewRolloutIsThePlan(t *testing.T) {
+	f := newRolloutFixture(t, 12)
+	n := f.nodes
+	sv, err := f.pub.CreateService(f.ctx, f.owner, proxyRequest("media", []string{"a.example.test"}, n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages := func(p ...int) []apiv1.RolloutStage {
+		var out []apiv1.RolloutStage
+		for _, x := range p {
+			out = append(out, apiv1.RolloutStage{Percent: x})
+		}
+		return out
+	}
+	canary := stages(10, 50, 100)
+	canary[0].NodeIDs = []string{n[6]}
+	cases := []struct {
+		name  string
+		st    apiv1.RolloutStrategy
+		sizes []int
+	}{
+		{"canary", apiv1.RolloutStrategy{Stages: canary, BakeSeconds: 60, MaxFailedNodes: 1}, []int{2, 4, 6}},
+		{"two stage", apiv1.RolloutStrategy{Stages: stages(25, 100), Manual: true}, []int{3, 9}},
+		{"all at once", apiv1.RolloutStrategy{}, []int{12}},
+		{"custom", apiv1.RolloutStrategy{Stages: stages(1, 34, 99, 100)}, []int{1, 4, 7, 0}},
+	}
+	for i, c := range cases {
+		d := f.draft(sv.ID, proxyRequest("media", []string{"a.example.test", strings.Repeat("b", i+1) + ".example.test"}, n))
+		plan, err := f.pub.PreviewRollout(f.ctx, d.ID, apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: c.st})
+		if err != nil || !plan.Valid || plan.Blocked != "" || plan.Validate() != nil {
+			t.Fatalf("%s: preview %v %+v", c.name, err, plan)
+		}
+		if plan.DraftRevision != d.Revision || plan.FromRevision != sv.Revision || plan.ToRevision != sv.Revision+1 || len(plan.Nodes) != 12 {
+			t.Fatalf("%s: plan header %+v", c.name, plan)
+		}
+		cum := 0
+		for s, want := range c.sizes {
+			cum += want
+			if plan.Stages[s].Nodes != want || plan.Stages[s].Cumulative != cum {
+				t.Fatalf("%s: stage %d %+v, want %d", c.name, s, plan.Stages[s], want)
+			}
+		}
+		if c.name == "canary" && (plan.Nodes[0].NodeID != n[6] || !plan.Nodes[0].Named || plan.Nodes[0].Stage != 0 || plan.Nodes[1].Named) {
+			t.Fatalf("canary first: %+v", plan.Nodes[:2])
+		}
+		if plan.Nodes[0].Name == "" || plan.Nodes[0].SiteID != vid(apiv1.PrefixSite, 1) {
+			t.Fatalf("%s: node labels %+v", c.name, plan.Nodes[0])
+		}
+		// Nothing was written: the draft, service and rollout are unchanged.
+		if dd, _ := f.pub.GetDraft(f.ctx, d.ID); dd.Revision != d.Revision {
+			t.Fatalf("%s: draft written by preview", c.name)
+		}
+		if cur, _ := f.pub.GetService(f.ctx, sv.ID); cur.Revision != sv.Revision {
+			t.Fatalf("%s: service written by preview", c.name)
+		}
+		ro, err := f.pub.StartRollout(f.ctx, f.owner, d.ID, d.Revision, apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: c.st})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ro.Nodes) != len(plan.Nodes) || ro.ToRevision != plan.ToRevision || ro.FromRevision != plan.FromRevision {
+			t.Fatalf("%s: rollout %+v vs plan %+v", c.name, ro, plan)
+		}
+		for j, rn := range ro.Nodes {
+			if rn.NodeID != plan.Nodes[j].NodeID || rn.Stage != plan.Nodes[j].Stage {
+				t.Fatalf("%s: node %d: rollout %+v, preview %+v", c.name, j, rn, plan.Nodes[j])
+			}
+		}
+		if len(ro.Strategy.Stages) != len(plan.Strategy.Stages) || ro.Strategy.StageTimeoutSeconds != plan.Strategy.StageTimeoutSeconds {
+			t.Fatalf("%s: normalized strategy differs: %+v vs %+v", c.name, ro.Strategy, plan.Strategy)
+		}
+		// Roll back so the next case can start; rollback is a new revision.
+		if ro, err = f.pub.ActOnRollout(f.ctx, f.owner, sv.ID, ro.Revision, ActionRollback); err != nil || ro.RollbackRevision != ro.ToRevision+1 {
+			t.Fatalf("%s: rollback %v %+v", c.name, err, ro)
+		}
+		if sv, err = f.pub.GetService(f.ctx, sv.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Blocked: a draft with no change still gets a plan, but is not valid.
+	d := f.draft(sv.ID, proxyRequest("media", []string{"a.example.test"}, n))
+	plan, err := f.pub.PreviewRollout(f.ctx, d.ID, apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest})
+	if err != nil || plan.Valid || !strings.Contains(plan.Blocked, "no change") || len(plan.Nodes) != 12 {
+		t.Fatalf("blocked: %v %+v", err, plan)
+	}
+	if _, err := f.pub.PreviewRollout(f.ctx, d.ID, apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest,
+		Strategy: apiv1.RolloutStrategy{Stages: stages(50)}}); apiv1.CodeOf(err) != apiv1.CodeInvalidArgument {
+		t.Fatalf("invalid strategy: %v", err)
+	}
+	if _, err := f.pub.PreviewRollout(f.ctx, vid(apiv1.PrefixDraft, 99), apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest}); apiv1.CodeOf(err) != apiv1.CodeNotFound {
+		t.Fatalf("missing draft: %v", err)
+	}
+}

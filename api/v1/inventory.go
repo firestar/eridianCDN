@@ -35,8 +35,12 @@ type Inventory struct {
 	// Tombstones: this full inventory also lists deleted paths (requested
 	// with ?tombstones=1, card 24), so a receiver resyncing in full still
 	// learns of deletions.
-	Tombstones bool             `json:"tombstones,omitempty"`
-	Entries    []InventoryEntry `json:"entries"`
+	Tombstones bool `json:"tombstones,omitempty"`
+	// Seq is the sender's index change sequence when the document was
+	// generated (PG7 catch-up; absent from older nodes). Entries must stay
+	// the last field (streamed).
+	Seq     uint64           `json:"seq,omitempty"`
+	Entries []InventoryEntry `json:"entries"`
 }
 
 // InventoryEntry describes one path in a share.

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -85,6 +86,8 @@ type receiver struct {
 	shares  ShareState
 	now     func() time.Time
 	minFree uint64
+	// minFreeLive overrides minFree when set (card ST3 node settings).
+	minFreeLive atomic.Pointer[uint64]
 	// limiters returns the limiters j's bytes from peer pass (per
 	// transfer, per node, per link policy and while throttled).
 	limiters func(j job, peer string) []*Limiter
@@ -93,6 +96,8 @@ type receiver struct {
 	attempts  func(peer string) int
 	freeSpace func(dir string) (uint64, error)
 	stats     *counters
+	// progress tracks this transfer for catch-up reports (PG7; nil: none).
+	progress *progressBook
 
 	// test hooks
 	openPart   func(rt *os.Root, name string) (partFile, error)
@@ -283,13 +288,26 @@ func (r *receiver) download(ctx context.Context, rt *os.Root, j job, m *apiv1.Fi
 	}
 	if need := uint64(m.Size - min(resumeAt, m.Size)); need > 0 && r.freeSpace != nil {
 		dir := filepath.Join(j.root, StagingDir)
-		if free, err := r.freeSpace(dir); err == nil && free < need+r.minFree {
+		minFree := r.minFree
+		if p := r.minFreeLive.Load(); p != nil {
+			minFree = *p // node setting agent.transfer.min_free_bytes (card ST3)
+		}
+		if free, err := r.freeSpace(dir); err == nil && free < need+minFree {
 			r.stats.diskFull.Add(1)
 			return apiv1.Errorf(apiv1.CodeResourceExhausted, "not enough disk space for %s: need %d bytes plus %d reserved, %d free",
-				j.path, need, r.minFree, free).WithDetail("reason", "disk_full")
+				j.path, need, minFree, free).WithDetail("reason", "disk_full")
 		}
 	}
 	srcIdx := 0
+	share := j.share.ShareID
+	r.stats.addChunks(share, 0, int64(verified))
+	from := ""
+	if len(sources) > 0 {
+		from = sources[0].NodeID
+	}
+	r.progress.start(share, apiv1.CatchupTransfer{Path: j.path, Size: m.Size, Chunks: n, ChunksDone: verified,
+		ResumedChunks: verified, BytesDone: min(resumeAt, m.Size), From: from, StartedAt: r.now().UTC()})
+	defer r.progress.end(share, j.path)
 	for i := verified; i < n; i++ {
 		off := int64(i) * cs
 		size := min(cs, m.Size-off)
@@ -297,6 +315,11 @@ func (r *receiver) download(ctx context.Context, rt *os.Root, j job, m *apiv1.Fi
 			return err
 		}
 		r.stats.chunks.Add(1)
+		r.stats.addChunks(share, 1, 0)
+		if len(sources) > 0 {
+			from = sources[srcIdx%len(sources)].NodeID
+		}
+		r.progress.chunk(share, j.path, from, size)
 		if r.afterChunk != nil {
 			if err := r.afterChunk(j.path, i); err != nil {
 				return err

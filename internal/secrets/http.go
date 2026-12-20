@@ -35,7 +35,8 @@ func principal(r *http.Request) *auth.Principal {
 	return p
 }
 
-// allowed reports whether the caller holds kind's read (or edit) grant.
+// allowed reports whether the caller holds kind's read (or edit) grant
+// (for an API credential: among its grants too).
 func (s *Service) allowed(r *http.Request, kind string, edit bool) error {
 	k, err := s.kind(kind)
 	if err != nil {
@@ -45,8 +46,7 @@ func (s *Service) allowed(r *http.Request, kind string, edit bool) error {
 	if edit {
 		perm = k.EditPerm
 	}
-	p := principal(r)
-	if p == nil || !auth.Allowed(p.User, perm) {
+	if !principal(r).Can(perm) {
 		return apiv1.Errorf(apiv1.CodePermissionDenied, "%s is required for %s credentials", perm, kind)
 	}
 	return nil
@@ -59,6 +59,16 @@ func (s *Service) reauth(r *http.Request, re apiv1.CredentialReauth) (string, er
 	return s.opts.Reauth(r, re.Password, re.Code)
 }
 
+// Reauthenticate confirms the caller of r with a fresh password (and MFA
+// code) for consumer flows that store credentials later (card ST3 origin
+// credential import); it returns the factor used.
+func (s *Service) Reauthenticate(r *http.Request, re apiv1.CredentialReauth) (string, error) {
+	return s.reauth(r, re)
+}
+
+// Allowed reports whether r's principal may read (or edit) kind.
+func (s *Service) Allowed(r *http.Request, kind string, edit bool) error { return s.allowed(r, kind, edit) }
+
 func writeRev(w http.ResponseWriter, status int, e apiv1.StoredCredential) {
 	w.Header().Set("ETag", apiv1.ETag(e.Revision))
 	httpapi.WriteJSON(w, status, e)
@@ -67,7 +77,9 @@ func writeRev(w http.ResponseWriter, status int, e apiv1.StoredCredential) {
 // Routes registers the stored-credential API (session + CSRF behind
 // auth.Service.Protect). Every route needs cluster.read; each kind then
 // requires its own read/edit grant. Create and rotate also need a fresh
-// password (and MFA code when enabled) in the body.
+// password (and MFA code when enabled) in the body; API credentials and
+// MCP grants send no password and need credentials.secret_write instead
+// (auth.Service.Reauthenticate).
 //
 //	GET    /api/v1/credential-kinds               {"items": ["cloud.aws", ...]}
 //	GET    /api/v1/credentials?kind=              Page[eridian.stored_credential/v1]
@@ -76,6 +88,9 @@ func writeRev(w http.ResponseWriter, status int, e apiv1.StoredCredential) {
 //	POST   /api/v1/credentials/test               eridian.stored_credential_test/v1 -> eridian.credential_check/v1
 //	POST   /api/v1/credentials/{id}/rotate        eridian.stored_credential_rotation/v1, If-Match
 //	DELETE /api/v1/credentials/{id}               If-Match; refused while in use
+//	GET    /api/v1/credentials/{id}/options       eridian.credential_options/v1 + ETag (v32)
+//	PATCH  /api/v1/credentials/{id}/options       eridian.credential_options_update/v1, If-Match (kind edit grant;
+//	                                              no re-authentication: no secret passes; API credentials may call it)
 //
 // Secret data is write-only: no response, event or log carries it.
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
@@ -203,5 +218,48 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+	h("GET /api/v1/credentials/{id}/options", func(w http.ResponseWriter, r *http.Request) {
+		e, err := s.Get(r.Context(), r.PathValue("id"))
+		if err == nil {
+			err = s.allowed(r, e.Kind, false)
+		}
+		var o apiv1.CredentialOptions
+		if err == nil {
+			o, err = s.Options(r.Context(), e.ID)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("ETag", apiv1.ETag(o.Revision))
+		httpapi.WriteJSON(w, http.StatusOK, o)
+	})
+	h("PATCH /api/v1/credentials/{id}/options", func(w http.ResponseWriter, r *http.Request) {
+		rev, err := ifMatch(r)
+		var req apiv1.CredentialOptionsUpdate
+		if err == nil {
+			err = readJSON(w, r, apiv1.SchemaCredentialOptionsUpdate, &req)
+		}
+		if err == nil {
+			err = req.Validate()
+		}
+		var e apiv1.StoredCredential
+		if err == nil {
+			e, err = s.Get(r.Context(), r.PathValue("id"))
+		}
+		if err == nil {
+			err = s.allowed(r, e.Kind, true)
+		}
+		var o apiv1.CredentialOptions
+		if err == nil {
+			o, err = s.UpdateOptions(r.Context(), principal(r).Actor(), e.ID, rev, req.Options)
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("ETag", apiv1.ETag(o.Revision))
+		httpapi.WriteJSON(w, http.StatusOK, o)
 	})
 }

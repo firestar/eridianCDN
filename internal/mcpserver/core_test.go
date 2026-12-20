@@ -264,6 +264,13 @@ func TestRegisterRefusesUnsafeTools(t *testing.T) {
 		"non-object": func(r *Registry) {
 			Register(r, ToolSpec{Name: "eridian_x", Description: "x", Group: GroupCore}, func(context.Context, *Call, string) (int, error) { return 0, nil })
 		},
+		"secret input not a property": func(r *Registry) {
+			Register(r, ToolSpec{Name: "eridian_x", Description: "x", Group: GroupCore, SecretInputs: []string{"secret_data"}}, noop)
+		},
+		"secret outside the marked input": func(r *Registry) {
+			Register(r, ToolSpec{Name: "eridian_x", Description: "x", Group: GroupCore, SecretInputs: []string{"name"}},
+				func(context.Context, *Call, withSecret) (struct{}, error) { return struct{}{}, nil })
+		},
 	} {
 		func() {
 			defer func() {
@@ -274,6 +281,14 @@ func TestRegisterRefusesUnsafeTools(t *testing.T) {
 			NewRegistry(reg)
 		}()
 	}
+	// The marked secret input is the only exception to the guard.
+	type secretIn struct {
+		SecretData map[string]any `json:"secret_data,omitempty"`
+	}
+	NewRegistry(func(r *Registry) {
+		Register(r, ToolSpec{Name: "eridian_store", Description: "x", Group: GroupCore, SecretInputs: []string{"secret_data"}},
+			func(context.Context, *Call, secretIn) (struct{}, error) { return struct{}{}, nil })
+	})
 	r := NewRegistry(func(r *Registry) {
 		Register(r, ToolSpec{Name: "eridian_safe", Description: "x", Group: GroupCore, Schema: PageSchema, Permissions: []string{"cluster.read"}}, noop)
 	})

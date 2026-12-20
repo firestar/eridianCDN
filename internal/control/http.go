@@ -104,6 +104,9 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 		for i := range hb.Listeners {
 			hb.Listeners[i].Address = ResolvePeerAddress(hb.Listeners[i].Address, r.RemoteAddr)
 		}
+		if s.opts.Observed != nil {
+			s.opts.Observed(r.Context(), n, hb, r.RemoteAddr)
+		}
 		resp, err := s.Exchange(r.Context(), n, hb)
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -114,6 +117,8 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 		}
 		httpapi.WriteJSON(w, http.StatusOK, resp)
 	})))
+	// Stored origin credentials for edges (card ST3).
+	s.nodeOriginRoutes(mux, na, from)
 }
 
 // ResolvePeerAddress fills in the host of a bare ":port" peer address

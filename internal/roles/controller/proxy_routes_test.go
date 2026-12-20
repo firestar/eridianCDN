@@ -110,6 +110,35 @@ func TestProxyServicesAndScopedPurge(t *testing.T) {
 	if err != nil || c.Seq != 69 || c.Floor != 5 || len(c.Purges) != apiv1.MaxRetainedPurges || c.Purges[0].Seq != 6 {
 		t.Fatalf("retention: seq %d floor %d n %d (%v)", c.Seq, c.Floor, len(c.Purges), err)
 	}
+	// Dry run (card PG4): scope, next sequence and folding, writing nothing.
+	dry := func(c *apiCall, id, q string, req apiv1.CachePurgeRequest) reply {
+		req.Schema = apiv1.SchemaCachePurgeRequest
+		return c.do("POST", "/api/v1/services/"+id+"/purges?dry_run="+q, req, nil)
+	}
+	var pv apiv1.CachePurgePreview
+	if r = dry(owner, svcB.ID, "1", apiv1.CachePurgeRequest{All: true}); r.status != 200 {
+		t.Fatalf("dry run status %d %s", r.status, r.body)
+	}
+	decode(r, apiv1.SchemaCachePurgePreview, &pv)
+	if !pv.Applies || pv.Scope != apiv1.PurgeScopeAll || pv.CurrentSeq != 69 || pv.NextSeq != 70 || pv.Folded != apiv1.MaxRetainedPurges ||
+		pv.ServiceID != svcB.ID || len(pv.Summary) == 0 || len(pv.Warnings) != 0 {
+		t.Fatalf("dry run all: %+v", pv)
+	}
+	pv = apiv1.CachePurgePreview{}
+	decode(dry(owner, svcB.ID, "true", apiv1.CachePurgeRequest{Paths: []string{"/b/x.js", "/a/y.js"}}), apiv1.SchemaCachePurgePreview, &pv)
+	if pv.Scope != apiv1.PurgeScopePaths || pv.Paths[0] != "/a/y.js" || pv.Folded != 1 || pv.NextSeq != 70 {
+		t.Fatalf("dry run paths: %+v", pv)
+	}
+	pv = apiv1.CachePurgePreview{}
+	decode(dry(owner, plain.ID, "1", apiv1.CachePurgeRequest{All: true}), apiv1.SchemaCachePurgePreview, &pv)
+	if pv.Applies || pv.NextSeq != 0 || len(pv.Warnings) != 1 || !strings.Contains(pv.Warnings[0], "no cache policy") {
+		t.Fatalf("dry run uncached: %+v", pv)
+	}
+	dry(owner, svcB.ID, "1", apiv1.CachePurgeRequest{}).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	dry(owner, svcB.ID, "maybe", apiv1.CachePurgeRequest{All: true}).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	if c2, err := pub.ServiceCache(ctx, svcB.ID); err != nil || c2.Seq != c.Seq || c2.Revision != c.Revision || len(c2.Purges) != len(c.Purges) {
+		t.Fatalf("dry run changed purge state: %+v (%v)", c2, err)
+	}
 	decode(purge(owner, svcB.ID, apiv1.CachePurgeRequest{All: true}), apiv1.SchemaCachePurge, &p)
 	if c, _ = pub.ServiceCache(ctx, svcB.ID); c.Floor != 69 || len(c.Purges) != 1 || !c.Purges[0].All {
 		t.Fatalf("purge all: %+v", c)
@@ -132,6 +161,7 @@ func TestProxyServicesAndScopedPurge(t *testing.T) {
 		t.Fatalf("scoped purge seq %d", p.Seq)
 	}
 	purge(scoped, svcB.ID, apiv1.CachePurgeRequest{All: true}).expectErr(t, 404, apiv1.CodeNotFound)
+	dry(scoped, svcB.ID, "1", apiv1.CachePurgeRequest{All: true}).expectErr(t, 404, apiv1.CodeNotFound)
 	scoped.do("GET", "/api/v1/services/"+svcB.ID+"/purges", nil, nil).expectErr(t, 404, apiv1.CodeNotFound)
 	purge(scoped, plain.ID, apiv1.CachePurgeRequest{All: true}).expectErr(t, 404, apiv1.CodeNotFound)
 	var sc apiv1.ServiceCache

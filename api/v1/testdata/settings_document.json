@@ -1,0 +1,13 @@
+{
+  "schema": "eridian.settings_document/v1",
+  "scope": "cluster",
+  "revision": 2,
+  "values": {
+    "origins.allow_networks": [
+      "10.0.0.0/8"
+    ]
+  },
+  "note": "allow the lab network",
+  "updated_at": "2026-12-20T10:00:00Z",
+  "updated_by": "usr_04000000000000000000000004"
+}

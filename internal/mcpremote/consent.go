@@ -26,7 +26,7 @@ import (
 //	GET    /api/v1/me/mcp-grants              Page[eridian.mcp_grant/v1] (newest first)
 //	DELETE /api/v1/me/mcp-grants/{id}         revoke -> 204
 func (s *Service) Routes(mux *http.ServeMux) {
-	mux.Handle("POST /api/v1/oauth/authorization/check", session(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
+	mux.Handle("POST /api/v1/oauth/authorization/check", s.gate(session(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
 		var req apiv1.OAuthAuthorizationRequest
 		if err := readJSON(w, r, apiv1.SchemaOAuthAuthorizationRequest, &req); err != nil {
 			return err
@@ -37,8 +37,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		}
 		httpapi.WriteJSON(w, http.StatusOK, pr)
 		return nil
-	}))
-	mux.Handle("POST /api/v1/oauth/authorization", session(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
+	})))
+	mux.Handle("POST /api/v1/oauth/authorization", s.gate(session(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
 		var d apiv1.OAuthAuthorizationDecision
 		if err := readJSON(w, r, apiv1.SchemaOAuthAuthorizationDecision, &d); err != nil {
 			return err
@@ -48,6 +48,18 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			return err
 		}
 		httpapi.WriteJSON(w, http.StatusOK, apiv1.OAuthAuthorizationResult{Schema: apiv1.SchemaOAuthAuthorizationResult, RedirectTo: to})
+		return nil
+	})))
+	// MCP status for the consent page and the console (card ST2): whether
+	// the endpoint is on and the live OAuth settings (no secrets).
+	mux.Handle("GET /api/v1/oauth/mcp-status", session(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
+		c := s.conf()
+		st := apiv1.MCPStatus{Schema: apiv1.SchemaMCPStatus, Enabled: c.Enabled, Resource: s.resource(), Issuer: s.issuer(),
+			DynamicRegistration: c.DynamicRegistrationEnabled(), Clients: len(c.Clients), AllowedOrigins: append([]string{}, c.AllowedOrigins...),
+			AccessTokenTTLSeconds: int64(c.AccessTTL().Seconds()), RefreshTokenTTLSeconds: int64(c.RefreshTTL().Seconds()),
+			CanEdit: auth.Allowed(p.User, auth.PermClusterEdit)}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, st)
 		return nil
 	}))
 	mux.Handle("GET /api/v1/me/mcp-grants", session(func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
@@ -120,7 +132,7 @@ func (s *Service) check(ctx context.Context, req apiv1.OAuthAuthorizationRequest
 	if req.RedirectURI == "" || !cl.redirectAllowed(req.RedirectURI) {
 		return nil, apiv1.NewError(apiv1.CodeInvalidArgument, "the redirect URI is not registered for this client; nothing was sent to it").WithField("redirect_uri")
 	}
-	c := &checked{client: cl, redirect: req.RedirectURI, resource: s.resource}
+	c := &checked{client: cl, redirect: req.RedirectURI, resource: s.resource()}
 	switch {
 	case req.ResponseType != "code":
 		c.fail = oerr(0, "unsupported_response_type", "response_type must be code")
@@ -128,8 +140,8 @@ func (s *Service) check(ctx context.Context, req apiv1.OAuthAuthorizationRequest
 		c.fail = oerr(0, "invalid_request", "PKCE with code_challenge_method S256 is required")
 	case !validVerifier(req.CodeChallenge):
 		c.fail = oerr(0, "invalid_request", "code_challenge is malformed")
-	case req.Resource != "" && !sameResource(req.Resource, s.resource):
-		c.fail = oerr(0, "invalid_target", "resource must be "+s.resource)
+	case req.Resource != "" && !sameResource(req.Resource, s.resource()):
+		c.fail = oerr(0, "invalid_target", "resource must be "+s.resource())
 	}
 	known := auth.GrantablePermissions()
 	for _, sc := range strings.Fields(req.Scope) {
@@ -156,7 +168,7 @@ func (s *Service) callback(redirect, state string, params url.Values) string {
 	if state != "" {
 		q.Set("state", state)
 	}
-	q.Set("iss", s.issuer)
+	q.Set("iss", s.issuer())
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -176,7 +188,7 @@ func (s *Service) prompt(ctx context.Context, p *auth.Principal, req apiv1.OAuth
 		return apiv1.OAuthAuthorizationPrompt{}, err
 	}
 	host, loop := redirectHost(c.redirect)
-	out := apiv1.OAuthAuthorizationPrompt{Schema: apiv1.SchemaOAuthAuthorizationPrompt, Resource: s.resource, User: p.User,
+	out := apiv1.OAuthAuthorizationPrompt{Schema: apiv1.SchemaOAuthAuthorizationPrompt, Resource: s.resource(), User: p.User,
 		Client: apiv1.OAuthClientInfo{ID: c.client.ID, Name: c.client.Name, Kind: c.client.Kind, RedirectURI: c.redirect,
 			RedirectHost: host, Loopback: loop}, Scopes: []apiv1.OAuthScopeChoice{}}
 	if c.fail != nil {

@@ -29,12 +29,23 @@ const token1 = "cprv_0000000000000000000000000g-1"
 func TestParseCredential(t *testing.T) {
 	ok := testCred("")
 	c, err := parseCredential(ok)
-	if err != nil || c.DiskSKU != DiskPremium || !c.publicIP() || len(c.VMSizes) != len(DefaultVMSizes) {
+	if err != nil || c.DiskSKU != DiskPremium || !c.publicIP() || len(c.VMSizes) != 0 || len(c.legacySizes()) != len(DefaultVMSizes) {
 		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	// DefaultVMSizes is no limit: without vm_sizes every size is allowed.
+	if !c.allowsSize("Standard_NC4as_T4_v3") {
+		t.Fatal("empty vm_sizes limits sizes")
+	}
+	// An uppercase tenant domain is accepted and lowercased.
+	up := cloud.Credential{Ref: "x", Data: []byte(strings.Replace(string(ok.Data), mockTenant, "Contoso.OnMicrosoft.COM", 1))}
+	if c, err := parseCredential(up); err != nil || c.TenantID != "contoso.onmicrosoft.com" {
+		t.Fatalf("uppercase tenant: %+v %v", c, err)
 	}
 	for _, extra := range []string{
 		`,"subscription_id":"not-a-guid"`, `,"locations":["West Europe"]`, `,"vm_sizes":["D2s"]`,
 		`,"disk_sku":"UltraSSD_LRS"`, `,"ssh_public_key":"not a key"`,
+		// Azure location names have no hyphens (west-europe is a typo of westeurope).
+		`,"locations":["west-europe"]`,
 	} {
 		if _, err := parseCredential(testCred(extra)); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition || !cloud.IsPermanent(err) {
 			t.Fatalf("%s: %v", extra, err)
@@ -62,13 +73,13 @@ func TestValidate(t *testing.T) {
 	}
 	// Denied actions are reported, not fatal.
 	m.set(func(m *mockAzure) {
-		m.denied = []string{"Microsoft.Compute/virtualMachines/delete", "Microsoft.Network/virtualNetworks/subnets/*"}
+		m.Denied = []string{"Microsoft.Compute/virtualMachines/delete", "Microsoft.Network/virtualNetworks/subnets/*"}
 	})
 	acc, err = m.provider().Validate(ctx, testCred(""))
 	if err != nil || len(acc.Missing) != 2 || !strings.Contains(acc.Missing[0], "virtualMachines/delete") || !strings.Contains(acc.Missing[1], "subnets/join") {
 		t.Fatalf("missing: %+v %v", acc, err)
 	}
-	m.set(func(m *mockAzure) { m.denied = nil })
+	m.set(func(m *mockAzure) { m.Denied = nil })
 	// A wrong secret is permanent and Entra ID's description is dropped.
 	bad := cloud.Credential{Ref: "bad", Data: []byte(strings.Replace(string(testCred("").Data), mockSecret, "wrong-secret-value-123", 1))}
 	_, err = m.provider().Validate(ctx, bad)
@@ -87,7 +98,7 @@ func TestValidate(t *testing.T) {
 	if _, err := m.provider().Validate(ctx, testCred(`,"subscription_id":"`+mockSub2+`"`)); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
 		t.Fatalf("unknown subscription: %v", err)
 	}
-	m.set(func(m *mockAzure) { m.subs = []string{mockSub, mockSub2} })
+	m.set(func(m *mockAzure) { m.Subs = []string{mockSub, mockSub2} })
 	if _, err := m.provider().Validate(ctx, testCred("")); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition || !strings.Contains(err.Error(), "subscription_id") {
 		t.Fatalf("ambiguous subscription: %v", err)
 	}
@@ -196,7 +207,7 @@ func template(t *testing.T, d *mockDeployment) map[string]map[string]any {
 func TestCreateFollowDelete(t *testing.T) {
 	ctx := context.Background()
 	m := newMock(t)
-	m.set(func(m *mockAzure) { m.deployPolls = 2; m.opPolls = 2 })
+	m.set(func(m *mockAzure) { m.DeployPolls = 2; m.OpPolls = 2 })
 	p := m.provider()
 	cred := testCred("")
 	inst, err := p.Create(ctx, cred, createReq(token1))
@@ -280,9 +291,9 @@ func TestCreateRetriesAndLostResponse(t *testing.T) {
 	ctx := context.Background()
 	m := newMock(t)
 	m.set(func(m *mockAzure) {
-		m.fail["PUT deployment"] = []mockFail{{429, "TooManyRequests", ""}}
-		m.lose["PUT deployment"] = 1
-		m.expire = 1
+		m.Fail["PUT deployment"] = []mockFail{{Status: 429, Code: "TooManyRequests", Detail: ""}}
+		m.Lose["PUT deployment"] = 1
+		m.Expire = 1
 	})
 	p := m.provider()
 	inst, err := p.Create(ctx, testCred(""), createReq(token1))
@@ -290,12 +301,12 @@ func TestCreateRetriesAndLostResponse(t *testing.T) {
 		t.Fatalf("create: %+v %v", inst, err)
 	}
 	// 429, lost answer, then 409 DeploymentActive: one deployment.
-	if m.count("PUT deployment") != 3 || len(m.deployments) != 1 {
-		t.Fatalf("PUTs %d, deployments %d", m.count("PUT deployment"), len(m.deployments))
+	if m.count("PUT deployment") != 3 || len(m.Deployments) != 1 {
+		t.Fatalf("PUTs %d, deployments %d", m.count("PUT deployment"), len(m.Deployments))
 	}
-	m.mu.Lock()
-	logins := m.logins
-	m.mu.Unlock()
+	m.Mu.Lock()
+	logins := m.Logins
+	m.Mu.Unlock()
 	if logins != 2 {
 		t.Fatalf("expired token was not refreshed: %d sign-ins", logins)
 	}
@@ -304,7 +315,7 @@ func TestCreateRetriesAndLostResponse(t *testing.T) {
 func TestFailedDeploymentRollback(t *testing.T) {
 	ctx := context.Background()
 	m := newMock(t)
-	m.set(func(m *mockAzure) { m.deployFail = []string{"AllocationFailed"} })
+	m.set(func(m *mockAzure) { m.DeployFail = []string{"AllocationFailed"} })
 	p := m.provider()
 	cred := testCred("")
 	name := "mrd-cprv-0000000000000000000000000g-1"
@@ -321,9 +332,9 @@ func TestFailedDeploymentRollback(t *testing.T) {
 	if g.State != cloud.InstanceFailed {
 		t.Fatalf("failed deployment: %+v", g)
 	}
-	// The failure left a public IP and NIC; Find still reports the server
-	// so cleanup can delete it.
-	if left := m.resourceNames(); strings.Join(left, " ") != "deployments/"+name+" networkinterfaces/"+name+"-nic publicipaddresses/"+name+"-ip" {
+	// The failure left a public IP, NIC and security group; Find still
+	// reports the server so cleanup can delete it.
+	if left := m.resourceNames(); strings.Join(left, " ") != "deployments/"+name+" networkinterfaces/"+name+"-nic networksecuritygroups/"+name+"-nsg publicipaddresses/"+name+"-ip" {
 		t.Fatalf("partial: %v", left)
 	}
 	if f, err := p.Find(ctx, cred, "westeurope", token1); err != nil || f == nil || f.State != cloud.InstanceFailed {
@@ -334,8 +345,8 @@ func TestFailedDeploymentRollback(t *testing.T) {
 	if _, err := p.Create(ctx, cred, createReq(token1)); err != nil {
 		t.Fatal(err)
 	}
-	if m.count("DELETE networkinterfaces") != 1 || m.count("DELETE publicipaddresses") != 1 || m.count("PUT deployment") != 2 {
-		t.Fatalf("rollback: nic %d ip %d puts %d", m.count("DELETE networkinterfaces"), m.count("DELETE publicipaddresses"), m.count("PUT deployment"))
+	if m.count("DELETE networkinterfaces") != 1 || m.count("DELETE publicipaddresses") != 1 || m.count("DELETE networksecuritygroups") != 1 || m.count("PUT deployment") != 2 {
+		t.Fatalf("rollback: nic %d ip %d nsg %d puts %d", m.count("DELETE networkinterfaces"), m.count("DELETE publicipaddresses"), m.count("DELETE networksecuritygroups"), m.count("PUT deployment"))
 	}
 	for g.State != cloud.InstanceRunning {
 		var err error
@@ -354,8 +365,8 @@ func TestRejectedDeploymentRollsBack(t *testing.T) {
 	name := "mrd-cprv-0000000000000000000000000g-1"
 	m.set(func(m *mockAzure) {
 		// A NIC left by an earlier crashed attempt.
-		m.resources[m.resPath("microsoft.network/networkinterfaces", name+"-nic")] = map[string]any{"name": name + "-nic"}
-		m.fail["PUT deployment"] = []mockFail{{400, "InvalidTemplateDeployment", "QuotaExceeded"}}
+		m.Resources[m.resPath("microsoft.network/networkinterfaces", name+"-nic")] = map[string]any{"name": name + "-nic"}
+		m.Fail["PUT deployment"] = []mockFail{{Status: 400, Code: "InvalidTemplateDeployment", Detail: "QuotaExceeded"}}
 	})
 	p := m.provider()
 	_, err := p.Create(ctx, testCred(""), createReq(token1))
@@ -370,7 +381,7 @@ func TestRejectedDeploymentRollsBack(t *testing.T) {
 func TestDeleteCancelsRunningDeployment(t *testing.T) {
 	ctx := context.Background()
 	m := newMock(t)
-	m.set(func(m *mockAzure) { m.deployPolls = 1000 })
+	m.set(func(m *mockAzure) { m.DeployPolls = 1000 })
 	p := m.provider()
 	cred := testCred("")
 	inst, err := p.Create(ctx, cred, createReq(token1))
@@ -394,7 +405,7 @@ func TestDeleteRetriesAndFailures(t *testing.T) {
 	for g, _ := p.Get(ctx, cred, "westeurope", inst.ID); g.State != cloud.InstanceRunning; g, _ = p.Get(ctx, cred, "westeurope", inst.ID) {
 	}
 	m.set(func(m *mockAzure) {
-		m.fail["DELETE virtualmachines"] = []mockFail{{429, "TooManyRequests", ""}, {500, "InternalServerError", ""}}
+		m.Fail["DELETE virtualmachines"] = []mockFail{{Status: 429, Code: "TooManyRequests", Detail: ""}, {Status: 500, Code: "InternalServerError", Detail: ""}}
 	})
 	if err := p.Delete(ctx, cred, "westeurope", inst.ID); err != nil || len(m.resourceNames()) != 0 {
 		t.Fatalf("delete with throttling: %v %v", err, m.resourceNames())
@@ -403,8 +414,10 @@ func TestDeleteRetriesAndFailures(t *testing.T) {
 	inst, _ = p.Create(ctx, cred, createReq("cprv_0000000000000000000000000g-2"))
 	for g, _ := p.Get(ctx, cred, "westeurope", inst.ID); g.State != cloud.InstanceRunning; g, _ = p.Get(ctx, cred, "westeurope", inst.ID) {
 	}
-	m.set(func(m *mockAzure) { m.opPolls = 0 })
-	m.set(func(m *mockAzure) { m.fail["DELETE virtualmachines"] = []mockFail{{409, "OperationNotAllowed", ""}} })
+	m.set(func(m *mockAzure) { m.OpPolls = 0 })
+	m.set(func(m *mockAzure) {
+		m.Fail["DELETE virtualmachines"] = []mockFail{{Status: 409, Code: "OperationNotAllowed", Detail: ""}}
+	})
 	if err := p.Delete(ctx, cred, "westeurope", inst.ID); err == nil || !cloud.IsPermanent(err) {
 		t.Fatalf("conflicting delete: %v", err)
 	}

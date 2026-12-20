@@ -30,6 +30,7 @@ import (
 	"eridian/internal/publish"
 	"eridian/internal/roles/controller"
 	"eridian/internal/routing"
+	"eridian/internal/secrets"
 	"eridian/internal/store"
 	"eridian/internal/tenancy"
 )
@@ -70,6 +71,7 @@ type fixture struct {
 	share string
 	lk    string
 	edge  string
+	st    *store.Store
 }
 
 type client struct {
@@ -131,8 +133,18 @@ func session(t *testing.T, base string, res []byte, hdr http.Header) *client {
 	return nil
 }
 
-func newFixture(t *testing.T) *fixture {
+// withAzure adds a fake provider registered as azure and the stored
+// credentials service (console-entered credentials; v32 options).
+func withAzure(c *fixtureCfg) { c.azure = true }
+
+type fixtureCfg struct{ azure bool }
+
+func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 	t.Helper()
+	var cfg fixtureCfg
+	for _, o := range opts {
+		o(&cfg)
+	}
 	ctx := context.Background()
 	dir := t.TempDir()
 	st, err := store.Open(ctx, filepath.Join(dir, store.FileName), store.Options{})
@@ -148,9 +160,26 @@ func newFixture(t *testing.T) *fixture {
 	must(t, os.WriteFile(credFile, []byte(`{"account":"acct-1","secret":"s3cret-fake"}`), 0o600))
 	fp := fake.New("s3cret-fake")
 	t.Cleanup(fp.Close)
+	providers := []cloud.Provider{fp}
+	var sec *secrets.Service
+	if cfg.azure {
+		az := fake.New("unused-azure-secret")
+		t.Cleanup(az.Close)
+		az.ProviderName = apiv1.CloudAzure
+		az.Accept = func(data []byte) (string, bool) {
+			var c apiv1.CloudAzureSecret
+			return "sub-azure-1", json.Unmarshal(data, &c) == nil && strings.HasPrefix(c.ClientSecret, "good-")
+		}
+		providers = append(providers, az)
+		sec = secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(dir, "controller", secrets.DirName),
+			Reauth: func(r *http.Request, pw, code string) (string, error) {
+				p, _ := auth.PrincipalFrom(r.Context())
+				return a.Reauthenticate(r.Context(), p, pw, code, auth.Client(r))
+			}})
+	}
 	cl := cloud.New(auth.Static(st), en, &config.Cloud{CallbackURL: "https://ctl.example.internal:7404",
 		Credentials: []config.CloudCredential{{Name: "fake-main", Provider: apiv1.CloudFake, File: credFile}}},
-		cloud.Options{Providers: []cloud.Provider{fp}, Poll: time.Hour, BootPoll: time.Hour, EnrollTimeout: time.Minute})
+		cloud.Options{Providers: providers, Secrets: sec, Poll: time.Hour, BootPoll: time.Hour, EnrollTimeout: time.Minute})
 	health := httpapi.NewHealth(apiv1.RoleController)
 	health.Set(apiv1.HealthOK)
 	srv := httptest.NewServer(controller.Handler(health, a, func(mux *http.ServeMux) {
@@ -161,11 +190,14 @@ func newFixture(t *testing.T) *fixture {
 		zr.Routes(mux, a)
 		en.Routes(mux, a)
 		cl.Routes(mux, a)
+		if sec != nil {
+			sec.Routes(mux, a)
+		}
 	}))
 	t.Cleanup(srv.Close)
 
 	f := &fixture{t: t, srv: srv, clk: newClock(), site: apiv1.NewID(apiv1.PrefixSite), share: apiv1.NewID(apiv1.PrefixShare),
-		lk: apiv1.NewID(apiv1.PrefixNode), edge: apiv1.NewID(apiv1.PrefixNode)}
+		lk: apiv1.NewID(apiv1.PrefixNode), edge: apiv1.NewID(apiv1.PrefixNode), st: st}
 	node := func(id, name string, role apiv1.Role, fp string) apiv1.NodeIdentity {
 		return apiv1.NodeIdentity{Schema: apiv1.SchemaNode, ID: id, Name: name, Hostname: name,
 			Fingerprint: "sha256:" + strings.Repeat(fp, 32), Platform: apiv1.Platform{OS: "linux", Arch: "amd64"},
@@ -356,7 +388,8 @@ func TestRegistration(t *testing.T) {
 	}
 	reader := f.connect(f.issue(f.owner, ownerPassword)) // default read-only grants
 	names := reader.tools()
-	for _, n := range []string{"eridian_delivery_services", "eridian_zones", "eridian_customers", "eridian_cloud_accounts", "eridian_zone_test"} {
+	for _, n := range []string{"eridian_delivery_services", "eridian_zones", "eridian_customers", "eridian_cloud_accounts", "eridian_zone_test",
+		"eridian_zone_route_preview", "eridian_delivery_rollout_preview"} {
 		if lacks(names, n) {
 			t.Errorf("reader lacks %s: %v", n, names)
 		}
@@ -724,7 +757,8 @@ func TestCloudProvisioning(t *testing.T) {
 
 	var ov mcpdelivery.CloudOverview
 	ed.call("eridian_cloud_accounts", nil, &ov)
-	if len(ov.Accounts) != 1 || len(ov.Providers) != 1 || strings.Contains(jsonOf(ov), "s3cret-fake") {
+	if len(ov.Accounts) != 1 || len(ov.Providers) != 1 || strings.Contains(jsonOf(ov), "s3cret-fake") ||
+		ov.Readiness == nil || ov.Readiness.Schema != apiv1.SchemaCloudReadiness || len(ov.Readiness.Checks) == 0 {
 		t.Fatalf("overview = %s", jsonOf(ov))
 	}
 	var ad mcpdelivery.CloudAccountDetail
@@ -746,6 +780,13 @@ func TestCloudProvisioning(t *testing.T) {
 		!strings.Contains(strings.Join(pv.Impact.Summary, " "), "$74.24 per month") {
 		t.Fatalf("provision preview = %+v %s", pv.Impact, pv.Preview)
 	}
+	// The inbound firewall (card CS7): in the estimate and as summary lines.
+	sum := strings.Join(pv.Impact.Summary, "\n")
+	if fw := pp.Estimate.Firewall; fw == nil || len(fw.Entries) != 2 || fw.Entries[1].Name != "eridian-nodes-edge" ||
+		!strings.Contains(sum, "inbound firewall: create security_group eridian-nodes-agent (vpc of edge-net): tcp 7401 from 0.0.0.0/0, ::/0 (open to the internet)") ||
+		!strings.Contains(sum, "tcp 7403") || !strings.Contains(sum, "kept when the servers are deleted") {
+		t.Fatalf("firewall preview = %s\n%s", sum, jsonOf(pp.Estimate.Firewall))
+	}
 	var list mcpserver.Page[apiv1.CloudProvision]
 	ed.call("eridian_cloud_provisions", nil, &list)
 	if len(list.Items) != 0 {
@@ -758,6 +799,11 @@ func TestCloudProvisioning(t *testing.T) {
 	if p.ID == "" || p.Quantity != 2 || p.Estimate.MonthlyUSDMicros != pp.Estimate.MonthlyUSDMicros ||
 		!strings.HasPrefix(p.IdempotencyKey, "mcp:") || len(p.Roles) != 2 {
 		t.Fatalf("provision = %s", jsonOf(p))
+	}
+	var st apiv1.CloudProvision
+	ed.call("eridian_cloud_provision_status", map[string]any{"provision_id": p.ID}, &st)
+	if st.Firewall == nil || len(st.Firewall.Entries) != 2 || st.Firewall.Entries[0].Ports[0] != 7401 || !st.Firewall.Entries[0].Public {
+		t.Fatalf("status firewall = %s", jsonOf(st.Firewall))
 	}
 	reason(t, ed.fail("eridian_cloud_provision", with(pa, "confirm", pv.Confirmation.Code)), apiv1.CodeFailedPrecondition, "confirmation_used")
 	// A re-spelled code (same bytes, different trailing padding bits) must

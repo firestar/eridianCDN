@@ -36,6 +36,7 @@ const (
 	SchemaServiceRollout      = "eridian.service_rollout/v1"
 	SchemaRolloutRequest      = "eridian.rollout_request/v1"
 	SchemaServiceDrift        = "eridian.service_drift/v1"
+	SchemaRolloutPlan         = "eridian.rollout_plan/v1"
 
 	MaxRolloutStages      = 10
 	MaxRolloutNodes       = 5000
@@ -300,6 +301,61 @@ func (r *RolloutRequest) Validate() error {
 	s := r.Strategy
 	s.Normalize()
 	return s.Validate()
+}
+
+// RolloutPlanNode is one node of a rollout plan dry run, in plan order.
+type RolloutPlanNode struct {
+	NodeID string `json:"node_id"`
+	Name   string `json:"name,omitempty"`
+	SiteID string `json:"site_id,omitempty"`
+	// Stage is the 0-based stage that releases the node.
+	Stage int `json:"stage"`
+	// Named: the node is listed in a stage's node_ids (a canary).
+	Named bool `json:"named,omitempty"`
+}
+
+// RolloutPlanStage counts one stage of a rollout plan dry run.
+type RolloutPlanStage struct {
+	Percent int `json:"percent"`
+	// Nodes the stage releases; Cumulative nodes released once it is.
+	Nodes      int `json:"nodes"`
+	Cumulative int `json:"cumulative"`
+}
+
+// RolloutPlan is a dry run of POST /api/v1/drafts/{id}/rollout
+// (eridian.rollout_plan/v1): the frozen node plan the rollout would get
+// with the same draft, fleet and strategy, computed by the same planner.
+// Nothing is stored. Blocked holds the first reason the rollout would be
+// refused (an error problem of the draft preview, or too many nodes).
+type RolloutPlan struct {
+	Schema        string `json:"schema"`
+	DraftID       string `json:"draft_id"`
+	DraftRevision uint64 `json:"draft_revision"`
+	ServiceID     string `json:"service_id"`
+	FromRevision  uint64 `json:"from_revision"`
+	ToRevision    uint64 `json:"to_revision"`
+	// Strategy is the request strategy with defaults filled.
+	Strategy RolloutStrategy    `json:"strategy"`
+	Valid    bool               `json:"valid"`
+	Blocked  string             `json:"blocked,omitempty"`
+	Stages   []RolloutPlanStage `json:"stages"`
+	Nodes    []RolloutPlanNode  `json:"nodes"`
+}
+
+// Validate checks RolloutPlan invariants.
+func (p *RolloutPlan) Validate() error {
+	if err := CheckSchema(p.Schema, SchemaRolloutPlan); err != nil {
+		return err
+	}
+	if len(p.Stages) != len(p.Strategy.Stages) {
+		return NewError(CodeInvalidArgument, "one stage count per strategy stage").WithField("stages")
+	}
+	for i, n := range p.Nodes {
+		if n.Stage < 0 || n.Stage >= len(p.Stages) {
+			return NewError(CodeInvalidArgument, "stage out of range").WithField(fmt.Sprintf("nodes[%d].stage", i))
+		}
+	}
+	return nil
 }
 
 // RolloutState is a rollout's lifecycle state.

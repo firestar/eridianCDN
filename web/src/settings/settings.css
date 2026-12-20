@@ -1,0 +1,240 @@
+/* Settings section (card ST1). Tokens from styles.css :root. */
+
+.set-layout {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: var(--sp-4);
+  align-items: start;
+  min-width: 0;
+}
+.set-toc {
+  position: sticky;
+  top: var(--sp-4);
+}
+.set-toc ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.set-toc a {
+  display: block;
+  padding: var(--pad-control);
+  border-radius: var(--r-sm);
+  color: var(--nav-text);
+  text-decoration: none;
+}
+.set-toc a:hover {
+  background: var(--nav-hover);
+  color: var(--text-strong);
+}
+.set-main {
+  min-width: 0;
+}
+.set-desc {
+  margin: 0 0 var(--sp-3);
+}
+.set-keys {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--sp-3);
+}
+.set-key {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  min-width: 0;
+}
+.set-key-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.set-key-head code {
+  overflow-wrap: anywhere;
+}
+.set-help,
+.set-default {
+  margin: 0;
+}
+.set-default .mono,
+.set-shadow .mono,
+.set-key .mono {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.set-key textarea {
+  font-family: var(--mono);
+  width: 100%;
+  min-height: 72px;
+}
+.set-shadow {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  color: var(--text-soft);
+}
+.set-key-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+.set-source {
+  display: inline-flex;
+}
+.set-node-keys {
+  margin: 0 0 var(--sp-3);
+  padding-left: var(--sp-5);
+  display: grid;
+  gap: var(--sp-1);
+}
+.set-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.set-foot {
+
+/* Card ST2: object lists, re-authentication, test email. */
+.set-key-actions {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.set-objlist {
+  display: grid;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.set-objrow {
+  margin: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.set-objrow legend {
+  padding: 0 var(--sp-1);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.set-objfields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--sp-2) var(--sp-3);
+  min-width: 0;
+}
+.set-objfields input,
+.set-objfields select,
+.set-objfields textarea {
+  width: 100%;
+  min-width: 0;
+}
+.set-objlist > button {
+  justify-self: start;
+}
+.set-reauth {
+  display: grid;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+}
+.set-reauth p {
+  margin: 0;
+}
+.set-test-email {
+  margin-top: var(--sp-3);
+}
+.set-test-email .muted {
+  flex: 1 1 200px;
+}
+  padding: 0;
+}
+
+@media (max-width: 900px) {
+  .set-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .set-toc {
+    position: static;
+  }
+  .set-toc ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+  }
+  .set-toc a {
+    border: 1px solid var(--line);
+  }
+}
+
+/* Listen addresses (card ST5). */
+.set-listen-now {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--sp-2) var(--sp-4);
+  margin: 0 0 var(--sp-3);
+}
+.set-listen-now dt {
+  font-size: 0.8125rem;
+  color: var(--muted, inherit);
+}
+.set-listen-now dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.set-subhead {
+  font-size: 0.9375rem;
+  margin: var(--sp-4) 0 var(--sp-2);
+}
+.set-trial .set-subhead {
+  margin-top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: baseline;
+}
+.set-trial ul {
+  margin: 0 0 var(--sp-2);
+  padding-left: 1.2em;
+  overflow-wrap: anywhere;
+}
+.set-listen-checks {
+  list-style: none;
+  padding: 0;
+  margin: var(--sp-2) 0;
+  display: grid;
+  gap: var(--sp-1);
+}
+/* ST5 follow-up: controller and peer probes of a server listener trial. */
+.set-probes {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.set-breakglass {
+  margin-top: var(--sp-3);
+}
+.set-breakglass summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+.set-breakglass code {
+  overflow-wrap: anywhere;
+}

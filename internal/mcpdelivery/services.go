@@ -96,11 +96,26 @@ type PublishIn struct {
 	Confirm             string               `json:"confirm,omitempty"`
 }
 
+// RolloutPreviewIn asks which nodes each stage of a rollout of a draft
+// would release (card PG5); the strategy fields are publish's.
+type RolloutPreviewIn struct {
+	DraftID             string               `json:"draft_id" jsonschema:"draft to plan (sdr_...)"`
+	Stages              []apiv1.RolloutStage `json:"stages,omitempty" jsonschema:"cumulative stages ending at 100 percent; node_ids are canaries released first; default one stage of 100"`
+	Manual              bool                 `json:"manual,omitempty" jsonschema:"stages would advance only through eridian_delivery_rollout_action advance"`
+	BakeSeconds         int                  `json:"bake_seconds,omitempty" jsonschema:"wait after a complete stage before the next"`
+	StageTimeoutSeconds int                  `json:"stage_timeout_seconds,omitempty"`
+	MaxFailedNodes      int                  `json:"max_failed_nodes,omitempty" jsonschema:"failures tolerated before the rollout pauses"`
+	Disconnected        string               `json:"disconnected,omitempty" jsonschema:"skip (default) or wait for released nodes that are offline"`
+}
+
 // PublishPreview is what publishing a draft does.
 type PublishPreview struct {
 	Draft    apiv1.ServiceDraft    `json:"draft"`
 	Preview  apiv1.ServicePreview  `json:"preview"`
 	Strategy apiv1.RolloutStrategy `json:"strategy"`
+	// Plan is the controller's dry run of the rollout: the nodes each
+	// stage releases.
+	Plan apiv1.RolloutPlan `json:"plan"`
 }
 
 // RolloutActionIn acts on a service's rollout.
@@ -138,6 +153,8 @@ type PurgeIn struct {
 type PurgePreview struct {
 	Service apiv1.Service           `json:"service"`
 	Request apiv1.CachePurgeRequest `json:"request"`
+	// Effect is the controller's dry run (scope, next sequence, folding).
+	Effect apiv1.CachePurgePreview `json:"effect"`
 }
 
 // ---- registration ----
@@ -207,6 +224,26 @@ func (m *module) services(r *mcpserver.Registry) {
 				return Deleted{}, err
 			}
 			return Deleted{Kind: string(apiv1.ResourceServiceDraft), ID: d.ID, Deleted: true}, nil
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_rollout_preview", Title: "Preview rollout stages", Group: g,
+		Permissions: []string{permServiceRead}, ReadOnly: true,
+		Description: "Dry-run a staged rollout of a draft with a strategy (stages with percentages and canary node_ids, manual or bake " +
+			"seconds, stage timeout, failure tolerance, offline-node policy): the frozen node plan the rollout would get, computed by the " +
+			"controller's planner from the current fleet. Returns per stage the nodes it releases and the cumulative count, each node's " +
+			"stage (named canaries marked), and valid=false with blocked=<reason> when publishing would be refused. Nothing is stored; " +
+			"publish with eridian_delivery_publish using the same strategy.",
+		Schema: enumOf("disconnected", string(apiv1.DisconnectedSkip), string(apiv1.DisconnectedWait))},
+		func(ctx context.Context, c *mcpserver.Call, in RolloutPreviewIn) (apiv1.RolloutPlan, error) {
+			if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
+				return apiv1.RolloutPlan{}, err
+			}
+			p := PublishIn{Stages: in.Stages, Manual: in.Manual, BakeSeconds: in.BakeSeconds, StageTimeoutSeconds: in.StageTimeoutSeconds,
+				MaxFailedNodes: in.MaxFailedNodes, Disconnected: in.Disconnected}
+			strat, err := p.strategy()
+			if err != nil {
+				return apiv1.RolloutPlan{}, err
+			}
+			return rolloutPlan(ctx, c, in.DraftID, strat)
 		})
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_publish", Title: "Publish a draft", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
@@ -506,6 +543,15 @@ func (m *module) publish(ctx context.Context, c *mcpserver.Call, in PublishIn) (
 	if s.ServingAfter == 0 {
 		imp.Warnings = append(imp.Warnings, "no node will serve the service after this change")
 	}
+	// The controller's dry run of the rollout: which nodes each stage releases.
+	rp, err := rolloutPlan(ctx, c, d.ID, strat)
+	if err != nil {
+		return out{}, err
+	}
+	imp.Summary = append(imp.Summary, "stages: "+describeStages(rp))
+	if rp.Blocked != "" {
+		imp.Warnings = append(imp.Warnings, "the controller would refuse this rollout: "+rp.Blocked)
+	}
 	// Bound in node order: the preview's order is not part of the impact.
 	tg := make([]string, len(pv.Targets))
 	for i, t := range pv.Targets {
@@ -515,14 +561,44 @@ func (m *module) publish(ctx context.Context, c *mcpserver.Call, in PublishIn) (
 	changes := slices.Clone(pv.Changes)
 	slices.Sort(changes)
 	return run(ctx, m, c, in.Confirm, plan[PublishPreview, apiv1.ServiceRollout]{
-		impact: imp, preview: PublishPreview{Draft: d, Preview: pv, Strategy: strat},
-		bind: []any{d.ID, d.Revision, pv.ServiceID, pv.CurrentRevision, changes, pv.Summary, tg, strat},
+		impact: imp, preview: PublishPreview{Draft: d, Preview: pv, Strategy: strat, Plan: rp},
+		bind: []any{d.ID, d.Revision, pv.ServiceID, pv.CurrentRevision, changes, pv.Summary, tg, strat, rp.Stages},
 		apply: func(ctx context.Context, _ string) (apiv1.ServiceRollout, error) {
 			var ro apiv1.ServiceRollout
 			err := post(ctx, c, "/api/v1/drafts/"+esc(d.ID)+"/rollout", d.Revision,
 				apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: strat}, &ro)
 			return ro, err
 		}})
+}
+
+// rolloutPlan asks the controller which nodes each stage of a rollout of
+// draft id with strat would release (nothing is stored).
+func rolloutPlan(ctx context.Context, c *mcpserver.Call, id string, strat apiv1.RolloutStrategy) (apiv1.RolloutPlan, error) {
+	var p apiv1.RolloutPlan
+	err := post(ctx, c, "/api/v1/drafts/"+esc(id)+"/rollout/preview", 0,
+		apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: strat}, &p)
+	if err == nil && p.Nodes == nil {
+		p.Nodes = []apiv1.RolloutPlanNode{}
+	}
+	return p, err
+}
+
+// describeStages renders a plan's stage cuts, e.g.
+// "10% releases 1 node (1 of 8) -> 100% releases 7 nodes (8 of 8)".
+func describeStages(p apiv1.RolloutPlan) string {
+	total := len(p.Nodes)
+	parts := make([]string, len(p.Stages))
+	for i, st := range p.Stages {
+		noun := "nodes"
+		if st.Nodes == 1 {
+			noun = "node"
+		}
+		parts[i] = fmt.Sprintf("%d%% releases %d %s (%d of %d)", st.Percent, st.Nodes, noun, st.Cumulative, total)
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, " -> ")
 }
 
 func orDash(s []string) []string {
@@ -665,20 +741,18 @@ func (m *module) purge(ctx context.Context, c *mcpserver.Call, in PurgeIn) (Chan
 	if err := get(ctx, c, p, nil, &sv); err != nil {
 		return out{}, err
 	}
-	scope := fmt.Sprintf("%d paths and %d prefixes", len(req.Paths), len(req.Prefixes))
-	if req.All {
-		scope = "every cached entry"
+	// The controller's dry run (publish.PreviewPurge) is the one source of
+	// the impact text, shared with the console (card PG4).
+	var dry apiv1.CachePurgePreview
+	if err := c.Controller.Call(ctx, mcpserver.Request{Method: http.MethodPost, Path: p + "/purges",
+		Query: url.Values{"dry_run": {"1"}}, Body: req}, &dry); err != nil {
+		return out{}, err
 	}
 	imp := Impact{Action: "purge the edge cache of " + sv.ID + " (" + sv.Name + ")", Disruptive: true,
-		Summary: []string{"invalidates " + scope + " on every edge serving " + strings.Join(sv.Domains, ", "),
-			"the next requests are fetched from the origin again (higher origin load and latency until the cache refills)"}}
-	if !sv.Origin.IsProxy() {
-		imp.Warnings = append(imp.Warnings, "this service serves a share folder, which edges do not cache; the purge has no effect on delivery")
-	}
-	slices.Sort(req.Paths)
-	slices.Sort(req.Prefixes)
+		Summary: dry.Summary, Warnings: dry.Warnings}
+	req.Paths, req.Prefixes = dry.Paths, dry.Prefixes
 	return run(ctx, m, c, in.Confirm, plan[PurgePreview, apiv1.CachePurge]{
-		impact: imp, preview: PurgePreview{Service: sv, Request: req},
+		impact: imp, preview: PurgePreview{Service: sv, Request: req, Effect: dry},
 		bind: []any{sv.ID, sv.Revision, req},
 		apply: func(ctx context.Context, _ string) (apiv1.CachePurge, error) {
 			var res apiv1.CachePurge

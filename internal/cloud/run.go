@@ -14,7 +14,8 @@ import (
 func (s *Service) worker(ctx context.Context, n int) {
 	owner := fmt.Sprintf("cloud/%d", n)
 	for {
-		if st := s.src.Store(); st != nil {
+		// Workers above the live concurrency idle (card ST2 pool resize).
+		if st := s.src.Store(); st != nil && n < s.concurrency() {
 			job, err := st.Claim(ctx, owner, s.opts.Lease, JobProvision, JobCleanup)
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("claim cloud job", "err", err)
@@ -239,7 +240,7 @@ func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv a
 	inst, err := pr.Create(cctx, cred, CreateRequest{
 		Token: token, Name: sv.Name, Region: p.Region, Image: p.Image, Size: p.Size, Network: p.Network, DiskGiB: p.DiskGiB,
 		Tags:      map[string]string{"eridian-provision": p.ID, "eridian-server": sv.Name, "eridian-account": p.AccountID},
-		Bootstrap: Bootstrap{CallbackURL: s.cfg.CallbackURL, Token: inv.Token, NodeName: sv.Name, Roles: p.Roles, Packages: s.packages()},
+		Bootstrap: Bootstrap{CallbackURL: s.conf().CallbackURL, Token: inv.Token, NodeName: sv.Name, Roles: p.Roles, Packages: s.packages()},
 	})
 	cancel()
 	if err != nil {

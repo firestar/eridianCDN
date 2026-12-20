@@ -16,14 +16,24 @@ var hostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?$
 // tokenRe is the invitation token alphabet (enroll.Token.String).
 var tokenRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,512}$`)
 
+// listen returns node_listen and public_url in effect (card ST5: they
+// may change at run time).
+func (s *Service) listen() (nodeListen, publicURL string) {
+	if s.opts.Live != nil {
+		return s.opts.Live()
+	}
+	return s.opts.NodeListen, s.opts.PublicURL
+}
+
 // controllerURL suggests the https node-listener URL other hosts should
 // use: node_listen's host when it is a specific address, else public_url's
 // host, else the host the console was opened with.
 func (s *Service) controllerURL(reqHost string) string {
-	if s.opts.NodeListen == "" {
+	nodeListen, publicURL := s.listen()
+	if nodeListen == "" {
 		return ""
 	}
-	h, port, err := net.SplitHostPort(s.opts.NodeListen)
+	h, port, err := net.SplitHostPort(nodeListen)
 	if err != nil {
 		return ""
 	}
@@ -32,7 +42,7 @@ func (s *Service) controllerURL(reqHost string) string {
 		return "https://" + net.JoinHostPort(h, port)
 	}
 	name := ""
-	if u, err := url.Parse(s.opts.PublicURL); err == nil {
+	if u, err := url.Parse(publicURL); err == nil {
 		name = u.Hostname()
 	}
 	if name == "" {

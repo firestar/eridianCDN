@@ -146,6 +146,10 @@ func (k ConfigKey) clone() ConfigKey {
 	return k
 }
 
+// azureOptionsAvail is where Azure credential server options are set (v32).
+const azureOptionsAvail = "Console Cloud accounts → Azure account → Server options → Edit options; API GET/PATCH " +
+	"/api/v1/credentials/{id}/options (cluster.read / cluster.edit, If-Match; no secret passes); MCP eridian_cloud_account_options."
+
 // Source files the keys were checked against.
 const (
 	srcConfig      = "internal/config/config.go"
@@ -159,6 +163,9 @@ const (
 	srcCLI         = "internal/cli/cli.go"
 	srcTransport   = "api/v1/transport.go"
 	srcAgentSet    = "api/v1/agent_settings.go"
+	srcCloudSet    = "api/v1/cloud_catalog.go"
+	srcCloudCred   = "api/v1/cloud.go"
+	srcSettings    = "api/v1/cluster_settings.go"
 	srcReplicator  = "internal/transfer/replicator.go"
 	srcPostinst    = "packaging/linux/postinst.sh"
 	srcPackaging   = "packaging/linux/README.md"
@@ -194,7 +201,7 @@ const (
 // configKeys is the catalog. Order: file keys in document order, then
 // cluster, group/server, environment, installer and flag settings.
 func configKeys() []ConfigKey {
-	return []ConfigKey{
+	return append([]ConfigKey{
 		// --- top level ---
 		{Key: "schema", Scope: ScopeFile, Type: "string", Summary: "Configuration format identifier.",
 			Values: `exactly "eridian.config/v1"`, Required: "always", Apply: ApplyRestart,
@@ -293,6 +300,8 @@ func configKeys() []ConfigKey {
 		{Key: "controller.remote_enroll.targets[].credential", Scope: ScopeFile, Type: "string", Summary: "Name of a remote_enroll credential.",
 			Values:   "ssh targets: an ssh_key or ssh_password credential; winrm targets: winrm_basic; agent targets: none",
 			Required: "for ssh and winrm targets", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
+		{Key: "controller.remote_enroll.targets[].user", Scope: ScopeFile, Type: "string", Summary: "User to log in as; overrides the credential's user (needed with stored credentials that carry none).",
+			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
 		{Key: "controller.remote_enroll.targets[].os", Scope: ScopeFile, Type: "enum", Summary: "Expected platform OS, checked on the host.",
 			Enum: []string{"linux", "windows"}, Values: "set together with arch; ssh targets: linux; winrm targets: windows",
 			Roles: roleController, Apply: ApplyRestart, Sources: []string{srcRemote}},
@@ -311,8 +320,10 @@ func configKeys() []ConfigKey {
 		// proxy origins on the controller
 		{Key: "controller.allow_origin_networks", Scope: ScopeFile, Type: "list", Summary: "Non-public networks proxy service endpoints may name by IP literal.",
 			Values: "CIDR prefixes", DefaultNote: "None: only public addresses.", Roles: roleController, Apply: ApplyRestart,
+			Precedence:   "Seed only: imported once into the cluster setting settings.origins.allow_networks on the first controller start after upgrade; afterwards the console/API value wins and this value is kept for downgrade.",
+			OverriddenBy: []string{"settings.origins.allow_networks"},
 			Interactions: "Edges enforce their own edge.allow_origin_networks when they connect; both must allow a private origin.",
-			Example:      `["10.20.0.0/16"]`, Related: []string{"edge.allow_origin_networks", "proxy-origins"}, Sources: []string{srcConfig}},
+			Example:      `["10.20.0.0/16"]`, Related: []string{"edge.allow_origin_networks", "proxy-origins", "settings.origins.allow_networks"}, Sources: []string{srcConfig}},
 		{Key: "controller.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Binds proxy object-storage credential_ref names (the edges' edge.origin_credentials) to the customers whose services may use them. Names only; key files stay on the edges.",
 			DefaultNote: "Unlisted names, or names with no customers, are operator credentials usable only by unowned services.",
 			Roles:       roleController, Apply: ApplyRestart, Related: []string{"edge.origin_credentials", "proxy-origins"}, Sources: []string{srcConfig}},
@@ -507,7 +518,7 @@ func configKeys() []ConfigKey {
 		{Key: "edge.allow_origin_networks", Scope: ScopeFile, Type: "list", Summary: "Non-public networks this edge may connect to for proxy origins; public addresses are always allowed, loopback/private/link-local only when listed.",
 			Values: "CIDR prefixes", DefaultNote: "None.", Roles: roleEdge, Apply: ApplyRestart,
 			Related: []string{"controller.allow_origin_networks", "proxy-origins"}, Sources: []string{srcConfig}},
-		{Key: "edge.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Resolve object-storage credential_ref names to local key files. Secrets never go to the controller.",
+		{Key: "edge.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Legacy: object-storage credential_ref names resolved to local key files. Prefer stored origin credentials (kind origin.s3, Delivery > Origins; card ST3), pushed to serving edges only; import file credentials from the edge.",
 			Roles: roleEdge, Apply: ApplyPerUse, ApplyNote: "Key files are re-read when they change (rotation needs no restart).",
 			Related: []string{"controller.origin_credentials", "proxy-origins"}, Sources: []string{srcConfig, srcOriginNet}},
 		{Key: "edge.origin_credentials[].name", Scope: ScopeFile, Type: "string", Summary: "credential_ref name.",
@@ -548,6 +559,40 @@ func configKeys() []ConfigKey {
 		{Key: "transport.note", Scope: ScopeCluster, Type: "string", Summary: "Why a transport change was made; recorded in the history (up to 20 earlier versions kept for rollback).",
 			Values: "at most 256 printable characters", Apply: ApplyLive, Related: []string{"transport-settings"}, Sources: []string{srcTransport}},
 
+		// --- runtime settings (card ST1) ---
+		{Key: "settings.origins.allow_networks", Scope: ScopeCluster, Type: "list", Summary: "Non-public networks (CIDR) proxy service endpoints may name by IP literal.",
+			Values: "up to 64 CIDR prefixes (masked, deduplicated)", Default: "[]", Roles: roleController,
+			DefaultNote: "None: only public addresses. Seeded once from controller.allow_origin_networks on the first start after upgrade.",
+			Precedence:  "The cluster settings document wins; the file key is imported once (system:import) and is a seed only afterwards.",
+			Apply:       ApplyLive, ApplyNote: "Checked on the next service write; no restart.",
+			Availability: "Console Settings → Origins; API GET/PUT /api/v1/settings/cluster (cluster.read / cluster.edit, If-Match); " +
+				"MCP eridian_settings_get / eridian_settings_validate / eridian_settings_set.",
+			Related: []string{"runtime-settings", "controller.allow_origin_networks", "proxy-origins"}, Sources: []string{srcSettings}},
+
+		// --- cloud settings (card CS6) ---
+		cloudKey("high_cost_threshold_usd_micros", "A provision whose monthly estimate is above it needs an extra explicit confirmation (confirm_high_cost=true; console checkbox, MCP confirm_high_cost).",
+			"0-1000000000000000 (0 = every provision)", "1000000000", "micro-USD per month (1000000000 = $1,000)"),
+		cloudKey("catalog_ttl_seconds", "How long the controller caches each account's region list and each region's sizes, images and networks.",
+			"60-86400", "600", "seconds"),
+		cloudKey("price_ttl_seconds", "How long the controller caches each region's list prices; stale prices stay shown while they reload in the background.",
+			"600-604800", "86400", "seconds"),
+		{Key: "cloud_account.allowed_regions", Scope: ScopeCluster, Type: "list", Summary: "Per cloud account: regions it may use (names or patterns with *); others are listed unavailable (not_allowed).",
+			Values: "up to 256 entries of letters, digits, '.', '_', ':', '-', '*'; empty = every region", Roles: roleController, Apply: ApplyLive,
+			Availability: "Console Cloud accounts → account → Settings; API PUT /api/v1/cloud-accounts/{id}/settings (cluster.edit, If-Match); MCP eridian_cloud_account_settings.",
+			Related:      []string{"cloud-provisioning"}, Sources: []string{srcCloudSet}},
+		{Key: "cloud_account.allowed_sizes", Scope: ScopeCluster, Type: "list", Summary: "Per cloud account: instance types it may use (names or patterns with *, matched against the provider type); others are not offered or provisioned. The only size allow-list: AWS instance_types, Azure vm_sizes and GCP machine_types in credentials were moved here once and are no longer read.",
+			Values: "up to 256 entries of letters, digits, '.', '_', ':', '-', '*'; empty = every size", Roles: roleController, Apply: ApplyLive,
+			Availability: "Console Cloud accounts → account → Settings; API PUT /api/v1/cloud-accounts/{id}/settings (cluster.edit, If-Match); MCP eridian_cloud_account_settings.",
+			Related:      []string{"cloud-provisioning"}, Sources: []string{srcCloudSet}},
+		// --- Azure credential server options (v32) ---
+		{Key: "cloud_credential.azure.disk_sku", Scope: ScopeCluster, Type: "enum", Summary: "Per Azure stored credential: OS disk type of new servers (priced in estimates).",
+			Enum: append([]string(nil), apiv1.AzureDiskSKUs...), Default: "Premium_LRS", Roles: roleController, Apply: ApplyLive,
+			ApplyNote:    "Applies to servers provisioned afterwards; estimates use the new disk price at once.",
+			Availability: azureOptionsAvail, Related: []string{"cloud-provisioning"}, Sources: []string{srcCloudCred}},
+		{Key: "cloud_credential.azure.public_ip", Scope: ScopeCluster, Type: "bool", Summary: "Per Azure stored credential: give each new server a static public IPv4 (priced in estimates).",
+			Default: "true", Roles: roleController, Apply: ApplyLive,
+			ApplyNote:    "Applies to servers provisioned afterwards. Without it the controller callback URL must be reachable from the subnet.",
+			Availability: azureOptionsAvail, Related: []string{"cloud-provisioning"}, Sources: []string{srcCloudCred}},
 		// --- agent settings per group / server ---
 		agentKey("transfer_cap_mib_per_second", "Caps each incoming file transfer on the server; the lower of it and the share's per-transfer bandwidth applies.",
 			"1-10000 (empty = inherit)", "MiB per second (1 MiB = 1048576 bytes)",
@@ -564,6 +609,21 @@ func configKeys() []ConfigKey {
 			Precedence:  "server override → defaults group → server configuration file.",
 			Apply:       ApplyLive, Roles: roleAgent, Related: []string{"agent-settings"}, Sources: []string{srcAgentSet, srcArch}},
 
+		{Key: "agent_settings.values", Scope: ScopeGroupNode, Type: "object", Summary: "The other node settings keys (log.level, edge.cache_max_bytes, agent.advertise, ...) set by the cluster default record, a group or a server, by catalog key.",
+			Values:      "catalog key → value within the key's bounds (GET /api/v1/settings/node lists the keys); absent keys inherit",
+			DefaultNote: "Unset everywhere: the key's catalog default, or the server's configuration file value until it is imported.",
+			Precedence:  "server record → defaults group → cluster default record (node_defaults) → catalog default.",
+			Apply:       ApplyLive, Roles: roleNodes, Related: []string{"agent-settings", "runtime-settings"},
+			Availability: "Console server detail and Sites and groups; API /api/v1/settings/node, /api/v1/{groups,nodes}/{id}/agent-settings; " +
+				"MCP eridian_settings_set document node_defaults, group or server.",
+			Sources: []string{srcAgentSet}},
+		{Key: "agent_settings.imported", Scope: ScopeGroupNode, Type: "list", Summary: "Server records only, read-only: the keys imported once from the server's configuration file; the file is a seed only afterwards.",
+			Values: "set by the controller (at most 64 keys); never sent in a change", Apply: ApplyLive, Roles: roleNodes,
+			Related: []string{"agent-settings"}, Sources: []string{srcAgentSet}},
+		{Key: "agent_settings.note", Scope: ScopeGroupNode, Type: "string", Summary: "Why a node settings record was changed; recorded with the version (up to 20 earlier versions kept for rollback).",
+			Values: "at most 256 printable characters; never a setting", Apply: ApplyLive, Roles: roleNodes,
+			Availability: "API PUT/rollback of /api/v1/settings/node and /api/v1/{groups,nodes}/{id}/agent-settings; MCP note of eridian_settings_set / eridian_settings_rollback.",
+			Related:      []string{"agent-settings", "runtime-settings"}, Sources: []string{srcAgentSet}},
 		// --- environment ---
 		{Key: "env.ERIDIAN_CONFIG", Scope: ScopeEnv, Type: "path", Summary: "Configuration file path for every eridian command.",
 			Precedence:   "--config flag, else $ERIDIAN_CONFIG, else /etc/eridian/eridian.json (Linux) or C:\\ProgramData\\Eridian\\eridian.json (Windows).",
@@ -612,7 +672,41 @@ func configKeys() []ConfigKey {
 		{Key: "flag.--role", Scope: ScopeFlag, Type: "list", Summary: "Replaces the file's roles for run, enroll and config validate (repeatable or comma-separated).",
 			Enum: []string{"controller", "agent", "lookup", "edge"}, Precedence: "Wins over the file's roles list.", Apply: ApplyInvocation,
 			Related: []string{"roles"}, Sources: []string{srcCLI}},
+	}, controllerSettingKeys()...)
+}
+
+// controllerSettingKeys documents the controller cluster settings (card
+// ST2) from the catalog itself, so the guide never drifts from it.
+func controllerSettingKeys() []ConfigKey {
+	var out []ConfigKey
+	for _, k := range apiv1.ClusterSettingKeys() {
+		if k.Scope != apiv1.SettingsScopeCluster || k.Key == "origins.allow_networks" {
+			continue
+		}
+		typ := string(k.Type)
+		if k.Type == apiv1.SettingDuration {
+			typ = "duration string" // JSON text such as "30m"; Default is its JSON
+		}
+		ck := ConfigKey{Key: "settings." + k.Key, Scope: ScopeCluster, Type: typ, Summary: k.Title + ".",
+			Default: string(k.Default), Enum: k.Options, Roles: roleController, Apply: ApplyLive,
+			ApplyNote: "Controller services read the new value at once; no restart.",
+			Availability: "Console Settings → " + k.Section + "; API GET/PUT /api/v1/settings/cluster (cluster.read / cluster.edit, If-Match); " +
+				"MCP eridian_settings_get / eridian_settings_validate / eridian_settings_set.",
+			Related: []string{"runtime-settings"}, Sources: []string{srcSettings}}
+		if k.Help != "" {
+			ck.Summary = k.Title + ": " + k.Help
+		}
+		if k.FileKey != "" {
+			ck.DefaultNote = "Seeded once from " + k.FileKey + " on the first start after upgrade."
+			ck.Precedence = "The cluster settings document wins; the file key is imported once (system:import) and is a seed only afterwards."
+			ck.Related = append(ck.Related, k.FileKey)
+		}
+		if k.Reauth {
+			ck.Availability += " Trust/secret change: the console asks for your password; API credentials and MCP clients cannot change it."
+		}
+		out = append(out, ck)
 	}
+	return out
 }
 
 func transportKey(name, summary, values, def, unit, interactions, applyNote string) ConfigKey {
@@ -636,4 +730,14 @@ func agentKey(name, summary, values, unit, defNote, applyNote string) ConfigKey 
 		Apply:      ApplyLive, ApplyNote: applyNote,
 		Availability: "Console server detail → Agent settings, and Sites and groups → Agent defaults; API /api/v1/{groups|nodes}/{id}/agent-settings (cluster.read / cluster.edit, If-Match). Approved servers only.",
 		Related:      []string{"agent-settings"}, Sources: []string{srcAgentSet, srcArch}}
+}
+
+func cloudKey(name, summary, values, def, unit string) ConfigKey {
+	return ConfigKey{Key: "cloud_settings." + name, Scope: ScopeCluster, Type: "integer", Summary: summary,
+		Values: values, Default: def, Unit: unit, Roles: roleController,
+		DefaultNote: "Built-in value used until the cloud settings are first saved (revision 0).",
+		Apply:       ApplyLive, ApplyNote: "Applies to the next catalog request or estimate.",
+		Availability: "Console Cloud accounts → Cloud settings; API GET/PUT /api/v1/cloud-settings (cluster.read / cluster.edit, If-Match); " +
+			"MCP eridian_cloud_settings.",
+		Related: []string{"cloud-provisioning"}, Sources: []string{srcCloudSet}}
 }

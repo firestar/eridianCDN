@@ -19,7 +19,9 @@
 //
 // Secrets never appear in tool arguments (Register refuses input fields
 // named like secrets), results (any output holding a credential is
-// withheld) or logs (Secret redacts itself).
+// withheld) or logs (Secret redacts itself). The one exception is
+// ToolSpec.SecretInputs: write-only secret material a tool stores for the
+// user (stored-credential data), screened out of every result and error.
 package mcpserver
 
 import (
@@ -71,6 +73,14 @@ type ToolSpec struct {
 	// Schema adjusts the input schema inferred from the In type (bounds,
 	// enums, patterns, examples).
 	Schema func(in *jsonschema.Schema)
+	// SecretInputs names top-level input properties that carry secret
+	// material the tool writes and never reads back (card "ST4 gap: MCP
+	// create/rotate"). They are the only exception to the secret-name
+	// guard. Their values are never logged; a result or error that would
+	// contain one is withheld; input errors never echo them. The
+	// controller decides whether the caller may pass secrets
+	// (credentials.secret_write).
+	SecretInputs []string
 }
 
 // Handler is a typed tool implementation. Errors should be *apiv1.Error
@@ -210,8 +220,13 @@ func Register[In, Out any](r *Registry, spec ToolSpec, h Handler[In, Out]) {
 	if err != nil || in.Type != "object" {
 		panic(fmt.Sprintf("mcpserver: tool %q input must be a struct: %v", spec.Name, err))
 	}
-	if name := secretProperty(in); name != "" {
+	if name := secretPropertyExcept(in, spec.SecretInputs); name != "" {
 		panic(fmt.Sprintf("mcpserver: tool %q input field %q looks like a secret; secrets come only from the server environment", spec.Name, name))
+	}
+	for _, name := range spec.SecretInputs {
+		if in.Properties[name] == nil {
+			panic(fmt.Sprintf("mcpserver: tool %q secret input %q is not an input property", spec.Name, name))
+		}
 	}
 	if spec.Schema != nil {
 		spec.Schema(in)
@@ -273,11 +288,18 @@ func secretName(name string) bool {
 
 // secretProperty returns the first property (at any depth) named like a
 // secret.
-func secretProperty(s *jsonschema.Schema) string {
+func secretProperty(s *jsonschema.Schema) string { return secretPropertyExcept(s, nil) }
+
+// secretPropertyExcept is secretProperty skipping the top-level
+// properties in allowed (ToolSpec.SecretInputs) and everything inside them.
+func secretPropertyExcept(s *jsonschema.Schema, allowed []string) string {
 	if s == nil {
 		return ""
 	}
 	for name, p := range s.Properties {
+		if slices.Contains(allowed, name) {
+			continue
+		}
 		if secretName(name) {
 			return name
 		}
@@ -314,7 +336,7 @@ func (r *Registry) AddResource(spec ResourceSpec) {
 // require: those an API credential can be granted (docs/api-credentials.md).
 // team.manage and setup.manage are never grantable, so no tool needs them.
 var KnownPermissions = []string{"audit.read", "team.read", "cluster.read", "cluster.edit",
-	"customer.read", "customer.edit", "customer.manage", "service.read", "service.edit"}
+	"customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write"}
 
 // ToolInfo describes a registered tool for discovery.
 type ToolInfo struct {

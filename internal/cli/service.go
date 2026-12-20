@@ -11,6 +11,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
+	"eridian/internal/logx"
 	"eridian/internal/winsvc"
 )
 
@@ -192,7 +193,8 @@ func (a *App) serviceRun(ctx context.Context, path string) int {
 	}
 	if !winsvc.IsService() {
 		if runtime.GOOS == "windows" {
-			return a.runRoles(ctx, cfg, newLogger(a.Stderr, cfg.Log), true)
+			sw := logx.New(a.Stderr, cfg.Log.Level, cfg.Log.Format)
+			return a.runRoles(ctx, cfg, sw.Logger(), true, sw)
 		}
 		fmt.Fprintln(a.Stderr, "eridian service run: only available on Windows")
 		return ExitUsage
@@ -203,10 +205,11 @@ func (a *App) serviceRun(ctx context.Context, path string) int {
 		return ExitError
 	}
 	defer lf.Close()
-	log := newLogger(lf, cfg.Log)
+	sw := logx.New(lf, cfg.Log.Level, cfg.Log.Format)
+	log := sw.Logger()
 	code := ExitOK
 	err = winsvc.RunService(func(ctx context.Context) error {
-		if code = a.runRoles(ctx, cfg, log, false); code != ExitOK {
+		if code = a.runRoles(ctx, cfg, log, false, sw); code != ExitOK {
 			return fmt.Errorf("exit code %d", code)
 		}
 		return nil

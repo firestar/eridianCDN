@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
@@ -17,6 +18,8 @@ import (
 	"eridian/internal/enroll"
 	"eridian/internal/inventory"
 	"eridian/internal/lifecycle"
+	"eridian/internal/logx"
+	"eridian/internal/nodesettings"
 	"eridian/internal/publish"
 	"eridian/internal/roles/agent"
 	"eridian/internal/roles/controller"
@@ -57,15 +60,25 @@ func Prepare(cfg *config.Config) error {
 	return nil
 }
 
+// Live are process-wide targets of delivered node settings (card ST3):
+// the log switch (log.level/log.format) and the shutdown timeout in
+// seconds (shutdown_timeout_seconds; 0: the file's). Both optional.
+type Live struct {
+	Logs     *logx.Switch
+	Shutdown *atomic.Int64
+}
+
 // Build returns the services for every enabled role. Node processes (agent,
 // lookup, edge) also get one "node.enroll" service that keeps the node
 // identity current and one "node.control" service holding the control
-// stream; both start before the node roles and stop after them.
-func Build(cfg *config.Config, log *slog.Logger) ([]lifecycle.Service, error) {
+// stream; both start before the node roles and stop after them, plus the
+// "node.settings" applier (card ST3) last.
+func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Service, error) {
 	var (
 		out []lifecycle.Service
 		ctl *control.Agent
 		ec  *enroll.Client
+		ap  *nodesettings.Applier
 		// local is the agent's share folders; the edge serves from them.
 		local publish.LocalShares
 		// lookups answers zone lookups on the agent peer listener about
@@ -84,6 +97,20 @@ func Build(cfg *config.Config, log *slog.Logger) ([]lifecycle.Service, error) {
 		if r != apiv1.RoleController && ctl == nil {
 			ctl = agent.Control(cfg, ec, nlog)
 			out = append(out, lifecycle.Func{N: "node.enroll", F: ec.Run}, ctl)
+			// Card ST3: the file's node settings are reported as seeds and
+			// delivered values are applied live.
+			report := nodesettings.Report(cfg, nil)
+			ctl.Config = func() *apiv1.NodeConfigReport { return report }
+			ap = &nodesettings.Applier{Snapshots: ctl, Log: nlog.With("component", "node_settings")}
+			// Card ST5: listener addresses move as trials.
+			ap.Listeners = nodesettings.NewListeners(filepath.Join(cfg.DataDir, NodeDir), nlog.With("component", "listeners"))
+			ctl.ListenTrials = ap.Listeners.Reports
+			for _, l := range live {
+				ap.Logs, ap.Shutdown = l.Logs, l.Shutdown
+			}
+			if fp := agent.PeerAddress(cfg); fp != "" {
+				ap.PeerAddress, ap.FilePeerAddress = ctl.SetPeerAddress, fp
+			}
 			if cfg.AcceptEnrollment != nil {
 				// Preinstalled node waiting for a controller push (card 22).
 				out = append(out, agent.Acceptor(cfg, ec, nlog))
@@ -117,9 +144,15 @@ func Build(cfg *config.Config, log *slog.Logger) ([]lifecycle.Service, error) {
 		case apiv1.RoleLookup:
 			svcs = lookup.Services(cfg, ctl, ec, rlog)
 		case apiv1.RoleEdge:
-			svcs = edge.Services(cfg, ctl, local, lookups, rlog)
+			svcs = edge.Services(cfg, ctl, local, lookups, rlog, ap)
 		}
 		out = append(out, svcs...)
+	}
+	if ap != nil {
+		// Card ST5: node listeners move as trials; register every slot.
+		registerListeners(cfg, ctl, ap, out)
+		// Node settings (card ST3) apply after every role is wired.
+		out = append(out, ap)
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("no services for roles %v", cfg.Roles)

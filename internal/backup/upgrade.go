@@ -17,6 +17,7 @@ import (
 	"eridian/internal/enroll"
 	"eridian/internal/inventory"
 	"eridian/internal/store"
+	"eridian/internal/transfer"
 )
 
 // KeepPreUpgrade is how many automatic pre-upgrade archives are kept.
@@ -179,5 +180,42 @@ func checkNode(dataDir string, out *apiv1.UpgradeCheck) *apiv1.NodeUpgrade {
 			out.Problems = append(out.Problems, fmt.Sprintf("node index schema %d is newer than this build reads (%d); it is a cache: delete %s to rebuild it", nu.IndexVersion, inventory.SchemaVersion, idx))
 		}
 	}
+	checkTransferState(filepath.Join(dataDir, "node", transfer.StateFile), nu, out)
 	return nu
+}
+
+// checkTransferState reports the agent's replication state schema and its
+// pre-upgrade copies (node rollback, docs/backup-upgrade-recovery.md).
+func checkTransferState(path string, nu *apiv1.NodeUpgrade, out *apiv1.UpgradeCheck) {
+	nu.SupportedTransferStateVersion = transfer.StateVersion
+	copies, _ := filepath.Glob(path + ".pre-upgrade-v*")
+	for _, c := range copies {
+		if !strings.HasSuffix(c, ".tmp") {
+			nu.TransferStateCopies = append(nu.TransferStateCopies, c)
+		}
+	}
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	nu.TransferStatePresent = true
+	db, err := sql.Open("sqlite", path+"?_pragma=query_only(1)")
+	if err == nil {
+		err = db.QueryRow("PRAGMA user_version").Scan(&nu.TransferStateVersion)
+		db.Close()
+	}
+	switch v := nu.TransferStateVersion; {
+	case err != nil:
+		out.Problems = append(out.Problems, "node replication state: "+err.Error())
+	case v > transfer.StateVersion:
+		msg := fmt.Sprintf("node replication state schema %d is newer than this build reads (%d)", v, transfer.StateVersion)
+		if cp := transfer.PreUpgradeName(path, transfer.StateVersion); slices.Contains(nu.TransferStateCopies, cp) {
+			msg += fmt.Sprintf("; with the service stopped, move %s and its -wal/-shm files aside and copy %s to %s", path, cp, path)
+		} else {
+			msg += fmt.Sprintf("; no pre-upgrade copy at schema %d: move %s and its -wal/-shm files aside (rebuilt from peers; conflict records and decisions are lost)", transfer.StateVersion, path)
+		}
+		out.Problems = append(out.Problems, msg)
+	case v > 0 && v < transfer.StateVersion:
+		out.Notes = append(out.Notes, fmt.Sprintf("first agent start migrates the replication state from schema %d to %d after copying it to %s",
+			v, transfer.StateVersion, transfer.PreUpgradeName(path, v)))
+	}
 }

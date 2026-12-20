@@ -205,7 +205,9 @@ func want(routes []apiv1.NodeRoute) (map[string]string, map[string][2]string) {
 	for _, r := range routes {
 		for _, e := range r.Edges {
 			edges[e.NodeID] = e.Address
-			pairs[pairKey(e.NodeID, r.ShareID)] = [2]string{e.NodeID, r.ShareID}
+			if !r.Proxy { // proxy routes have no replica index (card PG4)
+				pairs[pairKey(e.NodeID, r.ShareID)] = [2]string{e.NodeID, r.ShareID}
+			}
 		}
 	}
 	return edges, pairs
@@ -595,12 +597,16 @@ func (l *Lookup) serve(w http.ResponseWriter, r *http.Request) {
 	if tok := r.Header.Get(apiv1.TraceHeader); tok != "" && l.Creds != nil {
 		if _, ca, self, ok := l.Creds.PeerCredentials(); ok {
 			if c, ok := parseTraceToken(ca, tok, requestHost(r.Host), r.URL.RequestURI(), l.now()); ok {
+				if c.Preview != "" {
+					l.preview(w, r, self, c.Preview) // card PG1, preview.go
+					return
+				}
 				if c.List {
 					l.list(w, r, self)
 					return
 				}
 				tr := &traceRec{t: apiv1.RouteTrace{Schema: apiv1.SchemaRouteTrace, LookupNodeID: self, Time: l.now().UTC(),
-					Host: requestHost(r.Host), Path: r.URL.RequestURI(), Simulated: c.Sim != nil}, sim: c.Sim}
+					Host: requestHost(r.Host), Path: r.URL.RequestURI(), Simulated: c.Sim != nil, SimVersion: c.Sim.version()}, sim: c.Sim}
 				if snap, ok := l.Snapshots.Snapshot(); ok {
 					tr.t.SnapshotRevision = snap.Revision
 				}
@@ -671,7 +677,12 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 		unavailable(w, "routing policy is stale: no controller contact within the policy lifetime")
 		return
 	}
-	key, dirOK, ok := l.resolve(rt, r.URL.Path, prefix)
+	// Proxy routes (card PG4) have no share to resolve against: the key is
+	// the request path and every serving edge can answer it.
+	key, dirOK, ok := r.URL.Path, true, true
+	if !rt.r.Proxy {
+		key, dirOK, ok = l.resolve(rt, r.URL.Path, prefix)
+	}
 	if !ok {
 		notFound(w, "not found")
 		return
@@ -679,11 +690,14 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 	if tr != nil {
 		tr.t.Key = key
 	}
-	holders, err := l.ix.holders(r.Context(), rt.r.ShareID, key)
-	if err != nil {
-		l.Log.Warn("replica index read failed", "err", err)
-		unavailable(w, "replica index is unavailable")
-		return
+	var holders map[string]bool
+	if !rt.r.Proxy {
+		var err error
+		if holders, err = l.ix.holders(r.Context(), rt.r.ShareID, key); err != nil {
+			l.Log.Warn("replica index read failed", "err", err)
+			unavailable(w, "replica index is unavailable")
+			return
+		}
 	}
 	target, status, msg := l.choose(t, rt, host, key, holders, dirOK, now, tr)
 	switch status {
@@ -799,7 +813,7 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 				}
 			}
 			dir, has := holders[e.NodeID]
-			has = has && (!dir || dirOK)
+			has = rt.r.Proxy || (has && (!dir || dirOK))
 			if has {
 				// Even an expired index shows the edge had the file: the
 				// answer is 503 (try again), never 404.
@@ -819,17 +833,18 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 			}
 			live := e.State == apiv1.TargetServing && h != nil && !h.probedAt.IsZero() &&
 				now.Sub(h.probedAt) <= l.HealthTTL && serving(h.status, rt.r.ServiceID)
-			if p == nil || p.synced.IsZero() {
+			// Proxy routes (card PG4) have no replica index: no index checks.
+			if !rt.r.Proxy && (p == nil || p.synced.IsZero()) {
 				reject(apiv1.RejectIndexUnknown, "")
 				pending = pending || live
 				continue // unknown index: no route, no proof of absence
 			}
-			if now.Sub(p.synced) > l.IndexTTL {
+			if !rt.r.Proxy && now.Sub(p.synced) > l.IndexTTL {
 				reject(apiv1.RejectIndexExpired, "")
 				pending = pending || live
 				continue // expired index: no route, no proof of absence
 			}
-			if sim.stale(e.NodeID) {
+			if !rt.r.Proxy && sim.stale(e.NodeID) {
 				reject(apiv1.RejectIndexExpired, "simulated: the replica index of this edge expired")
 				tc.Simulated = true
 				pending = pending || live
@@ -842,6 +857,11 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 			}
 			if e.State != apiv1.TargetServing {
 				reject(stateReason(e.State), "")
+				continue
+			}
+			if tr.drained(e.NodeID) {
+				reject(apiv1.RejectDraining, "preview: drained for this preview only")
+				tc.Simulated = true
 				continue
 			}
 			if h == nil || h.probedAt.IsZero() {
@@ -894,7 +914,7 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 			}
 			continue
 		}
-		c := l.pickEdge(rt, cands, key, tr != nil)
+		c := l.pickTraced(rt, cands, key, tr)
 		if tr != nil {
 			tr.selected(c.NodeID, zi > 0, rt, zones[zi+1:])
 		}
@@ -909,13 +929,15 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 				tc.Eligible, tc.Reason = true, ""
 			}
 		}
-		c := l.pickEdge(rt, lastCands, key, tr != nil)
+		c := l.pickTraced(rt, lastCands, key, tr)
 		if tr != nil {
 			tr.selected(c.NodeID, lastZone > 0, rt, nil)
 		}
 		return lastEdges[c.NodeID], http.StatusTemporaryRedirect, ""
 	}
 	switch {
+	case rt.r.Proxy:
+		return apiv1.RouteEdge{}, http.StatusServiceUnavailable, "no edge serving this proxy service is available"
 	case held:
 		return apiv1.RouteEdge{}, http.StatusServiceUnavailable, "no edge holding this file is available"
 	case !known:

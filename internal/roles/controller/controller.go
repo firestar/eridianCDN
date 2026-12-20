@@ -27,6 +27,7 @@ import (
 	"eridian/internal/cloud/aws"
 	"eridian/internal/cloud/azure"
 	"eridian/internal/cloud/gcp"
+	"eridian/internal/clustersettings"
 	"eridian/internal/config"
 	"eridian/internal/console"
 	"eridian/internal/control"
@@ -35,10 +36,13 @@ import (
 	"eridian/internal/fleet"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
+	"eridian/internal/listenctl"
+	"eridian/internal/listenslot"
 	"eridian/internal/linkpolicy"
 	"eridian/internal/mcpmodules"
 	"eridian/internal/mcpremote"
 	"eridian/internal/ops"
+	"eridian/internal/origincreds"
 	"eridian/internal/publish"
 	"eridian/internal/routing"
 	"eridian/internal/secrets"
@@ -137,6 +141,12 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	var crt *certs.Service
 	var opsSvc *ops.Service
 	var pub *publish.Service
+	var cset *clustersettings.Service
+	// Card ST3: node settings import and stored origin credentials.
+	var ags *agentsettings.Service
+	var oc *origincreds.Service
+	// Card ST5: listen addresses from the console.
+	var lsvc *listenctl.Service
 	// Fleet telemetry and directional link health (card 35): bounded
 	// local history next to the database.
 	tel := telemetry.New(telemetry.Options{Logger: log.With("component", "telemetry"),
@@ -160,11 +170,38 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		LinkPolicies: linkpolicy.Read,
 		// Group defaults and per-server agent settings (card 42b).
 		AgentSettings: agentsettings.Read,
+		// Runtime settings document revision and node values (card ST1).
+		Settings: clustersettings.Read,
+		// Controller listen addresses (card ST5): nodes learn the node
+		// listener URL first; heartbeats on a new listener count as
+		// reconnects and node listener trials are probed.
+		Endpoint: func() *apiv1.ControllerEndpoint { return lsvc.Endpoint() },
+		Observed: func(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.Heartbeat, remote string) {
+			lsvc.Observed(ctx, n, hb, remote)
+		},
+		// ST5 follow-up: other servers probe node listener trials.
+		ListenProbes: func(id string) []apiv1.ListenProbeRequest { return lsvc.ListenProbes(id) },
 		// Failed agent-side automation actions are notified (card 37b).
 		NodeActionDone: func(ctx context.Context, rec apiv1.NodeActionRecord) { opsSvc.NodeActionFinished(ctx, rec) },
 		// Stored services re-checked against the credential registry on
 		// every rebuild; refused specs are held and audited (card 26c).
 		OriginCredentials: cfg.Controller.CredentialRegistry(),
+		// Live registry: runtime setting origins.credentials (card ST2).
+		CredentialRegistry: func() map[string][]string {
+			if cset == nil {
+				return cfg.Controller.CredentialRegistry()
+			}
+			return cset.CredentialRegistry()
+		},
+		// Card ST3: configuration-file reports (seeds imported once, legacy
+		// roots as memberships) and stored origin credentials for edges.
+		ConfigReported: func(ctx context.Context, node string, rep apiv1.NodeConfigReport) {
+			(&ConfigImporter{Agent: ags, Shares: sh, Log: log.With("component", "node_settings")}).Reported(ctx, node, rep)
+		},
+		OriginCredentialKeys: func(ctx context.Context, id string) (apiv1.OriginKeys, error) { return oc.Keys(ctx, id) },
+		OriginCredentialImported: func(ctx context.Context, actor apiv1.Actor, factor string, up apiv1.OriginCredentialUpload) (string, error) {
+			return oc.Imported(ctx, actor, factor, up)
+		},
 		CredentialRefused: func(ctx context.Context, refused []publish.CredentialRefusal) {
 			if pub != nil {
 				pub.NoteRefusedCredentials(ctx, refused)
@@ -174,9 +211,21 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	trn := transport.New(st, transport.Options{Logger: log.With("component", "transport"), Changed: ctl.Notify, Acks: ctl.TransportAcks})
 	// Link policies (card 42c); slow thresholds feed link health.
 	lp := linkpolicy.New(st, linkpolicy.Options{Logger: log.With("component", "link_policy"), Changed: ctl.Notify, Thresholds: tel.SetSlowThresholds})
-	ags := agentsettings.New(st, agentsettings.Options{Logger: log.With("component", "agent_settings"), Changed: ctl.Notify,
-		Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds})
-	crt = certs.New(st, CertOptions(cfg, ctl, en, log))
+	// Runtime settings (card ST1): one versioned document, file values
+	// imported once, consumers read live values.
+	// Card ST2: controller sections (cloud, remote enrollment, ACME, SMTP,
+	// MCP, origin credential owners) are settings too; Base keeps the
+	// bootstrap values and deprecated file credentials; trust and secret
+	// changes need a fresh password.
+	cset = clustersettings.New(st, clustersettings.Options{Logger: log.With("component", "settings"), Changed: ctl.Notify,
+		Acks: ctl.SettingsAcks, FileSeed: clustersettings.FileSeed(cfg), Base: cfg.Controller,
+		Reauth: func(r *http.Request, password, code string) (string, error) {
+			p, _ := auth.PrincipalFrom(r.Context())
+			return a.Reauthenticate(r.Context(), p, password, code, auth.Client(r))
+		}})
+	ags = agentsettings.New(st, agentsettings.Options{Logger: log.With("component", "agent_settings"), Changed: ctl.Notify,
+		Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds, Config: ctl.NodeConfig})
+	crt = certs.New(st, CertOptions(cfg, ctl, en, log, cset.ACME))
 	ten = tenancy.New(st, tenancy.Options{Logger: log.With("component", "tenancy"), Changed: ctl.Notify})
 	// Live share transfer rates and stalled members (v25 console) come
 	// from telemetry.
@@ -184,10 +233,14 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		TransferRate: tel.ShareRate, MovedAt: tel.ShareMovedAt})
 	pubOpts := PublishOptions(ctl, log)
 	pubOpts.Tenancy = ten
-	// Proxy origins by IP literal (card 26); validated by config.Load.
+	// Proxy origins by IP literal (card 26): the live cluster setting
+	// origins.allow_networks (card ST1), seeded from the file.
 	pubOpts.AllowOriginNetworks, _ = apiv1.ParseOriginNetworks(cfg.Controller.AllowOriginNetworks)
-	// Origin credential owners (card 26b); validated by config.Load.
+	pubOpts.OriginNetworks = cset.OriginNetworks
+	// Origin credential owners (card 26b): live setting origins.credentials
+	// (card ST2), seeded from the file.
 	pubOpts.OriginCredentials = cfg.Controller.CredentialRegistry()
+	pubOpts.CredentialRegistry = cset.CredentialRegistry
 	// Live service rates (v25 console) come from telemetry.
 	pubOpts.Rate = tel.ServiceRate
 	pub = publish.New(st, pubOpts)
@@ -196,8 +249,9 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	zr := routing.New(st, routing.Options{Logger: log.With("component", "routing"), Changed: ctl.Notify,
 		TraceSigner: func() (crypto.Signer, error) { return en.CA() }})
 	wiz := setup.New(st, setup.Options{Logger: log.With("component", "setup"), Enroll: en, Shares: sh, Local: local,
-		LocalInfo: LocalNodeInfo(cfg), NodeListen: cfg.Controller.NodeListen, PublicURL: cfg.Controller.PublicURL})
-	rem := remote.New(st, en, cfg.Controller.RemoteEnroll, remote.Options{Logger: log.With("component", "remote_enroll")})
+		LocalInfo: LocalNodeInfo(cfg), NodeListen: cfg.Controller.NodeListen, PublicURL: cfg.Controller.PublicURL,
+		// Card ST5: node_listen and public_url in effect.
+		Live: func() (string, string) { v := lsvc.Effective(); return v.NodeListen, v.PublicURL }})
 	fl := fleet.New(st, ctl, en, sh, fleet.Options{Logger: log.With("component", "fleet")})
 	// Stored credentials entered in the console (v25): encrypted 0600
 	// files under <data_dir>/controller/secrets, generic /api/v1/credentials;
@@ -208,6 +262,16 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			p, _ := auth.PrincipalFrom(r.Context())
 			return a.Reauthenticate(r.Context(), p, password, code, auth.Client(r))
 		}})
+	// Settings credential kinds (card ST1): settings hold scred_ IDs only.
+	clustersettings.RegisterKinds(sec)
+	// Stored origin credentials (card ST3): kind origin.s3 re-registered
+	// with key validation and service usage; keys reach edges over mTLS.
+	oc = origincreds.New(st, sec, ctl, log.With("component", "origin_credentials"))
+	oc.Register()
+	// Remote enrollment (card 22) reads live settings and stored
+	// credentials (card ST2).
+	rem := remote.New(st, en, cfg.Controller.RemoteEnroll, remote.Options{Logger: log.With("component", "remote_enroll"),
+		Live: cset.RemoteEnroll, Secrets: sec})
 	// Cloud accounts and provisioning (card 30). Provider adapters: AWS
 	// (card 31), Azure (card 32), GCP (card 33).
 	// Placement and share assignments are written to each new node on
@@ -220,84 +284,124 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		}, ex.CloudProviders...),
 		Setup: CloudNodeSetup{Enroll: en, Control: ctl, Shares: sh},
 		// Credentials entered in the console (v25): kinds cloud.aws|azure|gcp.
-		Secrets: sec})
-	// Job history, automation rules, alerts and notifications (card 37).
-	opsSvc = ops.New(st, OpsOptions(cfg, ctl, tel, log))
-	// Remote MCP over Streamable HTTP with OAuth (card MCP5); nil when
-	// controller.mcp.enabled is off.
-	var rm *mcpremote.Service
-	if cfg.Controller.MCPEnabled() {
-		rm = mcpremote.New(mcpremote.Options{Config: cfg.Controller.MCP, PublicURL: cfg.Controller.PublicURL, Auth: a, Store: st,
-			Modules: mcpmodules.All(), Logger: log.With("component", "mcp")})
+		Secrets: sec,
+		// Live controller.cloud settings and the signed release feed
+		// (card ST2).
+		Live: cset.Cloud,
+		Feed: &cloud.ReleaseFeed{Version: buildinfo.Get().Version, Logger: log.With("component", "cloud.release_feed"),
+			Base: func() string { return cset.StringValue("cloud.release_feed_url") },
+			Keys: func() []string { return cset.ListValue("cloud.release_keys") }}})
+	cset.Attach(sec, cl)
+	// Job history, automation rules, alerts and notifications (card 37);
+	// email per the live SMTP settings (card ST2).
+	opsOpts := OpsOptions(cfg, ctl, tel, log)
+	opsOpts.LiveSMTP, opsOpts.Secrets = cset.SMTP, sec
+	// Card ST5: emails link the public URL in effect.
+	opsOpts.LiveConsoleURL = func() string { return lsvc.PublicURL() }
+	opsSvc = ops.New(st, opsOpts)
+	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
+	// routes are always mounted and gated by the live mcp.enabled setting,
+	// so turning MCP on or off needs no restart.
+	rm := mcpremote.New(mcpremote.Options{Live: cset.MCP, PublicURL: cfg.Controller.PublicURL, Auth: a, Store: st,
+		Modules: mcpmodules.All(), Logger: log.With("component", "mcp")})
+	cset.OnChange(rm.Reconfigured)
+	// Listen addresses (card ST5): both listeners run in slots so a change
+	// opens the new address next to the old one; the values in effect are
+	// the stored ones (file values are the seed) under the break-glass
+	// listen_override file. The templates are completed below.
+	api := &httpapi.Server{Label: "controller.api", Addr: cfg.Controller.Listen, Logger: log}
+	apiSlot := listenslot.HTTP(api)
+	var (
+		nodes     *httpapi.Server
+		nodesSlot *listenslot.Slot
+	)
+	if cfg.Controller.NodeListen != "" {
+		nodes = &httpapi.Server{Label: "controller.nodes", Addr: cfg.Controller.NodeListen, Logger: log}
+		nodesSlot = listenslot.HTTP(nodes)
 	}
-	api := &httpapi.Server{
-		Label:  "controller.api",
-		Addr:   cfg.Controller.Listen,
-		Health: health,
-		Logger: log,
-		// End open remote MCP event streams at once so they do not hold
-		// shutdown until the drain timeout (nil-safe when MCP is off).
-		OnShutdown: rm.BeginShutdown,
-		Handler: HandlerMCP(health, a, rm, func(mux *http.ServeMux) {
-			en.Routes(mux, a)
-			ctl.Routes(mux, a)
-			sh.Routes(mux, a)
-			pub.Routes(mux, a)
-			wiz.Routes(mux, a)
-			rem.Routes(mux, a)
-			pub.NodeRoutes(mux, a)
-			pub.CacheRoutes(mux, a)
-			fl.Routes(mux, a)
-			ten.Routes(mux, a)
-			zr.Routes(mux, a)
-			cl.Routes(mux, a)
-			sec.Routes(mux, a)
-			crt.Routes(mux, a)
-			tel.Routes(mux, a)
-			pub.RolloutRoutes(mux, a)
-			trn.Routes(mux, a)
-			lp.Routes(mux, a)
-			ags.Routes(mux, a)
-			opsSvc.Routes(mux, a)
-		}),
-	}
+	lsvc = listenctl.New(st, listenctl.Options{Logger: log.With("component", "listen"),
+		Dir: backup.ControllerDir(cfg.DataDir),
+		File: apiv1.ListenValues{Listen: cfg.Controller.Listen, NodeListen: cfg.Controller.NodeListen,
+			PublicURL: cfg.Controller.PublicURL},
+		API: apiSlot, Nodes: nodesSlot, Changed: ctl.Notify, Online: ctl.OnlineNodes,
+		// Nodes fetch the new controller URL at once ("retry reachable").
+		Wake: func(ctx context.Context) {
+			if _, err := ctl.RetryReachable(ctx, apiv1.Actor{Kind: apiv1.ActorSystem, ID: "listen_trial"}, nil); err != nil {
+				log.Warn("could not wake nodes for the new controller URL", "err", err)
+			}
+		},
+		// ST5 follow-up: a sample of servers probes node listener trials;
+		// the previous node listener stays open until every known server
+		// moved to the new one.
+		ProbePeers: ctl.ListenProbePeers, WakeNodes: ctl.WakeNodes, Known: ctl.KnownNodes,
+		Auth: a, PublicURL: []func(string){rm.SetPublicURL}})
+	// End open remote MCP event streams at once so they do not hold
+	// shutdown until the drain timeout (nil-safe when MCP is off).
+	api.Health, api.OnShutdown = health, rm.BeginShutdown
+	api.Handler = HandlerMCP(health, a, rm, func(mux *http.ServeMux) {
+		en.Routes(mux, a)
+		ctl.Routes(mux, a)
+		sh.Routes(mux, a)
+		pub.Routes(mux, a)
+		wiz.Routes(mux, a)
+		rem.Routes(mux, a)
+		pub.NodeRoutes(mux, a)
+		pub.CacheRoutes(mux, a)
+		fl.Routes(mux, a)
+		ten.Routes(mux, a)
+		zr.Routes(mux, a)
+		cl.Routes(mux, a)
+		sec.Routes(mux, a)
+		crt.Routes(mux, a)
+		tel.Routes(mux, a)
+		pub.RolloutRoutes(mux, a)
+		trn.Routes(mux, a)
+		lp.Routes(mux, a)
+		ags.Routes(mux, a)
+		// Stored origin credentials listing and import (card ST3).
+		oc.Routes(mux, a)
+		cset.Routes(mux, a)
+		// Listen addresses (card ST5).
+		lsvc.Routes(mux, a)
+		opsSvc.Routes(mux, a)
+	})
 	// Telemetry starts before (and stops after) the control stream feeding it;
 	// the rollout runner (card 28) follows the control stream's acks; ops
 	// (card 37) evaluates both.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, ten, rem, cl, crt, pub, opsSvc}
+	// Settings (card ST1) import file values once the store is open; the
+	// listen settings (card ST5) load before either listener binds.
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, ten, rem, cl, crt, pub, opsSvc}
 	if rm != nil {
 		svcs = append(svcs, rm)
 	}
 	svcs = append(svcs, lifecycle.Func{N: api.Name(), F: func(ctx context.Context) error {
-		select {
-		case <-st.Ready():
-		case <-ctx.Done():
-			return nil
+		for _, ready := range []<-chan struct{}{st.Ready(), lsvc.Ready()} {
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				return nil
+			}
 		}
-		return api.Run(ctx)
+		return apiSlot.Run(ctx, lsvc.Effective().Listen)
 	}})
-	if cfg.Controller.NodeListen == "" {
+	if nodes == nil {
 		log.Warn("controller.node_listen is not set: nodes cannot enroll or connect")
 		return svcs
 	}
 	nodeHealth := httpapi.NewHealth(apiv1.RoleController)
-	nodes := &httpapi.Server{
-		Label:     "controller.nodes",
-		Addr:      cfg.Controller.NodeListen,
-		Handler:   NodeHandler(nodeHealth, en, ControlRoutes(ctl, en)),
-		Health:    nodeHealth,
-		Logger:    log,
-		TLSConfig: en.ServerTLSConfig(),
-		// Answer held control polls at once so shutdown is not delayed.
-		OnShutdown: ctl.BeginShutdown,
-	}
+	nodes.Handler = NodeHandler(nodeHealth, en, ControlRoutes(ctl, en))
+	nodes.Health, nodes.TLSConfig = nodeHealth, en.ServerTLSConfig()
+	// Answer held control polls at once so shutdown is not delayed.
+	nodes.OnShutdown = ctl.BeginShutdown
 	return append(svcs, lifecycle.Func{N: nodes.Name(), F: func(ctx context.Context) error {
-		select {
-		case <-en.Ready():
-		case <-ctx.Done():
-			return nil
+		for _, ready := range []<-chan struct{}{en.Ready(), lsvc.Ready()} {
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				return nil
+			}
 		}
-		return nodes.Run(ctx)
+		return nodesSlot.Run(ctx, lsvc.Effective().NodeListen)
 	}})
 }
 

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"eridian/internal/config"
 	"eridian/internal/enroll"
 	"eridian/internal/lifecycle"
+	"eridian/internal/logx"
 	"eridian/internal/roles"
 	"eridian/internal/roles/agent"
 )
@@ -63,6 +65,8 @@ Usage:
                                                      restore controller state (controller stopped)
   eridian upgrade check [--config PATH] [--json]     can this build run on the existing data?
   eridian setup-url [--config PATH]                  print the console URL for first-time owner setup
+  eridian settings reset [--config PATH] [--json]    break-glass: stored listen addresses back to the configuration
+                                                     file's (controller stopped; see also <data_dir>/controller/listen_override)
   eridian mcp stdio [--url URL] [--credential-file FILE] [--ca-file FILE]
                                                      serve MCP on stdin/stdout with an API credential from
                                                      $ERIDIAN_API_CREDENTIAL_FILE or $ERIDIAN_API_CREDENTIAL
@@ -132,6 +136,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.cmdBackup(ctx, args[1:])
 	case "upgrade":
 		return a.cmdUpgrade(ctx, args[1:])
+	case "settings":
+		return a.cmdSettings(ctx, args[1:])
 	case "setup-url":
 		return a.cmdSetupURL(args[1:])
 	case "mcp":
@@ -306,12 +312,14 @@ func (a *App) cmdRun(ctx context.Context, args []string) int {
 		fmt.Fprintln(a.Stderr, err)
 		return ExitConfig
 	}
-	return a.runRoles(ctx, cfg, newLogger(a.Stderr, cfg.Log), true)
+	sw := logx.New(a.Stderr, cfg.Log.Level, cfg.Log.Format)
+	return a.runRoles(ctx, cfg, sw.Logger(), true, sw)
 }
 
 // runRoles starts the configured roles and blocks until ctx is done (or, when
-// handleSignals is set, an OS signal arrives).
-func (a *App) runRoles(ctx context.Context, cfg *config.Config, log *slog.Logger, handleSignals bool) int {
+// handleSignals is set, an OS signal arrives). sw, when set, is the log
+// switch delivered node settings change (card ST3).
+func (a *App) runRoles(ctx context.Context, cfg *config.Config, log *slog.Logger, handleSignals bool, sw *logx.Switch) int {
 	v := buildinfo.Get()
 	log.Info("eridian starting", "version", v.Version, "commit", v.Commit, "roles", fmt.Sprint(cfg.Roles), "pid", os.Getpid())
 
@@ -319,7 +327,8 @@ func (a *App) runRoles(ctx context.Context, cfg *config.Config, log *slog.Logger
 		log.Error("startup failed", "err", err)
 		return ExitError
 	}
-	svcs, err := roles.Build(cfg, log)
+	shutdown := &atomic.Int64{} // seconds; 0: shutdown_timeout from the file
+	svcs, err := roles.Build(cfg, log, roles.Live{Logs: sw, Shutdown: shutdown})
 	if err != nil {
 		log.Error("startup failed", "err", err)
 		return ExitError
@@ -334,7 +343,8 @@ func (a *App) runRoles(ctx context.Context, cfg *config.Config, log *slog.Logger
 		go func() { <-ctx.Done(); stop() }()
 	}
 
-	g := &lifecycle.Group{Logger: log, ShutdownTimeout: time.Duration(cfg.ShutdownTimeout)}
+	g := &lifecycle.Group{Logger: log, ShutdownTimeout: time.Duration(cfg.ShutdownTimeout),
+		Timeout: func() time.Duration { return time.Duration(shutdown.Load()) * time.Second }}
 	if err := g.Run(ctx, svcs...); err != nil {
 		log.Error("eridian stopped with errors", "err", err)
 		return ExitError

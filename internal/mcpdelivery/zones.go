@@ -60,8 +60,79 @@ type RouteTestIn struct {
 	Method       string   `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
 	LookupNodeID string   `json:"lookup_node_id,omitempty" jsonschema:"ask this lookup of the zone (default: the first with a listener)"`
 	TraceOnly    bool     `json:"trace_only,omitempty" jsonschema:"ask the lookup only; do not follow the redirect to the edge"`
-	Simulate     string   `json:"simulate,omitempty" jsonschema:"answer as if this failure happened (only this traced request is affected)"`
-	SimNodeIDs   []string `json:"simulate_node_ids,omitempty" jsonschema:"nodes the simulated failure applies to (default: the normal choice)"`
+	Simulate     string   `json:"simulate,omitempty" jsonschema:"answer as if this failure happened (only this traced request is affected); combined: the failures named in down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids at once"`
+	SimNodeIDs   []string `json:"simulate_node_ids,omitempty" jsonschema:"nodes the simulated failure applies to (default: the normal choice; not with combined)"`
+	// Combined failure sets (simulate=combined, implied when any is set).
+	DownSiteIDs      []string `json:"down_site_ids,omitempty" jsonschema:"combined: sites whose every edge is offline (site_...); only the zone's site and its fallback site matter"`
+	OfflineEdgeIDs   []string `json:"offline_edge_ids,omitempty" jsonschema:"combined: edges that answer no status probes (node_...)"`
+	StaleEdgeIDs     []string `json:"stale_edge_ids,omitempty" jsonschema:"combined: edges whose replica index has expired (node_...)"`
+	OfflineLookupIDs []string `json:"offline_lookup_ids,omitempty" jsonschema:"combined: lookups of the zone that do not answer, so another is asked (node_...)"`
+}
+
+// combined reports whether any combined failure set is named.
+func (in *RouteTestIn) combined() bool {
+	return len(in.DownSiteIDs)+len(in.OfflineEdgeIDs)+len(in.StaleEdgeIDs)+len(in.OfflineLookupIDs) > 0
+}
+
+// simulation is the request's simulation, nil when none is asked for.
+func (in *RouteTestIn) simulation() (*apiv1.RouteSimulation, error) {
+	scen := apiv1.SimScenario(in.Simulate)
+	if scen == "" && in.combined() {
+		scen = apiv1.SimCombined
+	}
+	if scen == "" {
+		if len(in.SimNodeIDs) > 0 {
+			return nil, apiv1.NewError(apiv1.CodeInvalidArgument, "simulate_node_ids needs simulate").WithField("simulate_node_ids")
+		}
+		return nil, nil
+	}
+	return &apiv1.RouteSimulation{Scenario: scen, NodeIDs: in.SimNodeIDs, DownSiteIDs: in.DownSiteIDs,
+		OfflineEdgeIDs: in.OfflineEdgeIDs, StaleEdgeIDs: in.StaleEdgeIDs, OfflineLookupIDs: in.OfflineLookupIDs}, nil
+}
+
+// RoutePreviewIn replays a burst of zone requests through a lookup's edge
+// selection (card PG1).
+type RoutePreviewIn struct {
+	ZoneID string   `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
+	Paths  []string `json:"paths" jsonschema:"request paths with optional query, replayed in order (1-100), e.g. /share/test/image-01.jpg"`
+	// Count repeats Paths cyclically up to this burst length.
+	Count        int      `json:"count,omitempty" jsonschema:"burst length: paths repeat in order until this many requests (default: one each; at most 100)"`
+	Strategy     string   `json:"strategy,omitempty" jsonschema:"replay under this strategy instead of the zone's own"`
+	Strategies   []string `json:"strategies,omitempty" jsonschema:"compare these strategies side by side (not with strategy)"`
+	CompareAll   bool     `json:"compare_all,omitempty" jsonschema:"compare every routing strategy (not with strategy or strategies)"`
+	DrainedEdges []string `json:"drained_node_ids,omitempty" jsonschema:"edges treated as draining for this preview only (node_...)"`
+	LookupNodeID string   `json:"lookup_node_id,omitempty" jsonschema:"replay on this lookup of the zone (default: the first with a listener)"`
+	// Candidates keeps each step's candidate rows (metrics, reasons).
+	Candidates bool `json:"include_candidates,omitempty" jsonschema:"keep every step's candidate edges with metrics and rejection reasons (large); default: selections and totals only"`
+}
+
+// request builds the preview request.
+func (in *RoutePreviewIn) request() (apiv1.RoutePreviewRequest, error) {
+	req := apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest, Strategy: apiv1.RoutingStrategy(in.Strategy),
+		DrainedNodeIDs: in.DrainedEdges, LookupNodeID: in.LookupNodeID}
+	for _, s := range in.Strategies {
+		req.Strategies = append(req.Strategies, apiv1.RoutingStrategy(s))
+	}
+	if in.CompareAll {
+		if in.Strategy != "" || len(in.Strategies) > 0 {
+			return req, apiv1.NewError(apiv1.CodeInvalidArgument, "compare_all compares every strategy; omit strategy and strategies").WithField("compare_all")
+		}
+		req.Strategies = slices.Clone(apiv1.RoutingStrategies)
+	}
+	req.Paths = in.Paths
+	if in.Count != 0 {
+		if in.Count < 0 || in.Count > apiv1.MaxPreviewPaths {
+			return req, apiv1.Errorf(apiv1.CodeInvalidArgument, "count must be 1-%d", apiv1.MaxPreviewPaths).WithField("count")
+		}
+		if len(in.Paths) == 0 {
+			return req, apiv1.NewError(apiv1.CodeInvalidArgument, "count repeats paths; give at least one").WithField("paths")
+		}
+		req.Paths = make([]string, in.Count)
+		for i := range req.Paths {
+			req.Paths[i] = in.Paths[i%len(in.Paths)]
+		}
+	}
+	return req, req.Validate()
 }
 
 var strategies = func() []string {
@@ -113,26 +184,56 @@ func (m *module) zones(r *mcpserver.Registry) {
 		Permissions: []string{permClusterRead}, ReadOnly: true,
 		Description: "Send a real request for one URL of a zone to one of its lookups and follow the redirect to the chosen edge: outcome " +
 			"(served, rejected, edge_failed, lookup_unreachable), both hops with status, headers and body digest, and the lookup's trace " +
-			"(candidates, why each was rejected, the selected edge). simulate answers as if edges or lookups had failed without touching production.",
+			"(candidates, why each was rejected, the selected edge). simulate answers as if edges or lookups had failed without touching production; " +
+			"combined (implied by down_site_ids, offline_edge_ids, stale_edge_ids or offline_lookup_ids) applies several failures at once.",
 		Schema: schemas(enumOf("method", http.MethodGet, http.MethodHead), enumOf("simulate", string(apiv1.SimEdgeOffline),
-			string(apiv1.SimEdgeStale), string(apiv1.SimSiteUnavailable), string(apiv1.SimLookupOffline)))},
+			string(apiv1.SimEdgeStale), string(apiv1.SimSiteUnavailable), string(apiv1.SimLookupOffline), string(apiv1.SimCombined)))},
 		func(ctx context.Context, c *mcpserver.Call, in RouteTestIn) (apiv1.RouteTest, error) {
 			if err := validID(in.ZoneID, apiv1.PrefixZone, "zone_id"); err != nil {
 				return apiv1.RouteTest{}, err
 			}
 			req := apiv1.RouteTestRequest{Schema: apiv1.SchemaRouteTestRequest, Path: in.Path, Method: in.Method,
 				LookupNodeID: in.LookupNodeID, TraceOnly: in.TraceOnly}
-			if in.Simulate != "" {
-				req.Simulate = &apiv1.RouteSimulation{Scenario: apiv1.SimScenario(in.Simulate), NodeIDs: in.SimNodeIDs}
-			} else if len(in.SimNodeIDs) > 0 {
-				return apiv1.RouteTest{}, apiv1.NewError(apiv1.CodeInvalidArgument, "simulate_node_ids needs simulate").WithField("simulate_node_ids")
+			sim, err := in.simulation()
+			if err != nil {
+				return apiv1.RouteTest{}, err
 			}
+			req.Simulate = sim
 			if err := req.Validate(); err != nil {
 				return apiv1.RouteTest{}, err
 			}
 			var res apiv1.RouteTest
-			err := post(ctx, c, "/api/v1/zones/"+esc(in.ZoneID)+"/test", 0, req, &res)
+			err = post(ctx, c, "/api/v1/zones/"+esc(in.ZoneID)+"/test", 0, req, &res)
 			return res, err
+		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_route_preview", Title: "Preview zone routing for a burst", Group: g,
+		Permissions: []string{permClusterRead}, ReadOnly: true,
+		Description: "Replay a burst of requests (paths, optionally repeated to count) through one lookup's real edge selection on its " +
+			"current edge health and replica index, under the zone's strategy, another strategy, or several side by side (strategies, " +
+			"compare_all), optionally with edges drained for the preview only. Returns per strategy each request's status and selected " +
+			"edge and per-edge totals; include_candidates adds every candidate with its metrics and rejection reason. Read-only: the lookup " +
+			"computes on a private copy of its balancing state and no request reaches an edge.",
+		Schema: schemas(enumOf("strategy", strategies...), enumOf("strategies", strategies...))},
+		func(ctx context.Context, c *mcpserver.Call, in RoutePreviewIn) (apiv1.RoutePreview, error) {
+			if err := validID(in.ZoneID, apiv1.PrefixZone, "zone_id"); err != nil {
+				return apiv1.RoutePreview{}, err
+			}
+			req, err := in.request()
+			if err != nil {
+				return apiv1.RoutePreview{}, err
+			}
+			var res apiv1.RoutePreview
+			if err := post(ctx, c, "/api/v1/zones/"+esc(in.ZoneID)+"/route-preview", 0, req, &res); err != nil {
+				return apiv1.RoutePreview{}, err
+			}
+			if !in.Candidates {
+				for i := range res.Runs {
+					for j := range res.Runs[i].Steps {
+						res.Runs[i].Steps[j].Candidates = []apiv1.RoutePreviewCandidate{}
+					}
+				}
+			}
+			return res, nil
 		})
 }
 

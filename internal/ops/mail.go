@@ -44,10 +44,13 @@ type permanentMail struct{ error }
 
 func (p permanentMail) Unwrap() error { return p.error }
 
-// SMTPMailer delivers over SMTP per controller.smtp. The password file is
-// read for every delivery, so rotating it needs no restart.
+// SMTPMailer delivers over SMTP per controller.smtp. The password (file
+// or stored credential) is read for every delivery, so rotating it needs
+// no restart.
 type SMTPMailer struct {
 	Config config.SMTP
+	// Secrets decrypts Config.PasswordRef (card ST2).
+	Secrets SecretReader
 }
 
 // Send delivers m.
@@ -55,26 +58,44 @@ func (s *SMTPMailer) Send(ctx context.Context, m Message) error {
 	c := s.Config
 	from, err := mail.ParseAddress(c.From)
 	if err != nil {
-		return permanentMail{fmt.Errorf("controller.smtp.from: %w", err)}
+		return permanentMail{fmt.Errorf("smtp from address: %w", err)}
 	}
 	to, err := mail.ParseAddress(m.To)
 	if err != nil {
 		return permanentMail{fmt.Errorf("recipient address: %w", err)}
 	}
 	tlsConf := &tls.Config{ServerName: c.Host, MinVersion: tls.VersionTLS12}
-	if c.CAFile != "" {
-		pem, err := os.ReadFile(c.CAFile)
-		if err != nil {
-			return permanentMail{fmt.Errorf("controller.smtp.ca_file: %w", err)}
+	if c.CAPEM != "" || c.CAFile != "" {
+		pem := []byte(c.CAPEM)
+		if len(pem) == 0 {
+			if pem, err = os.ReadFile(c.CAFile); err != nil {
+				return permanentMail{fmt.Errorf("controller.smtp.ca_file: %w", err)}
+			}
 		}
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(pem) {
-			return permanentMail{errors.New("controller.smtp.ca_file holds no PEM certificates")}
+			return permanentMail{errors.New("the SMTP extra roots hold no PEM certificates")}
 		}
 		tlsConf.RootCAs = pool
 	}
 	var password string
-	if c.PasswordFile != "" {
+	switch {
+	case c.PasswordRef != "":
+		if s.Secrets == nil {
+			return permanentMail{errors.New("the stored SMTP password cannot be read")}
+		}
+		b, err := s.Secrets.Read(ctx, c.PasswordRef, apiv1.CredentialKindSMTPPassword)
+		if err != nil {
+			return permanentMail{fmt.Errorf("smtp.password: %w", err)}
+		}
+		var sec struct {
+			Password string `json:"password"`
+		}
+		if json.Unmarshal(b, &sec) != nil {
+			return permanentMail{errors.New("smtp.password: stored credential is unreadable")}
+		}
+		password = sec.Password
+	case c.PasswordFile != "":
 		b, err := os.ReadFile(c.PasswordFile)
 		if err != nil {
 			return permanentMail{fmt.Errorf("controller.smtp.password_file: %w", err)}
@@ -114,7 +135,7 @@ func (s *SMTPMailer) Send(ctx context.Context, m Message) error {
 	}
 	if c.Mode() == config.SMTPStartTLS {
 		if ok, _ := cl.Extension("STARTTLS"); !ok {
-			return permanentMail{errors.New("SMTP server does not offer STARTTLS (set controller.smtp.security)")}
+			return permanentMail{errors.New("SMTP server does not offer STARTTLS (change Settings > Email > Security)")}
 		}
 		if err := cl.StartTLS(tlsConf); err != nil {
 			return err
@@ -189,8 +210,9 @@ func (s *Service) runEmail(ctx context.Context, st *store.Store, j store.Job) {
 		s.finishEmail(ctx, st, j, p, permanentMail{errors.New("malformed email payload")})
 		return
 	}
-	if s.mailer == nil {
-		s.finishEmail(ctx, st, j, p, permanentMail{errors.New("email is not configured (controller.smtp)")})
+	mailer := s.mail()
+	if mailer == nil {
+		s.finishEmail(ctx, st, j, p, permanentMail{errors.New("email is not configured (Settings > Email)")})
 		return
 	}
 	var (
@@ -249,11 +271,15 @@ func (s *Service) runEmail(ctx context.Context, st *store.Store, j store.Job) {
 	} else {
 		m.Subject = "[Eridian] " + n.Title
 		m.Body = n.Body + "\n\nSeverity: " + n.Severity + "\nTime: " + n.CreatedAt.Format(time.RFC3339)
-		if s.opts.ConsoleURL != "" {
-			m.Body += "\nConsole: " + strings.TrimSuffix(s.opts.ConsoleURL, "/") + "/"
+		console := s.opts.ConsoleURL
+		if s.opts.LiveConsoleURL != nil {
+			console = s.opts.LiveConsoleURL()
+		}
+		if console != "" {
+			m.Body += "\nConsole: " + strings.TrimSuffix(console, "/") + "/"
 		}
 	}
-	s.finishEmail(ctx, st, j, p, s.mailer.Send(ctx, m))
+	s.finishEmail(ctx, st, j, p, mailer.Send(ctx, m))
 }
 
 // finishEmail records the outcome; transient errors retry with backoff.

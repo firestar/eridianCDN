@@ -38,6 +38,15 @@ type Provider struct {
 	Secret string
 	// Missing are permissions Validate reports as not granted.
 	Missing []string
+	// Help is reported with Missing.
+	Help []apiv1.CloudAccessHelp
+	// MissingFor, when set, adds permissions Validate reports as not
+	// granted for particular credential data (fixtures).
+	MissingFor func(data []byte) ([]string, []apiv1.CloudAccessHelp)
+	// UnverifiedFor, when set, returns permissions Validate reports as
+	// unverified (neither allowed nor denied, v30) for particular
+	// credential data (fixtures).
+	UnverifiedFor func(data []byte) []string
 	// Accept, when set, also accepts credential files in another format
 	// (for example the AWS/Azure/GCP files the console writes) and returns
 	// the provider-side account they reach.
@@ -67,14 +76,20 @@ type Provider struct {
 	// Offer is the catalog with prices (micro-USD per month); see
 	// SampleCatalog.
 	Offer apiv1.CloudCatalog
+	// FirewallExisting names inbound rules that already exist, with their
+	// sources: FirewallPlan reports them as reused (card CS7).
+	FirewallExisting map[string][]string
+	// FirewallErr fails FirewallPlan.
+	FirewallErr error
 
-	instances   map[string]*Instance // by ID
-	byToken     map[string]string    // token -> ID
-	createCalls int
-	deleteCalls int
-	serial      int
-	bootCtx     context.Context
-	stopBoot    context.CancelFunc
+	instances     map[string]*Instance // by ID
+	byToken       map[string]string    // token -> ID
+	createCalls   int
+	deleteCalls   int
+	firewallCalls int
+	serial        int
+	bootCtx       context.Context
+	stopBoot      context.CancelFunc
 }
 
 var _ cloud.Provider = (*Provider)(nil)
@@ -94,9 +109,10 @@ func SampleCatalog() apiv1.CloudCatalog {
 	return apiv1.CloudCatalog{
 		Currency: "USD",
 		Regions:  []apiv1.CloudRegion{{ID: "us-west-1", Name: "US West (SFO)"}, {ID: "eu-central-1", Name: "EU Central (FRA)"}},
+		// Fake images include Eridian (no first-boot package needed).
 		Images: []apiv1.CloudOption{
-			{ID: "ubuntu-24.04", Name: "Ubuntu 24.04 LTS", OS: "linux", Arch: "amd64"},
-			{ID: "ubuntu-24.04-arm", Name: "Ubuntu 24.04 LTS (arm64)", OS: "linux", Arch: "arm64", Regions: []string{"us-west-1"}},
+			{ID: "ubuntu-24.04", Name: "Ubuntu 24.04 LTS", OS: "linux", Arch: "amd64", Eridian: true},
+			{ID: "ubuntu-24.04-arm", Name: "Ubuntu 24.04 LTS (arm64)", OS: "linux", Arch: "arm64", Regions: []string{"us-west-1"}, Eridian: true},
 		},
 		Sizes: []apiv1.CloudSize{
 			{ID: "small", Name: "2 vCPU · 4 GiB", VCPU: 2, MemoryMiB: 4096, Arch: "amd64", MonthlyUSDMicros: 32_000_000},
@@ -130,7 +146,7 @@ func (p *Provider) auth(cred cloud.Credential) (Credential, error) {
 
 func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.Access, error) {
 	p.mu.Lock()
-	verr, missing := p.ValidateErr, append([]string(nil), p.Missing...)
+	verr, missing, help, missingFor, unverifiedFor := p.ValidateErr, append([]string(nil), p.Missing...), append([]apiv1.CloudAccessHelp(nil), p.Help...), p.MissingFor, p.UnverifiedFor
 	p.mu.Unlock()
 	if verr != nil {
 		return cloud.Access{}, verr
@@ -139,7 +155,15 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 	if err != nil {
 		return cloud.Access{}, err
 	}
-	return cloud.Access{ProviderAccount: c.Account, Missing: missing}, nil
+	if missingFor != nil {
+		m, h := missingFor(cred.Data)
+		missing, help = append(missing, m...), append(help, h...)
+	}
+	var unverified []string
+	if unverifiedFor != nil {
+		unverified = unverifiedFor(cred.Data)
+	}
+	return cloud.Access{ProviderAccount: c.Account, Missing: missing, Help: help, Unverified: unverified}, nil
 }
 
 func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.CloudCatalog, error) {

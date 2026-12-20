@@ -39,14 +39,32 @@ var imageFamilies = []struct {
 
 // Managed disk billing tiers (P = Premium SSD, E = Standard SSD): a disk
 // costs the smallest tier that holds it.
-var diskTiers = []struct {
+var diskTierSizes = []struct {
 	n, gib int
 }{{4, 32}, {6, 64}, {10, 128}, {15, 256}, {20, 512}, {30, 1024}, {40, 2048}, {50, 4096}}
+
+// diskTiers lists the priced tiers holding at least diskMinGiB (a missing
+// tier is covered by the next larger one: overstates, never understates)
+// and the worst per-GiB rate.
+func diskTiers(tierPrice map[int]int64, letter string) ([]apiv1.CloudDiskTier, int64) {
+	var out []apiv1.CloudDiskTier
+	per := int64(0)
+	for _, t := range diskTierSizes {
+		v, ok := tierPrice[t.n]
+		if !ok || t.gib < diskMinGiB {
+			continue
+		}
+		out = append(out, apiv1.CloudDiskTier{Name: fmt.Sprintf("%s%d", letter, t.n), MaxGiB: t.gib, MonthlyUSDMicros: v})
+		per = max(per, (v+int64(t.gib)-1)/int64(t.gib))
+	}
+	return out, per
+}
 
 // diskProducts are the Retail Prices API product names and tier letters.
 var diskProducts = map[string]struct{ product, letter, label string }{
 	DiskPremium:     {"Premium SSD Managed Disks", "P", "Premium SSD"},
 	DiskStandardSSD: {"Standard SSD Managed Disks", "E", "Standard SSD"},
+	DiskStandardHDD: {"Standard HDD Managed Disks", "S", "Standard HDD"},
 }
 
 type cachedCatalog struct {
@@ -140,7 +158,7 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			r := &results[i]
-			if r.skus, r.err = s.skus(ctx, loc, s.cred.VMSizes); r.err != nil {
+			if r.skus, r.err = s.skus(ctx, loc, s.cred.legacySizes()); r.err != nil {
 				return
 			}
 			if r.images, r.err = s.marketplaceImages(ctx, loc); r.err != nil {
@@ -167,7 +185,7 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 				out.Images = append(out.Images, im)
 			}
 		}
-		for _, sz := range s.cred.VMSizes {
+		for _, sz := range s.cred.legacySizes() {
 			info, ok := r.skus[sz]
 			if !ok || !info.gen2 || (s.cred.DiskSKU == DiskPremium && !info.premiumIO) {
 				continue
@@ -178,11 +196,11 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 				extra = r.prices.PublicIP
 				label += " · public IPv4"
 			}
-			if m, ok := r.prices.Linux[sz]; ok {
+			if m, ok := r.prices.Linux[strings.ToLower(sz)]; ok {
 				out.Sizes = append(out.Sizes, apiv1.CloudSize{ID: sizeRef{sz, loc, "linux"}.id(), Name: label, VCPU: info.vcpu,
 					MemoryMiB: info.memMiB, Arch: info.arch, OS: "linux", MonthlyUSDMicros: m + extra, Regions: []string{loc}})
 			}
-			if m, ok := r.prices.Windows[sz]; ok && info.arch == "amd64" {
+			if m, ok := r.prices.Windows[strings.ToLower(sz)]; ok && info.arch == "amd64" {
 				out.Sizes = append(out.Sizes, apiv1.CloudSize{ID: sizeRef{sz, loc, "windows"}.id(), Name: label + " · Windows", VCPU: info.vcpu,
 					MemoryMiB: info.memMiB, Arch: info.arch, OS: "windows", MonthlyUSDMicros: m + extra, Regions: []string{loc}})
 			}
@@ -209,16 +227,7 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 		}
 	}
 	sort.Slice(out.Networks, func(i, j int) bool { return out.Networks[i].Name < out.Networks[j].Name })
-	// Tiers holding the allowed sizes; a missing tier is covered by the
-	// next larger one (overstates, never understates).
-	for _, t := range diskTiers {
-		v, ok := tierPrice[t.n]
-		if !ok || t.gib < diskMinGiB {
-			continue
-		}
-		out.Disk.Tiers = append(out.Disk.Tiers, apiv1.CloudDiskTier{Name: fmt.Sprintf("%s%d", dp.letter, t.n), MaxGiB: t.gib, MonthlyUSDMicros: v})
-		out.Disk.MonthlyUSDMicrosPerGiB = max(out.Disk.MonthlyUSDMicrosPerGiB, (v+int64(t.gib)-1)/int64(t.gib))
-	}
+	out.Disk.Tiers, out.Disk.MonthlyUSDMicrosPerGiB = diskTiers(tierPrice, dp.letter)
 	if len(out.Disk.Tiers) == 0 {
 		return apiv1.CloudCatalog{}, apiv1.Errorf(apiv1.CodeUnavailable, "azure prices: no %s list price found; cannot review cost", dp.label)
 	}
@@ -248,36 +257,23 @@ func memLabel(mib int) string {
 // locations returns the catalog's locations (the listed ones, which must
 // exist, or every physical location) and their display names.
 func (s *session) locations(ctx context.Context) ([]string, map[string]string, error) {
-	names := map[string]string{}
-	var physical []string
-	err := s.list(ctx, "/subscriptions/"+s.sub+"/locations", url.Values{"api-version": {subscriptionsVersion}}, func(raw json.RawMessage) error {
-		var l struct {
-			Name        string `json:"name"`
-			DisplayName string `json:"displayName"`
-			Metadata    struct {
-				RegionType string `json:"regionType"`
-			} `json:"metadata"`
-		}
-		if json.Unmarshal(raw, &l) != nil || !locationRe.MatchString(l.Name) {
-			return nil
-		}
-		names[l.Name] = l.DisplayName
-		if names[l.Name] == "" {
-			names[l.Name] = l.Name
-		}
-		if strings.EqualFold(l.Metadata.RegionType, "Physical") {
-			physical = append(physical, l.Name)
-		}
-		return nil
-	})
+	locs, err := s.allLocations(ctx)
 	if err != nil {
 		return nil, nil, err
+	}
+	names := map[string]string{}
+	var physical []string
+	for _, l := range locs {
+		names[l.name] = l.display
+		if l.physical {
+			physical = append(physical, l.name)
+		}
 	}
 	var out []string
 	if len(s.cred.Locations) > 0 {
 		for _, l := range s.cred.Locations {
 			if _, ok := names[l]; !ok {
-				return nil, nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure: location %s is not available to subscription %s", l, s.sub))
+				return nil, nil, unknownLocation(l, s.sub)
 			}
 			out = append(out, l)
 		}
@@ -417,7 +413,7 @@ func (s *session) managedImages(ctx context.Context) ([]apiv1.CloudOption, error
 		os := strings.ToLower(im.Properties.StorageProfile.OSDisk.OSType)
 		arch := managedArch(im.Tags)
 		out = append(out, apiv1.CloudOption{ID: id, Name: fmt.Sprintf("%s · %s (%s)", trim(im.Name), arch, g),
-			OS: os, Arch: arch, Regions: []string{strings.ToLower(im.Location)}})
+			OS: os, Arch: arch, Regions: []string{strings.ToLower(im.Location)}, Eridian: true})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Name > out[j].Name })
@@ -493,37 +489,55 @@ func usdMicros(dec string, mult int64) (int64, bool) {
 
 func odata(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
-var tierSkuRe = regexp.MustCompile(`^([PE])(\d+) LRS$`)
+var tierSkuRe = regexp.MustCompile(`^([PES])(\d+) LRS$`)
 
-// locationPrices reads pay-as-you-go list prices in location: VM sizes
-// (Linux, and Windows license included), the disk SKU's tiers and the
-// Standard static public IPv4 address. Spot and low-priority meters are
-// ignored. Cached for PriceTTL.
+// locationPrices reads the v1 catalog's list prices in location (its
+// legacy sizes), cached for PriceTTL.
 func (p *Provider) locationPrices(ctx context.Context, location string, cr Credential) (locationPrices, error) {
-	key := fmt.Sprintf("%s/%s/%v/%s", location, cr.DiskSKU, cr.publicIP(), strings.Join(cr.VMSizes, ","))
+	key := fmt.Sprintf("%s/%s/%v/%s", location, cr.DiskSKU, cr.publicIP(), strings.Join(cr.legacySizes(), ","))
 	p.mu.Lock()
 	if e, ok := p.prices[key]; ok && p.opts.Now().Before(e.expires) {
 		p.mu.Unlock()
 		return e.p, nil
 	}
 	p.mu.Unlock()
+	out, err := p.fetchPrices(ctx, location, cr, cr.legacySizes())
+	if err != nil {
+		return out, err
+	}
+	p.mu.Lock()
+	p.prices[key] = cachedPrices{p: out, expires: p.opts.Now().Add(p.opts.PriceTTL)}
+	p.mu.Unlock()
+	return out, nil
+}
+
+// fetchPrices reads pay-as-you-go list prices in location: VM sizes
+// (Linux, and Windows license included; sizes nil = every size, keyed by
+// lower-case size name), the disk SKU's tiers and the Standard static
+// public IPv4 address. Spot and low-priority meters are ignored. Every
+// result page is read.
+func (p *Provider) fetchPrices(ctx context.Context, location string, cr Credential, sizes []string) (locationPrices, error) {
 	out := locationPrices{Linux: map[string]int64{}, Windows: map[string]int64{}, Tiers: map[int]int64{}}
 	region := "armRegionName eq " + odata(location) + " and priceType eq 'Consumption'"
 	var skus []string
-	canon := map[string]string{}
-	for _, sz := range cr.VMSizes {
+	want := map[string]bool{}
+	for _, sz := range sizes {
 		skus = append(skus, "armSkuName eq "+odata(sz))
-		canon[strings.ToLower(sz)] = sz
+		want[strings.ToLower(sz)] = true
 	}
-	err := p.c.retailPrices(ctx, "serviceName eq 'Virtual Machines' and "+region+" and ("+strings.Join(skus, " or ")+")", func(it retailItem) {
+	filter := "serviceName eq 'Virtual Machines' and " + region
+	if len(skus) > 0 {
+		filter += " and (" + strings.Join(skus, " or ") + ")"
+	}
+	err := p.c.retailPrices(ctx, filter, func(it retailItem) {
 		lower := strings.ToLower(it.SkuName + " " + it.MeterName + " " + it.ProductName)
 		if it.Currency != "USD" || !strings.EqualFold(it.Unit, "1 Hour") || strings.Contains(lower, "spot") || strings.Contains(lower, "low priority") ||
-			!strings.EqualFold(it.ArmRegionName, location) {
+			!strings.EqualFold(it.ArmRegionName, location) || it.ArmSkuName == "" {
 			return
 		}
-		sz, ok := canon[strings.ToLower(it.ArmSkuName)]
+		sz := strings.ToLower(it.ArmSkuName)
 		v, vok := usdMicros(it.RetailPrice.String(), hoursPerMonth)
-		if !ok || !vok || v == 0 {
+		if (len(want) > 0 && !want[sz]) || !vok || v == 0 {
 			return
 		}
 		into := out.Linux
@@ -563,8 +577,5 @@ func (p *Provider) locationPrices(ctx context.Context, location string, cr Crede
 			return out, err
 		}
 	}
-	p.mu.Lock()
-	p.prices[key] = cachedPrices{p: out, expires: p.opts.Now().Add(p.opts.PriceTTL)}
-	p.mu.Unlock()
 	return out, nil
 }

@@ -15,6 +15,28 @@
 //
 //	go run ./tools/cloudfixture -dir .fixture/cloud
 //
+// Readiness (v28): -packages all (default; every first-boot package
+// configured, fake URLs) or none (only Eridian images may provision, the
+// seed provision is skipped); -no-callback leaves
+// controller.cloud.callback_url unset (blocking banner; no seed). The node
+// listener is on loopback, so the private-callback warning always shows.
+// Console credentials whose secret contains "limited" authenticate but
+// miss permissions (GCP: a disabled API with an enable link); "unverified"
+// pass with permissions listed as not verified; "connectfail" passes
+// the test but fails when the account connects.
+//
+// -mock-apis (card CS8) replaces the fake providers with the real AWS,
+// Azure and GCP adapters pointed at in-process mock provider APIs on
+// 127.0.0.1 (internal/cloud/*/…mock, the adapters' own test mocks): a
+// create sends the real security group / NSG / firewall requests, DryRun
+// probes and ARM / Compute payloads; each call is recorded, secrets
+// redacted, in <dir>/requests.jsonl. Instances boot by parsing the
+// controller's first-boot script and enrolling. Console-entered
+// credentials must then be the mocks' fixture identities; the fake-only
+// secret keywords above do not apply. No seed provision is created.
+//
+//	go run ./tools/cloudfixture -dir .fixture/cloud-mock -mock-apis
+//
 // It prints the console URL and owner credentials, then runs until killed.
 package main
 
@@ -33,6 +55,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -52,6 +75,11 @@ var (
 	nodeAddr = flag.String("node-listen", "127.0.0.1:7494", "node listener")
 	email    = flag.String("email", "owner@cloud.test", "owner email")
 	password = flag.String("password", "cloud-fixture-password", "owner password (fixture only)")
+	pkgMode  = flag.String("packages", "all", "first-boot packages: all or none")
+	largeN   = flag.Int("large-catalog", 0, "AWS, Azure and GCP offer a catalog v2 (fake.Regional) with this many sizes per region, unavailable regions and every curated image family (0: provider-shaped v1 catalogs)")
+	priceLag = flag.Duration("price-delay", 4*time.Second, "with -large-catalog: how long the first price load takes (sizes show price loading meanwhile)")
+	noCB     = flag.Bool("no-callback", false, "leave controller.cloud.callback_url unset")
+	mockAPI  = flag.Bool("mock-apis", false, "real AWS/Azure/GCP adapters against in-process mock provider APIs on 127.0.0.1 (request log: <dir>/requests.jsonl)")
 )
 
 // Fake credential secrets (fixture only; never real keys).
@@ -81,14 +109,35 @@ func main() {
 		{"name": "azure-dev", "provider": "azure", "file": cred("azure-dev", "sub-7f3a-dev", azureSecret)},
 		{"name": "gcp-demo", "provider": "gcp", "file": cred("gcp-demo", "eridian-demo-project", gcpSecret)},
 		{"name": "gcp-staging", "provider": "gcp", "file": cred("gcp-staging", "eridian-staging", gcpSecret)},
+		// ST2 gap: an older credential file still holding allow-lists; they
+		// move into the account's settings when the account connects.
+		{"name": "aws-allowlists", "provider": "aws", "file": credWith(abs, "aws-allowlists", "345678901234", awsSecret,
+			map[string]any{"instance_types": []string{"t3.medium", "m7g.large"}, "regions": []string{"us-east-1", "eu-central-1"}})},
+	}
+	if *mockAPI {
+		creds = mockCredentials(abs)
 	}
 	nodeURL := "https://" + *nodeAddr
+	cloudCfg := map[string]any{"enroll_timeout": "5m", "credentials": creds}
+	if !*noCB {
+		cloudCfg["callback_url"] = nodeURL
+	}
+	if *pkgMode == "all" {
+		sha := strings.Repeat("0f", 32) // fixture only: never downloaded
+		cloudCfg["packages"] = []map[string]string{
+			{"os": "linux", "arch": "amd64", "url": "https://pkg.fixture.invalid/eridian_amd64.deb", "sha256": sha},
+			{"os": "linux", "arch": "amd64", "url": "https://pkg.fixture.invalid/eridian_amd64.rpm", "sha256": sha},
+			{"os": "linux", "arch": "arm64", "url": "https://pkg.fixture.invalid/eridian_arm64.deb", "sha256": sha},
+			{"os": "linux", "arch": "arm64", "url": "https://pkg.fixture.invalid/eridian_arm64.rpm", "sha256": sha},
+			{"os": "windows", "arch": "amd64", "url": "https://pkg.fixture.invalid/eridian_amd64.msi", "sha256": sha},
+		}
+	}
 	cfgDoc := map[string]any{
 		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
 		"log": map[string]string{"level": "warn"},
 		"controller": map[string]any{
 			"listen": *listen, "node_listen": *nodeAddr, "public_url": "http://" + *listen,
-			"cloud": map[string]any{"callback_url": nodeURL, "enroll_timeout": "5m", "credentials": creds},
+			"cloud": cloudCfg,
 		},
 	}
 	cfgPath := filepath.Join(abs, "controller.json")
@@ -108,6 +157,48 @@ func main() {
 	for i, p := range providers {
 		extra[i] = p
 		defer p.Close()
+	}
+	if *largeN > 0 {
+		// Catalog v2 (card CS6): the AWS adapter lists regions first and
+		// loads one region's large catalog on demand; prices arrive after
+		// -price-delay.
+		r := fake.NewRegional(awsSecret, *largeN)
+		configure(r.Provider, apiv1.CloudAWS, r.Provider.Offer, abs)
+		gate := make(chan struct{})
+		r.SetRegional(func(r *fake.Regional) { r.PriceGate = gate })
+		go func() { time.Sleep(*priceLag); close(gate) }()
+		defer r.Close()
+		extra[0] = r
+		// GCP (card CS4): zones as regions, every machine type family
+		// (GPU, Hyperdisk-only disabled), every public image family.
+		g := fake.NewRegional(gcpSecret, 0)
+		configure(g.Provider, apiv1.CloudGCP, g.Provider.Offer, abs)
+		gcpLarge(g, *largeN)
+		gate2 := make(chan struct{})
+		g.SetRegional(func(r *fake.Regional) { r.PriceGate = gate2 })
+		go func() { time.Sleep(*priceLag); close(gate2) }()
+		defer g.Close()
+		extra[2] = g
+		// Azure (card CS3): every location with display names, one without
+		// a subnet, restricted sizes, a plan image awaiting terms.
+		az := fake.NewRegional(azureSecret, 0)
+		configure(az.Provider, apiv1.CloudAzure, az.Provider.Offer, abs)
+		azureLarge(az, *largeN)
+		gate3 := make(chan struct{})
+		az.SetRegional(func(r *fake.Regional) { r.PriceGate = gate3 })
+		go func() { time.Sleep(*priceLag); close(gate3) }()
+		defer az.Close()
+		extra[1] = az
+	}
+	if *mockAPI {
+		if *largeN > 0 {
+			log.Fatal("-mock-apis and -large-catalog cannot be combined")
+		}
+		mocks, err := startMockAPIs(ctx, abs)
+		must(err)
+		defer mocks.Close()
+		extra = mocks.Providers()
+		log.Printf("mock provider APIs: aws %s  azure %s  gcp %s  requests: %s", mocks.URLs["aws"], mocks.URLs["azure"], mocks.URLs["gcp"], mocks.Log.Path)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	svcs := controller.ServicesExtra(cfg, logger, controller.Extras{CloudProviders: extra})
@@ -156,18 +247,36 @@ func main() {
 	legacy := account(apiv1.CloudAWS, "AWS Legacy", "aws-legacy")
 	account(apiv1.CloudAzure, "Azure Dev", "azure-dev")
 	account(apiv1.CloudGCP, "GCP Demo", "gcp-demo")
+	account(apiv1.CloudAWS, "AWS Allow-lists", "aws-allowlists")
 	// AWS Legacy's key was rotated at the provider: its next check fails,
 	// so it shows the error state and blocks provisioning.
-	cred("aws-legacy", "210987654321", "rotated-elsewhere")
+	if *mockAPI {
+		rotateLegacyMock(abs)
+	} else {
+		cred("aws-legacy", "210987654321", "rotated-elsewhere")
+	}
 	c.mustDo("POST", "/api/v1/cloud-accounts/"+legacy.ID+"/check", nil, nil)
 
 	// One finished provision so AWS Sandbox has dependents: two SFO edges
-	// placed in SFO/edge with web-assets; one approved, one awaiting.
-	req := apiv1.CloudProvisionRequest{Schema: apiv1.SchemaCloudProvisionRequest, AccountID: aws.ID, Region: "us-west-1",
+	// placed in SFO/edge with web-assets; one approved, one awaiting (v1
+	// catalogs only: the large catalog has other IDs).
+	if !*noCB && *pkgMode == "all" && *largeN == 0 && !*mockAPI {
+		seed(c, aws.ID, sites[0].ID, groups[0].ID, shares[0].ID)
+	}
+
+	log.Printf("console: %s  owner: %s  password: %s", api, *email, *password)
+	fmt.Println("FIXTURE READY")
+	if err := <-done; err != nil {
+		log.Fatal(err)
+	}
+}
+
+func seed(c *client, accountID, siteID, groupID, shareID string) {
+	req := apiv1.CloudProvisionRequest{Schema: apiv1.SchemaCloudProvisionRequest, AccountID: accountID, Region: "us-west-1",
 		Image: "ami-ubuntu-2404-amd64", Size: "t3.medium", Network: "subnet-edge-us-west-1a", DiskGiB: 64, Quantity: 2,
 		NamePrefix: "sfo-edge", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}, IdempotencyKey: "fixture-seed-1",
-		Placement: &apiv1.CloudPlacement{SiteID: sites[0].ID, GroupIDs: []string{groups[0].ID}},
-		Shares:    []apiv1.CloudShareAssignment{{ShareID: shares[0].ID, Role: apiv1.ShareReceiveOnly, Path: "/srv/eridian/web-assets"}}}
+		Placement: &apiv1.CloudPlacement{SiteID: siteID, GroupIDs: []string{groupID}},
+		Shares:    []apiv1.CloudShareAssignment{{ShareID: shareID, Role: apiv1.ShareReceiveOnly, Path: "/srv/eridian/web-assets"}}}
 	var est apiv1.CloudEstimate
 	c.mustDo("POST", "/api/v1/cloud-provisions/estimate", req, &est)
 	req.ConfirmMonthlyUSDMicros = est.MonthlyUSDMicros
@@ -187,18 +296,67 @@ func main() {
 	c.mustDo("GET", "/api/v1/nodes/"+sv.NodeID, nil, &n)
 	must(c.do("POST", "/api/v1/nodes/"+sv.NodeID+"/approve", apiv1.NodeApproval{Schema: apiv1.SchemaNodeApproval, Fingerprint: sv.Fingerprint},
 		nil, map[string]string{"If-Match": apiv1.ETag(n.Revision)}))
+}
 
-	log.Printf("console: %s  owner: %s  password: %s", api, *email, *password)
-	fmt.Println("FIXTURE READY")
-	if err := <-done; err != nil {
-		log.Fatal(err)
+// limitedFor makes console credentials whose secret contains "limited"
+// authenticate but miss permissions, so the check-failure screen can be
+// exercised (GCP also reports a disabled API with a link that enables it).
+func limitedFor(name apiv1.CloudProvider) func([]byte) ([]string, []apiv1.CloudAccessHelp) {
+	return func(data []byte) ([]string, []apiv1.CloudAccessHelp) {
+		if !strings.Contains(string(data), "limited") {
+			return nil, nil
+		}
+		switch name {
+		case apiv1.CloudAWS:
+			return []string{"ec2:RunInstances", "ec2:TerminateInstances"}, nil
+		case apiv1.CloudAzure:
+			return []string{"Microsoft.Compute/virtualMachines/write on resource group eridian-nodes"}, nil
+		case apiv1.CloudGCP:
+			svc := "service:compute.googleapis.com"
+			return []string{"compute.instances.create", svc}, []apiv1.CloudAccessHelp{{Item: svc,
+				Text: "Enable the compute.googleapis.com API for the project, then test again.",
+				URL:  "https://console.cloud.google.com/apis/library/compute.googleapis.com"}}
+		}
+		return nil, nil
 	}
 }
+
+// unverifiedFor makes console credentials whose secret contains
+// "unverified" pass with permissions the check could not confirm either
+// way (v30), so the not-verified screen can be exercised. Only the AWS
+// adapter reports unverified permissions for real (inconclusive DryRun
+// probes); Azure and GCP answers are definitive, so for them this is a
+// console-rendering fixture only.
+func unverifiedFor(name apiv1.CloudProvider) func([]byte) []string {
+	return func(data []byte) []string {
+		if !strings.Contains(string(data), "unverified") {
+			return nil
+		}
+		switch name {
+		case apiv1.CloudAWS:
+			return []string{"ec2:RunInstances", "ec2:CreateTags"}
+		case apiv1.CloudAzure:
+			return []string{"Microsoft.Network/networkSecurityGroups/write"}
+		case apiv1.CloudGCP:
+			return []string{"compute.firewalls.create"}
+		}
+		return nil
+	}
+}
+
+// connectFail counts checks of "connectfail" console credentials.
+var connectFail = struct {
+	sync.Mutex
+	n map[string]int
+}{n: map[string]int{}}
 
 // consoleCredential accepts the AWS/Azure/GCP files the console writes for
 // credentials entered in the browser (v25). Fixture rule: any secret that
 // contains "wrong" is rejected; the provider account comes from the file
-// (Azure subscription, GCP project) or is fixed (AWS).
+// (Azure subscription, GCP project) or is fixed (AWS). A secret that
+// contains "connectfail" passes Test connection and the store's check,
+// then fails when the account connects (third check of the same data):
+// exercises the wizard's failed-connect recovery for every provider.
 func consoleCredential(name apiv1.CloudProvider) func([]byte) (string, bool) {
 	return func(data []byte) (string, bool) {
 		var c struct {
@@ -211,28 +369,55 @@ func consoleCredential(name apiv1.CloudProvider) func([]byte) (string, bool) {
 		if json.Unmarshal(data, &c) != nil {
 			return "", false
 		}
+		var account, secret string
 		switch name {
 		case apiv1.CloudAWS:
-			return "444455556666", c.AWSSecret != "" && !strings.Contains(c.AWSSecret, "wrong")
+			account, secret = "444455556666", c.AWSSecret
 		case apiv1.CloudAzure:
-			sub := c.Subscription
-			if sub == "" {
-				sub = "sub-console"
+			account, secret = c.Subscription, c.ClientSecret
+			if account == "" {
+				account = "sub-console"
 			}
-			return sub, c.ClientSecret != "" && !strings.Contains(c.ClientSecret, "wrong")
 		case apiv1.CloudGCP:
-			return c.Project, c.PrivateKey != "" && c.Project != "" && !strings.Contains(c.PrivateKey, "wrong")
+			account, secret = c.Project, c.PrivateKey
+		default:
+			return "", false
 		}
-		return "", false
+		if secret == "" || account == "" || strings.Contains(secret, "wrong") {
+			return account, false
+		}
+		if strings.Contains(secret, "connectfail") {
+			connectFail.Lock()
+			defer connectFail.Unlock()
+			connectFail.n[string(data)]++
+			return account, connectFail.n[string(data)] <= 2
+		}
+		return account, true
 	}
 }
 
 // provider returns a fake adapter named name whose instances enroll an
 // agent identity (stored under dir/nodes) with their bootstrap token.
 func provider(name apiv1.CloudProvider, secret string, offer apiv1.CloudCatalog, dir string) *fake.Provider {
-	p := fake.New(secret)
+	return configure(fake.New(secret), name, offer, dir)
+}
+
+// configure sets up p (also the v1 core of a fake.Regional) like provider.
+func configure(p *fake.Provider, name apiv1.CloudProvider, offer apiv1.CloudCatalog, dir string) *fake.Provider {
 	p.Accept = consoleCredential(name)
+	p.MissingFor = limitedFor(name)
+	p.UnverifiedFor = unverifiedFor(name)
 	p.ProviderName, p.Offer = name, offer
+	// Inbound firewall plans (card CS7): AWS already has the agent group
+	// (reused, open to the internet); GCP's edge-vpc already has a peer
+	// rule an operator narrowed to 10.0.0.0/8 (reused as it is). Other
+	// rules show as created; GCP network shared-vpc is a Shared VPC.
+	switch name {
+	case apiv1.CloudAWS:
+		p.FirewallExisting = map[string][]string{"eridian-nodes-agent": {apiv1.AnyIPv4, apiv1.AnyIPv6}}
+	case apiv1.CloudGCP:
+		p.FirewallExisting = map[string][]string{"eridian-peer-edge-vpc": {"10.0.0.0/8"}}
+	}
 	p.Boot = func(ctx context.Context, inst fake.Instance) {
 		b := inst.Request.Bootstrap
 		gen1 := !strings.Contains(inst.Token, "-g")
@@ -361,12 +546,221 @@ func gcpCatalog() apiv1.CloudCatalog {
 			{ID: "t2a-standard-2", Name: "t2a-standard-2 · 2 vCPU · 8 GiB (Ampere)", VCPU: 2, MemoryMiB: 8192, Arch: "arm64", MonthlyUSDMicros: usd(56.15),
 				Regions: []string{"us-central1-a", "europe-west3-a"}},
 		},
-		Networks: []apiv1.CloudOption{{ID: "default", Name: "default"}, {ID: "edge-vpc", Name: "edge-vpc"}},
-		Disk:     apiv1.CloudDisk{Type: "pd-balanced", MinGiB: 10, MaxGiB: 65536, MonthlyUSDMicrosPerGiB: 100_000},
+		Networks: []apiv1.CloudOption{{ID: "default", Name: "default"}, {ID: "edge-vpc", Name: "edge-vpc"},
+			{ID: "shared-vpc", Name: "shared-vpc (Shared VPC of a host project)"}},
+		Disk: apiv1.CloudDisk{Type: "pd-balanced", MinGiB: 10, MaxGiB: 65536, MonthlyUSDMicrosPerGiB: 100_000},
 	}
 }
 
 // ---- setup and HTTP client (as in tools/fleetfixture) ----
+// gcpLarge replaces g's catalog v2 with a GCP-shaped one (zones, n
+// machine types per zone named as the GCP adapter names them, GPU types,
+// Hyperdisk-only types disabled, the latest image of every public family).
+func gcpLarge(g *fake.Regional, n int) {
+	zones := []apiv1.CloudRegionInfo{
+		{ID: "us-central1-a", Name: "us-central1-a · Iowa", Geography: "North America", Available: true},
+		{ID: "us-central1-b", Name: "us-central1-b · Iowa", Geography: "North America", Available: true},
+		{ID: "europe-west4-a", Name: "europe-west4-a · Netherlands", Geography: "Europe", Available: true},
+		{ID: "asia-southeast1-b", Name: "asia-southeast1-b · Singapore", Geography: "Asia Pacific", Available: true},
+		{ID: "us-east1-b", Name: "us-east1-b · South Carolina", Geography: "North America", Reason: apiv1.RegionRestricted,
+			Detail: "zone is down for project eridian-demo-project"},
+	}
+	type fam struct {
+		name, label, arch string
+		memPerCPU         int
+		gpu               string
+		hyperdisk         bool
+	}
+	fams := []fam{{"e2-standard", "E2 general purpose", "amd64", 4, "", false}, {"n2-highmem", "N2 general purpose", "amd64", 8, "", false},
+		{"c3-highcpu", "C3 general purpose", "amd64", 2, "", false}, {"t2a-standard", "Tau T2A (Arm)", "arm64", 4, "", false},
+		{"g2-standard", "G2 accelerator-optimized", "amd64", 4, "NVIDIA L4", false}, {"m3-ultramem", "M3 memory-optimized", "amd64", 30, "", false},
+		{"c4-standard", "C4 general purpose", "amd64", 4, "", true}}
+	steps := []int{1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 176, 224}
+	g.SetRegional(func(r *fake.Regional) {
+		r.RegionInfo = zones
+		r.Offers, r.PriceTable = map[string]cloud.RegionOffer{}, map[string]cloud.RegionPrices{}
+		for _, z := range zones {
+			if !z.Available {
+				continue
+			}
+			o := cloud.RegionOffer{Currency: "USD", Disk: apiv1.CloudDisk{Type: "pd-balanced", MinGiB: 10, MaxGiB: 65536}}
+			p := cloud.RegionPrices{Sizes: map[string]int64{}, DiskPerGiB: 100_000}
+			for i := range n {
+				f := fams[i%len(fams)]
+				k := i / len(fams)
+				vcpu := steps[k%len(steps)]
+				gen := k / len(steps)
+				typ := fmt.Sprintf("%s-%d", f.name, vcpu)
+				if gen > 0 {
+					typ = fmt.Sprintf("%s-%d-v%d", f.name, vcpu, gen)
+				}
+				name := fmt.Sprintf("%s · %s · %d vCPU · %d GiB", typ, f.label, vcpu, vcpu*f.memPerCPU)
+				sz := apiv1.CloudSize{ID: typ + "@" + z.ID, Type: typ, Family: strings.SplitN(f.name, "-", 2)[0], VCPU: vcpu,
+					MemoryMiB: vcpu * f.memPerCPU * 1024, Arch: f.arch, OS: "linux", Name: name, Regions: []string{z.ID}}
+				if f.gpu != "" {
+					sz.GPUs, sz.GPUModel, sz.Accelerated = max(1, vcpu/12), f.gpu, true
+					sz.Name += fmt.Sprintf(" · %d× %s", sz.GPUs, f.gpu)
+				}
+				if f.hyperdisk {
+					sz.Disabled, sz.Reason = true, apiv1.ReasonUnavailable
+					sz.Detail = "this machine family boots only from Hyperdisk; Eridian creates pd-balanced boot disks"
+				}
+				price := int64(vcpu)*24_000_000 + int64(gen)*1_000_000 + int64(sz.GPUs)*408_800_000
+				o.Sizes = append(o.Sizes, sz)
+				p.Sizes[sz.ID] = price
+				if f.arch == "amd64" {
+					w := sz
+					w.ID, w.OS, w.Name = sz.ID+".windows", "windows", sz.Name+" · Windows"
+					o.Sizes = append(o.Sizes, w)
+					p.Sizes[w.ID] = price + int64(vcpu)*33_580_000
+				}
+			}
+			for _, im := range []struct{ project, family, curated, format, os, arch string }{
+				{"ubuntu-os-cloud", "ubuntu-2404-lts-amd64", "ubuntu-24.04", "deb", "linux", "amd64"},
+				{"ubuntu-os-cloud", "ubuntu-2404-lts-arm64", "ubuntu-24.04", "deb", "linux", "arm64"},
+				{"ubuntu-os-cloud", "ubuntu-2204-lts", "ubuntu-22.04", "deb", "linux", "amd64"},
+				{"ubuntu-os-pro-cloud", "ubuntu-pro-2404-lts-amd64", "ubuntu-24.04", "deb", "linux", "amd64"},
+				{"debian-cloud", "debian-12", "debian-12", "deb", "linux", "amd64"},
+				{"debian-cloud", "debian-12-arm64", "debian-12", "deb", "linux", "arm64"},
+				{"rhel-cloud", "rhel-9", "rhel-9", "rpm", "linux", "amd64"},
+				{"rocky-linux-cloud", "rocky-linux-9", "rocky-9", "rpm", "linux", "amd64"},
+				{"almalinux-cloud", "almalinux-9", "almalinux-9", "rpm", "linux", "amd64"},
+				{"suse-cloud", "sles-15", "sles-15", "rpm", "linux", "amd64"},
+				{"opensuse-cloud", "opensuse-leap", "opensuse-leap-15", "rpm", "linux", "amd64"},
+				{"windows-cloud", "windows-2016", "windows-2016", "msi", "windows", "amd64"},
+				{"windows-cloud", "windows-2019-core", "windows-2019-core", "msi", "windows", "amd64"},
+				{"windows-cloud", "windows-2022", "windows-2022", "msi", "windows", "amd64"},
+				{"windows-cloud", "windows-2025-core", "windows-2025-core", "msi", "windows", "amd64"},
+			} {
+				f, _ := apiv1.ImageFamily(im.curated)
+				o.Images = append(o.Images, apiv1.CloudOption{ID: im.project + ":" + im.family + "-v20261201",
+					Name: fmt.Sprintf("%s · %s (%s)", f.Name, im.arch, im.family), OS: im.os, Arch: im.arch, Family: im.curated,
+					Source: apiv1.ImageOfficial, PackageFormat: im.format, Version: "2026-12-01"})
+			}
+			o.Images = append(o.Images, apiv1.CloudOption{ID: "eridian-demo-project:eridian-edge-v7", Name: "Eridian edge · amd64 (eridian-edge-v7)",
+				OS: "linux", Arch: "amd64", Source: apiv1.ImageAccount, PackageFormat: "deb", Eridian: true})
+			region := z.ID[:strings.LastIndexByte(z.ID, '-')]
+			o.Networks = []apiv1.CloudOption{
+				{ID: region + ":default", Name: "default · network default · " + region + " · 10.128.0.0/20", Regions: []string{z.ID}},
+				{ID: region + ":edge", Name: "edge · network eridian · " + region + " · 10.164.0.0/20", Regions: []string{z.ID}},
+			}
+			r.Offers[z.ID], r.PriceTable[z.ID] = o, p
+		}
+	})
+}
+
+// azureLarge replaces a's catalog v2 with an Azure-shaped one (card CS3):
+// display-named locations, one without a usable subnet (no_network), n VM
+// sizes per location named as the Azure adapter names them (restricted and
+// non-Premium-IO sizes disabled), the publishers' images (a Rocky
+// marketplace plan whose terms are not accepted), an own and a gallery
+// image.
+func azureLarge(a *fake.Regional, n int) {
+	locs := []apiv1.CloudRegionInfo{
+		{ID: "australiaeast", Name: "Australia East", Geography: "Asia Pacific", Available: true, Reason: apiv1.RegionNoNetwork,
+			Detail: "no usable subnet here yet. Create a virtual network with a subnet in each location servers will run in, for example: az network vnet create -g <group> -n eridian-vnet -l <location> --address-prefixes 10.42.0.0/16 --subnet-name servers --subnet-prefixes 10.42.0.0/24."},
+		{ID: "eastus2", Name: "East US 2", Geography: "United States", Available: true},
+		{ID: "swedencentral", Name: "Sweden Central", Geography: "Europe", Available: true},
+		{ID: "westeurope", Name: "West Europe", Geography: "Europe", Available: true},
+		{ID: "brazilsouth", Name: "Brazil South", Geography: "South America", Reason: apiv1.RegionNotAllowed, Detail: "not in this credential's locations"},
+	}
+	type fam struct {
+		prefix, suffix, family, arch string
+		memPerCPU, gpuPer            int
+		premium                      bool
+	}
+	fams := []fam{{"Standard_D", "s_v5", "standardDSv5Family", "amd64", 4, 0, true}, {"Standard_E", "s_v5", "standardESv5Family", "amd64", 8, 0, true},
+		{"Standard_D", "ps_v5", "standardDPSv5Family", "arm64", 4, 0, true}, {"Standard_F", "s_v2", "standardFSv2Family", "amd64", 2, 0, true},
+		{"Standard_NC", "as_T4_v3", "standardNCASv3_T4Family", "amd64", 7, 1, true}, {"Standard_A", "_v2", "standardAv2Family", "amd64", 2, 0, false}}
+	steps := []int{2, 4, 8, 16, 32, 48, 64, 96}
+	a.SetRegional(func(r *fake.Regional) {
+		r.RegionInfo = locs
+		r.Offers, r.PriceTable = map[string]cloud.RegionOffer{}, map[string]cloud.RegionPrices{}
+		for _, l := range locs {
+			if !l.Available {
+				continue
+			}
+			o := cloud.RegionOffer{Currency: "USD", Disk: apiv1.CloudDisk{Type: "Premium_LRS", MinGiB: 30, MaxGiB: 4095}}
+			p := cloud.RegionPrices{Sizes: map[string]int64{}, DiskPerGiB: 150_000}
+			for i := range n {
+				f := fams[i%len(fams)]
+				k := i / len(fams)
+				vcpu := steps[k%len(steps)]
+				gen := k / len(steps)
+				typ := fmt.Sprintf("%s%d%s", f.prefix, vcpu, f.suffix)
+				if gen > 0 {
+					typ = fmt.Sprintf("%s%d%s_%d", f.prefix, vcpu, f.suffix, gen)
+				}
+				name := fmt.Sprintf("%s · %d vCPU · %d GiB", typ, vcpu, vcpu*f.memPerCPU)
+				sz := apiv1.CloudSize{ID: typ + "@" + l.ID, Type: typ, Family: f.family, VCPU: vcpu, MemoryMiB: vcpu * f.memPerCPU * 1024,
+					Arch: f.arch, OS: "linux", Regions: []string{l.ID}}
+				if f.gpuPer > 0 {
+					sz.GPUs, sz.GPUModel, sz.Accelerated = max(1, vcpu/16), "NVIDIA T4", true
+					name += fmt.Sprintf(" · %d GPU", sz.GPUs)
+				}
+				sz.Name = name + " · accelerated networking · Gen1+Gen2 · public IPv4"
+				switch {
+				case !f.premium:
+					sz.Disabled, sz.Reason = true, apiv1.ReasonUnavailable
+					sz.Detail = typ + " does not support Premium SSD disks; to use it, choose OS disk type Standard SSD or Standard HDD under Cloud > Accounts > Server options > Edit options"
+				case i%37 == 5:
+					sz.Disabled, sz.Reason = true, apiv1.ReasonUnavailable
+					sz.Detail = fmt.Sprintf("not available to this subscription in %s (NotAvailableForSubscription); request access from Azure support or pick another size", l.ID)
+				case i%41 == 7:
+					sz.Disabled, sz.Reason = true, apiv1.ReasonUnavailable
+					sz.Detail = fmt.Sprintf("restricted in availability zone(s) 1, 2 of %s for this subscription (NotAvailableForSubscription)", l.ID)
+				}
+				price := int64(vcpu)*30_000_000 + int64(gen)*1_000_000 + int64(sz.GPUs)*380_000_000 + 2_628_000
+				o.Sizes = append(o.Sizes, sz)
+				p.Sizes[sz.ID] = price
+				if f.arch == "amd64" {
+					w := sz
+					w.ID, w.OS, w.Name = sz.ID+".windows", "windows", sz.Name+" · Windows"
+					o.Sizes = append(o.Sizes, w)
+					p.Sizes[w.ID] = price + int64(vcpu)*33_580_000
+				}
+			}
+			for _, im := range []struct{ urn, curated, label, format, os, arch string }{
+				{"Canonical:ubuntu-24_04-lts:server:24.04.202612010", "ubuntu-24.04", "server · amd64 · Gen2", "deb", "linux", "amd64"},
+				{"Canonical:ubuntu-24_04-lts:server-arm64:24.04.202612010", "ubuntu-24.04", "server-arm64 · arm64 · Gen2", "deb", "linux", "arm64"},
+				{"Canonical:0001-com-ubuntu-server-jammy:22_04-lts-gen2:22.04.202612010", "ubuntu-22.04", "22_04-lts-gen2 · amd64 · Gen2", "deb", "linux", "amd64"},
+				{"Debian:debian-12:12-gen2:0.20261201.1", "debian-12", "12-gen2 · amd64 · Gen2", "deb", "linux", "amd64"},
+				{"Debian:debian-12-arm64:12-arm64:0.20261201.1", "debian-12", "12-arm64 · arm64 · Gen2", "deb", "linux", "arm64"},
+				{"RedHat:RHEL:9-lvm-gen2:9.5.2026120101", "rhel-9", "9-lvm-gen2 · amd64 · Gen2", "rpm", "linux", "amd64"},
+				{"almalinux:almalinux-x86_64:9-gen2:9.5.20261201", "almalinux-9", "9-gen2 · amd64 · Gen2", "rpm", "linux", "amd64"},
+				{"SUSE:sles-15-sp6:gen2:2026.12.01", "sles-15", "gen2 · amd64 · Gen2", "rpm", "linux", "amd64"},
+				{"MicrosoftWindowsServer:WindowsServer:2016-datacenter-gensecond:14393.7600.261201", "windows-2016", "2016-datacenter-gensecond · amd64 · Gen2", "msi", "windows", "amd64"},
+				{"MicrosoftWindowsServer:WindowsServer:2019-datacenter-core-g2:17763.6600.261201", "windows-2019-core", "2019-datacenter-core-g2 · amd64 · Gen2", "msi", "windows", "amd64"},
+				{"MicrosoftWindowsServer:WindowsServer:2022-datacenter-azure-edition:20348.3000.261201", "windows-2022", "2022-datacenter-azure-edition · amd64 · Gen2", "msi", "windows", "amd64"},
+				{"MicrosoftWindowsServer:WindowsServer:2025-datacenter-azure-edition-core:26100.2900.261201", "windows-2025-core", "2025-datacenter-azure-edition-core · amd64 · Gen2", "msi", "windows", "amd64"},
+			} {
+				f, _ := apiv1.ImageFamily(im.curated)
+				parts := strings.Split(im.urn, ":")
+				o.Images = append(o.Images, apiv1.CloudOption{ID: im.urn, Name: fmt.Sprintf("%s · %s (%s)", f.Name, im.label, parts[3]),
+					OS: im.os, Arch: im.arch, Regions: []string{l.ID}, Family: im.curated, Source: apiv1.ImageOfficial,
+					PackageFormat: im.format, Publisher: parts[0], Version: parts[3]})
+			}
+			f, _ := apiv1.ImageFamily("rocky-9")
+			o.Images = append(o.Images, apiv1.CloudOption{ID: "resf:rockylinux-x86_64:9-base:9.5.20261201",
+				Name: f.Name + " · 9-base · amd64 · Gen2 (9.5.20261201) · marketplace plan", OS: "linux", Arch: "amd64", Regions: []string{l.ID},
+				Family: "rocky-9", Source: apiv1.ImageOfficial, PackageFormat: "rpm", Publisher: "resf", Version: "9.5.20261201",
+				Disabled: true, Reason: apiv1.ReasonTermsRequired,
+				Detail: "This image is sold under marketplace plan resf/rockylinux-x86_64/9-base and its marketplace terms are not accepted in this subscription. Accept them once per subscription: az vm image terms accept --publisher resf --offer rockylinux-x86_64 --plan 9-base (or in the Azure portal), then reload the catalog."})
+			o.Images = append(o.Images,
+				apiv1.CloudOption{ID: "image:eridian-images:eridian-edge-v7", Name: "eridian-edge-v7 · amd64 (eridian-images)", OS: "linux", Arch: "amd64",
+					Regions: []string{l.ID}, Source: apiv1.ImageAccount, PackageFormat: "deb", Eridian: true},
+				apiv1.CloudOption{ID: "gallery:eridian-images:eridiangallery:edge-arm:1.4.0", Name: "eridiangallery/edge-arm 1.4.0 · arm64 · Gen2", OS: "linux", Arch: "arm64",
+					Regions: []string{l.ID}, Source: apiv1.ImageAccount, PackageFormat: "deb", Version: "1.4.0"})
+			if l.Reason != apiv1.RegionNoNetwork {
+				o.Networks = []apiv1.CloudOption{
+					{ID: "eridian-nodes:eridian-vnet:servers", Name: "eridian-vnet/servers · 10.42.0.0/24 · eridian-nodes", Regions: []string{l.ID}},
+					{ID: "network-rg:hub-vnet:edge", Name: "hub-vnet/edge · 10.0.4.0/24 · network-rg", Regions: []string{l.ID}},
+				}
+			}
+			r.Offers[l.ID], r.PriceTable[l.ID] = o, p
+		}
+	})
+}
 
 func finishSetup(c *client) {
 	var w apiv1.SetupWizard
@@ -447,4 +841,17 @@ func must(err error) {
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// credWith writes a fake credential file with extra (non-secret) keys, as
+// older credential files carried allow-lists.
+func credWith(abs, name, account, secret string, extra map[string]any) string {
+	doc := map[string]any{"account": account, "secret": secret}
+	for k, v := range extra {
+		doc[k] = v
+	}
+	p := filepath.Join(abs, "creds", name+".json")
+	b, _ := json.Marshal(doc)
+	must(os.WriteFile(p, b, 0o600))
+	return p
 }

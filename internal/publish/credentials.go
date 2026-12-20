@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,6 +43,41 @@ func checkCredentials(sv *apiv1.Service, reg map[string][]string) error {
 	return nil
 }
 
+// checkStoredCredentials checks credential_refs naming stored credentials
+// by ID (card ST3): each must exist and be of kind origin.s3. It returns
+// reg with those IDs bound to the customers of the credential's name.
+func checkStoredCredentials(r *store.ReadTx, sv *apiv1.Service, reg map[string][]string) (map[string][]string, error) {
+	out := reg
+	for i, e := range sv.Origin.Endpoints {
+		if !apiv1.IsStoredCredentialRef(e.CredentialRef) {
+			continue
+		}
+		field := fmt.Sprintf("origin.endpoints[%d].credential_ref", i)
+		res, err := r.Get(apiv1.ResourceStoredCredential, e.CredentialRef)
+		if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+			return nil, apiv1.Errorf(apiv1.CodeInvalidArgument, "stored credential %s does not exist", e.CredentialRef).WithField(field)
+		}
+		if err != nil {
+			return nil, err
+		}
+		var sc apiv1.StoredCredential
+		if json.Unmarshal(res.Data, &sc) != nil || sc.Kind != apiv1.CredentialKindOriginS3 {
+			return nil, apiv1.Errorf(apiv1.CodeInvalidArgument, "stored credential %s is not an origin credential (kind %s)",
+				e.CredentialRef, apiv1.CredentialKindOriginS3).WithField(field)
+		}
+		if owners, ok := reg[sc.Name]; ok {
+			if len(out) == len(reg) {
+				out = make(map[string][]string, len(reg)+1)
+				for k, v := range reg {
+					out[k] = v
+				}
+			}
+			out[e.CredentialRef] = owners
+		}
+	}
+	return out, nil
+}
+
 // auditCredential records a refused credential_ref as
 // service.credential_refused (no-op for other errors).
 func (s *Service) auditCredential(ctx context.Context, st *store.Store, actor apiv1.Actor, sv *apiv1.Service, err error) {
@@ -51,7 +87,7 @@ func (s *Service) auditCredential(ctx context.Context, st *store.Store, actor ap
 	}
 	ev := apiv1.Event{Type: "service.credential_refused", Source: apiv1.Source{Role: apiv1.RoleController}, Actor: actor,
 		Subject: apiv1.Subject{Kind: apiv1.ResourceService, ID: sv.ID},
-		Data: mustJSON(map[string]any{"customer_id": sv.CustomerID, "credential_ref": ae.Details["credential_ref"], "field": ae.Field})}
+		Data:    mustJSON(map[string]any{"customer_id": sv.CustomerID, "credential_ref": ae.Details["credential_ref"], "field": ae.Field})}
 	if _, aerr := st.Append(context.WithoutCancel(ctx), ev); aerr != nil {
 		s.log.Error("audit write failed", "type", ev.Type, "err", aerr)
 	}
@@ -60,7 +96,28 @@ func (s *Service) auditCredential(ctx context.Context, st *store.Store, actor ap
 // credentialBound reports whether credential name is registered for
 // customerID (non-empty).
 func (s *Service) credentialBound(name, customerID string) bool {
-	return customerID != "" && slices.Contains(s.opts.OriginCredentials[name], customerID)
+	return customerID != "" && slices.Contains(s.registry()[name], customerID)
+}
+
+// registry is the live origin credential registry (card ST2).
+func (s *Service) registry() map[string][]string {
+	if s.opts.CredentialRegistry != nil {
+		return s.opts.CredentialRegistry()
+	}
+	return s.opts.OriginCredentials
+}
+
+// CredentialNames lists the registered origin credential names usable by
+// customerID ("": operator names) for the service form (card ST2).
+func (s *Service) CredentialNames(customerID string) []string {
+	var out []string
+	for name, custs := range s.registry() {
+		if (customerID == "" && len(custs) == 0) || (customerID != "" && slices.Contains(custs, customerID)) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // CredentialRefusal is a stored service spec held from delivery because

@@ -1,0 +1,93 @@
+{
+  "_comment": "Azure built-in role definitions (Actions/NotActions as published by az role definition list --name <role>, December 2026; data actions omitted). TestBuiltinRolesCoverChecks checks the adapter's required actions against them.",
+  "roles": [
+    {
+      "roleName": "Reader",
+      "name": "acdd72a7-3385-48ef-bd42-f606fba81ae7",
+      "actions": ["*/read"],
+      "notActions": []
+    },
+    {
+      "roleName": "Contributor",
+      "name": "b24988ac-6180-42a0-ab88-20f7382dd24c",
+      "actions": ["*"],
+      "notActions": [
+        "Microsoft.Authorization/*/Delete",
+        "Microsoft.Authorization/*/Write",
+        "Microsoft.Authorization/elevateAccess/Action",
+        "Microsoft.Blueprint/blueprintAssignments/write",
+        "Microsoft.Blueprint/blueprintAssignments/delete",
+        "Microsoft.Compute/galleries/share/action",
+        "Microsoft.Purview/consents/write",
+        "Microsoft.Purview/consents/delete",
+        "Microsoft.Resources/deploymentStacks/manageDenySetting/action",
+        "Microsoft.Subscription/cancel/action",
+        "Microsoft.Subscription/enable/action"
+      ]
+    },
+    {
+      "roleName": "Virtual Machine Contributor",
+      "name": "9980e02c-c2be-4d73-94e8-173b1dc7cf3c",
+      "actions": [
+        "Microsoft.Authorization/*/read",
+        "Microsoft.Compute/availabilitySets/*",
+        "Microsoft.Compute/locations/*",
+        "Microsoft.Compute/virtualMachines/*",
+        "Microsoft.Compute/virtualMachineScaleSets/*",
+        "Microsoft.Compute/cloudServices/*",
+        "Microsoft.Compute/disks/write",
+        "Microsoft.Compute/disks/read",
+        "Microsoft.Compute/disks/delete",
+        "Microsoft.DevTestLab/schedules/*",
+        "Microsoft.Insights/alertRules/*",
+        "Microsoft.Network/applicationGateways/backendAddressPools/join/action",
+        "Microsoft.Network/loadBalancers/backendAddressPools/join/action",
+        "Microsoft.Network/loadBalancers/inboundNatPools/join/action",
+        "Microsoft.Network/loadBalancers/inboundNatRules/join/action",
+        "Microsoft.Network/loadBalancers/probes/join/action",
+        "Microsoft.Network/loadBalancers/read",
+        "Microsoft.Network/locations/*",
+        "Microsoft.Network/networkInterfaces/*",
+        "Microsoft.Network/networkSecurityGroups/join/action",
+        "Microsoft.Network/networkSecurityGroups/read",
+        "Microsoft.Network/publicIPAddresses/join/action",
+        "Microsoft.Network/publicIPAddresses/read",
+        "Microsoft.Network/virtualNetworks/read",
+        "Microsoft.Network/virtualNetworks/subnets/join/action",
+        "Microsoft.RecoveryServices/locations/*",
+        "Microsoft.RecoveryServices/Vaults/backupFabrics/backupProtectionIntent/write",
+        "Microsoft.RecoveryServices/Vaults/backupFabrics/protectionContainers/protectedItems/*/read",
+        "Microsoft.RecoveryServices/Vaults/backupFabrics/protectionContainers/protectedItems/read",
+        "Microsoft.RecoveryServices/Vaults/backupFabrics/protectionContainers/protectedItems/write",
+        "Microsoft.RecoveryServices/Vaults/backupPolicies/read",
+        "Microsoft.RecoveryServices/Vaults/backupPolicies/write",
+        "Microsoft.RecoveryServices/Vaults/read",
+        "Microsoft.RecoveryServices/Vaults/usages/read",
+        "Microsoft.RecoveryServices/Vaults/write",
+        "Microsoft.ResourceHealth/availabilityStatuses/read",
+        "Microsoft.Resources/deployments/*",
+        "Microsoft.Resources/subscriptions/resourceGroups/read",
+        "Microsoft.SerialConsole/serialPorts/connect/action",
+        "Microsoft.SqlVirtualMachine/*",
+        "Microsoft.Storage/storageAccounts/listKeys/action",
+        "Microsoft.Storage/storageAccounts/read",
+        "Microsoft.Support/*"
+      ],
+      "notActions": []
+    },
+    {
+      "roleName": "Network Contributor",
+      "name": "4d97b98b-1d4f-4787-a291-c67834d212e7",
+      "actions": [
+        "Microsoft.Authorization/*/read",
+        "Microsoft.Insights/alertRules/*",
+        "Microsoft.Network/*",
+        "Microsoft.ResourceHealth/availabilityStatuses/read",
+        "Microsoft.Resources/deployments/*",
+        "Microsoft.Resources/subscriptions/resourceGroups/read",
+        "Microsoft.Support/*"
+      ],
+      "notActions": []
+    }
+  ]
+}

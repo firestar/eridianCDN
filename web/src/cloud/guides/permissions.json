@@ -1,0 +1,101 @@
+{
+  "_comment": "Generated from the adapters' RequiredPermissions (go test ./internal/cloud -run TestGuidePermissionsFixture -args -update-guides). Do not edit by hand.",
+  "providers": {
+    "aws": {
+      "permissions": [
+        "ec2:DescribeRegions",
+        "ec2:DescribeImages",
+        "ec2:DescribeInstanceTypes",
+        "ec2:DescribeInstanceTypeOfferings",
+        "ec2:DescribeSubnets",
+        "ec2:DescribeRouteTables",
+        "ec2:DescribeSecurityGroups",
+        "ec2:CreateSecurityGroup",
+        "ec2:AuthorizeSecurityGroupIngress",
+        "ec2:DescribeInstances",
+        "ec2:RunInstances",
+        "ec2:CreateTags",
+        "ec2:TerminateInstances",
+        "ssm:GetParameters",
+        "pricing:GetProducts"
+      ]
+    },
+    "azure": {
+      "permissions": [
+        "Microsoft.Resources/subscriptions/resourceGroups/read",
+        "Microsoft.Resources/deployments/read",
+        "Microsoft.Resources/deployments/write",
+        "Microsoft.Resources/deployments/delete",
+        "Microsoft.Resources/deployments/cancel/action",
+        "Microsoft.Compute/virtualMachines/read",
+        "Microsoft.Compute/virtualMachines/write",
+        "Microsoft.Compute/virtualMachines/delete",
+        "Microsoft.Compute/virtualMachines/extensions/write",
+        "Microsoft.Compute/disks/read",
+        "Microsoft.Compute/disks/write",
+        "Microsoft.Compute/disks/delete",
+        "Microsoft.Network/networkInterfaces/read",
+        "Microsoft.Network/networkInterfaces/write",
+        "Microsoft.Network/networkInterfaces/delete",
+        "Microsoft.Network/networkInterfaces/join/action",
+        "Microsoft.Network/networkSecurityGroups/read",
+        "Microsoft.Network/networkSecurityGroups/write",
+        "Microsoft.Network/networkSecurityGroups/delete",
+        "Microsoft.Network/networkSecurityGroups/join/action",
+        "Microsoft.Network/publicIPAddresses/read",
+        "Microsoft.Network/publicIPAddresses/write",
+        "Microsoft.Network/publicIPAddresses/delete",
+        "Microsoft.Network/publicIPAddresses/join/action",
+        "Microsoft.Resources/subscriptions/read",
+        "Microsoft.Resources/subscriptions/locations/read",
+        "Microsoft.Compute/skus/read",
+        "Microsoft.Compute/images/read",
+        "Microsoft.Compute/galleries/read",
+        "Microsoft.Compute/galleries/images/read",
+        "Microsoft.Compute/galleries/images/versions/read",
+        "Microsoft.Compute/locations/publishers/artifacttypes/offers/read",
+        "Microsoft.Compute/locations/publishers/artifacttypes/offers/skus/read",
+        "Microsoft.Compute/locations/publishers/artifacttypes/offers/skus/versions/read",
+        "Microsoft.Compute/locations/operations/read",
+        "Microsoft.Compute/locations/diskOperations/read",
+        "Microsoft.Network/locations/operations/read",
+        "Microsoft.Resources/subscriptions/operationresults/read",
+        "Microsoft.MarketplaceOrdering/offerTypes/publishers/offers/plans/agreements/read",
+        "Microsoft.Network/virtualNetworks/read",
+        "Microsoft.Network/virtualNetworks/subnets/join/action"
+      ]
+    },
+    "gcp": {
+      "permissions": [
+        "compute.projects.get",
+        "compute.zones.list",
+        "compute.machineTypes.list",
+        "compute.images.list",
+        "compute.images.get",
+        "compute.images.getFromFamily",
+        "compute.images.useReadOnly",
+        "compute.subnetworks.list",
+        "compute.subnetworks.get",
+        "compute.subnetworks.use",
+        "compute.subnetworks.useExternalIp",
+        "compute.firewalls.get",
+        "compute.firewalls.create",
+        "compute.networks.updatePolicy",
+        "compute.instances.create",
+        "compute.instances.get",
+        "compute.instances.delete",
+        "compute.instances.setMetadata",
+        "compute.instances.setLabels",
+        "compute.instances.setTags",
+        "compute.disks.create",
+        "compute.disks.setLabels",
+        "compute.zoneOperations.get"
+      ],
+      "services": [
+        "compute.googleapis.com",
+        "cloudresourcemanager.googleapis.com",
+        "cloudbilling.googleapis.com"
+      ]
+    }
+  }
+}

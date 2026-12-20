@@ -72,7 +72,17 @@ func (s *Service) originAllowed(r *http.Request) bool {
 	if o == "" {
 		return r.Header.Get("Sec-Fetch-Site") != "cross-site"
 	}
-	return s.origins[strings.ToLower(strings.TrimSuffix(o, "/"))]
+	o = strings.ToLower(strings.TrimSuffix(o, "/"))
+	if s.origins()[o] {
+		return true
+	}
+	// Extra origins are live settings (card ST2).
+	for _, a := range s.conf().AllowedOrigins {
+		if strings.ToLower(strings.TrimSuffix(a, "/")) == o {
+			return true
+		}
+	}
+	return false
 }
 
 // cors refuses foreign browser origins (403, DNS rebinding and cross-site
@@ -118,25 +128,25 @@ func (s *Service) scopesSupported() []string { return mauth.GrantablePermissions
 
 func (s *Service) prmHandler() http.Handler {
 	return auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
-		Resource: s.resource, AuthorizationServers: []string{s.issuer}, ScopesSupported: s.scopesSupported(),
+		Resource: s.resource(), AuthorizationServers: []string{s.issuer()}, ScopesSupported: s.scopesSupported(),
 		BearerMethodsSupported: []string{"header"}, ResourceName: "Eridian",
 	})
 }
 
 func (s *Service) asMetadata() oauthex.AuthServerMeta {
 	m := oauthex.AuthServerMeta{
-		Issuer: s.issuer, AuthorizationEndpoint: s.issuer + AuthorizePath, TokenEndpoint: s.issuer + TokenPath,
-		JWKSURI: s.issuer + JWKSPath, ScopesSupported: s.scopesSupported(),
+		Issuer: s.issuer(), AuthorizationEndpoint: s.issuer() + AuthorizePath, TokenEndpoint: s.issuer() + TokenPath,
+		JWKSURI: s.issuer() + JWKSPath, ScopesSupported: s.scopesSupported(),
 		ResponseTypesSupported: []string{"code"}, ResponseModesSupported: []string{"query"},
 		GrantTypesSupported:                        []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported:          []string{"none"},
-		RevocationEndpoint:                         s.issuer + RevokePath,
+		RevocationEndpoint:                         s.issuer() + RevokePath,
 		RevocationEndpointAuthMethodsSupported:     []string{"none"},
 		CodeChallengeMethodsSupported:              []string{"S256"},
 		AuthorizationResponseIssParameterSupported: true,
 	}
-	if s.cfg.DynamicRegistrationEnabled() {
-		m.RegistrationEndpoint = s.issuer + RegisterPath
+	if s.conf().DynamicRegistrationEnabled() {
+		m.RegistrationEndpoint = s.issuer() + RegisterPath
 	}
 	return m
 }
@@ -205,8 +215,8 @@ func (s *Service) allowRegistration(ip string) bool {
 }
 
 func (s *Service) serveRegister(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.DynamicRegistrationEnabled() {
-		writeNoStore(w, http.StatusForbidden, oerr(0, "access_denied", "dynamic client registration is disabled; ask the operator to add the client to controller.mcp.clients"))
+	if !s.conf().DynamicRegistrationEnabled() {
+		writeNoStore(w, http.StatusForbidden, oerr(0, "access_denied", "dynamic client registration is disabled; ask the operator to add the client in Settings > Remote MCP"))
 		return
 	}
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
@@ -368,8 +378,8 @@ func (s *Service) parseForm(w http.ResponseWriter, r *http.Request) *oauthError 
 
 // checkResource enforces RFC 8707: a token is only for this MCP server.
 func (s *Service) checkResource(v string) *oauthError {
-	if v != "" && !sameResource(v, s.resource) {
-		return oerr(http.StatusBadRequest, "invalid_target", "resource must be "+s.resource)
+	if v != "" && !sameResource(v, s.resource()) {
+		return oerr(http.StatusBadRequest, "invalid_target", "resource must be "+s.resource())
 	}
 	return nil
 }
@@ -482,7 +492,7 @@ func (s *Service) exchangeCode(ctx context.Context, r *http.Request, cl *client)
 	now := s.now()
 	host, _ := redirectHost(ac.RedirectURI)
 	g := grant{ID: apiv1.NewID(apiv1.PrefixMCPGrant), UserID: ac.UserID, ClientID: cl.ID, ClientName: cl.Name, ClientKind: cl.Kind,
-		RedirectHost: host, Resource: s.resource, Scopes: ac.Scopes, Created: store.Nanos(now), Expires: store.Nanos(now.Add(s.cfg.RefreshTTL()))}
+		RedirectHost: host, Resource: s.resource(), Scopes: ac.Scopes, Created: store.Nanos(now), Expires: store.Nanos(now.Add(s.conf().RefreshTTL()))}
 	scopes, _ := json.Marshal(g.Scopes)
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		var n int
@@ -521,9 +531,9 @@ func (s *Service) exchangeCode(ctx context.Context, r *http.Request, cl *client)
 // issue signs an access token for g.
 func (s *Service) issue(g grant, refresh string, scopes []string) (tokenResponse, error) {
 	now := s.now()
-	ttl := s.cfg.AccessTTL()
+	ttl := s.conf().AccessTTL()
 	scope := strings.Join(scopes, " ")
-	tok, err := s.keys.sign(accessClaims{Issuer: s.issuer, Audience: audience{s.resource}, Subject: g.UserID, ClientID: g.ClientID,
+	tok, err := s.keys.sign(accessClaims{Issuer: s.issuer(), Audience: audience{s.resource()}, Subject: g.UserID, ClientID: g.ClientID,
 		Scope: scope, ID: g.ID, IssuedAt: now.Unix(), Expires: now.Add(ttl).Unix()})
 	if err != nil {
 		return tokenResponse{}, err
@@ -572,7 +582,7 @@ func (s *Service) refresh(ctx context.Context, r *http.Request, cl *client) (tok
 		if g.ClientID != cl.ID || !g.live(now) {
 			return errBadRefresh
 		}
-		g.Expires = store.Nanos(now.Add(s.cfg.RefreshTTL()))
+		g.Expires = store.Nanos(now.Add(s.conf().RefreshTTL()))
 		n, err := tx.Exec(`UPDATE mcp_oauth_grants SET prev_refresh_hash = refresh_hash, refresh_hash = ?, refreshed_at = ?, expires_at = ?
 			WHERE id = ? AND refresh_hash = ? AND revoked_at = 0`, hashSecret(next), store.Nanos(now), g.Expires, g.ID, h)
 		if err != nil {
@@ -648,7 +658,7 @@ func (s *Service) serveRevoke(w http.ResponseWriter, r *http.Request) {
 		_ = st.View(ctx, func(rt *store.ReadTx) error {
 			return rt.QueryRow(`SELECT id FROM mcp_oauth_grants WHERE refresh_hash = ? AND client_id = ?`, hashSecret(tok), cid).Scan(&grantID)
 		})
-	} else if c, err := s.keys.verify(tok, s.issuer, s.resource, s.now()); err == nil && c.ClientID == cid {
+	} else if c, err := s.keys.verify(tok, s.issuer(), s.resource(), s.now()); err == nil && c.ClientID == cid {
 		grantID = c.ID
 	}
 	if grantID != "" {

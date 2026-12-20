@@ -226,7 +226,8 @@ export type Permission =
   | "customer.manage"
   | "service.read"
   | "service.edit"
-  | "setup.manage";
+  | "setup.manage"
+  | "credentials.secret_write";
 
 export interface User {
   schema: string;
@@ -315,7 +316,15 @@ export interface ShareMember {
   os: string;
   paused: boolean;
   revision: number;
-  status?: { state: MemberState; message?: string; reported_at?: string; reported_revision?: number };
+  status?: {
+    state: MemberState;
+    message?: string;
+    reported_at?: string;
+    reported_revision?: number;
+    /** Card ST2: whether the folder's mount is writable for the service (absent: unknown). */
+    writable?: boolean;
+    writable_root?: string;
+  };
 }
 
 // ---- first-install wizard (api/v1/setup.go) ----

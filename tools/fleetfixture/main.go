@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -36,8 +37,11 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cli"
+	"eridian/internal/config"
 	"eridian/internal/control"
 	"eridian/internal/enroll"
+	"eridian/internal/nodesettings"
+	"eridian/internal/publish"
 )
 
 var (
@@ -51,6 +55,9 @@ var (
 	// Card 36: live agents report telemetry with directional links,
 	// including an asymmetric outage (NYC -> FRA failing, FRA -> NYC fine).
 	telemetry = flag.Bool("telemetry", true, "live agents report fleet telemetry and peer links")
+	// ST3 follow-up: live edges with edge.origin_credentials file entries
+	// (Delivery -> Origins "Import from edge").
+	originCredEdges = flag.Int("origin-credential-edges", 2, "live edges that report file origin credentials")
 )
 
 var siteNames = []string{"SFO", "NYC", "LON", "FRA", "AMS", "SIN", "TYO", "SYD", "GRU", "JNB", "BOM", "YYZ", "ORD"}
@@ -276,6 +283,7 @@ func main() {
 	for _, id := range append(append([]string{}, revoke...), retired...) {
 		removed[id] = true
 	}
+	credEdges := 0
 	started := 0
 	for i, f := range nodes {
 		if started >= *online {
@@ -332,6 +340,17 @@ func main() {
 			cnt := len(nodes)
 			addTelemetry(ag, idx, func(j int) string { return nodes[((j%cnt)+cnt)%cnt].id })
 		}
+		// ST3 follow-up: the first live edges run with edge.origin_credentials
+		// file entries (fake keys under the fixture directory), report the
+		// names in their heartbeat configuration report and upload a file
+		// credential through the real node.settings applier when the
+		// console asks for an import.
+		if credEdges < *originCredEdges && slices.Contains(f.roles, apiv1.RoleEdge) && i%37 != 0 { // not an agent that stops
+			credEdges++
+			ap := originCredentialEdge(ag, filepath.Join(abs, "nodes", f.host), credEdges)
+			go ap.Run(ctx)
+			log.Printf("edge %s (%s) reports file origin credentials %v", f.host, f.id, ag.Config().OriginCredentialNames)
+		}
 		actx := ctx
 		if i%37 == 0 {
 			var cancel context.CancelFunc
@@ -347,6 +366,29 @@ func main() {
 	os.Exit(<-done)
 }
 
+// originCredentialEdge gives live agent ag (edge role) two
+// edge.origin_credentials file entries with fake fixture keys: its
+// heartbeats report the names (nodesettings.Report) and a node.settings
+// applier answers import requests from the files (publish.Proxy). The
+// returned applier must run.
+func originCredentialEdge(ag *control.Agent, dir string, k int) *nodesettings.Applier {
+	cdir := filepath.Join(dir, "origin-credentials")
+	must(os.MkdirAll(cdir, 0o700))
+	cfg := &config.Config{Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}, Edge: &config.Edge{}}
+	files := map[string]string{}
+	for _, name := range []string{"media-ro", "logs-archive"} {
+		file := filepath.Join(cdir, name+".json")
+		keys, _ := json.Marshal(apiv1.OriginKeys{AccessKeyID: fmt.Sprintf("AKIAFIXTURE%02d%s", k, strings.ToUpper(name[:2])),
+			SecretAccessKey: fmt.Sprintf("fixture-secret-not-real-%02d-%s", k, name)})
+		must(os.WriteFile(file, keys, 0o600))
+		cfg.Edge.OriginCredentials = append(cfg.Edge.OriginCredentials, config.OriginCredential{Name: name, File: file})
+		files[name] = file
+	}
+	report := nodesettings.Report(cfg, nil)
+	ag.Config = func() *apiv1.NodeConfigReport { return report }
+	proxy := &publish.Proxy{Dir: filepath.Join(dir, "edge-cache"), Credentials: files}
+	return &nodesettings.Applier{Snapshots: ag, Proxy: proxy, Credentials: ag, RetryEvery: 2 * time.Second}
+}
 func remoteTargets() []map[string]any {
 	key := func() string {
 		b := make([]byte, 32)

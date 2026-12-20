@@ -83,6 +83,15 @@ type Agent struct {
 	// applied snapshot (card 37b, nodeactions.Runner.Results); set, the
 	// agent advertises apiv1.CapabilityNodeActions. nil: no node actions.
 	NodeActionResults func() []apiv1.NodeActionResult
+	// Config returns the configuration-file report sent with every
+	// heartbeat (card ST3); nil sends none.
+	Config func() *apiv1.NodeConfigReport
+	// ListenTrials returns the node listener changes to report (card
+	// ST5, nodesettings.Listeners.Reports); nil sends none.
+	ListenTrials func() []apiv1.NodeListenTrialReport
+	// DialProbe dials another server's new listener address for a listen
+	// probe request (ST5 follow-up); nil: TCP connect.
+	DialProbe func(ctx context.Context, addr string) error
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
@@ -110,6 +119,11 @@ type Agent struct {
 	telemetry   []func(*apiv1.TelemetryReport)
 	tr          *http.Transport
 	certSerial  string
+	// probeResults are listen probe outcomes for the next heartbeat;
+	// probeDone remembers recent ones so a repeated request is answered
+	// without dialing again.
+	probeResults []apiv1.ListenProbeResult
+	probeDone    map[string]apiv1.ListenProbeResult
 }
 
 // NewAgent returns an agent using identity, keeping state in dir.
@@ -267,18 +281,15 @@ func (a *Agent) Nudge() {
 	}
 }
 
-func (a *Agent) controllerURL() (string, error) {
-	base := a.Identity.ControllerURL
-	if base == "" {
-		if st, ok := a.Identity.State(); ok {
-			base = st.ControllerURL
-		}
-	}
+func (a *Agent) controllerURL() (string, string, error) {
+	// Card ST5: the candidate in use (pushed URLs, the file's, the one
+	// enrolled with).
+	base := a.Identity.ControllerBase()
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", apiv1.Errorf(apiv1.CodeInvalidArgument, "controller_url must be an https URL of the controller node listener, got %q", base)
+		return "", base, apiv1.Errorf(apiv1.CodeInvalidArgument, "controller_url must be an https URL of the controller node listener, got %q", base)
 	}
-	return strings.TrimSuffix(u.String(), "/") + "/node/v1/control", nil
+	return strings.TrimSuffix(u.String(), "/") + "/node/v1/control", base, nil
 }
 
 // transport returns the HTTP transport, dropping pooled connections when
@@ -398,7 +409,7 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	if !ok {
 		return false, apiv1.NewError(apiv1.CodeFailedPrecondition, "node is not enrolled")
 	}
-	u, err := a.controllerURL()
+	u, base, err := a.controllerURL()
 	if err != nil {
 		return false, err
 	}
@@ -417,6 +428,16 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	}
 	usage := a.usageReports()
 	tel := a.telemetryReport()
+	var cfgRep *apiv1.NodeConfigReport
+	if a.Config != nil {
+		if c := a.Config(); c != nil && c.Validate() == nil {
+			cfgRep = c
+		}
+	}
+	var trials []apiv1.NodeListenTrialReport
+	if a.ListenTrials != nil {
+		trials = a.ListenTrials()
+	}
 	a.mu.Lock()
 	a.initLocked()
 	a.seq++
@@ -425,7 +446,7 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 		StartedAt: a.startedAt, SentAt: a.now().UTC(), Version: a.Version, Roles: a.Roles,
 		ApplyError: a.applyErr, ControllerBoot: a.ctrlBoot, Status: status, Checks: checks,
 		InFlight: inFlight, WaitSeconds: min(max(wait, 0), apiv1.MaxControlWait), Shares: reports, PeerAddress: a.PeerAddress,
-		Usage: usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel,
+		Usage: usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials,
 	}
 	if a.snap != nil && a.snap.NodeID == st.NodeID {
 		hb.AppliedRevision = a.snap.Revision
@@ -438,6 +459,9 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 		hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityNodeActions)
 		hb.ActionResults = actResults
 	}
+	// Listen probes (ST5 follow-up): every agent runs them.
+	hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityListenProbe)
+	hb.ListenProbeResults, a.probeResults = a.probeResults, nil
 	a.mu.Unlock()
 	body, err := json.Marshal(hb)
 	if err != nil {
@@ -465,6 +489,10 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	req.Header.Set("Accept", "application/json")
 	res, err := (&http.Client{Transport: a.transport()}).Do(req)
 	if err != nil {
+		if ctx.Err() == nil {
+			// Card ST5: try the next controller URL candidate.
+			a.Identity.ControllerUnreachable(base)
+		}
 		return false, apiv1.Wrap(apiv1.CodeUnavailable, err, "controller unreachable")
 	}
 	defer res.Body.Close()
@@ -521,6 +549,11 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 		}
 	}
 	peerAcks, peerView := a.applyPeerSets(resp.PeerSets)
+	// Listen probes (ST5 follow-up): answered in the next heartbeat, sent
+	// at once.
+	if a.runListenProbes(ctx, resp.ListenProbes) {
+		peerAcks = true
+	}
 	if applied || peerView {
 		a.mu.Lock()
 		a.refreshViewLocked()
@@ -568,8 +601,13 @@ func (a *Agent) apply(s apiv1.ClusterSnapshot) error {
 		return fmt.Errorf("persist snapshot: %w", err)
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.snap, a.applyErr = &s, ""
+	a.mu.Unlock()
+	// Card ST5: the controller's node listener endpoint (pushed before it
+	// moves; persisted in the identity state).
+	if s.Node.Membership == apiv1.MembershipApproved {
+		a.Identity.SetEndpoint(s.Controller)
+	}
 	return nil
 }
 

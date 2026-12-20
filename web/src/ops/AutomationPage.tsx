@@ -1115,9 +1115,9 @@ function SettingsView({ session }: { session: Session }) {
           <fieldset className="field form-wide">
             <legend>Email</legend>
             <p className={cur.email_configured ? "ok-text small" : "muted small"}>
-              {cur.email_configured
-                ? "SMTP is configured on the controller (controller.smtp)."
-                : "SMTP is not configured (controller.smtp in the configuration file). Notifications stay in the console inbox."}
+              {cur.email_configured ? "Email is set up on the controller. " : "Email is off: notifications stay in the console inbox. "}
+              <Link to="/settings#smtp">{cur.email_configured ? "Change it or send a test email in Settings › Email (SMTP)" : "Set it up in Settings › Email (SMTP)"}</Link>
+              {cur.email_configured ? "." : " (applies at once, no restart)."}
             </p>
           </fieldset>
           <Field label="Emails per hour" hint="Beyond this, notifications stay in-app only." error={fieldErr("emails", "max_emails_per_hour")}>

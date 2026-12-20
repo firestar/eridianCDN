@@ -340,6 +340,22 @@ func (c *diskCache) evictLocked() {
 	}
 }
 
+// resize changes the bound and evicts at once when over it (card ST3
+// edge.cache_max_bytes, applied live).
+func (c *diskCache) resize(max int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.max = max
+	c.evictLocked()
+}
+
+// limit is the bound in use.
+func (c *diskCache) limit() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.max
+}
+
 // stats reports entries and bytes.
 func (c *diskCache) stats() (int, int64) {
 	c.mu.Lock()

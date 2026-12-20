@@ -390,16 +390,22 @@ func (r *Replicator) tryEvict(ctx context.Context, ix *inventory.Index, sh apiv1
 	return true, nil
 }
 
-// shareStats are a membership's placement figures for heartbeats.
+// shareStats are a membership's placement figures for heartbeats, and
+// its current versions of the paths that matter most (PG3), its index
+// sequence and catch-up figures (PG7).
 type shareStats struct {
 	files, bytes     int64
 	free             uint64
 	pending, surplus int64
+	fileVersions     []apiv1.FileVersion
+	indexSeq         uint64
+	catchup          *apiv1.ShareCatchup
 }
 
 // refreshStats updates the figures of every locally indexed share in
-// shares (all roles, so senders report their content size too).
-func (r *Replicator) refreshStats(ctx context.Context, ix *inventory.Index, shares []apiv1.NodeShare, now time.Time) {
+// shares (all roles, so senders report their content size too). plans
+// are the receiving shares' placement plans.
+func (r *Replicator) refreshStats(ctx context.Context, ix *inventory.Index, shares []apiv1.NodeShare, plans map[string]*placement.Plan, self string, now time.Time) {
 	for _, sh := range shares {
 		id := sh.ShareID
 		if now.Sub(r.lastStats[id]) < statsInterval {
@@ -417,10 +423,23 @@ func (r *Replicator) refreshStats(ctx context.Context, ix *inventory.Index, shar
 		if r.recv != nil && r.recv.freeSpace != nil {
 			st.free, _ = r.recv.freeSpace(ss.Root)
 		}
+		st.indexSeq = ss.Seq
 		if sh.Role.Receives() {
 			n, _ := r.st.pendingCount(ctx, id)
 			st.pending = int64(n)
 			st.surplus, _ = r.st.surplusCount(ctx, id)
+			if pl, ok := plans[id]; ok && self != "" {
+				if c, err := r.catchup(ctx, ix, sh, pl, self, ss.Root); err == nil {
+					st.catchup = c
+				} else {
+					r.Log.Debug("catch-up figures unavailable", "share", id, "err", err)
+				}
+			}
+		}
+		if fvs, err := r.fileVersions(ctx, ix, id, r.selfID()); err == nil {
+			st.fileVersions = fvs
+		} else {
+			r.Log.Debug("file versions unavailable", "share", id, "err", err)
 		}
 		r.mu.Lock()
 		r.shareStats[id] = st
@@ -440,6 +459,9 @@ func (r *Replicator) Reports(base func() []apiv1.ShareReport) func() []apiv1.Sha
 		for i := range out {
 			if s, ok := r.shareStats[out[i].ShareID]; ok {
 				out[i].Files, out[i].Bytes, out[i].FreeBytes, out[i].Pending, out[i].Surplus = s.files, s.bytes, s.free, s.pending, s.surplus
+				out[i].FileVersions = s.fileVersions // versions across members (PG3)
+				out[i].IndexSeq = s.indexSeq         // catch-up (PG7)
+				out[i].Catchup = r.liveCatchup(out[i].ShareID, s.catchup)
 			}
 			r.addVersionReport(&out[i])                // conflicts and retention (card 24)
 			v := r.stats.shareReceived(out[i].ShareID) // transfer rate (v25 console)

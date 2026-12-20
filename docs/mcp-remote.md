@@ -64,7 +64,8 @@ An unauthenticated request to `/mcp` answers `401` with
 
 Scopes are the permission names an API credential may carry
 (`audit.read team.read cluster.read cluster.edit customer.read
-customer.edit customer.manage service.read service.edit`). `team.manage`
+customer.edit customer.manage service.read service.edit
+credentials.secret_write`). `team.manage`
 and `setup.manage` are never grantable. Unknown requested scopes
 (`openid`, `offline_access`, other servers') are ignored; a request with no
 known scope gets the read-only defaults. On the consent page the user sees

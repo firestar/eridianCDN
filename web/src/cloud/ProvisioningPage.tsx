@@ -20,7 +20,23 @@ import "../servers/servers.css";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { roleText } from "../shares/model";
 import { Card, PageHeader, ReviewDialog, StatusBadge } from "../ui";
-import { cloud, type CloudAccount, type CloudCatalog, type CloudEstimate, type CloudProvision, type CloudServer } from "./api";
+import { ReadinessList } from "./AddCloudAccount";
+import {
+  cloud,
+  type CloudAccount,
+  type CloudEstimate,
+  type CloudOption,
+  type CloudProvision,
+  type CloudReadiness,
+  type CloudRegionCatalog,
+  type CloudRegionList,
+  type CloudServer,
+  type CloudSize,
+} from "./api";
+import { ImagePicker, SizePicker } from "./CatalogPickers";
+import { firewallSummary } from "./firewall";
+import { FirewallDetails, FirewallList } from "./FirewallPlan";
+import { firstAvailable, fits, highCostText, imageOption, regionCaveat, regionOptions } from "./catalogModel";
 import {
   active,
   canCancel,
@@ -28,11 +44,9 @@ import {
   diskTier,
   estimateKey,
   formProblems,
-  imagesFor,
   keep,
   money,
   needsApproval,
-  networksFor,
   newIdempotencyKey,
   PROVISIONING,
   provisionStateText,
@@ -43,8 +57,6 @@ import {
   serverProgress,
   serverStateText,
   serverTone,
-  sizeHint,
-  sizesFor,
   terms,
   toRequest,
   type ProvisionForm,
@@ -83,6 +95,17 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
   }, []);
   useEffect(load, [load]);
   const moving = (provisions ?? []).some(active);
+  // Controller readiness (callback URL, node port, packages); refreshed
+  // with the page, failures leave the last known value.
+  const [readiness, setReadiness] = useState<CloudReadiness | undefined>(undefined);
+  const loadReadiness = useCallback(() => {
+    cloud.providersPage().then(
+      (p) => setReadiness(p.readiness),
+      () => undefined,
+    );
+  }, []);
+  useEffect(loadReadiness, [loadReadiness]);
+  usePoll(loadReadiness, 30_000);
   usePoll(load, moving ? 2_000 : 8_000);
 
   const connected = (accounts ?? []).filter((a) => a.status === "connected");
@@ -106,12 +129,35 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
       />
       {error ? <ErrorState error={error} onRetry={load} /> : null}
       {!accounts && !error ? <Loading label="Loading cloud accounts" /> : null}
+      {readiness ? <ReadinessBanner readiness={readiness} /> : null}
       <div className="sv-page">
         {accounts ? <ProviderCards accounts={accounts} provisions={provisions ?? []} edit={edit} current={current?.provider ?? ""} /> : null}
-        {accounts ? <RequestPanel accounts={accounts} asked={current?.id ?? ""} labels={labels} edit={edit} onCreated={load} /> : null}
+        {accounts ? <RequestPanel accounts={accounts} asked={current?.id ?? ""} labels={labels} edit={edit} blocked={readiness ? !readiness.ready : false} onCreated={load} /> : null}
         {accounts && provisions ? <JobsPanel accounts={accounts} provisions={provisions} labels={labels} edit={edit} reload={load} /> : null}
       </div>
     </>
+  );
+}
+
+
+/** Readiness problems of this controller: blocking items stop provisioning, warnings may keep servers from enrolling. */
+function ReadinessBanner({ readiness }: { readiness: CloudReadiness }) {
+  const problems = readiness.checks.filter((c) => c.status !== "ok");
+  const blocked = !readiness.ready;
+  return (
+    <section
+      className={`readiness-banner ${blocked ? "readiness-banner-blocking" : "readiness-banner-warning"}`}
+      role={blocked ? "alert" : "status"}
+      aria-labelledby="readiness-banner-h"
+    >
+      <h3 id="readiness-banner-h">{blocked ? "Provisioning is blocked on this controller" : "New servers may not be able to enroll"}</h3>
+      <p className="small">
+        {blocked
+          ? "Fix the blocking item below in Settings › Cloud provisioning (it applies at once, no restart); until then requests are refused and nothing is created."
+          : "Requests are allowed, but servers that cannot reach the controller boot, cost money and never enroll."}
+      </p>
+      <ReadinessList readiness={readiness} only={["blocking", "warning"]} />
+    </section>
   );
 }
 
@@ -180,14 +226,42 @@ const emptyForm = (accountId: string): ProvisionForm => ({
   shares: [],
 });
 
-function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: CloudAccount[]; asked: string; labels: Labels; edit: boolean; onCreated: () => void }) {
+function RequestPanel({
+  accounts,
+  asked,
+  labels,
+  edit,
+  blocked,
+  onCreated,
+}: {
+  accounts: CloudAccount[];
+  asked: string;
+  labels: Labels;
+  edit: boolean;
+  /** The controller's readiness has a blocking item: requests are refused until it is fixed. */
+  blocked?: boolean;
+  onCreated: () => void;
+}) {
   const connected = accounts.filter((a) => a.status === "connected");
   const [f, setF] = useState<ProvisionForm>(() => emptyForm(asked));
-  const [catalog, setCatalog] = useState<CloudCatalog | null>(null);
+  // Catalog v2 (card CS6): the account's regions first, then one region's
+  // disk, networks and price state; sizes and images page lazily in their
+  // pickers. Nothing loads every region's catalog at once.
+  const [regions, setRegions] = useState<CloudRegionList | null>(null);
   const [catError, setCatError] = useState<ApiError | null>(null);
+  const [meta, setMeta] = useState<CloudRegionCatalog | null>(null);
+  const [metaError, setMetaError] = useState<ApiError | null>(null);
+  const [selImage, setSelImage] = useState<CloudOption | null>(null);
+  const [selSize, setSelSize] = useState<CloudSize | null>(null);
+  const [priceTick, setPriceTick] = useState(0);
+  const [specific, setSpecific] = useState("");
+  const [specError, setSpecError] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [showSpecific, setShowSpecific] = useState(false);
   const [est, setEst] = useState<{ key: string; e: CloudEstimate } | null>(null);
   const [estError, setEstError] = useState<ApiError | null>(null);
   const [review, setReview] = useState<{ key: string; idem: string } | null>(null);
+  const [ackHigh, setAckHigh] = useState(false);
   const [busy, setBusy] = useState(false);
   const [submitError, setSubmitError] = useState<ApiError | null>(null);
   const [created, setCreated] = useState<CloudProvision | null>(null);
@@ -202,35 +276,117 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked]);
 
-  // Catalog of the chosen account; selections follow what it offers.
+  // Regions of the chosen account; the first usable one is preselected.
   useEffect(() => {
-    setCatalog(null);
+    setRegions(null);
     setCatError(null);
     setEst(null);
     if (!f.accountId) return;
     const ctl = new AbortController();
-    cloud.catalog(f.accountId, ctl.signal).then(
-      (c) => !ctl.signal.aborted && setCatalog(c),
+    cloud.regions(f.accountId, ctl.signal).then(
+      (r) => {
+        if (ctl.signal.aborted) return;
+        setRegions(r);
+        setF((cur) => {
+          const ok = r.regions.some((x) => x.id === cur.region && x.available);
+          return ok ? cur : { ...cur, region: firstAvailable(r.regions), image: "", size: "", network: "" };
+        });
+      },
       (e: unknown) => !ctl.signal.aborted && setCatError(toApiError(e)),
     );
     return () => ctl.abort();
   }, [f.accountId]);
-  useEffect(() => {
-    if (!catalog) return;
-    setF((cur) => {
-      const region = keep(cur.region, catalog.regions);
-      const image = keep(cur.image, imagesFor(catalog, region));
-      const size = keep(cur.size, sizesFor(catalog, region, image));
-      const network = keep(cur.network, networksFor(catalog, region));
-      const diskGiB = Math.max(cur.diskGiB, catalog.disk.min_gib);
-      return region === cur.region && image === cur.image && size === cur.size && network === cur.network && diskGiB === cur.diskGiB
-        ? cur
-        : { ...cur, region, image, size, network, diskGiB };
-    });
-  }, [catalog, f.region, f.image]);
 
-  const problems = formProblems(f, catalog);
-  const valid = !!catalog && Object.keys(problems).length === 0;
+  // The chosen region: disk, facets, price state and networks.
+  const loadMeta = useCallback(
+    (signal?: AbortSignal) => {
+      if (!f.accountId || !f.region) return Promise.resolve(null);
+      return cloud.regionCatalog(f.accountId, f.region, { list: "networks", limit: 500 }, signal);
+    },
+    [f.accountId, f.region],
+  );
+  useEffect(() => {
+    setMeta(null);
+    setMetaError(null);
+    setSelImage(null);
+    setSelSize(null);
+    setEst(null);
+    if (!f.region) return;
+    const ctl = new AbortController();
+    loadMeta(ctl.signal)?.then(
+      (m) => {
+        if (ctl.signal.aborted || !m) return;
+        setMeta(m);
+        const nets = m.networks?.items ?? [];
+        setF((cur) => ({
+          ...cur,
+          image: "",
+          size: "",
+          network: keep(cur.network, nets),
+          diskGiB: Math.max(cur.diskGiB, m.disk.min_gib),
+        }));
+      },
+      (e: unknown) => !ctl.signal.aborted && setMetaError(toApiError(e)),
+    );
+    return () => ctl.abort();
+  }, [loadMeta, f.region]);
+  // Prices load in the background on the controller: poll until known,
+  // then refresh the size list and the estimate.
+  useEffect(() => {
+    if (meta?.prices !== "loading") return;
+    const t = setTimeout(() => {
+      loadMeta()?.then(
+        (m) => {
+          if (!m) return;
+          setMeta(m);
+          if (m.prices !== "loading") setPriceTick((n) => n + 1);
+        },
+        () => undefined,
+      );
+    }, 3_000);
+    return () => clearTimeout(t);
+  }, [meta, loadMeta]);
+
+  // A size that cannot run the chosen image (arch, OS pricing) is dropped;
+  // the size picker then offers matching ones only.
+  useEffect(() => {
+    if (selSize && selImage && !fits(selSize, selImage)) {
+      setSelSize(null);
+      setF((cur) => ({ ...cur, size: "" }));
+    }
+  }, [selSize, selImage]);
+  const pickImage = (im: CloudOption) => {
+    setSelImage(im);
+    setSpecError("");
+    const keepSize = fits(selSize, im);
+    if (!keepSize) setSelSize(null);
+    set({ image: im.id, ...(keepSize ? {} : { size: "" }) });
+  };
+  const pickSize = (s: CloudSize) => {
+    setSelSize(s);
+    if (s.id !== f.size) set({ size: s.id });
+  };
+  const checkSpecific = async () => {
+    const ref = specific.trim();
+    if (!ref || !f.region) return;
+    setChecking(true);
+    setSpecError("");
+    try {
+      const r = await cloud.resolveImage(f.accountId, f.region, ref);
+      pickImage(r.image);
+      setSpecific("");
+    } catch (e) {
+      setSpecError(toApiError(e).message);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const shape = meta ? { disk: meta.disk, images: selImage ? [selImage] : [] } : null;
+  const problems = formProblems(f, shape);
+  if (selImage?.disabled) problems.image = `This image cannot be used: ${imageOption(selImage).reason}`;
+  if (!f.size && meta?.prices === "loading") problems.size = "List prices are loading: the cheapest size is picked once they are known, or choose one now.";
+  const valid = !!meta && Object.keys(problems).length === 0;
   const req = useMemo(() => toRequest(f), [f]);
   const key = estimateKey(req);
 
@@ -253,17 +409,24 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
       ctl.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, valid]);
+  }, [key, valid, priceTick]);
   const fresh = est && est.key === key ? est.e : null;
 
   const submit = async () => {
     if (!fresh || !review) return;
+    if (fresh.high_cost && !ackHigh) return;
     setBusy(true);
     setSubmitError(null);
     try {
-      const r = await cloud.create({ ...req, confirm_monthly_usd_micros: fresh.monthly_usd_micros, idempotency_key: review.idem });
+      const r = await cloud.create({
+        ...req,
+        confirm_monthly_usd_micros: fresh.monthly_usd_micros,
+        ...(fresh.high_cost ? { confirm_high_cost: true } : {}),
+        idempotency_key: review.idem,
+      });
       setCreated(r.provision);
       setReview(null);
+      setAckHigh(false);
       setF((cur) => ({ ...emptyForm(cur.accountId), region: cur.region, image: cur.image, size: cur.size, network: cur.network }));
       onCreated();
     } catch (e) {
@@ -282,23 +445,16 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
 
   const acct = accounts.find((a) => a.id === f.accountId);
   const t = terms(acct?.provider ?? "");
-  const opts = useMemo(() => {
-    if (!catalog) return null;
-    return {
-      regions: catalog.regions.map((r): ComboOption => ({ value: r.id, label: r.name, hint: r.id })),
-      images: imagesFor(catalog, f.region).map((i): ComboOption => ({ value: i.id, label: i.name, hint: [i.os, i.arch].filter(Boolean).join(" · ") })),
-      sizes: sizesFor(catalog, f.region, f.image).map((s): ComboOption => ({ value: s.id, label: s.id, hint: sizeHint(s) })),
-      networks: networksFor(catalog, f.region).map((n): ComboOption => ({ value: n.id, label: n.name, hint: n.id })),
-    };
-  }, [catalog, f.region, f.image]);
+  const regionOpts = useMemo(() => (regions ? regionOptions(regions.regions) : []), [regions]);
+  const netOpts = useMemo(() => (meta?.networks?.items ?? []).map((n): ComboOption => ({ value: n.id, label: n.name, hint: n.id })), [meta]);
   const siteOpts = useMemo(
     () => [{ value: "", label: "No site" }, ...labels.sites.map((s): ComboOption => ({ value: s.id, label: s.name, hint: s.description ?? "" }))],
     [labels.sites],
   );
   const groupOpts = useMemo(() => labels.groups.map((g): ComboOption => ({ value: g.id, label: g.name })), [labels.groups]);
   const shareOpts = useMemo(() => labels.shares.map((s): ComboOption => ({ value: s.id, label: s.name, hint: s.paused ? "paused" : "" })), [labels.shares]);
-  const img = catalog?.images.find((i) => i.id === f.image);
-  const win = img?.os === "windows";
+  const win = selImage?.os === "windows";
+  const unavailable = regions ? regions.regions.filter((r) => !r.available).length : 0;
 
   if (!edit) {
     return (
@@ -318,7 +474,8 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
 
   const fe = (field: string, local?: string) => local ?? fieldError(estError ?? submitError, field);
   const shareRow = (i: number, patch: Partial<ShareRow>) => set({ shares: f.shares.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
-  const regionName = catalog?.regions.find((r) => r.id === f.region)?.name ?? f.region;
+  const regionName = regions?.regions.find((r) => r.id === f.region)?.name ?? f.region;
+  const currency = meta?.currency ?? "USD";
 
   return (
     <Card title={acct ? `Provision · ${providerLabel(acct.provider)}` : "New servers"} titleId="area-requests" meta={acct?.name}>
@@ -336,6 +493,7 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
         onSubmit={(e: FormEvent) => {
           e.preventDefault();
           setSubmitError(null);
+          setAckHigh(false);
           if (valid && fresh) setReview({ key, idem: newIdempotencyKey() });
         }}
       >
@@ -361,44 +519,162 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
                   </select>
                 )}
               </Field>
-              {opts ? (
-                <Field label={t.region} error={fe("region", problems.region)} hint={`${catalog?.regions.length ?? 0} offered`}>
-                  {(p) => <Combobox id={p.id} value={f.region} options={opts.regions} onChange={(v) => set({ region: v })} placeholder={`Search ${t.region.toLowerCase()}s`} {...comboAria(p)} />}
+              {regions ? (
+                <Field
+                  label={t.region}
+                  error={fe("region", problems.region)}
+                  hint={
+                    regionCaveat(regions.regions, f.region) ||
+                    `${regions.regions.length - unavailable} available${unavailable ? ` · ${unavailable} unavailable (reason shown)` : ""}`
+                  }
+                >
+                  {(p) => (
+                    <Combobox
+                      id={p.id}
+                      value={f.region}
+                      options={regionOpts}
+                      onChange={(v) => set({ region: v, image: "", size: "" })}
+                      placeholder={`Search ${t.region.toLowerCase()}s`}
+                      {...comboAria(p)}
+                    />
+                  )}
                 </Field>
               ) : null}
             </div>
             {catError ? <ErrorState error={catError} /> : null}
-            {f.accountId && !catalog && !catError ? <Loading label="Loading what this account offers" /> : null}
+            {f.accountId && !regions && !catError ? <Loading label="Loading this account's regions" /> : null}
           </fieldset>
 
-          {catalog && opts ? (
+          {metaError ? <ErrorState error={metaError} /> : null}
+          {f.region && regions && !meta && !metaError ? <Loading label={`Loading what ${regionName} offers`} /> : null}
+          {meta ? (
             <>
               <fieldset className="sv-set">
                 <legend>Servers</legend>
-                <div className="sv-grid">
-                  <Field label={t.image} error={fe("image", problems.image)}>
-                    {(p) => <Combobox id={p.id} value={f.image} options={opts.images} onChange={(v) => set({ image: v })} placeholder="Search images" {...comboAria(p)} />}
+                {meta.prices !== "known" ? (
+                  <p className="muted small" role="status">
+                    {meta.prices === "loading"
+                      ? "List prices for this region are loading; sizes show \u201cprice loading\u201d until they are known. A price is needed to review the cost."
+                      : `List prices are unavailable right now${meta.prices_error ? ` (${meta.prices_error})` : ""}; retried automatically.`}
+                  </p>
+                ) : null}
+                <div className="sv-grid sv-grid-wide">
+                  <Field
+                    label={t.image}
+                    error={fe("image", problems.image)}
+                    hint={
+                      acct?.provider === "azure"
+                        ? `${meta.facets.images.toLocaleString("en-US")} in ${regionName} · marketplace plan images (Rocky, some AlmaLinux) stay unavailable until the subscription accepts their terms once: az vm image terms accept --publisher <publisher> --offer <offer> --plan <plan> (each one names its command)`
+                        : `${meta.facets.images.toLocaleString("en-US")} in ${regionName}`
+                    }
+                  >
+                    {(p) => (
+                      <ImagePicker
+                        key={`${f.accountId}|${f.region}`}
+                        id={p.id}
+                        accountId={f.accountId}
+                        region={f.region}
+                        value={f.image}
+                        selected={selImage}
+                        facets={meta.facets}
+                        onChange={pickImage}
+                        label={t.image}
+                        {...pickerAria(p)}
+                      />
+                    )}
                   </Field>
-                  <Field label={t.size} error={fe("size", problems.size)} hint={opts.sizes.length ? `${opts.sizes.length} fit this image` : undefined}>
-                    {(p) => <Combobox id={p.id} value={f.size} options={opts.sizes} onChange={(v) => set({ size: v })} placeholder="Search sizes" {...comboAria(p)} />}
+                  <Field
+                    label={t.size}
+                    error={fe("size", problems.size)}
+                    hint={`${meta.facets.sizes.toLocaleString("en-US")} in ${regionName} · sorted by monthly price${selImage?.arch ? ` · ${selImage.arch} only (image)` : ""}`}
+                  >
+                    {(p) => (
+                      <SizePicker
+                        key={`${f.accountId}|${f.region}`}
+                        id={p.id}
+                        accountId={f.accountId}
+                        region={f.region}
+                        value={f.size}
+                        selected={selSize}
+                        image={selImage}
+                        facets={meta.facets}
+                        currency={currency}
+                        refresh={priceTick}
+                        onChange={pickSize}
+                        label={t.size}
+                        {...pickerAria(p)}
+                      />
+                    )}
                   </Field>
-                  <Field label={t.network} error={fe("network", problems.network)}>
-                    {(p) => <Combobox id={p.id} value={f.network} options={opts.networks} onChange={(v) => set({ network: v })} placeholder="Search networks" {...comboAria(p)} />}
-                  </Field>
+                </div>
+                <div className="sv-specific">
+                  <button
+                    type="button"
+                    className="link"
+                    aria-expanded={showSpecific}
+                    aria-controls="specific-image"
+                    onClick={() => setShowSpecific((v) => !v)}
+                  >
+                    <span aria-hidden="true">{showSpecific ? "▾" : "▸"}</span> Use a specific image
+                  </button>
+                  {showSpecific ? (
+                  <div id="specific-image">
+                  <div className="form-row">
+                    <Field label="Image ID, URN or self-link" error={specError || undefined} hint="Checked with the provider in this region">
+                      {(p) => (
+                        <input
+                          {...p}
+                          value={specific}
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder="ami-0abc… · Publisher:Offer:Sku:Version · projects/…/images/…"
+                          onChange={(e) => setSpecific(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void checkSpecific();
+                            }
+                          }}
+                        />
+                      )}
+                    </Field>
+                    <button type="button" onClick={() => void checkSpecific()} disabled={!specific.trim() || checking} aria-busy={checking || undefined}>
+                      {checking ? "Checking\u2026" : "Check and use"}
+                    </button>
+                  </div>
+                  </div>
+                ) : null}
                 </div>
                 <div className="sv-grid">
                   <Field
-                    label={`${catalog.disk.type} disk (GiB)`}
+                    label={t.network}
+                    error={fe("network", problems.network)}
+                    hint={
+                      acct?.provider === "gcp"
+                        ? "Servers without an external IP (no_external_ip) need Cloud NAT in this region to enroll"
+                        : acct?.provider === "aws"
+                          ? (meta.networks?.items ?? []).find((n) => n.id === f.network)?.detail ??
+                            "Public subnets give servers a public IPv4 address; private subnets need NAT to reach the controller"
+                          : undefined
+                    }
+                  >
+                    {(p) => <Combobox id={p.id} value={f.network} options={netOpts} onChange={(v) => set({ network: v })} placeholder="Search networks" {...comboAria(p)} />}
+                  </Field>
+                  <Field
+                    label={`${meta.disk.type} disk (GiB)`}
                     error={fe("disk_gib", problems.disk)}
-                    hint={diskTier(catalog, f.diskGiB) || `${catalog.disk.min_gib}–${catalog.disk.max_gib} GiB · ${money(catalog.disk.monthly_usd_micros_per_gib)}/GiB-month`}
+                    hint={
+                      diskTier(meta, f.diskGiB) ||
+                      `${meta.disk.min_gib}\u2013${meta.disk.max_gib} GiB${meta.disk.monthly_usd_micros_per_gib ? ` \u00b7 ${money(meta.disk.monthly_usd_micros_per_gib)}/GiB-month` : ""}`
+                    }
                   >
                     {(p) => (
                       <input
                         {...p}
                         type="number"
                         inputMode="numeric"
-                        min={catalog.disk.min_gib}
-                        max={catalog.disk.max_gib}
+                        min={meta.disk.min_gib}
+                        max={meta.disk.max_gib}
                         value={f.diskGiB}
                         onChange={(e) => set({ diskGiB: Number(e.target.value) })}
                       />
@@ -407,7 +683,7 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
                   <Field label="Quantity" error={fe("quantity", problems.quantity)}>
                     {(p) => <input {...p} type="number" inputMode="numeric" min={1} max={50} value={f.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} />}
                   </Field>
-                  <Field label="Name prefix" error={fe("name_prefix", problems.prefix)} hint={`Servers are named ${f.namePrefix || "cloud"}-01, -02…`}>
+                  <Field label="Name prefix" error={fe("name_prefix", problems.prefix)} hint={`Servers are named ${f.namePrefix || "cloud"}-01, -02\u2026`}>
                     {(p) => (
                       <input {...p} value={f.namePrefix} maxLength={40} autoComplete="off" placeholder="cloud" onChange={(e) => set({ namePrefix: e.target.value.toLowerCase() })} />
                     )}
@@ -503,45 +779,58 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
 
         <aside className="sv-inner sv-estimate" aria-live="polite" aria-labelledby="est-h">
           <h3 id="est-h">Estimated cost</h3>
-          {!catalog ? <p className="muted">Choose an account to see what it offers.</p> : null}
-          {catalog && !valid ? <p className="muted">Complete the request to see the estimate.</p> : null}
+          {!regions ? <p className="muted">Choose an account to see what it offers.</p> : null}
+          {regions && !valid ? <p className="muted">Complete the request to see the estimate.</p> : null}
           {valid && !fresh && !estError ? <Loading label="Pricing" /> : null}
           {estError ? <InlineError error={estError} /> : null}
-          {valid && fresh && catalog ? <EstimateView e={fresh} catalog={catalog} size={f.size} /> : null}
-          <button type="submit" className="primary sv-provider-go" disabled={!valid || !fresh}>
+          {valid && fresh && meta ? <EstimateView e={fresh} sizeName={selSize?.name ?? f.size} diskType={meta.disk.type} /> : null}
+          <button type="submit" className="primary sv-provider-go" disabled={!valid || !fresh || blocked}>
             Review provisioning
           </button>
           {!review && submitError ? <InlineError error={submitError} /> : null}
         </aside>
       </form>
 
-      {review && fresh && catalog ? (
+      {review && fresh && meta ? (
         <ReviewDialog
           open
           size="lg"
-          title={`Provision ${f.quantity} · ${providerLabel(catalog.provider)} · ${regionName}`}
+          title={`Provision ${f.quantity} \u00b7 ${providerLabel(acct?.provider ?? meta.provider)} \u00b7 ${regionName}`}
           confirmLabel={`Provision ${f.quantity} for ${money(fresh.monthly_usd_micros, fresh.currency)}/month`}
           busy={busy}
+          blocked={!!fresh.high_cost && !ackHigh}
           error={submitError?.message}
           onConfirm={() => void submit()}
           onClose={() => setReview(null)}
           changes={[
             { label: "Account", after: acct?.name ?? f.accountId },
             { label: t.region, after: regionName },
-            { label: "Servers", after: `${f.quantity} × ${f.size} · ${img?.name ?? f.image} · ${f.diskGiB} GiB ${catalog.disk.type}` },
-            { label: t.network, after: catalog.networks.find((n) => n.id === f.network)?.name ?? f.network },
-            { label: "Names and roles", after: `${f.namePrefix || "cloud"}-01… · ${f.roles.join(", ")}` },
+            { label: "Servers", after: `${f.quantity} \u00d7 ${selSize?.type || f.size} \u00b7 ${selImage?.name ?? f.image} \u00b7 ${f.diskGiB} GiB ${meta.disk.type}` },
+            { label: t.network, after: netOpts.find((n) => n.value === f.network)?.label ?? f.network },
+            { label: "Names and roles", after: `${f.namePrefix || "cloud"}-01\u2026 \u00b7 ${f.roles.join(", ")}` },
+            { label: "Inbound firewall", after: <FirewallList plan={fresh.firewall} label="Inbound firewall rules provisioning creates or reuses" /> },
             {
               label: "Placement",
-              after: `${f.siteId ? labels.siteName(f.siteId) : "No site"}${f.groupIds.length ? ` · ${f.groupIds.map(labels.groupName).join(", ")}` : " · no groups"}`,
+              after: `${f.siteId ? labels.siteName(f.siteId) : "No site"}${f.groupIds.length ? ` \u00b7 ${f.groupIds.map(labels.groupName).join(", ")}` : " \u00b7 no groups"}`,
             },
-            { label: "Shares", after: f.shares.length ? f.shares.map((s) => `${labels.shareName(s.share_id)} → ${s.path} (${roleText[s.role]})`).join("; ") : "None" },
+            { label: "Shares", after: f.shares.length ? f.shares.map((s) => `${labels.shareName(s.share_id)} \u2192 ${s.path} (${roleText[s.role]})`).join("; ") : "None" },
             { label: "Monthly estimate", after: money(fresh.monthly_usd_micros, fresh.currency) },
           ]}
           impact={
             <>
               New servers enroll <strong>pending with delivery disabled</strong>. They cost money from creation until removed, whether or not you approve them.
               {fresh.note ? ` Estimate: ${fresh.note}.` : ""}
+              {fresh.high_cost ? (
+                <span className="high-cost" role="group" aria-labelledby="high-cost-l">
+                  <strong id="high-cost-l" className="warn-text">
+                    High cost. {highCostText(fresh.monthly_usd_micros, fresh.high_cost_threshold_usd_micros ?? 0, fresh.currency)}
+                  </strong>
+                  <label className="inline-check">
+                    <input type="checkbox" checked={ackHigh} onChange={(e) => setAckHigh(e.target.checked)} /> I understand and want to provision servers costing{" "}
+                    {money(fresh.monthly_usd_micros, fresh.currency)} per month
+                  </label>
+                </span>
+              ) : null}
             </>
           }
         />
@@ -554,9 +843,9 @@ function RequestPanel({ accounts, asked, labels, edit, onCreated }: { accounts: 
 function comboAria(p: { "aria-describedby"?: string; "aria-invalid"?: boolean }) {
   return { ...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {}), ...(p["aria-invalid"] ? { invalid: true } : {}) };
 }
+const pickerAria = comboAria;
 
-function EstimateView({ e, catalog, size }: { e: CloudEstimate; catalog: CloudCatalog; size: string }) {
-  const s = catalog.sizes.find((x) => x.id === size);
+function EstimateView({ e, sizeName, diskType }: { e: CloudEstimate; sizeName: string; diskType: string }) {
   return (
     <>
       <p className="est-total">
@@ -565,13 +854,32 @@ function EstimateView({ e, catalog, size }: { e: CloudEstimate; catalog: CloudCa
       <Pairs
         label="Estimate breakdown"
         rows={[
-          [`Compute · ${s?.name ?? size}`, money(e.compute_usd_micros, e.currency)],
-          [`Disk · ${catalog.disk.type}`, money(e.disk_usd_micros, e.currency)],
+          [`Compute \u00b7 ${sizeName}`, money(e.compute_usd_micros, e.currency)],
+          [`Disk \u00b7 ${diskType}`, money(e.disk_usd_micros, e.currency)],
           ["Per server", money(e.per_server_usd_micros, e.currency)],
-          [`× ${e.quantity} server${e.quantity === 1 ? "" : "s"}`, money(e.monthly_usd_micros, e.currency)],
+          [`\u00d7 ${e.quantity} server${e.quantity === 1 ? "" : "s"}`, money(e.monthly_usd_micros, e.currency)],
         ]}
       />
       {e.note ? <p className="muted small">{e.note}</p> : null}
+      {e.firewall ? (
+        <p className={`small ${e.firewall.entries.some((x) => x.public) ? "warn-text" : "muted"}`}>
+          <strong>Inbound firewall:</strong> {firewallSummary(e.firewall)}. Details in the review.
+        </p>
+      ) : null}
+      {e.high_cost ? (
+        <p className="warn-text small" role="note">
+          <strong>High cost:</strong> above the {money(e.high_cost_threshold_usd_micros ?? 0, e.currency)}/month threshold; you will be asked to confirm it explicitly.
+        </p>
+      ) : null}
+      {e.warnings?.length ? (
+        <ul className="est-warnings" aria-label="Warnings">
+          {e.warnings.map((w) => (
+            <li key={w.code} className="warn-text small">
+              <strong>Warning:</strong> {w.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </>
   );
 }
@@ -717,6 +1025,7 @@ function JobItem({ p, account, labels, edit, reload }: { p: CloudProvision; acco
         {p.step ? ` · ${p.step}` : ""} · started {when(p.created_at)}
       </p>
       {p.error ? <p className="bad-text">{p.error}</p> : null}
+      <FirewallDetails plan={p.firewall} />
       {p.cleanup ? (
         <p className={`small ${p.cleanup === "failed" ? "bad-text" : "muted"}`}>
           Cleanup {p.cleanup === "pending" ? "is deleting instances that are not kept…" : p.cleanup === "done" ? "finished" : "failed; it is retried automatically"}

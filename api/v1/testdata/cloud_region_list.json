@@ -1,0 +1,22 @@
+{
+  "schema": "eridian.cloud_region_list/v1",
+  "account_id": "cacct_0123456789abcdefghjkmnpqr0",
+  "provider": "aws",
+  "regions": [
+    {
+      "id": "eu-central-1",
+      "name": "Europe (Frankfurt)",
+      "geography": "Europe",
+      "available": true
+    },
+    {
+      "id": "af-south-1",
+      "name": "Africa (Cape Town)",
+      "geography": "Africa",
+      "available": false,
+      "reason": "opt_in_required",
+      "detail": "enable the region in the AWS account first"
+    }
+  ],
+  "fetched_at": "2026-12-20T10:00:00Z"
+}

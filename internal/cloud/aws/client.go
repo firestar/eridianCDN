@@ -134,6 +134,44 @@ func trim(s string) string {
 	return s
 }
 
+// deniedCodes are the answers that clearly mean "this action is not
+// allowed" (as opposed to bad keys or a disabled region).
+var deniedCodes = set("UnauthorizedOperation", "AccessDenied", "AccessDeniedException", "UnauthorizedException")
+
+// classifyAction is classify for a call of one API action: a permission
+// denial names the action ("ec2:RunInstances") so the operator knows
+// what to add to the policy (detail "action").
+func classifyAction(err error, action string) error {
+	if err == nil {
+		return nil
+	}
+	var e *apiError
+	if errors.As(err, &e) && deniedCodes[e.Code] {
+		return cloud.Permanent(apiv1.Errorf(apiv1.CodePermissionDenied,
+			"aws %s: %s: the credentials are not allowed to call %s; add it to the eridian-provisioner policy (or lift the service control policy that blocks it)",
+			e.Service, e.Code, action).WithDetail("action", action))
+	}
+	return classify(err)
+}
+
+// inRegion is classifyAction with the region named in the message.
+func inRegion(region, action string, err error) error {
+	err = classifyAction(err, action)
+	var e *apiv1.Error
+	if err == nil || !errors.As(err, &e) || strings.HasPrefix(e.Message, region+":") {
+		return err
+	}
+	c := *e
+	c.Message = region + ": " + e.Message
+	if c.Details == nil || c.Details["region"] == "" {
+		c = *c.WithDetail("region", region)
+	}
+	if cloud.IsPermanent(err) {
+		return cloud.Permanent(&c)
+	}
+	return &c
+}
+
 // client sends signed requests with bounded retries of transient failures
 // (throttling, 5xx, network). Every request it retries is idempotent:
 // reads, TerminateInstances, and RunInstances with a ClientToken.

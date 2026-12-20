@@ -1,0 +1,10 @@
+{
+  "schema": "eridian.cloud_account_settings/v1",
+  "allowed_regions": [
+    "eu-*"
+  ],
+  "allowed_sizes": [
+    "g5.*",
+    "t3.*"
+  ]
+}

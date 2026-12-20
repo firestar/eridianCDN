@@ -22,7 +22,27 @@ type Access struct {
 	ProviderAccount string
 	// Missing lists required permissions the credentials lack. A non-empty
 	// list fails the check.
-	Missing []string
+	// Unverified lists required permissions the check could not confirm
+	// either way (the provider's answer was neither "allowed" nor a clear
+	// denial). They do not fail the check; clients show them as
+	// unverified, never as passed.
+	Unverified []string
+	Missing    []string
+	// Help optionally explains how to fix Missing entries (for example a
+	// console link that enables a disabled API).
+	Help []apiv1.CloudAccessHelp
+}
+
+// CredentialError is the shared error for credential data an adapter
+// cannot use: failed_precondition, not retryable, bound to the field
+// ("data.<name>") when name is set so the console shows it next to the
+// input. why must not contain secret values.
+func CredentialError(provider apiv1.CloudProvider, ref, name, why string) error {
+	e := apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s credential %s: %s", provider, ref, why)
+	if name != "" {
+		e = e.WithField("data." + name)
+	}
+	return Permanent(e)
 }
 
 // Bootstrap is what a new instance needs to enroll: adapters render it into
@@ -136,4 +156,12 @@ func errorMessage(err error) string {
 		return e.Message
 	}
 	return err.Error()
+}
+
+func errorField(err error) string {
+	var e *apiv1.Error
+	if errors.As(err, &e) {
+		return e.Field
+	}
+	return ""
 }

@@ -55,11 +55,13 @@ func (r *Replicator) evaluateVersions(ctx context.Context, ix *inventory.Index, 
 	case actNone:
 		return job{}, false, nil
 	case actMerge:
-		_, err := ix.SetVersion(ctx, sh.ShareID, row.path, inventory.Content{Kind: local.Kind, Hash: local.Hash, Deleted: local.Deleted},
-			inventory.ToWire(d.vec, self), self)
-		return job{}, false, err
+		if _, err := ix.SetVersion(ctx, sh.ShareID, row.path, inventory.Content{Kind: local.Kind, Hash: local.Hash, Deleted: local.Deleted},
+			inventory.ToWire(d.vec, self), self); err != nil {
+			return job{}, false, err
+		}
+		return job{}, false, r.st.recordDecision(ctx, sh.ShareID, row.path, d.record(l, self, r.now()))
 	case actDelete:
-		return job{}, false, r.applyDelete(ctx, ix, sh, self, root, row.path, local, d)
+		return job{}, false, r.applyDelete(ctx, ix, sh, self, root, row.path, local, l, d)
 	case actMkdir:
 		if live && local.Kind != apiv1.KindDir {
 			return job{}, false, conflict(row.path, "a local "+string(local.Kind)+" is where peers have a folder")
@@ -76,7 +78,7 @@ func (r *Replicator) evaluateVersions(ctx context.Context, ix *inventory.Index, 
 			_ = ix.Unexpect(ctx, sh.ShareID, row.path)
 			return job{}, false, conflict(row.path, "cannot create folder: "+err.Error())
 		}
-		return job{}, false, nil
+		return job{}, false, r.st.recordDecision(ctx, sh.ShareID, row.path, d.record(l, self, r.now()))
 	}
 	// actFetch
 	if live && local.Kind != apiv1.KindFile {
@@ -121,7 +123,7 @@ func (r *Replicator) evaluateVersions(ctx context.Context, ix *inventory.Index, 
 	}
 	orderSources(j.sources, self, pl)
 	r.demoteAvoided(j.sources) // alternate path (card 37b)
-	j.beforePromote = r.promoteHook(context.WithoutCancel(ctx), ix, sh, self, row.path, local, live, d)
+	j.beforePromote = r.promoteHook(context.WithoutCancel(ctx), ix, sh, self, row.path, local, l, live, d)
 	return j, true, nil
 }
 
@@ -145,16 +147,17 @@ func (r *Replicator) holderSources(ctx context.Context, sh apiv1.NodeShare, self
 // promoteHook runs right before a verified version replaces the local
 // file: a losing local version is kept as a conflict copy, otherwise the
 // replaced file is retained; then the index is told to adopt the peer
-// version's vector.
-func (r *Replicator) promoteHook(ctx context.Context, ix *inventory.Index, sh apiv1.NodeShare, self, p string, local inventory.Row, live bool, d decision) func(rt *os.Root) (func(), error) {
+// version's vector and the decision is remembered (PG3).
+func (r *Replicator) promoteHook(ctx context.Context, ix *inventory.Index, sh apiv1.NodeShare, self, p string, local inventory.Row, l localVersion, live bool, d decision) func(rt *os.Root) (func(), error) {
 	return func(rt *os.Root) (func(), error) {
 		undo := func() {}
+		rec := d.record(l, self, r.now())
 		if live && local.Kind == apiv1.KindFile {
 			var err error
 			if d.conflict {
-				err = r.keepConflictCopy(ctx, rt, sh, p, local, d.want.hash)
+				err = r.keepConflictCopy(ctx, rt, sh, p, local, d.want.hash, rec)
 			} else {
-				_, undo, err = r.retainFile(ctx, rt, sh, p, local.Hash, apiv1.RetainedReplaced)
+				_, undo, err = r.retainFile(ctx, rt, sh, p, local.Hash, apiv1.RetainedReplaced, rec)
 			}
 			if err != nil {
 				return nil, err
@@ -164,18 +167,24 @@ func (r *Replicator) promoteHook(ctx context.Context, ix *inventory.Index, sh ap
 			undo()
 			return nil, err
 		}
+		if err := r.st.recordDecision(ctx, sh.ShareID, p, rec); err != nil {
+			undo()
+			_ = ix.Unexpect(ctx, sh.ShareID, p)
+			return nil, err
+		}
 		return func() {
 			undo()
 			_ = ix.Unexpect(ctx, sh.ShareID, p)
+			_ = r.st.dropDecision(ctx, sh.ShareID, p, rec.At)
 		}, nil
 	}
 }
 
 // keepConflictCopy keeps the local version of p (which lost a conflict)
 // as a verified copy under its deterministic conflict name and records
-// the conflict. A copy already there (made earlier, or by another member
-// and replicated) is reused.
-func (r *Replicator) keepConflictCopy(ctx context.Context, rt *os.Root, sh apiv1.NodeShare, p string, local inventory.Row, winner string) error {
+// the conflict with its decision. A copy already there (made earlier, or
+// by another member and replicated) is reused.
+func (r *Replicator) keepConflictCopy(ctx context.Context, rt *os.Root, sh apiv1.NodeShare, p string, local inventory.Row, winner string, dec *apiv1.VersionDecision) error {
 	cp := conflictName(p, local.MtimeNs, local.Hash)
 	if err := apiv1.ValidatePath(cp); err != nil {
 		return conflict(p, "no valid name for a conflict copy: "+err.Error())
@@ -214,7 +223,7 @@ func (r *Replicator) keepConflictCopy(ctx context.Context, rt *os.Root, sh apiv1
 		syncDir(rt, filepath.Dir(name))
 	}
 	c := apiv1.ShareConflict{ID: conflictID(p, local.Hash), Path: p, CopyPath: cp, CopyHash: local.Hash, CopySize: local.Size,
-		WinnerHash: winner, DetectedAt: r.now().UTC()}
+		WinnerHash: winner, DetectedAt: r.now().UTC(), Decision: dec}
 	if err := r.st.addConflict(ctx, sh.ShareID, c); err != nil {
 		return err
 	}
@@ -224,9 +233,9 @@ func (r *Replicator) keepConflictCopy(ctx context.Context, rt *os.Root, sh apiv1
 }
 
 // applyDelete applies a peer deletion that descends from the local
-// version: the file is retained (per policy) and removed; a folder is
-// removed once empty.
-func (r *Replicator) applyDelete(ctx context.Context, ix *inventory.Index, sh apiv1.NodeShare, self, root, p string, local inventory.Row, d decision) error {
+// version (l): the file is retained (per policy) and removed; a folder is
+// removed once empty. The decision is remembered (PG3).
+func (r *Replicator) applyDelete(ctx context.Context, ix *inventory.Index, sh apiv1.NodeShare, self, root, p string, local inventory.Row, l localVersion, d decision) error {
 	rt, err := os.OpenRoot(root)
 	if err != nil {
 		return apiv1.Wrap(apiv1.CodeUnavailable, err, "share folder unavailable")
@@ -241,6 +250,7 @@ func (r *Replicator) applyDelete(ctx context.Context, ix *inventory.Index, sh ap
 		return apiv1.Wrap(apiv1.CodeUnavailable, err, "cannot inspect "+p)
 	}
 	tomb := inventory.Content{Deleted: true}
+	rec := d.record(l, self, r.now())
 	if local.Kind == apiv1.KindDir {
 		if !fi.IsDir() {
 			return localChanged(p)
@@ -254,12 +264,12 @@ func (r *Replicator) applyDelete(ctx context.Context, ix *inventory.Index, sh ap
 			// holding newer local content, which stays.
 			return apiv1.Errorf(apiv1.CodeUnavailable, "folder %s is not empty; retrying", p)
 		}
-		return nil
+		return r.st.recordDecision(ctx, sh.ShareID, p, rec)
 	}
 	if !fi.Mode().IsRegular() || local.Kind != apiv1.KindFile || fi.Size() != local.Size || fi.ModTime().UnixNano() != local.MtimeNs {
 		return localChanged(p)
 	}
-	_, undo, err := r.retainFile(ctx, rt, sh, p, local.Hash, apiv1.RetainedDeleted)
+	_, undo, err := r.retainFile(ctx, rt, sh, p, local.Hash, apiv1.RetainedDeleted, rec)
 	if err != nil {
 		return err
 	}
@@ -273,5 +283,5 @@ func (r *Replicator) applyDelete(ctx context.Context, ix *inventory.Index, sh ap
 		return apiv1.Wrap(apiv1.CodeUnavailable, err, "delete "+p)
 	}
 	r.stats.deletions.Add(1)
-	return nil
+	return r.st.recordDecision(ctx, sh.ShareID, p, rec)
 }

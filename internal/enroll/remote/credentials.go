@@ -44,6 +44,23 @@ func readPassword(path string) (string, error) {
 	return string(b), nil
 }
 
+// secretOr returns mem (stored credential material, card ST2) or reads
+// file.
+func secretOr(mem []byte, file string) ([]byte, error) {
+	if len(mem) > 0 {
+		return mem, nil
+	}
+	return readSecret(file)
+}
+
+// passwordOr returns mem or reads the password file.
+func passwordOr(mem, file string) (string, error) {
+	if mem != "" {
+		return mem, nil
+	}
+	return readPassword(file)
+}
+
 // checkCredentialFiles validates the referenced files before connecting.
 func checkCredentialFiles(c *config.RemoteCredential) error {
 	for _, p := range []string{c.KeyFile, c.PassphraseFile, c.PasswordFile} {

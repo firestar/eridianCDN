@@ -244,9 +244,32 @@ func TestRolloutEndToEnd(t *testing.T) {
 	if pv := preview(d); !pv.Valid || pv.Summary.Update != 3 || len(pv.Changes) != 1 || pv.Changes[0] != "domains" {
 		t.Fatalf("preview: %+v", pv)
 	}
-	ro := rollout(d, apiv1.RolloutStrategy{Stages: []apiv1.RolloutStage{{NodeIDs: []string{ids[0]}}, {Percent: 100}}, Manual: true})
+	strat := apiv1.RolloutStrategy{Stages: []apiv1.RolloutStage{{NodeIDs: []string{ids[0]}}, {Percent: 100}}, Manual: true}
+	// Dry run (card PG5): the plan the rollout will freeze; nothing stored.
+	pr := owner.do("POST", "/api/v1/drafts/"+d.ID+"/rollout/preview", apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: strat}, nil)
+	var plan apiv1.RolloutPlan
+	if pr.status != 200 || apiv1.Decode([]byte(pr.body), apiv1.SchemaRolloutPlan, &plan) != nil || !plan.Valid || len(plan.Nodes) != 3 ||
+		plan.Stages[0].Nodes != 1 || plan.Stages[1].Cumulative != 3 || plan.DraftRevision != d.Revision {
+		t.Fatalf("rollout preview: %d %s", pr.status, pr.body)
+	}
+	owner.do("POST", "/api/v1/drafts/"+d.ID+"/rollout/preview", apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest,
+		Strategy: apiv1.RolloutStrategy{Stages: []apiv1.RolloutStage{{Percent: 50}}}}, nil).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	bp := owner.do("POST", "/api/v1/drafts/"+bd.ID+"/rollout/preview", apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest}, nil)
+	var blocked apiv1.RolloutPlan
+	if bp.status != 200 || apiv1.Decode([]byte(bp.body), apiv1.SchemaRolloutPlan, &blocked) != nil || blocked.Valid || blocked.Blocked == "" {
+		t.Fatalf("blocked preview: %d %s", bp.status, bp.body)
+	}
+	if cur, _ := pub.GetService(ctx, svc.ID); cur.Revision != 1 {
+		t.Fatalf("preview changed the service: %+v", cur)
+	}
+	ro := rollout(d, strat)
 	if ro.Nodes[0].NodeID != ids[0] || ro.Nodes[0].Stage != 0 || ro.Nodes[1].Stage != 1 {
 		t.Fatalf("plan: %+v", ro.Nodes)
+	}
+	for i, n := range ro.Nodes {
+		if n.NodeID != plan.Nodes[i].NodeID || n.Stage != plan.Nodes[i].Stage {
+			t.Fatalf("node %d: rollout %+v, preview %+v", i, n, plan.Nodes[i])
+		}
 	}
 	waitFor("stage 1 acknowledged", func() bool {
 		ro = getRollout()

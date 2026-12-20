@@ -171,6 +171,11 @@ type ShareConflict struct {
 	CopySize   int64     `json:"copy_size"`
 	WinnerHash string    `json:"winner_hash,omitempty"`
 	DetectedAt time.Time `json:"detected_at"`
+	// Decision (PG3) explains the outcome: rule "conflict", Local is the
+	// version kept as the copy, Peer the winner and WinnerBy the
+	// tie-break. Omitted by older agents and for conflicts detected
+	// before it was recorded.
+	Decision *VersionDecision `json:"decision,omitempty"`
 }
 
 // RetainedReason says why a version was retained.
@@ -192,6 +197,227 @@ type RetainedVersion struct {
 	ModTime    time.Time      `json:"mtime"`
 	Reason     RetainedReason `json:"reason"`
 	RetainedAt time.Time      `json:"retained_at"`
+	// Decision (PG3): why it was replaced. Local is the retained
+	// version's vector, Peer the version that replaced it (absent for a
+	// restore or resolution, which is a new local edit). Omitted by older
+	// agents.
+	Decision *VersionDecision `json:"decision,omitempty"`
+}
+
+// ---- PG3: rules, decisions and versions across members ----
+
+// SchemaShareFiles identifies GET /api/v1/shares/{id}/files.
+const SchemaShareFiles = "eridian.share_files/v1"
+
+// Bounds of the PG3 contracts.
+const (
+	// MaxReportedFileVersions bounds the paths one share report lists in
+	// FileVersions: open conflicts and their copies, retained paths, then
+	// the most recently changed paths.
+	MaxReportedFileVersions = 100
+	// MaxListedShareFiles bounds GET .../files (most recently changed
+	// first).
+	MaxListedShareFiles = 1000
+)
+
+// VersionRule names the rule that settled two versions of one path.
+type VersionRule string
+
+const (
+	// RuleFollows: one version descends from the other, so the newer one
+	// replaced (or deleted) the older. No conflict.
+	RuleFollows VersionRule = "follows"
+	// RuleConflict: concurrent edits with different content. Every member
+	// picks the same winner, which stays at the path; the loser is kept
+	// as a conflict copy.
+	RuleConflict VersionRule = "conflict"
+	// RuleEditBeatsDelete: a concurrent edit and deletion. The edit wins
+	// and the deleting member takes the file back; no conflict is opened.
+	RuleEditBeatsDelete VersionRule = "edit_beats_delete"
+	// RuleMerged: the same change made on two members on their own; the
+	// histories merge and no conflict is opened.
+	RuleMerged VersionRule = "merged"
+	// RuleMirror: a receive-only member took the senders' version over
+	// one that does not follow from it (receive-only members mirror).
+	RuleMirror VersionRule = "mirror"
+	// RuleRestored: an operator restore or conflict resolution replaced
+	// the version with a new local edit.
+	RuleRestored VersionRule = "restored"
+)
+
+// Valid reports whether r is a known rule.
+func (r VersionRule) Valid() bool {
+	switch r {
+	case RuleFollows, RuleConflict, RuleEditBeatsDelete, RuleMerged, RuleMirror, RuleRestored:
+		return true
+	}
+	return false
+}
+
+// WinnerBy is the tie-break that picked the winner of concurrent
+// versions, applied in this order.
+type WinnerBy string
+
+const (
+	WinnerContent WinnerBy = "content_over_delete" // content beats a deletion
+	WinnerMtime   WinnerBy = "later_mtime"         // the later saved file
+	WinnerHash    WinnerBy = "larger_hash"         // equal mtimes: the larger content hash
+)
+
+// VersionDecision records how a member settled its version of a path
+// against a peer's. Vectors are in wire form (node ID keys).
+type VersionDecision struct {
+	Rule VersionRule `json:"rule"`
+	// WinnerBy is set when the versions were concurrent.
+	WinnerBy WinnerBy `json:"winner_by,omitempty"`
+	// Local is this member's version before the decision.
+	Local        VersionVector `json:"local,omitempty"`
+	LocalModTime *time.Time    `json:"local_mtime,omitempty"`
+	LocalDeleted bool          `json:"local_deleted,omitempty"`
+	// Peer is the version compared with: the one taken, or for a
+	// conflict the winner. PeerNodeID is a member that held it.
+	Peer        VersionVector `json:"peer,omitempty"`
+	PeerNodeID  string        `json:"peer_node_id,omitempty"`
+	PeerModTime *time.Time    `json:"peer_mtime,omitempty"`
+	PeerDeleted bool          `json:"peer_deleted,omitempty"`
+	// Result is the vector the member adopted.
+	Result VersionVector `json:"result,omitempty"`
+	At     time.Time     `json:"at"`
+}
+
+// FileVersion is one member's current version of a path, as reported in
+// ShareReport.FileVersions.
+type FileVersion struct {
+	Path    string        `json:"path"`
+	Kind    EntryKind     `json:"kind"`
+	Hash    string        `json:"hash,omitempty"`
+	Size    int64         `json:"size,omitempty"`
+	ModTime *time.Time    `json:"mtime,omitempty"`
+	Deleted bool          `json:"deleted,omitempty"`
+	Version VersionVector `json:"version"`
+	// Decision is the last rule this member applied at the path, when it
+	// still remembers it.
+	Decision *VersionDecision `json:"decision,omitempty"`
+}
+
+// FileRelation is how one member's version of a path relates to the
+// newest version the members reported.
+type FileRelation string
+
+const (
+	RelationLatest     FileRelation = "latest"     // equal to the newest version
+	RelationAncestor   FileRelation = "ancestor"   // an older version the newest descends from
+	RelationConcurrent FileRelation = "concurrent" // one of several versions none of which includes the others
+)
+
+// FileSyncState summarizes a path across the members that reported it.
+type FileSyncState string
+
+const (
+	FileInSync     FileSyncState = "in_sync"    // every reported version is equal
+	FileBehind     FileSyncState = "behind"     // some members still hold an ancestor
+	FileConcurrent FileSyncState = "concurrent" // concurrent versions, not yet settled
+)
+
+// NodeFileVersion is one member's version of a path and its relation to
+// the newest.
+type NodeFileVersion struct {
+	NodeID string `json:"node_id"`
+	FileVersion
+	Relation FileRelation `json:"relation"`
+}
+
+// ShareFile is one path across the members that reported it. Copies are
+// listed only when one path was requested.
+type ShareFile struct {
+	Path  string        `json:"path"`
+	State FileSyncState `json:"state"`
+	// Members is how many members reported the path, Versions how many
+	// distinct versions they hold.
+	Members  int `json:"members"`
+	Versions int `json:"versions"`
+	// Latest is the newest reported version (the merge of the frontier
+	// when concurrent); Deleted when every newest version is a deletion.
+	Latest        VersionVector     `json:"latest"`
+	LatestModTime *time.Time        `json:"latest_mtime,omitempty"`
+	Deleted       bool              `json:"deleted,omitempty"`
+	Copies        []NodeFileVersion `json:"copies,omitempty"`
+}
+
+// ShareFiles lists the paths members reported versions for
+// (eridian.share_files/v1), most recently changed first. Members report
+// a bounded set (MaxReportedFileVersions each), so this is the share's
+// contested and recently changed files, not every file.
+type ShareFiles struct {
+	Schema  string      `json:"schema"`
+	ShareID string      `json:"share_id"`
+	Total   int         `json:"total"`
+	Items   []ShareFile `json:"items"`
+	// Reporting counts members that sent file versions; Silent lists
+	// members that did not (older agents, offline, or nothing indexed).
+	Reporting int      `json:"reporting"`
+	Silent    []string `json:"silent,omitempty"`
+}
+
+// RelateVersions compares member versions of one path: each gets its
+// relation to the newest, and the path its state. Equal vectors with
+// different content count as concurrent.
+func RelateVersions(vs []NodeFileVersion) (FileSyncState, VersionVector) {
+	var latest VersionVector
+	if len(vs) == 0 {
+		return FileInSync, VersionVector{}
+	}
+	// The frontier: versions no other version descends from.
+	frontier := []int{}
+	for i, v := range vs {
+		top := true
+		for j, o := range vs {
+			if i != j && v.Version.Compare(o.Version) == VersionBefore {
+				top = false
+				break
+			}
+		}
+		if top {
+			frontier = append(frontier, i)
+		}
+	}
+	concurrent := false
+	f0 := vs[frontier[0]]
+	for _, i := range frontier[1:] {
+		if !sameFileContent(vs[i].FileVersion, f0.FileVersion) || vs[i].Version.Compare(f0.Version) != VersionEqual {
+			concurrent = true
+		}
+	}
+	for _, i := range frontier {
+		latest = latest.Merge(vs[i].Version)
+	}
+	behind := false
+	for i := range vs {
+		onTop := slices.Contains(frontier, i)
+		switch {
+		case onTop && concurrent:
+			vs[i].Relation = RelationConcurrent
+		case onTop:
+			vs[i].Relation = RelationLatest
+		default:
+			vs[i].Relation = RelationAncestor
+			behind = true
+		}
+	}
+	switch {
+	case concurrent:
+		return FileConcurrent, latest
+	case behind:
+		return FileBehind, latest
+	}
+	return FileInSync, latest
+}
+
+func sameFileContent(a, b FileVersion) bool {
+	if a.Deleted || b.Deleted {
+		return a.Deleted == b.Deleted
+	}
+	return a.Kind == b.Kind && (a.Kind != KindFile || a.Hash == b.Hash)
 }
 
 // ShareActionKind selects what a ShareAction does.

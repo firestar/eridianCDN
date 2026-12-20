@@ -2,9 +2,10 @@
 // listener with which certificate, and certificate management — managed
 // (ACME) or imported, renew, safe rollback to the previous version.
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { can } from "../access";
-import type { ApiError } from "../api/client";
+import { api, type ApiError } from "../api/client";
+import { linkHandler } from "../router";
 import type { Session } from "../api/types";
 import { Empty, Loading } from "../components/States";
 import { ConfirmButton, when } from "../servers/common";
@@ -13,6 +14,51 @@ import { certCovers, delivery, splitList, type Certificate, type CertificateSour
 import type { DeliveryData } from "./DeliveryPage";
 
 const certTone: Record<Certificate["state"], string> = { active: "good", pending: "warn", failed: "bad", expired: "bad" };
+interface AcmeStatus {
+  enabled: boolean;
+  directory_url?: string;
+  reason?: string;
+}
+
+/** Explains when managed (ACME) certificates cannot be ordered (card ST2). */
+function AcmeStatusNotice({ session, pendingManaged }: { session: Session; pendingManaged: number }) {
+  const [st, setSt] = useState<AcmeStatus | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    api
+      .get<AcmeStatus>("/api/v1/certificates/acme", { signal: ctl.signal })
+      .then((v) => !ctl.signal.aborted && setSt(v))
+      .catch(() => undefined);
+    return () => ctl.abort();
+  }, []);
+  if (!st) return null;
+  if (st.enabled) {
+    return (
+      <p className="muted small">
+        Managed certificates are ordered from <span className="mono">{st.directory_url}</span> (HTTP-01 answered by the edges).
+      </p>
+    );
+  }
+  return (
+    <div className="notice" role="status">
+      <p>
+        <strong>Managed certificates (ACME) are off.</strong> {st.reason}
+        {pendingManaged ? ` ${pendingManaged} managed certificate${pendingManaged === 1 ? " is" : "s are"} waiting.` : ""}
+      </p>
+      {can(session, "cluster.edit") ? (
+        <p>
+          <a href="/settings#acme" onClick={linkHandler("/settings#acme")}>
+            Set up ACME in Settings &rsaquo; Managed certificates
+          </a>{" "}
+          (applies at once, no restart).
+        </p>
+      ) : (
+        <p className="muted small">Ask an administrator to set it up. Imported certificates work meanwhile.</p>
+      )}
+    </div>
+  );
+}
+
 
 export function DomainsView({ session, data }: { session: Session; data: DeliveryData }) {
   const edit = can(session, "service.edit");
@@ -32,6 +78,7 @@ export function DomainsView({ session, data }: { session: Session; data: Deliver
         Each domain is bound to one service per path prefix and listener. HTTPS services present the chosen certificate; without one, edges use
         their local certificate files.
       </p>
+      <AcmeStatusNotice session={session} pendingManaged={data.certificates.filter((c) => c.source === "managed" && c.state === "pending").length} />
       <section className="panel stack wide" aria-labelledby="bindings-h">
         <h3 id="bindings-h">
           Domain bindings <span className="muted small">({rows.length})</span>

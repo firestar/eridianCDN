@@ -64,6 +64,9 @@ type Edge struct {
 	Log    *slog.Logger
 
 	inFlight atomic.Int64
+	// livePort overrides HTTPSPort/AltSvc's port when set (card ST3
+	// edge.public_https_port, applied live).
+	livePort atomic.Int64
 	mu       sync.Mutex
 	tbl      *table
 
@@ -328,18 +331,19 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 	start := time.Now() // monotonic
 	defer e.served(cw, start)
 	if tl := rt.svc.TLS; tl != nil {
+		httpsPort, altSvc := e.publicPorts()
 		if kind == apiv1.ListenerHTTP && tl.RedirectHTTP {
 			// HTTPS redirect (card 27): same host, path and query.
 			target := "https://" + host
-			if e.HTTPSPort != 0 && e.HTTPSPort != 443 {
-				target += ":" + strconv.Itoa(e.HTTPSPort)
+			if httpsPort != 0 && httpsPort != 443 {
+				target += ":" + strconv.Itoa(httpsPort)
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			http.Redirect(w, r, target+r.URL.RequestURI(), http.StatusPermanentRedirect)
 			return
 		}
-		if kind == apiv1.ListenerHTTPS && tl.HTTP3 && e.AltSvc != "" {
-			w.Header().Set("Alt-Svc", e.AltSvc)
+		if kind == apiv1.ListenerHTTPS && tl.HTTP3 && altSvc != "" {
+			w.Header().Set("Alt-Svc", altSvc)
 		}
 	}
 	if redirect {

@@ -235,6 +235,12 @@ func (a *App) cmdUpgrade(ctx context.Context, args []string) int {
 		}
 		if n := res.Node; n != nil {
 			fmt.Fprintf(a.Stdout, "  node: enrolled=%t %s membership=%s index schema %d (supports %d)\n", n.Enrolled, n.NodeID, orNone(string(n.Membership)), n.IndexVersion, n.SupportedIndexVersion)
+			if n.TransferStatePresent {
+				fmt.Fprintf(a.Stdout, "  node replication state: schema %d (supports %d)\n", n.TransferStateVersion, n.SupportedTransferStateVersion)
+			}
+			for _, c := range n.TransferStateCopies {
+				fmt.Fprintf(a.Stdout, "  node replication state pre-upgrade copy: %s\n", c)
+			}
 		}
 		for _, n := range res.Notes {
 			fmt.Fprintln(a.Stdout, "  note: "+n)

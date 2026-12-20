@@ -88,7 +88,11 @@ type Server struct {
 	// in-flight requests are drained: long-poll handlers use it to answer
 	// at once instead of holding shutdown up.
 	OnShutdown func()
-
+	// OnListen, when set, is called once the address is bound (card ST5:
+	// listener trials wait for it); OnAccept on every accepted connection
+	// (a client reached this listener).
+	OnListen func(net.Addr)
+	OnAccept func()
 	bound atomic.Value // net.Addr
 }
 
@@ -110,6 +114,12 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	s.bound.Store(ln.Addr())
+	if s.OnAccept != nil {
+		ln = acceptHook{ln, s.OnAccept}
+	}
+	if s.OnListen != nil {
+		s.OnListen(ln.Addr())
+	}
 	switch {
 	case s.TLSConfig != nil && s.AllowPlain:
 		ln = newSniffListener(ln, s.TLSConfig)
@@ -157,4 +167,18 @@ func (s *Server) Run(ctx context.Context) error {
 		err = serr
 	}
 	return err
+}
+
+// acceptHook calls fn for every accepted connection.
+type acceptHook struct {
+	net.Listener
+	fn func()
+}
+
+func (l acceptHook) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.fn()
+	}
+	return c, err
 }

@@ -54,7 +54,7 @@ func (s *Service) mcpHandler() http.Handler {
 		}
 		return &sdkauth.TokenInfo{Scopes: ti.scopes, Expiration: ti.expires, UserID: ti.grantID,
 			Extra: map[string]any{"user_id": ti.userID, "client_id": ti.clientID}}, nil
-	}, &sdkauth.RequireBearerTokenOptions{ResourceMetadataURL: s.prmURL})(sdk)
+	}, &sdkauth.RequireBearerTokenOptions{ResourceMetadataURL: s.prmURL()})(sdk)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.serveMCP(w, r, bind) })
 }
 
@@ -99,7 +99,7 @@ func (s *Service) serveMCP(w http.ResponseWriter, r *http.Request, next http.Han
 	ctx := context.WithValue(r.Context(), tokenKey{}, ti)
 	if r.Method == http.MethodGet {
 		// The standalone event stream lasts the whole session: end it when
-		// shutdown begins (BeginShutdown).
+		// shutdown begins (BeginShutdown) or MCP is turned off (card ST2).
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
@@ -109,9 +109,12 @@ func (s *Service) serveMCP(w http.ResponseWriter, r *http.Request, next http.Han
 			return
 		default:
 		}
+		off := s.offChan()
 		go func() {
 			select {
 			case <-s.stopping:
+				cancel()
+			case <-off:
 				cancel()
 			case <-ctx.Done():
 			}
@@ -128,7 +131,7 @@ func httpapi503(w http.ResponseWriter) {
 // challenge writes an RFC 6750 error with the RFC 9728 resource metadata
 // URL and, when known, the scopes that would satisfy the request.
 func (s *Service) challenge(w http.ResponseWriter, status int, code, desc string, scopes []string) {
-	params := []string{fmt.Sprintf("resource_metadata=%q", s.prmURL)}
+	params := []string{fmt.Sprintf("resource_metadata=%q", s.prmURL())}
 	if code != "" {
 		params = append([]string{fmt.Sprintf("error=%q", code), fmt.Sprintf("error_description=%q", desc)}, params...)
 	}
@@ -160,7 +163,7 @@ func (s *Service) verify(ctx context.Context, tok string, r *http.Request) (*tok
 		return nil, err
 	}
 	now := s.now()
-	c, err := s.keys.verify(tok, s.issuer, s.resource, now)
+	c, err := s.keys.verify(tok, s.issuer(), s.resource(), now)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +171,7 @@ func (s *Service) verify(ctx context.Context, tok string, r *http.Request) (*tok
 	if err != nil {
 		return nil, err
 	}
-	if !g.live(now) || g.UserID != c.Subject || g.ClientID != c.ClientID || !sameResource(g.Resource, s.resource) {
+	if !g.live(now) || g.UserID != c.Subject || g.ClientID != c.ClientID || !sameResource(g.Resource, s.resource()) {
 		return nil, errToken
 	}
 	scopes := intersect(strings.Fields(c.Scope), g.Scopes)

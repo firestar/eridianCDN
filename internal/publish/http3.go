@@ -20,6 +20,8 @@ type H3 struct {
 	TLS     *EdgeTLS
 	Handler http.Handler
 	Log     *slog.Logger
+	// Bound, when set, is called once the UDP address is bound (card ST5).
+	Bound func(net.Addr)
 
 	bound atomic.Value // net.Addr
 }
@@ -37,6 +39,9 @@ func (h *H3) Run(ctx context.Context) error {
 		return err
 	}
 	h.bound.Store(pc.LocalAddr())
+	if h.Bound != nil {
+		h.Bound(pc.LocalAddr())
+	}
 	srv := &http3.Server{Handler: h.Handler, TLSConfig: h.TLS.QUICConfig(), IdleTimeout: 120 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second, Logger: h.Log}
 	if h.Log != nil {

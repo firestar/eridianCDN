@@ -1,0 +1,134 @@
+{
+  "schema": "eridian.placement_whatif/v1",
+  "share_id": "share_0g00000000000000000000000g",
+  "hypothetical_servers": 1,
+  "plan": {
+    "schema": "eridian.share_placement/v1",
+    "share_id": "share_0g00000000000000000000000g",
+    "mode": "hashed",
+    "placement": {
+      "copies": 2,
+      "site_ids": [
+        "site_08000000000000000000000008"
+      ]
+    },
+    "logical_bytes": 9000,
+    "logical_files": 10,
+    "full_bytes": 27000,
+    "planned_bytes": 18000,
+    "under_replicated": true,
+    "insufficient_zones": 0,
+    "over_capacity_nodes": 1,
+    "pending": 4,
+    "surplus": 1,
+    "zones": [
+      {
+        "site_id": "site_08000000000000000000000008",
+        "site_name": "sfo",
+        "members": 3,
+        "eligible": 3,
+        "available": 2,
+        "lost": 1,
+        "copies": 2,
+        "effective_copies": 2,
+        "planned_bytes": 18000,
+        "nodes": [
+          {
+            "node_id": "node_04000000000000000000000004",
+            "name": "sfo-01",
+            "role": "read_write",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 9000,
+            "files": 10,
+            "bytes": 9000,
+            "free_bytes": 1073741824,
+            "pending": 0,
+            "surplus": 1,
+            "reported_at": "2026-12-18T12:00:00Z"
+          },
+          {
+            "node_id": "node_0c00000000000000000000000c",
+            "name": "sfo-02",
+            "role": "receive_only",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 9000,
+            "files": 0,
+            "bytes": 1000,
+            "free_bytes": 100,
+            "pending": 4,
+            "surplus": 0,
+            "over_capacity": true,
+            "reported_at": "2026-12-18T12:00:00Z"
+          },
+          {
+            "node_id": "node_0m00000000000000000000000m",
+            "name": "sfo-03",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "lost": true,
+            "lost_reason": "offline",
+            "expected_bytes": 0,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0
+          },
+          {
+            "node_id": "hypothetical.site_08000000000000000000000008.001",
+            "name": "New server 1",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "expected_bytes": 6000,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0,
+            "hypothetical": true
+          }
+        ]
+      }
+    ],
+    "generated_at": "2026-12-18T12:00:00Z"
+  },
+  "scenarios": [
+    {
+      "copies": 0,
+      "mode": "full",
+      "full_bytes": 36000,
+      "planned_bytes": 27000,
+      "insufficient_zones": 0,
+      "holders": 3,
+      "zones": [
+        {
+          "site_id": "site_08000000000000000000000008",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 27000,
+          "server_bytes": 9000
+        }
+      ]
+    },
+    {
+      "copies": 4,
+      "mode": "hashed",
+      "full_bytes": 36000,
+      "planned_bytes": 27000,
+      "insufficient_zones": 1,
+      "holders": 3,
+      "zones": [
+        {
+          "site_id": "site_08000000000000000000000008",
+          "available": 3,
+          "effective_copies": 3,
+          "insufficient": true,
+          "planned_bytes": 27000,
+          "server_bytes": 9000
+        }
+      ]
+    }
+  ]
+}

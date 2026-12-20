@@ -13,25 +13,32 @@ import (
 	"eridian/internal/mcpserver"
 )
 
-// CloudOverview lists providers and connected accounts.
+// CloudOverview lists providers and connected accounts, with the
+// controller's provisioning readiness (v28).
 type CloudOverview struct {
 	Providers []apiv1.CloudProviderInfo `json:"providers"`
 	Accounts  []apiv1.CloudAccount      `json:"accounts"`
+	Readiness *apiv1.CloudReadiness     `json:"readiness,omitempty"`
 	Note      string                    `json:"note"`
 }
 
 // CloudAccountIn names an account.
 type CloudAccountIn struct {
 	AccountID  string `json:"account_id" jsonschema:"cloud account ID (cacct_...)"`
-	Catalog    bool   `json:"catalog,omitempty" jsonschema:"include regions, images, sizes with list prices, networks and disk pricing"`
+	Catalog    bool   `json:"catalog,omitempty" jsonschema:"include the v1 catalog of every region at once (slow on large accounts; prefer eridian_cloud_catalog per region)"`
+	Regions    bool   `json:"regions,omitempty" jsonschema:"include every region the account sees, opt-in ones marked unavailable (catalog v2)"`
 	Dependents bool   `json:"dependents,omitempty" jsonschema:"include servers created through the account that may still exist"`
 }
 
 // CloudAccountDetail is an account with optional catalog and dependents.
 type CloudAccountDetail struct {
-	Account    apiv1.CloudAccount  `json:"account"`
-	Catalog    *apiv1.CloudCatalog `json:"catalog,omitempty"`
-	Dependents []apiv1.CloudServer `json:"dependents,omitempty"`
+	Account    apiv1.CloudAccount     `json:"account"`
+	Catalog    *apiv1.CloudCatalog    `json:"catalog,omitempty"`
+	Regions    *apiv1.CloudRegionList `json:"regions,omitempty"`
+	Dependents []apiv1.CloudServer    `json:"dependents,omitempty"`
+	// Options are the server options of the account's stored credential
+	// (v32; Azure only; never secret).
+	Options *apiv1.CredentialOptions `json:"options,omitempty"`
 }
 
 // CloudAccountActionIn changes an account's connection.
@@ -82,6 +89,9 @@ type ProvisionIn struct {
 	Placement   *PlacementIn        `json:"placement,omitempty"`
 	Shares      []ShareAssignmentIn `json:"shares,omitempty" jsonschema:"shares each new server joins once approved"`
 	Confirm     string              `json:"confirm,omitempty"`
+	// ConfirmHighCost acknowledges an estimate above the controller's
+	// high-cost threshold; not part of the confirmation binding.
+	ConfirmHighCost bool `json:"confirm_high_cost,omitempty" jsonschema:"required (with confirm) when the estimate is above the controller's high-cost threshold; set it only after the user explicitly accepted that cost"`
 }
 
 // ProvisionPreview is what provisioning creates and costs.
@@ -117,10 +127,11 @@ func (m *module) cloud(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_accounts", Title: "Cloud providers and accounts", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true,
 		Description: "List cloud providers this build supports (with the names of configured credential references, never their contents) " +
-			"and connected cloud accounts with status, last access check, dependent servers and active provisions."},
+			"and connected cloud accounts with status, last access check, dependent servers and active provisions, plus the controller's " +
+			"provisioning readiness (callback URL and its reachability, node port, first-boot packages; a blocking check refuses every provision)."},
 		func(ctx context.Context, c *mcpserver.Call, _ struct{}) (CloudOverview, error) {
 			var out CloudOverview
-			var pp apiv1.Page[apiv1.CloudProviderInfo]
+			var pp apiv1.CloudProviderPage
 			if err := get(ctx, c, "/api/v1/cloud-providers", nil, &pp); err != nil {
 				return out, err
 			}
@@ -128,14 +139,16 @@ func (m *module) cloud(r *mcpserver.Registry) {
 			if err := get(ctx, c, "/api/v1/cloud-accounts", nil, &ap); err != nil {
 				return out, err
 			}
-			out.Providers, out.Accounts = orEmpty(pp.Items), orEmpty(ap.Items)
-			out.Note = "Accounts are connected in the console (Cloud > Accounts): credentials never pass through MCP."
+			out.Providers, out.Accounts, out.Readiness = orEmpty(pp.Items), orEmpty(ap.Items), pp.Readiness
+			out.Note = "Accounts are connected in the console (Cloud > Accounts): credentials never pass through MCP. " +
+				"Each provider's setup guide (required permissions, ready-to-copy policy/role and CLI script) is in the console's Add account wizard."
 			return out, nil
 		})
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account", Title: "Cloud account detail", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true,
-		Description: "Show one cloud account, optionally with its catalog (regions, images, sizes with monthly list prices, networks, " +
-			"disk pricing) and the servers created through it that may still exist."},
+		Description: "Show one cloud account (with its allow-list settings and, for Azure accounts with console-stored credentials, the server " +
+			"options: VM size allow-list, OS disk type, public IPv4), optionally with every region it sees (regions=true), the " +
+			"v1 all-region catalog (catalog=true; slow on large accounts, prefer eridian_cloud_catalog) and the servers created through it that may still exist."},
 		func(ctx context.Context, c *mcpserver.Call, in CloudAccountIn) (CloudAccountDetail, error) {
 			if err := validID(in.AccountID, apiv1.PrefixCloudAccount, "account_id"); err != nil {
 				return CloudAccountDetail{}, err
@@ -151,12 +164,23 @@ func (m *module) cloud(r *mcpserver.Registry) {
 					return CloudAccountDetail{}, err
 				}
 			}
+			if in.Regions {
+				out.Regions = &apiv1.CloudRegionList{}
+				if err := get(ctx, c, p+"/catalog/regions", nil, out.Regions); err != nil {
+					return CloudAccountDetail{}, err
+				}
+			}
 			if in.Dependents {
 				var dp apiv1.Page[apiv1.CloudServer]
 				if err := get(ctx, c, p+"/dependents", nil, &dp); err != nil {
 					return CloudAccountDetail{}, err
 				}
 				out.Dependents = orEmpty(dp.Items)
+			}
+			if out.Account.Provider == apiv1.CloudAzure && out.Account.CredentialSource == apiv1.CredentialFromConsole {
+				if o, err := credentialOptions(ctx, c, out.Account); err == nil {
+					out.Options = &o
+				}
 			}
 			return out, nil
 		})
@@ -170,8 +194,12 @@ func (m *module) cloud(r *mcpserver.Registry) {
 		Permissions: []string{permClusterEdit},
 		Description: "Create cloud servers that install Eridian and enroll (pending, delivery held, until an operator approves them). " +
 			"BILLABLE: without confirm returns the provider's monthly list-price estimate and a confirmation code and creates nothing; " +
-			"present the cost to the user and call again with the same arguments and confirm=<code> only after they approve. A confirmed " +
-			"call is idempotent: repeating it returns the same provision.",
+			"present the cost to the user and call again with the same arguments and confirm=<code> only after they approve. An estimate " +
+			"above the controller's high-cost threshold (impact.warnings says so) also needs confirm_high_cost=true, set only after the user " +
+			"explicitly accepted that amount. The preview also lists the inbound firewall the servers get (impact.summary lines " +
+			"'inbound firewall', estimate.firewall: security groups, NSG or firewall rules created or reused, ports and sources; " +
+			"'open to the internet' marks 0.0.0.0/0). Pick region, image and size from eridian_cloud_catalog. A confirmed call is idempotent: " +
+			"repeating it returns the same provision.",
 		Schema: schemas(confirmSchema, enumOf("roles", string(apiv1.RoleAgent), string(apiv1.RoleEdge), string(apiv1.RoleLookup)),
 			shareRoleEnum)}, m.provision)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provisions", Title: "List cloud provisions", Group: g,
@@ -190,7 +218,8 @@ func (m *module) cloud(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provision_status", Title: "Cloud provision detail", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true,
 		Description: "Show one provision: state and step, attempts, each server's state, node ID and fingerprint (confirm it when " +
-			"approving the node), cleanup progress and errors."},
+			"approving the node), the inbound firewall reviewed at creation (firewall: rules created or reused, ports, sources), " +
+			"cleanup progress and errors."},
 		func(ctx context.Context, c *mcpserver.Call, in ProvisionIDIn) (apiv1.CloudProvision, error) {
 			if err := validID(in.ProvisionID, apiv1.PrefixCloudProvision, "provision_id"); err != nil {
 				return apiv1.CloudProvision{}, err
@@ -202,8 +231,19 @@ func (m *module) cloud(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provision_action", Title: "Cancel, retry or trim a provision", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "cancel a provision (deletes servers that are not kept), retry a failed one (creates servers again: billable), or " +
-			"remove_server one server (deletes its instance). Returns the impact and a confirmation code first; call again with confirm=<code>.",
+			"remove one server (remove_server deletes it at the provider). Returns the impact and a confirmation code first; call again " +
+			"with confirm=<code>.",
 		Schema: schemas(confirmSchema, enumOf("action", "cancel", "retry", "remove_server"))}, m.provisionAction)
+	m.cloudCatalog(r)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_options", Title: "Cloud account server options", Group: g,
+		Permissions: []string{permClusterEdit}, Destructive: true,
+		Description: "Show or change the server options kept in an Azure account's stored credential: disk_sku (Premium_LRS, " +
+			"StandardSSD_LRS, Standard_LRS), public_ip, locations and ssh_public_key (public key only); vm_sizes only as [] to clear a legacy " +
+			"list (size allow-lists are allowed_sizes in eridian_cloud_account_settings). " +
+			"The client secret is never read or sent and is kept as stored. With no option fields, returns the current options without " +
+			"changing anything; with fields, returns the change and a confirmation code first; call again with confirm=<code>. Applies to " +
+			"servers provisioned afterwards; accounts sharing the credential get the change too.",
+		Schema: schemas(confirmSchema, enumOf("disk_sku", apiv1.AzureDiskSKUs...))}, m.cloudAccountOptions)
 }
 
 func usd(micros int64) string { return fmt.Sprintf("$%.2f", float64(micros)/1e6) }
@@ -321,14 +361,30 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 			fmt.Sprintf("image %s, %d GiB disk, network %s, roles %s, nodes named %s-<n>", req.Image, req.DiskGiB, req.Network, strings.Join(rs, ","), req.Prefix()),
 			"servers enroll pending with delivery held; nothing replicates or serves until an operator approves each node",
 		}}
+	// The inbound firewall the servers get (card CS7): ports opened and to
+	// which sources, before anything is paid for.
+	imp.Summary = append(imp.Summary, firewallLines(e.Firewall)...)
+	if e.Firewall != nil && e.Firewall.Note != "" {
+		imp.Warnings = append(imp.Warnings, "inbound firewall: "+e.Firewall.Note)
+	}
 	if e.Note != "" {
 		imp.Warnings = append(imp.Warnings, e.Note)
+	}
+	if e.HighCost {
+		msg := fmt.Sprintf("HIGH COST: the estimate is above the controller's high-cost threshold of %s per month", usd(e.HighCostThresholdUSDMicros))
+		if !in.ConfirmHighCost {
+			msg += "; after the user explicitly accepts this amount call again with confirm=<code> and confirm_high_cost=true"
+		}
+		imp.Warnings = append(imp.Warnings, msg)
+	}
+	for _, w := range e.Warnings {
+		imp.Warnings = append(imp.Warnings, w.Message)
 	}
 	return run(ctx, m, c, in.Confirm, plan[ProvisionPreview, apiv1.CloudProvision]{impact: imp, preview: pv,
 		bind: []any{req, e.MonthlyUSDMicros, e.Currency},
 		apply: func(ctx context.Context, code string) (apiv1.CloudProvision, error) {
 			r := req
-			r.ConfirmMonthlyUSDMicros = e.MonthlyUSDMicros
+			r.ConfirmMonthlyUSDMicros, r.ConfirmHighCost = e.MonthlyUSDMicros, in.ConfirmHighCost
 			r.IdempotencyKey = idempotencyKey(code)
 			var p apiv1.CloudProvision
 			err := post(ctx, c, "/api/v1/cloud-provisions", 0, r, &p)
@@ -404,4 +460,46 @@ func shareRoleEnum(in *jsonschema.Schema) {
 		panic("mcpdelivery: provision input has no shares[].role")
 	}
 	s.Items.Properties["role"].Enum = []any{string(apiv1.ShareReadWrite), string(apiv1.ShareReceiveOnly), string(apiv1.ShareSendOnly)}
+}
+
+// firewallLines describes an inbound firewall plan (card CS7), one line
+// per rule: "inbound firewall: create security_group eridian-nodes-agent
+// (vpc vpc-0abc): tcp 7401 from 0.0.0.0/0, ::/0 (open to the internet)".
+func firewallLines(fw *apiv1.CloudFirewallPlan) []string {
+	if fw == nil {
+		return []string{"inbound firewall: not reported by this provider's adapter"}
+	}
+	if len(fw.Entries) == 0 {
+		return []string{"inbound firewall: no rules are created"}
+	}
+	var out []string
+	for _, e := range fw.Entries {
+		name := e.Name
+		if e.Rule != "" {
+			name += " rule " + e.Rule
+		}
+		if e.Scope != "" {
+			name += " (" + e.Scope + ")"
+		}
+		ports := make([]string, len(e.Ports))
+		for i, p := range e.Ports {
+			ports[i] = fmt.Sprint(p)
+		}
+		line := fmt.Sprintf("inbound firewall: %s %s %s: %s %s from %s", e.Action, e.Kind, name, e.Protocol,
+			strings.Join(ports, ","), strings.Join(e.Sources, ", "))
+		if e.Public {
+			line += " (open to the internet)"
+		}
+		if e.Note != "" {
+			line += "; " + e.Note
+		}
+		out = append(out, line)
+	}
+	switch fw.Lifetime {
+	case apiv1.FirewallKept:
+		out = append(out, "inbound firewall rules are shared and kept when the servers are deleted")
+	case apiv1.FirewallDeletedWithServer:
+		out = append(out, "inbound firewall rules are per server and deleted with it")
+	}
+	return out
 }

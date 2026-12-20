@@ -64,7 +64,7 @@ func TestCloudValidation(t *testing.T) {
 	}
 	for field, mut := range map[string]func(r *CloudProvisionRequest){
 		"account_id": func(r *CloudProvisionRequest) { r.AccountID = "node_0123456789abcdefghjkmnpqr0" },
-		"image":      func(r *CloudProvisionRequest) { r.Image = "a/b" },
+		"image":      func(r *CloudProvisionRequest) { r.Image = "has space" },
 		"disk_gib":   func(r *CloudProvisionRequest) { r.DiskGiB = 0 },
 		"quantity":   func(r *CloudProvisionRequest) { r.Quantity = MaxCloudQuantity + 1 },
 		"placement.site_id": func(r *CloudProvisionRequest) {

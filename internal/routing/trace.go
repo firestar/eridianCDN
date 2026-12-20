@@ -40,22 +40,40 @@ type traceClaims struct {
 	// List asks for the route's entries below the request path instead
 	// of a decision (eridian.route_files/v1).
 	List bool `json:"l,omitempty"`
+	// Preview is the hex SHA-256 of a POSTed eridian.route_preview_request/v1
+	// body: the lookup replays that burst dry (card PG1, preview.go).
+	Preview string `json:"pv,omitempty"`
 }
 
 // simClaims fail edges for one traced request: Offline edges answer no
 // probes, Stale edges' indexes expired, SiteDown fails the route's own
-// site.
+// site. Version 2 (card PG2, apiv1.RouteSimVersion) adds Sites: every
+// edge of these sites is offline. A lookup echoes the version it applied
+// in RouteTrace.sim_version; one that predates V ignores Sites and echoes
+// nothing, so the controller refuses combined simulations it would not
+// honor.
 type simClaims struct {
+	V        int      `json:"v,omitempty"`
 	Offline  []string `json:"o,omitempty"`
 	Stale    []string `json:"x,omitempty"`
 	SiteDown bool     `json:"d,omitempty"`
+	Sites    []string `json:"ds,omitempty"`
 }
 
 func (s *simClaims) offline(node, site, routeSite string) bool {
-	return s != nil && (slices.Contains(s.Offline, node) || (s.SiteDown && site == routeSite))
+	return s != nil && (slices.Contains(s.Offline, node) || (s.SiteDown && site == routeSite) || slices.Contains(s.Sites, site))
 }
 
 func (s *simClaims) stale(node string) bool { return s != nil && slices.Contains(s.Stale, node) }
+
+// version is the claim version this lookup applies for s (0: none or a
+// card-29 claim without a version).
+func (s *simClaims) version() int {
+	if s == nil || s.V <= 0 {
+		return 0
+	}
+	return min(s.V, apiv1.RouteSimVersion)
+}
 
 func traceDigest(payload []byte) []byte {
 	sum := sha256.Sum256(append([]byte(traceDomain), payload...))
@@ -119,6 +137,7 @@ func parseTraceToken(ca *x509.Certificate, tok, host, requestURI string, now tim
 type traceRec struct {
 	t   apiv1.RouteTrace
 	sim *simClaims
+	pv  *previewRun // route preview (card PG1): drains and a private pick
 }
 
 // simulation is the request's failure simulation (nil: none or untraced).

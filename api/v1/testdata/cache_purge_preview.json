@@ -1,0 +1,19 @@
+{
+  "schema": "eridian.cache_purge_preview/v1",
+  "service_id": "svc_10000000000000000000000010",
+  "service_name": "media",
+  "domains": [
+    "media.example.com"
+  ],
+  "applies": true,
+  "scope": "prefixes",
+  "prefixes": [
+    "/v/thumbs/"
+  ],
+  "current_seq": 5,
+  "next_seq": 6,
+  "folded": 0,
+  "summary": [
+    "invalidates every entry under 1 path prefix on every edge serving media.example.com"
+  ]
+}

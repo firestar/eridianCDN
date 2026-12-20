@@ -25,6 +25,11 @@ listed (`eridian_discover` says which permission is missing).
 | `eridian_share_list` | `GET /api/v1/shares` | shares with policy and revision. Paged. |
 | `eridian_share_get` | `GET /api/v1/shares/{id}`, `/members` | share, a page of memberships with reported state, counts by state. |
 | `eridian_share_placement` | `GET .../placement`, `POST .../placement/plan` | placement status; `proposed` / `full_replication` = dry run. |
+| `eridian_share_files` | `GET /api/v1/shares/{id}/files[?path=]` (PG3) | paths members reported versions for, most recently changed first: state (`in_sync`/`behind`/`concurrent`), members, distinct versions, newest vector. With `path`: every member's copy with version, relation (`latest`/`ancestor`/`concurrent`) and `decision` (`rule`, `winner_by`, local/peer/result vectors). `limit` 1-200 (default 50) trims items; `total` counts all. |
+| `eridian_share_conflicts` | `GET .../conflicts`, `GET .../versions[?node_id&path]` | open conflicts (each `ShareConflict.decision`), with `include_versions` retained versions (each `RetainedVersion.decision`); `node_id` / `path` filter (a conflict matches its path or copy path); `rules` / `winner_by` count the listed decisions (`unrecorded` = older agent). `limit` per list. |
+| `eridian_share_placement_whatif` | `POST .../placement/whatif` (PG6, `cluster.read`, dry run) | `eridian.placement_whatif/v1`: plan with hypothetical servers (`extra_servers` ≤64 sites, `count` 1-1024, ≤1024 total, `group_ids`) under the current policy (default; read from `GET /api/v1/shares/{id}`), `placement` or `full_replication`; `compare_copies` (0-16 each, once, ≤17) scenarios. Validated locally (`apiv1.PlacementWhatIfRequest.Validate`). |
+| `eridian_share_catchup` | `GET .../catchup[?node_id]` (PG7) | `eridian.share_catchup/v1`: totals, source sequences, member rows most behind first (status, remaining files/bytes/chunks, staged, versions behind, will skip, changed since seen, progress). `limit` trims rows; `total`/`totals` count all. Non-member `node_id` → `not_found`. |
+| `eridian_node_catchup` | `GET /api/v1/nodes/{id}/catchup` (PG7) | `eridian.node_catchup/v1`: the server's row per share, connectivity, last seen. |
 | `eridian_transfer_list` | `GET /api/v1/telemetry/links`, `GET .../placement` | directional replication links (state, requests, failures, bytes, latency, last error), counts per state; with `share_id` each member's backlog (pending, surplus, files, bytes). Paged. |
 | `eridian_telemetry` | `GET /api/v1/telemetry`, `/nodes/{id}/telemetry`, `/telemetry/links/{from}/{to}`, `/telemetry/site-links/{from}/{to}` | totals over `1h`/`6h`/`24h`, headline (fleet sites, node clock, link health); buckets with `include_points`. |
 | `eridian_alert_list`, `eridian_alert_get` | `GET /api/v1/alerts[/{id}]` | alerts, counts. Filters `state`, `node_id`, `rule_id`, `source`. Paged (`before` cursor). |
@@ -35,6 +40,28 @@ listed (`eridian_discover` says which permission is missing).
 | `eridian_share_member` | `PUT`/`DELETE .../members/{node}` (If-Match) | create/change (`set`) or `remove` one membership. |
 | `eridian_job_control` | `POST /api/v1/jobs/{id}/retry\|cancel` | retry or cancel an ops job. |
 | `eridian_fleet_action` | `GET /api/v1/nodes/{id}` (+health, services, shares), `POST /api/v1/fleet/actions` | bulk node operation on up to 100 nodes. |
+| `eridian_settings_set` | the document's `GET`, `POST .../validate`, `PUT` (If-Match) | merge changes into one settings document (null resets a key); always preview → confirm → apply (cards ST1, ST4). |
+| `eridian_settings_rollback` | `POST /api/v1/settings/cluster/rollback`, `POST /api/v1/transport/rollback`, `POST /api/v1/settings/node/rollback`, `POST /api/v1/{groups,nodes}/{id}/agent-settings/rollback`, `POST /api/v1/ops/settings/rollback` (If-Match) | restore an earlier version of any settings document (0: built-in state) as a new revision; preview → confirm → apply; a version that no longer validates is refused. |
+| `eridian_link_policy_change` | `POST`/`PUT`/`DELETE /api/v1/link-policies[/{id}]` (If-Match) | create, update, delete a link policy (`fields` = the request document). |
+| `eridian_certificate_change` | `POST`/`PUT`/`DELETE /api/v1/certificates[/{id}]`, `POST .../renew`, `.../rollback` | `service.edit`; imported key PEM accepted as input, redacted in previews, never returned. |
+| `eridian_remote_enrollment_change` | `POST /api/v1/remote-enrollments`, `.../{id}/cancel\|retry` (If-Match) | enroll a configured target by name; cancel or retry. |
+| `eridian_credential_change` | `POST /api/v1/credentials`, `POST /api/v1/credentials/{id}/rotate` (If-Match), `POST /api/v1/credentials/test`, `DELETE /api/v1/credentials/{id}` (If-Match), `POST /api/v1/settings/file-credentials/import`, `POST /api/v1/origin-credentials/import` | create (`kind`, `name`, `secret_data`), rotate (`id`, `secret_data`; disruptive when in use), test (`kind`, `secret_data`; stores nothing, no confirmation), delete (`id`), `import_file` (`source`, `name`[, `stored_name`]), `import_origin` (`node_id`, `name`). All but delete need `credentials.secret_write` (replaces the console's password). `secret_data` is write-only: previews list field names, results/errors that would repeat it are withheld. |
+| `eridian_listen_change` | `GET /api/v1/settings/listen`, `POST .../validate`, `POST /api/v1/settings/listen`, `.../confirm`, `.../revert` | controller listen addresses (card ST5): `apply` starts a trial (new listeners next to the old, nodes told the new URL first) that reverts unless confirmed; `confirm` once every changed listener saw its client reconnect (API listener: from the new address; new public URL: only from a browser signed in on it, Origin header = new URL, so MCP cannot keep a public URL change — it reverts unless kept from the console); `revert`. Disruptive: always preview → confirm → apply. |
+
+Settings documents (card ST4; `document` argument of `eridian_settings_get`, `_validate`, `_set`, `_history`; values are a flat map):
+
+| Document | API | Keys |
+| --- | --- | --- |
+| `cluster` (default) | `/api/v1/settings/cluster` + `/catalog` | catalog keys (`origins.allow_networks`, `smtp.host`, ...); re-auth keys refused for MCP |
+| `node_defaults` | `/api/v1/settings/node` | node catalog keys (`log.level`, `agent.transfer_cap_mib_per_second`, ...) |
+| `group` (`group_id`) | `/api/v1/groups/{id}/agent-settings` | node catalog keys |
+| `server` (`node_id`) | `/api/v1/nodes/{id}/agent-settings` | node catalog keys + `defaults_group_id` |
+| `transport` | `/api/v1/transport` | `concurrency`, `poll_interval_seconds`, ... (null: built-in value) |
+| `ops` | `/api/v1/ops/settings` | `automation_paused`, `heartbeat.overdue_seconds`, ... (null: built-in value) |
+
+`eridian_settings_history`: the stored versions (at most 20, newest first, with `updated_by` and `note`) of every document: inline in `GET /api/v1/settings/cluster` and `GET /api/v1/transport`; `GET .../history` for `node_defaults`, `group`, `server` (`eridian.agent_settings_history/v1`) and `ops` (`eridian.ops_settings_history/v1`). Imports from a server's configuration file are versions too (`updated_by` `system:import`). Read tools for resources: `eridian_link_policies`, `eridian_certificates` (+ ACME status), `eridian_remote_enrollments` (+ targets), `eridian_credentials` (metadata + kinds, file credentials, stored origin credentials); each takes `id` or a page (`filter`, `cursor`, `limit`).
+
+Read tools added by card ST1: `eridian_settings_get` (`GET /api/v1/settings/cluster` + `/catalog`: catalog, effective values with source and shadowed file seeds, delivery per server) and `eridian_settings_validate` (`POST /api/v1/settings/cluster/validate`, writes nothing).
 
 Small option sets are schema enums (membership, delivery, connectivity,
 role, os, link state, range, scope, alert state/source, job state, share
@@ -103,7 +130,7 @@ secret-named inputs).
 real controller services (auth, enroll, control, shares, fleet,
 telemetry, publish, ops) on httptest with a temp store:
 
-- `TestDiscoveryFollowsGrants` — reader lists only reads, editor all 18;
+- `TestDiscoveryFollowsGrants` — reader lists only reads, editor all 23;
   hidden write not callable; discover reports `cluster.edit` missing;
   schema enums/bounds, destructive annotation.
 - `TestInventoryAndFleetActions` — enrollment status, paged inventory,
@@ -119,5 +146,15 @@ telemetry, publish, ops) on httptest with a temp store:
 - `TestAlertsJobsAndRedaction` — alert from a real automation rule listed,
   read, acknowledged by the owner; job list/get with secrets redacted;
   confirmed cancel, direct retry, refusals for foreign and queued jobs.
+- `TestPlaygroundReads` — read-only credential; reports injected per node
+  (`reportOverlay` over the control service, standing in for heartbeats):
+  file states and limit, one path's copies with relation and conflict
+  decision, behind/ancestor; conflicts with and without decisions, rule
+  counts, copy-path filter, one member's retained versions with a
+  `follows` decision; share catch-up totals, offline row, limit, one
+  member, non-member `not_found`, node catch-up; what-if under the current
+  policy (set via `eridian_share_update`) with 2 hypothetical servers in a
+  site and copies 1/2/0 compared, full replication, another policy, share
+  unchanged; local and schema argument errors.
 - Unit: confirmation binding/consumption/expiry/bound, redaction,
   share-edit disruption rules.

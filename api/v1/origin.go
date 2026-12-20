@@ -538,6 +538,8 @@ const (
 	SchemaCachePurgeRequest = "eridian.cache_purge_request/v1"
 	SchemaCachePurge        = "eridian.cache_purge/v1"
 	SchemaServiceCache      = "eridian.service_cache/v1"
+	// SchemaCachePurgePreview is a purge dry run (card PG4).
+	SchemaCachePurgePreview = "eridian.cache_purge_preview/v1"
 	// ResourceServiceCache is one per service (ID = service ID): its purge
 	// sequence and retained purges.
 	ResourceServiceCache ResourceKind = "service_cache"
@@ -597,6 +599,66 @@ type CachePurge struct {
 	All       bool      `json:"all,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	Actor     Actor     `json:"actor"`
+}
+
+// Purge preview scopes.
+const (
+	PurgeScopeAll      = "all"
+	PurgeScopePaths    = "paths"
+	PurgeScopePrefixes = "prefixes"
+	PurgeScopeMixed    = "mixed" // paths and prefixes
+)
+
+// CachePurgePreview is what a purge would do, recording nothing
+// (eridian.cache_purge_preview/v1, answer of
+// POST /api/v1/services/{id}/purges?dry_run=1). Sending the same request
+// without dry_run applies it when Applies.
+type CachePurgePreview struct {
+	Schema      string   `json:"schema"`
+	ServiceID   string   `json:"service_id"`
+	ServiceName string   `json:"service_name"`
+	Domains     []string `json:"domains"`
+	// Applies is false when the service has no edge cache (share folder,
+	// or proxy origin without a cache policy): applying fails with
+	// failed_precondition and Warnings say why.
+	Applies bool `json:"applies"`
+	// Scope is all, paths, prefixes or mixed; Paths and Prefixes sorted.
+	Scope    string   `json:"scope"`
+	Paths    []string `json:"paths,omitempty"`
+	Prefixes []string `json:"prefixes,omitempty"`
+	All      bool     `json:"all,omitempty"`
+	// CurrentSeq is the service's latest purge sequence; NextSeq the one
+	// this purge would get (0 when it does not apply).
+	CurrentSeq uint64 `json:"current_seq"`
+	NextSeq    uint64 `json:"next_seq"`
+	// Folded is how many retained purges this one folds into the floor
+	// (all supersedes every earlier one; otherwise the oldest past
+	// MaxRetainedPurges).
+	Folded   int      `json:"folded"`
+	Summary  []string `json:"summary"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// Validate checks CachePurgePreview invariants.
+func (p *CachePurgePreview) Validate() error {
+	if err := CheckSchema(p.Schema, SchemaCachePurgePreview); err != nil {
+		return err
+	}
+	if err := ValidateID(p.ServiceID, PrefixService); err != nil {
+		return err
+	}
+	switch p.Scope {
+	case PurgeScopeAll, PurgeScopePaths, PurgeScopePrefixes, PurgeScopeMixed:
+	default:
+		return Errorf(CodeInvalidArgument, "unknown purge scope %q", p.Scope).WithField("scope")
+	}
+	if (p.Scope == PurgeScopeAll) != p.All {
+		return NewError(CodeInvalidArgument, "scope all and all disagree").WithField("scope")
+	}
+	if p.Applies != (p.NextSeq == p.CurrentSeq+1) || (!p.Applies && p.NextSeq != 0) {
+		return NewError(CodeInvalidArgument, "next_seq must be current_seq+1 when the purge applies, else 0").WithField("next_seq")
+	}
+	return nil
 }
 
 // Matches reports whether p purges request path path.

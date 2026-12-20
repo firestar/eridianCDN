@@ -89,6 +89,7 @@ func (s *Service) ServiceDrift(ctx context.Context, id string, reconcile bool) (
 //	DELETE /api/v1/drafts/{id}                     If-Match -> 204
 //	GET    /api/v1/drafts/{id}/preview             eridian.service_preview/v1
 //	POST   /api/v1/drafts/{id}/rollout             If-Match (draft) + eridian.rollout_request/v1 -> 201 eridian.service_rollout/v1
+//	POST   /api/v1/drafts/{id}/rollout/preview     eridian.rollout_request/v1 -> eridian.rollout_plan/v1 (dry run, nothing stored)
 //	GET    /api/v1/services/{id}/rollout           eridian.service_rollout/v1 + ETag
 //	POST   /api/v1/services/{id}/rollout/{action}  If-Match; advance | pause | resume | rollback
 //	GET    /api/v1/services/{id}/drift             eridian.service_drift/v1
@@ -273,6 +274,19 @@ func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		httpapi.WriteJSON(w, http.StatusOK, pv)
+		return nil
+	}))
+	mux.Handle("POST /api/v1/drafts/{id}/rollout/preview", draft(auth.PermServiceRead, func(w http.ResponseWriter, r *http.Request, d apiv1.ServiceDraft) error {
+		var req apiv1.RolloutRequest
+		if err := readJSON(w, r, apiv1.SchemaRolloutRequest, &req); err != nil {
+			return err
+		}
+		plan, err := s.PreviewRollout(r.Context(), d.ID, req)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, plan)
 		return nil
 	}))
 	mux.Handle("POST /api/v1/drafts/{id}/rollout", draft(auth.PermServiceEdit, func(w http.ResponseWriter, r *http.Request, d apiv1.ServiceDraft) error {

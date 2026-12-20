@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -53,7 +54,13 @@ type EdgeServer struct {
 
 	mu      sync.Mutex
 	samples []rateSample
+	// liveCapacity overrides Capacity when > 0 (SetCapacity).
+	liveCapacity atomic.Int64
 }
+
+// SetCapacity overrides the reported capacity live (card ST3
+// edge.capacity_bytes_per_second); 0 goes back to Capacity.
+func (s *EdgeServer) SetCapacity(bytesPerSecond int64) { s.liveCapacity.Store(bytesPerSecond) }
 
 type rateSample struct {
 	at    time.Time
@@ -111,7 +118,11 @@ func (s *EdgeServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := s.now().UTC()
-	st := apiv1.EdgeStatus{Schema: apiv1.SchemaEdgeStatus, NodeID: self, Time: now, CapacityBytesPerSecond: s.Capacity,
+	capacity := s.Capacity
+	if c := s.liveCapacity.Load(); c > 0 {
+		capacity = c // node setting edge.capacity_bytes_per_second (card ST3)
+	}
+	st := apiv1.EdgeStatus{Schema: apiv1.SchemaEdgeStatus, NodeID: self, Time: now, CapacityBytesPerSecond: capacity,
 		Services: make([]apiv1.EdgeServiceStatus, 0, len(svcs))}
 	if st.CapacityBytesPerSecond <= 0 {
 		st.CapacityBytesPerSecond = DefaultCapacity

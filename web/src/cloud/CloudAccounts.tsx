@@ -10,8 +10,10 @@ import { Empty, ErrorState, Loading } from "../components/States";
 import { linkHandler } from "../router";
 import { canEdit, ConfirmButton, nodePath, usePoll, when } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { AddCloudAccount, RotateCredentials } from "./AddCloudAccount";
-import { cloud, type CloudAccount, type CloudProviderInfo, type CloudServer } from "./api";
+import { AddCloudAccount, MissingList, RotateCredentials, UnverifiedList } from "./AddCloudAccount";
+import { AzureOptionsSection, hasServerOptions } from "./AzureOptionsSection";
+import { cloud, type CloudAccount, type CloudProviderInfo, type CloudReadiness, type CloudServer } from "./api";
+import { AccountSettingsPanel, CloudSettingsCard } from "./CloudSettings";
 import {
   accountStatusText,
   accountTone,
@@ -27,6 +29,7 @@ import {
 export function CloudAccounts({ session }: { session: Session }) {
   const edit = canEdit(session);
   const [providers, setProviders] = useState<CloudProviderInfo[] | null>(null);
+  const [readiness, setReadiness] = useState<CloudReadiness | undefined>(undefined);
   const [accounts, setAccounts] = useState<CloudAccount[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [opError, setOpError] = useState<ApiError | null>(null);
@@ -35,9 +38,10 @@ export function CloudAccounts({ session }: { session: Session }) {
   const [saved, setSaved] = useState("");
 
   const load = useCallback(() => {
-    Promise.all([cloud.providers(), cloud.accounts()]).then(
+    Promise.all([cloud.providersPage(), cloud.accounts()]).then(
       ([p, a]) => {
-        setProviders(p);
+        setProviders(p.items);
+        setReadiness(p.readiness);
         setAccounts(a.sort((x, y) => x.provider.localeCompare(y.provider) || x.name.localeCompare(y.name)));
         setError(null);
       },
@@ -101,6 +105,7 @@ export function CloudAccounts({ session }: { session: Session }) {
       {edit && providers && adding === "secret" ? (
         <AddCloudAccount
           providers={providers}
+          readiness={readiness}
           accounts={accounts ?? []}
           onCancel={() => setAdding("")}
           onUseConfig={() => setAdding("config")}
@@ -143,6 +148,7 @@ export function CloudAccounts({ session }: { session: Session }) {
           ))}
         </ul>
       ) : null}
+      {accounts ? <CloudSettingsCard edit={edit} /> : null}
     </div>
   );
 }
@@ -168,8 +174,12 @@ function Connect({ providers, accounts, onDone }: { providers: CloudProviderInfo
   if (usable.length === 0) {
     return (
       <Empty title="No credential references configured">
-        Add provider credentials under <code>controller.cloud.credentials</code> in the controller configuration (a name, the provider and a file
-        readable only by the controller), then restart it. Or add the account with credentials entered here instead.
+        Add the account with credentials entered here instead: they are stored encrypted on the controller. Credential files in the controller
+        configuration (<code>controller.cloud.credentials</code>) are deprecated; existing ones can be imported in{" "}
+        <a href="/settings#file-credentials" onClick={linkHandler("/settings#file-credentials")}>
+          Settings &rsaquo; File credentials
+        </a>
+        .
       </Empty>
     );
   }
@@ -231,6 +241,7 @@ function Connect({ providers, accounts, onDone }: { providers: CloudProviderInfo
 function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (label: string, fn: () => Promise<unknown>) => Promise<void> }) {
   const [reviewing, setReviewing] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const [settings, setSettings] = useState(false);
   const t = terms(a.provider);
   const chk = a.last_check;
   const blocker = deleteBlocker(a);
@@ -265,6 +276,14 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
             {a.dependent_servers} · {a.active_provisions} running provision{a.active_provisions === 1 ? "" : "s"}
           </dd>
         </div>
+        <div>
+          <dt>Allowed regions / sizes</dt>
+          <dd>
+            {a.settings?.allowed_regions?.length ? a.settings.allowed_regions.join(", ") : "all regions"} ·{" "}
+            {a.settings?.allowed_sizes?.length ? a.settings.allowed_sizes.join(", ") : "all sizes"}
+            {a.legacy_allow_lists ? <span className="muted"> · moved from the credential (see Settings)</span> : null}
+          </dd>
+        </div>
       </dl>
       {chk && !chk.ok && chk.error ? (
         <p className="bad-text small">
@@ -272,10 +291,19 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
         </p>
       ) : null}
       {chk?.missing?.length ? (
-        <p className="bad-text small">
-          Missing permissions: {chk.missing.map((m) => <code key={m}>{m} </code>)}
-        </p>
+        <div className="bad-text small">
+          {chk.provider_account ? (
+            <>
+              Reached <code>{chk.provider_account}</code>; missing permissions:
+            </>
+          ) : (
+            "Missing permissions:"
+          )}
+          <MissingList missing={chk.missing} help={chk.help} />
+        </div>
       ) : null}
+      {chk?.unverified?.length ? <UnverifiedList items={chk.unverified} /> : null}
+      {hasServerOptions(a) ? <AzureOptionsSection a={a} edit={edit} onSaved={(label) => void run(label, () => Promise.resolve())} /> : null}
       {a.status === "disconnected" ? <p className="muted small">Disconnected {when(a.disconnected_at)}. Reconnect checks access again.</p> : null}
       {reviewing ? (
         <DisconnectReview
@@ -284,6 +312,16 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
           onConfirm={() => {
             setReviewing(false);
             void run(`${a.name} disconnected`, () => cloud.disconnect(a));
+          }}
+        />
+      ) : null}
+      {settings ? (
+        <AccountSettingsPanel
+          a={a}
+          onCancel={() => setSettings(false)}
+          onSaved={(s) => {
+            setSettings(false);
+            void run(`${s.name} settings saved`, () => Promise.resolve());
           }}
         />
       ) : null}
@@ -316,6 +354,11 @@ function AccountItem({ a, edit, run }: { a: CloudAccount; edit: boolean; run: (l
             {a.status === "disconnected" ? (
               <button type="button" onClick={() => void run(`${a.name} reconnected`, () => cloud.reconnect(a))} aria-label={`Reconnect ${a.name}`}>
                 Reconnect
+              </button>
+            ) : null}
+            {!settings ? (
+              <button type="button" onClick={() => setSettings(true)} aria-label={`Settings of ${a.name}`}>
+                Settings
               </button>
             ) : null}
             {a.credential_source === "console" && !rotating ? (

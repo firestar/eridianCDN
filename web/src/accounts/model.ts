@@ -221,6 +221,7 @@ export const permissionText: Record<Permission, string> = {
   "service.read": "Read published services",
   "service.edit": "Publish and change services",
   "setup.manage": "Run first-install setup",
+  "credentials.secret_write": "Store and rotate secrets without a password",
 };
 
 export function permissionLabel(p: string): string {

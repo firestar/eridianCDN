@@ -7,7 +7,7 @@ import { sections, type Section } from "./nav";
 
 /** Permissions a role held before card 20, for controllers that do not send Session.permissions. */
 const legacy: Record<string, Permission[]> = {
-  operator: ["audit.read", "team.read", "cluster.read", "cluster.edit", "customer.read", "customer.edit", "customer.manage", "service.read", "service.edit"],
+  operator: ["audit.read", "team.read", "cluster.read", "cluster.edit", "customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write"],
   viewer: ["audit.read", "team.read", "cluster.read", "customer.read", "service.read"],
 };
 
@@ -41,6 +41,8 @@ const sectionNeeds: Record<string, Permission[]> = {
   automation: ["cluster.read"],
   alerts: ["cluster.read"],
   accounts: ["customer.read", "team.read"],
+  // Runtime settings (card ST1).
+  settings: ["cluster.read"],
 };
 
 export function sectionAllowed(s: Session, id: string): boolean {

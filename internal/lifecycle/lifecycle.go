@@ -60,6 +60,9 @@ func (e *ShutdownTimeoutError) Error() string {
 type Group struct {
 	Logger          *slog.Logger
 	ShutdownTimeout time.Duration
+	// Timeout, when set and positive, replaces ShutdownTimeout at shutdown
+	// (card ST3: delivered node settings change it without a restart).
+	Timeout func() time.Duration
 }
 
 type running struct {
@@ -114,8 +117,12 @@ func (g *Group) Run(ctx context.Context, services ...Service) error {
 		log.Error("service failed; shutting down", "service", r.svc.Name(), "err", err)
 		errs = append(errs, &ServiceError{Service: r.svc.Name(), Err: err})
 	}
-
 	timeout := g.ShutdownTimeout
+	if g.Timeout != nil {
+		if t := g.Timeout(); t > 0 {
+			timeout = t // node setting shutdown_timeout_seconds (card ST3)
+		}
+	}
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}

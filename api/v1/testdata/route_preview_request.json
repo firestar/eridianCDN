@@ -1,0 +1,14 @@
+{
+  "schema": "eridian.route_preview_request/v1",
+  "strategies": [
+    "least_connections",
+    "consistent_hash"
+  ],
+  "paths": [
+    "/share/a.jpg",
+    "/share/b.css?v=2"
+  ],
+  "drained_node_ids": [
+    "node_0c00000000000000000000000c"
+  ]
+}

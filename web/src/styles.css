@@ -1179,7 +1179,10 @@ textarea {
   padding-left: 1.2em;
   overflow-wrap: anywhere;
 }
+/* Positioned so visually hidden (absolute) header text inside a table stays
+   within the horizontal scroller instead of widening the page on phones. */
 .table-wrap {
+  position: relative;
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -1223,6 +1226,7 @@ textarea {
   min-height: 0;
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
 }
 .badges {
   display: flex;
@@ -1347,6 +1351,95 @@ textarea {
 .combo-note {
   margin: 0;
   padding: 6px 10px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* Virtualized combobox (card CS6): fixed-height rows, price badge, disabled reasons. */
+.vcombo-list {
+  max-height: none;
+  box-sizing: border-box;
+}
+.vcombo-list li[role="option"] {
+  box-sizing: border-box;
+  justify-content: center;
+  overflow: hidden;
+  gap: 2px;
+}
+.vcombo-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.vcombo-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.vcombo-badge {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.vcombo-list li.active .vcombo-badge {
+  color: inherit;
+}
+.combo-list li.disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+}
+.vcombo-list li .combo-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vcombo-list li .combo-hint.vcombo-reason {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.25;
+}
+.vcombo-reason {
+  color: var(--warn, #b26a00);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.chip {
+  border: 1px solid var(--control-line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  background: var(--panel-2);
+  min-height: 28px;
+}
+.chip[aria-pressed="true"] {
+  background: var(--accent-bg);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.chips select.chip {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding-right: 22px;
+}
+.chips .chip-combo {
+  display: inline-block;
+  width: 11rem;
+  max-width: 100%;
+  position: relative;
+}
+.chips .chip-label {
   font-size: 12px;
   color: var(--muted);
 }
@@ -2751,6 +2844,16 @@ a.ui-ranked-row:hover {
   color: var(--tab-active);
   border-bottom-color: var(--tab-active-line);
 }
+/* Phones: tabs wrap onto a second line instead of scrolling off-screen
+   behind the hidden scrollbar, so every tab and the active one stay visible. */
+@media (max-width: 760px) {
+  .tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    column-gap: 16px;
+    row-gap: 0;
+  }
+}
 
 /* Dialogs and popovers */
 .dialog,
@@ -3037,4 +3140,193 @@ a.ui-ranked-row:hover {
   padding: 0 4px;
   font-size: 10px;
   line-height: 16px;
+}
+
+/* Cloud setup guide, copy blocks and provisioning readiness (v28). */
+.cloud-guide h5 {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-strong);
+}
+.cloud-guide .perm-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 4px 12px;
+}
+.cloud-guide .perm-list code,
+.missing-list code {
+  overflow-wrap: anywhere;
+}
+/* Long action names (Microsoft.Network/virtualNetworks/subnets/join/action)
+   in steps and notes must wrap, not widen the wizard past a phone screen. */
+.cloud-guide > * {
+  min-width: 0;
+}
+.cloud-guide .steps-plain,
+.guide-notes {
+  overflow-wrap: anywhere;
+}
+.guide-notes {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 4px;
+}
+.copy-block {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-inset);
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.copy-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.copy-block-head h5 {
+  margin: 0;
+}
+.copy-block p {
+  margin: 0;
+}
+.copy-block-text {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--input);
+  font: 12px/1.45 var(--mono);
+  white-space: pre;
+  tab-size: 2;
+}
+.copy-block-text:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.missing-list {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 4px;
+}
+.missing-list a {
+  color: var(--accent);
+}
+.readiness-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.readiness-list li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.readiness-list .stack-tight {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.readiness-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+}
+.readiness-ok .readiness-icon {
+  color: var(--good);
+  background: var(--good-bg);
+  border-color: var(--good-line);
+}
+.readiness-warning .readiness-icon {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: var(--warn-line);
+}
+.readiness-blocking .readiness-icon {
+  color: var(--bad);
+  background: var(--bad-bg);
+  border-color: var(--bad-line);
+}
+.readiness-banner {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--warn-line);
+  border-radius: 6px;
+  background: var(--warn-bg);
+  display: grid;
+  gap: 8px;
+}
+.readiness-banner h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.readiness-banner p {
+  margin: 0;
+}
+.readiness-banner-blocking {
+  border-color: var(--bad-line);
+  background: var(--bad-bg);
+}
+.est-warnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.warn-text {
+  color: var(--warn);
+}
+
+/* Inbound firewall plan (card CS7): review dialog, estimate, job detail. */
+.fw-rules {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.fw-rule {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.fw-rule-head,
+.fw-rule-body,
+.fw-note {
+  overflow-wrap: anywhere;
+}
+.fw-object {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.92em;
+}
+.fw-plan-note,
+.fw-lifetime {
+  margin: 6px 0 0;
+}
+.fw-details {
+  margin: 4px 0 0;
+}
+.fw-details > summary {
+  cursor: pointer;
+  min-height: 24px;
+  overflow-wrap: anywhere;
+}
+.fw-details[open] > summary {
+  margin-bottom: 6px;
 }

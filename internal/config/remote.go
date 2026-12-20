@@ -48,6 +48,11 @@ type RemoteCredential struct {
 	KeyFile        string `json:"key_file,omitempty"`
 	PassphraseFile string `json:"passphrase_file,omitempty"`
 	PasswordFile   string `json:"password_file,omitempty"`
+	// Material decrypted from a stored credential (card ST2); never
+	// serialized. When set it is used instead of the files.
+	KeyPEM     string `json:"-"`
+	Passphrase string `json:"-"`
+	Password   string `json:"-"`
 }
 
 // RemoteTarget is one authorized host.
@@ -57,12 +62,15 @@ type RemoteTarget struct {
 	Address   string                `json:"address"` // host:port
 	// HostKey pins the host identity: "SHA256:<base64>" OpenSSH host key
 	// fingerprint (ssh), "sha256:<hex>" of the HTTPS certificate (winrm),
-	// or the agent's node key fingerprint "sha256:<hex>" (agent).
-	HostKey    string `json:"host_key"`
-	Credential string `json:"credential,omitempty"` // ssh, winrm
-	OS         string `json:"os,omitempty"`         // expected platform (checked on the host)
-	Arch       string `json:"arch,omitempty"`
-	Package    string `json:"package,omitempty"` // file in package_dir (ssh: .deb/.rpm, winrm: .msi)
+	HostKey string `json:"host_key"`
+	// Credential (ssh, winrm): a credentials name or a stored credential
+	// ID (scred_..., card ST2).
+	Credential string `json:"credential,omitempty"`
+	// User overrides the credential's user (stored credentials, card ST2).
+	User    string `json:"user,omitempty"`
+	OS      string `json:"os,omitempty"` // expected platform (checked on the host)
+	Arch    string `json:"arch,omitempty"`
+	Package string `json:"package,omitempty"` // file in package_dir (ssh: .deb/.rpm, winrm: .msi)
 	// Roles installed on the host (ssh, winrm; default agent).
 	Roles []apiv1.Role `json:"roles,omitempty"`
 	// Become runs the installer through "sudo" (non-interactive) when the
@@ -212,10 +220,16 @@ func (c *Config) validateRemoteEnroll(ve *ValidationError) {
 		install := func(wantKinds []string, ext []string) {
 			if t.Credential == "" {
 				ve.add(f+".credential", "required for %s targets", t.Transport)
+			} else if strings.HasPrefix(t.Credential, apiv1.PrefixStoredCredential+"_") {
+				// Stored credential: its kind is checked against the store
+				// by the cluster settings (internal/clustersettings).
 			} else if kind, ok := creds[t.Credential]; !ok {
 				ve.add(f+".credential", "unknown credential %q", t.Credential)
 			} else if !containsStr(wantKinds, kind) {
 				ve.add(f+".credential", "credential %q is %s; %s targets need %s", t.Credential, kind, t.Transport, strings.Join(wantKinds, " or "))
+			}
+			if strings.ContainsAny(t.User, "\x00\r\n") {
+				ve.add(f+".user", "must be one line")
 			}
 			switch {
 			case t.Package == "":

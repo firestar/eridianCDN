@@ -20,10 +20,12 @@ export const DeliverySchemas = {
   preview: "eridian.service_preview/v1",
   rollout: "eridian.service_rollout/v1",
   rolloutRequest: "eridian.rollout_request/v1",
+  rolloutPlan: "eridian.rollout_plan/v1",
   drift: "eridian.service_drift/v1",
   purgeRequest: "eridian.cache_purge_request/v1",
   purge: "eridian.cache_purge/v1",
   serviceCache: "eridian.service_cache/v1",
+  purgePreview: "eridian.cache_purge_preview/v1",
   certificate: "eridian.certificate/v1",
   certificateRequest: "eridian.certificate_request/v1",
 } as const;
@@ -276,6 +278,8 @@ export interface RouteTrace {
   fallback?: boolean;
   candidates: RouteCandidate[];
   simulated?: boolean;
+  /** Simulation claim version the lookup applied (card PG2; 2 = combined failure sets). */
+  sim_version?: number;
 }
 
 export interface RouteTestHop {
@@ -295,7 +299,8 @@ export interface RouteTestHop {
 
 export type RouteTestOutcome = "served" | "rejected" | "edge_failed" | "lookup_unreachable";
 
-export type SimScenario = "edge_offline" | "edge_stale" | "site_unavailable" | "lookup_offline";
+/** "combined" (card PG2) names its failures in the RouteSimulation lists; the URL tester offers the single scenarios. */
+export type SimScenario = "edge_offline" | "edge_stale" | "site_unavailable" | "lookup_offline" | "combined";
 export const SCENARIOS: { value: SimScenario | ""; label: string; hint: string }[] = [
   { value: "", label: "Normal", hint: "The real decision, nothing simulated." },
   { value: "edge_offline", label: "Best edge offline", hint: "The edge the lookup would pick answers no status probes." },
@@ -307,6 +312,11 @@ export const SCENARIOS: { value: SimScenario | ""; label: string; hint: string }
 export interface RouteSimulation {
   scenario: SimScenario;
   node_ids?: string[];
+  /** Combined failure sets (scenario "combined" only). */
+  down_site_ids?: string[];
+  offline_edge_ids?: string[];
+  stale_edge_ids?: string[];
+  offline_lookup_ids?: string[];
 }
 
 export interface RouteTest {
@@ -434,6 +444,20 @@ export interface ServiceRollout {
   revision: number;
 }
 
+/** Dry run of a rollout (eridian.rollout_plan/v1): the server's planner, nothing stored. */
+export interface RolloutPlan {
+  schema: string;
+  draft_id: string;
+  draft_revision: number;
+  service_id: string;
+  from_revision: number;
+  to_revision: number;
+  strategy: RolloutStrategy;
+  valid: boolean;
+  blocked?: string;
+  stages: { percent: number; nodes: number; cumulative: number }[];
+  nodes: { node_id: string; name?: string; site_id?: string; stage: number; named?: boolean }[];
+}
 export function rolloutActive(r: ServiceRollout | null | undefined): boolean {
   return !!r && (r.state === "running" || r.state === "paused");
 }
@@ -474,6 +498,28 @@ export interface ServiceCache {
   purges: CachePurge[];
   revision: number;
 }
+
+/** A purge dry run (card PG4): POST .../purges?dry_run=1, nothing recorded. */
+export interface CachePurgePreview {
+  schema: string;
+  service_id: string;
+  service_name: string;
+  domains: string[];
+  /** False: the service has no edge cache (share folder, or no cache policy); warnings say why. */
+  applies: boolean;
+  scope: "all" | "paths" | "prefixes" | "mixed";
+  paths?: string[];
+  prefixes?: string[];
+  all?: boolean;
+  current_seq: number;
+  /** The sequence the purge would get; 0 when it does not apply. */
+  next_seq: number;
+  /** Retained purges this one folds into the floor. */
+  folded: number;
+  summary: string[];
+  warnings?: string[];
+}
+
 
 // ---- certificates (card 27) ----
 
@@ -613,6 +659,16 @@ export const delivery = {
     await api.request("DELETE", `/api/v1/drafts/${enc(d.id)}`, { ifMatch: d.revision });
   },
   preview: (id: string, signal?: AbortSignal) => api.get<ServicePreview>(`/api/v1/drafts/${enc(id)}/preview`, { schema: DeliverySchemas.preview, ...sig(signal) }),
+  /** Dry run of startRollout: which servers each stage would release. */
+  async rolloutPlan(d: ServiceDraft, strategy: RolloutStrategy, signal?: AbortSignal): Promise<RolloutPlan> {
+    return (
+      await api.request<RolloutPlan>("POST", `/api/v1/drafts/${enc(d.id)}/rollout/preview`, {
+        body: { schema: DeliverySchemas.rolloutRequest, strategy },
+        schema: DeliverySchemas.rolloutPlan,
+        ...sig(signal),
+      })
+    ).data;
+  },
   async startRollout(d: ServiceDraft, strategy: RolloutStrategy): Promise<ServiceRollout> {
     return (
       await api.request<ServiceRollout>("POST", `/api/v1/drafts/${enc(d.id)}/rollout`, {
@@ -648,6 +704,14 @@ export const delivery = {
       await api.request<CachePurge>("POST", `/api/v1/services/${enc(serviceId)}/purges`, {
         body: { schema: DeliverySchemas.purgeRequest, ...req },
         schema: DeliverySchemas.purge,
+      })
+    ).data;
+  },
+  async purgePreview(serviceId: string, req: CachePurgeRequest): Promise<CachePurgePreview> {
+    return (
+      await api.request<CachePurgePreview>("POST", `/api/v1/services/${enc(serviceId)}/purges?dry_run=1`, {
+        body: { schema: DeliverySchemas.purgeRequest, ...req },
+        schema: DeliverySchemas.purgePreview,
       })
     ).data;
   },

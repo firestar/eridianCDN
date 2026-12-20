@@ -350,7 +350,7 @@ func (d *winrmDriver) run(ctx context.Context, s *session) (out outcome, err err
 	if s.Cred == nil || s.Cred.Kind != config.CredWinRMBasic {
 		return out, permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "winrm target needs a winrm_basic credential"))
 	}
-	pass, err := readPassword(s.Cred.PasswordFile)
+	pass, err := passwordOr(s.Cred.Password, s.Cred.PasswordFile)
 	if err != nil {
 		return out, err
 	}

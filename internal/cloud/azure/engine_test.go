@@ -65,8 +65,8 @@ func TestProvisionThroughEngine(t *testing.T) {
 	bootCtx, stopBoot := context.WithCancel(ctx)
 	defer stopBoot()
 	m.set(func(m *mockAzure) {
-		m.deployPolls = 2
-		m.onDeploy = func(d mockDeployment) {
+		m.DeployPolls = 2
+		m.OnDeploy = func(d mockDeployment) {
 			tok := tokenFromUserData(d.CustomData)
 			if !strings.Contains(d.CustomData, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
 				t.Errorf("bad custom data for %s", d.Name)
@@ -83,7 +83,9 @@ func TestProvisionThroughEngine(t *testing.T) {
 	if err := os.WriteFile(credFile, testCred(`,"locations":["westeurope"]`).Data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "azure-main", Provider: apiv1.CloudAzure, File: credFile}}}
+	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "azure-main", Provider: apiv1.CloudAzure, File: credFile}},
+		// Public images need a first-boot package (fixture URL, never fetched).
+		Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: "https://pkg.example.test/eridian_amd64.deb", SHA256: strings.Repeat("ab", 32)}}}
 	svc := cloud.New(auth.Static(st), en, cfg, cloud.Options{Providers: []cloud.Provider{m.provider()},
 		Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, Retry: 30 * time.Millisecond,
 		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second})
@@ -117,9 +119,9 @@ func TestProvisionThroughEngine(t *testing.T) {
 		t.Fatalf("disk above the largest priced tier: %v", err)
 	}
 	m.set(func(m *mockAzure) {
-		m.fail["PUT deployment"] = []mockFail{{503, "ServiceUnavailable", ""}}
-		m.lose["PUT deployment"] = 1
-		m.expire = 1
+		m.Fail["PUT deployment"] = []mockFail{{Status: 503, Code: "ServiceUnavailable", Detail: ""}}
+		m.Lose["PUT deployment"] = 1
+		m.Expire = 1
 	})
 	req.ConfirmMonthlyUSDMicros = est.MonthlyUSDMicros
 	p, created, err := svc.CreateProvision(ctx, owner, req)
@@ -127,9 +129,9 @@ func TestProvisionThroughEngine(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	p = waitFor(t, svc, p.ID, func(p apiv1.CloudProvision) bool { return p.State == apiv1.CloudAwaitingApproval })
-	m.mu.Lock()
-	deps := len(m.deployments)
-	m.mu.Unlock()
+	m.Mu.Lock()
+	deps := len(m.Deployments)
+	m.Mu.Unlock()
 	if deps != 2 {
 		t.Fatalf("deployments: %d", deps)
 	}

@@ -251,6 +251,30 @@ func TestRouteTestEndToEnd(t *testing.T) {
 		len(rt.SkippedLookups) != 1 || rt.SkippedLookups[0] != lookupID {
 		t.Fatalf("simulated lookup down: %+v", rt)
 	}
+	// Card PG2: combined failure sets in one signed simulation.
+	combined := func(s apiv1.RouteSimulation) apiv1.RouteTest {
+		s.Scenario = apiv1.SimCombined
+		return simulate("/site/index.html", &s, true)
+	}
+	if rt = combined(apiv1.RouteSimulation{DownSiteIDs: []string{site.ID}}); rt.Outcome != apiv1.RouteTestRejected || rt.Lookup.Status != 503 ||
+		rt.Trace == nil || !rt.Trace.Simulated || rt.Trace.SimVersion != apiv1.RouteSimVersion || !rt.Trace.Candidates[0].Simulated ||
+		rt.Simulation == nil || len(rt.Simulation.DownSiteIDs) != 1 {
+		t.Fatalf("combined site down: %+v trace %+v", rt, rt.Trace)
+	}
+	// A site the zone does not consult changes nothing.
+	if rt = combined(apiv1.RouteSimulation{DownSiteIDs: []string{apiv1.NewID(apiv1.PrefixSite)}}); rt.Outcome != apiv1.RouteTestServed ||
+		rt.Trace.SelectedNodeID != edgeID || rt.Trace.SimVersion != apiv1.RouteSimVersion {
+		t.Fatalf("combined other site: %+v trace %+v", rt, rt.Trace)
+	}
+	if rt = combined(apiv1.RouteSimulation{OfflineEdgeIDs: []string{edgeID}, StaleEdgeIDs: []string{edgeID}}); rt.Lookup.Status != 503 {
+		t.Fatalf("combined offline+stale: %+v", rt)
+	}
+	if rt = combined(apiv1.RouteSimulation{OfflineLookupIDs: []string{lookupID}, DownSiteIDs: []string{site.ID}}); rt.Outcome != apiv1.RouteTestLookupUnreachable ||
+		len(rt.SkippedLookups) != 1 || rt.BaselineNodeID != lookupID {
+		t.Fatalf("combined lookup down: %+v", rt)
+	}
+	must(400, "POST", "/api/v1/zones/"+z.ID+"/test", apiv1.RouteTestRequest{Schema: apiv1.SchemaRouteTestRequest, Path: "/site/index.html",
+		Simulate: &apiv1.RouteSimulation{Scenario: apiv1.SimCombined, OfflineLookupIDs: []string{edgeID}}}, nil, nil)
 	// Trace only: no edge hop.
 	if rt = simulate("/site/index.html", nil, true); rt.Outcome != apiv1.RouteTestServed || rt.Edge != nil || rt.Trace.SelectedNodeID != edgeID {
 		t.Fatalf("trace only: %+v", rt)
@@ -280,4 +304,38 @@ func TestRouteTestEndToEnd(t *testing.T) {
 		t.Fatalf("root files: %+v", files)
 	}
 	must(400, "GET", "/api/v1/zones/"+z.ID+"/files?dir=site", nil, nil, nil)
+
+	// Card PG1: route previews replay a burst through the lookup's real
+	// selection, per strategy, with drains for the preview only.
+	var pv apiv1.RoutePreview
+	must(200, "POST", "/api/v1/zones/"+z.ID+"/route-preview", apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest,
+		Strategies: []apiv1.RoutingStrategy{apiv1.StrategyLeastConnections, apiv1.StrategyConsistentHash},
+		Paths:      []string{"/site/index.html", "/site/index.html", "/nope.txt"}}, &pv, nil)
+	if pv.ZoneID != z.ID || pv.LookupNodeID != lookupID || pv.LookupName != "sfo-lookup-01" || pv.RouteStrategy != apiv1.StrategyLeastUtilization || len(pv.Runs) != 2 {
+		t.Fatalf("preview: %+v", pv)
+	}
+	for _, r := range pv.Runs {
+		if len(r.Steps) != 3 || r.Steps[0].SelectedNodeID != edgeID || r.Steps[1].SelectedNodeID != edgeID || r.Steps[2].Status != 404 ||
+			r.Unrouted != 1 || len(r.Totals) != 1 || r.Totals[0].Requests != 2 || r.Steps[0].Candidates[0].Metrics == nil {
+			t.Fatalf("preview run %s: %+v", r.Strategy, r)
+		}
+	}
+	must(200, "POST", "/api/v1/zones/"+z.ID+"/route-preview", apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest,
+		Paths: []string{"/site/index.html"}, DrainedNodeIDs: []string{edgeID}}, &pv, nil)
+	if st := pv.Runs[0].Steps[0]; pv.Runs[0].Strategy != apiv1.StrategyLeastUtilization || st.Status != 503 || !st.Candidates[0].Drained {
+		t.Fatalf("drained preview: %+v", pv)
+	}
+	must(400, "POST", "/api/v1/zones/"+z.ID+"/route-preview", apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest,
+		Paths: []string{"/a"}, DrainedNodeIDs: []string{lookupID}}, nil, nil)
+	must(400, "POST", "/api/v1/zones/"+z.ID+"/route-preview", apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest}, nil, nil)
+	// The drain stayed in the preview: clients still get the edge.
+	req, _ = http.NewRequest("GET", "http://"+lookupAddr+"/site/index.html", nil)
+	req.Host = "sfo.cdn.example.test"
+	if res, err = (&http.Transport{}).RoundTrip(req); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 307 {
+		t.Fatalf("production answer after previews: %d", res.StatusCode)
+	}
 }

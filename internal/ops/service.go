@@ -44,8 +44,16 @@ type Options struct {
 	// SMTP enables email (controller.smtp); Mailer overrides it (tests).
 	SMTP   *config.SMTP
 	Mailer Mailer
+	// LiveSMTP returns the current controller.smtp from the runtime
+	// settings (card ST2; nil result: email off). It replaces SMTP.
+	LiveSMTP func() *config.SMTP
+	// Secrets decrypts the smtp.password stored credential.
+	Secrets SecretReader
 	// ConsoleURL is the console's base URL put into emails ("" = none).
 	ConsoleURL string
+	// LiveConsoleURL, when set, replaces ConsoleURL (card ST5: the public
+	// URL may change at run time).
+	LiveConsoleURL func() string
 	// Interval is the evaluation period (default 30s).
 	Interval time.Duration
 	// Poll is how often idle workers look for jobs (default 1s).
@@ -116,7 +124,7 @@ func New(src auth.StoreSource, opts Options) *Service {
 		opts.Now = time.Now
 	}
 	s := &Service{src: src, opts: opts, log: opts.Logger, mailer: opts.Mailer, wake: make(chan struct{}, 1)}
-	if s.mailer == nil && opts.SMTP != nil {
+	if s.mailer == nil && opts.SMTP != nil && opts.LiveSMTP == nil {
 		s.mailer = &SMTPMailer{Config: *opts.SMTP}
 	}
 	var b [6]byte
@@ -144,7 +152,25 @@ func (s *Service) store() (*store.Store, error) {
 }
 
 // EmailConfigured reports whether email delivery is possible.
-func (s *Service) EmailConfigured() bool { return s.mailer != nil }
+func (s *Service) EmailConfigured() bool { return s.mail() != nil }
+
+// SecretReader decrypts a stored credential of kind (internal/secrets).
+type SecretReader interface {
+	Read(ctx context.Context, id, kind string) ([]byte, error)
+}
+
+// mail returns the mailer for the current settings (nil: email off).
+func (s *Service) mail() Mailer {
+	if s.mailer != nil {
+		return s.mailer
+	}
+	if s.opts.LiveSMTP != nil {
+		if c := s.opts.LiveSMTP(); c != nil {
+			return &SMTPMailer{Config: *c, Secrets: s.opts.Secrets}
+		}
+	}
+	return nil
+}
 
 // Start marks the evaluation start (restart grace for overdue
 // heartbeats). Run calls it; tests driving Evaluate directly may too.

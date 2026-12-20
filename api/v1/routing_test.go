@@ -82,4 +82,20 @@ func TestNodeRouteValidation(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
+	// Proxy routes (card PG4) carry no share, origin path or exclusions.
+	px := mk()
+	px.Proxy, px.ShareID = true, ""
+	if err := validateNodeRoutes([]NodeRoute{px}); err != nil {
+		t.Fatalf("proxy route: %v", err)
+	}
+	for name, mut := range map[string]func(r *NodeRoute){
+		"proxy with share":      func(r *NodeRoute) { r.ShareID = fixedID(PrefixShare, 4) },
+		"proxy with exclusions": func(r *NodeRoute) { r.Exclusions = []string{"*.tmp"} },
+	} {
+		r := px
+		mut(&r)
+		if err := validateNodeRoutes([]NodeRoute{r}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
 }

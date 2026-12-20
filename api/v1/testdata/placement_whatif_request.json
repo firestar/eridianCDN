@@ -1,0 +1,24 @@
+{
+  "schema": "eridian.placement_whatif_request/v1",
+  "placement": {
+    "copies": 2,
+    "site_ids": [
+      "site_08000000000000000000000008"
+    ]
+  },
+  "extra_servers": [
+    {
+      "site_id": "site_08000000000000000000000008",
+      "count": 3,
+      "group_ids": [
+        "grp_04000000000000000000000004"
+      ]
+    }
+  ],
+  "compare_copies": [
+    0,
+    1,
+    2,
+    3
+  ]
+}

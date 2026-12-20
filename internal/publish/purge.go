@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strings"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
@@ -134,6 +135,92 @@ func (s *Service) PurgeCache(ctx context.Context, actor apiv1.Actor, id string, 
 	return p, err
 }
 
+// PreviewPurge is what req would do to service sv with purge state c
+// (card PG4: the console dry run and the MCP purge preview share it via
+// POST .../purges?dry_run=1). It is pure; PurgeCache applies the same
+// sequence and folding rules.
+func PreviewPurge(sv apiv1.Service, c apiv1.ServiceCache, req apiv1.CachePurgeRequest) apiv1.CachePurgePreview {
+	p := apiv1.CachePurgePreview{Schema: apiv1.SchemaCachePurgePreview, ServiceID: sv.ID, ServiceName: sv.Name,
+		Domains: slices.Clone(sv.Domains), Paths: slices.Sorted(slices.Values(req.Paths)),
+		Prefixes: slices.Sorted(slices.Values(req.Prefixes)), All: req.All, CurrentSeq: c.Seq}
+	if p.Domains == nil {
+		p.Domains = []string{}
+	}
+	var what string
+	switch {
+	case req.All:
+		p.Scope, what = apiv1.PurgeScopeAll, "every cached entry"
+	case len(req.Prefixes) == 0:
+		p.Scope, what = apiv1.PurgeScopePaths, plural(len(req.Paths), "exact path")+" (every query variant)"
+	case len(req.Paths) == 0:
+		p.Scope, what = apiv1.PurgeScopePrefixes, "every entry under "+plural(len(req.Prefixes), "path prefix")
+	default:
+		p.Scope, what = apiv1.PurgeScopeMixed, plural(len(req.Paths), "exact path")+" and every entry under "+plural(len(req.Prefixes), "path prefix")
+	}
+	switch {
+	case !sv.Origin.IsProxy():
+		p.Warnings = append(p.Warnings, "this service serves a share folder: edges serve their local share copy and keep no cache, so a purge does not apply")
+	case sv.Cache == nil:
+		p.Warnings = append(p.Warnings, "this proxy service has no cache policy: edges pass every request to the origin (X-Cache BYPASS), so a purge does not apply")
+	default:
+		p.Applies, p.NextSeq = true, c.Seq+1
+	}
+	if !p.Applies {
+		p.Summary = []string{"nothing is purged"}
+		return p
+	}
+	p.Summary = []string{"invalidates " + what + " on every edge serving " + strings.Join(sv.Domains, ", "),
+		"the next requests are fetched from the origin again (X-Cache MISS; higher origin load and latency until the cache refills)",
+		fmt.Sprintf("recorded as purge %d; edges drop matching entries with their next snapshot", p.NextSeq)}
+	if req.All {
+		p.Folded = len(c.Purges)
+	} else {
+		p.Folded = max(len(c.Purges)+1-apiv1.MaxRetainedPurges, 0)
+	}
+	if p.Folded > 0 {
+		p.Summary = append(p.Summary, fmt.Sprintf("folds %s into the purge floor", plural(p.Folded, "earlier purge")))
+	}
+	return p
+}
+
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	if strings.HasSuffix(what, "x") {
+		return fmt.Sprintf("%d %ses", n, what)
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// PurgePreview runs PreviewPurge on service id's current state: a dry run
+// of PurgeCache that writes nothing.
+func (s *Service) PurgePreview(ctx context.Context, id string, req apiv1.CachePurgeRequest) (p apiv1.CachePurgePreview, err error) {
+	if err := validID(id, apiv1.PrefixService, "id"); err != nil {
+		return p, err
+	}
+	if err := req.Validate(); err != nil {
+		return p, err
+	}
+	st, err := s.store()
+	if err != nil {
+		return p, err
+	}
+	err = st.View(ctx, func(r *store.ReadTx) error {
+		sv, err := loadService(r, id)
+		if err != nil {
+			return err
+		}
+		c, _, err := loadServiceCache(r, id)
+		if err != nil {
+			return err
+		}
+		p = PreviewPurge(sv, c, req)
+		return nil
+	})
+	return p, err
+}
+
 // ServiceCache returns service id's purge state.
 func (s *Service) ServiceCache(ctx context.Context, id string) (c apiv1.ServiceCache, err error) {
 	if err := validID(id, apiv1.PrefixService, "id"); err != nil {
@@ -158,6 +245,7 @@ func (s *Service) ServiceCache(ctx context.Context, id string) (c apiv1.ServiceC
 //
 //	GET  /api/v1/services/{id}/purges   eridian.service_cache/v1
 //	POST /api/v1/services/{id}/purges   eridian.cache_purge_request/v1 -> 202 eridian.cache_purge/v1
+//	POST /api/v1/services/{id}/purges?dry_run=1   same request -> 200 eridian.cache_purge_preview/v1 (writes nothing)
 func (s *Service) CacheRoutes(mux *http.ServeMux, a *auth.Service) {
 	// scoped loads the service and checks the caller's customer scope
 	// (out of scope reads as not found).
@@ -188,6 +276,17 @@ func (s *Service) CacheRoutes(mux *http.ServeMux, a *auth.Service) {
 		if err := readJSON(w, r, apiv1.SchemaCachePurgeRequest, &req); err != nil {
 			return err
 		}
+		if dry, err := dryRun(r); err != nil {
+			return err
+		} else if dry {
+			pv, err := s.PurgePreview(r.Context(), r.PathValue("id"), req)
+			if err != nil {
+				return err
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			httpapi.WriteJSON(w, http.StatusOK, pv)
+			return nil
+		}
 		p, _ := auth.PrincipalFrom(r.Context())
 		res, err := s.PurgeCache(r.Context(), p.Actor(), r.PathValue("id"), req)
 		if err != nil {
@@ -196,4 +295,16 @@ func (s *Service) CacheRoutes(mux *http.ServeMux, a *auth.Service) {
 		httpapi.WriteJSON(w, http.StatusAccepted, res)
 		return nil
 	})))
+}
+
+// dryRun reads the dry_run query flag (1/true or 0/false).
+func dryRun(r *http.Request) (bool, error) {
+	switch v := r.URL.Query().Get("dry_run"); v {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, apiv1.Errorf(apiv1.CodeInvalidArgument, "dry_run must be 1 or 0, got %q", v).WithField("dry_run")
+	}
 }

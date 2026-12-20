@@ -20,6 +20,7 @@ import { DeliveryPage } from "./delivery/DeliveryPage";
 import { ZonesPage } from "./delivery/ZonesPage";
 import { NetworkPage } from "./network/NetworkPage";
 import { ProtocolsPage } from "./network/ProtocolsPage";
+import { SettingsPage } from "./settings/SettingsPage";
 import { ProvisioningPage } from "./cloud/ProvisioningPage";
 import { OperationsPage } from "./ops/OperationsPage";
 import { AutomationPage } from "./ops/AutomationPage";
@@ -295,6 +296,7 @@ function Shell({ session, onSignedOut }: { session: Session; onSignedOut: () => 
   else if (section.id === "operations") page = <OperationsPage section={section} session={session} headingRef={heading} />;
   else if (section.id === "automation") page = <AutomationPage section={section} session={session} headingRef={heading} />;
   else if (section.id === "alerts") page = <AlertsPage section={section} session={session} headingRef={heading} />;
+  else if (section.id === "settings") page = <SettingsPage section={section} session={session} headingRef={heading} />;
   else page = <SectionPage section={section} headingRef={heading} />;
 
   return (

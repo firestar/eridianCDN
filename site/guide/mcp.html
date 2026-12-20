@@ -45,7 +45,7 @@
 <p class="lede">Connect an AI assistant to Eridian through the Model Context Protocol (MCP). Inspect servers, check replication and test routes before approving changes.</p>
 
 <h2 id="overview">What it does</h2>
-<p>There are two ways to connect. Both serve the same <span data-tool-count>51</span> tools and the same built-in guide.</p>
+<p>There are two ways to connect. Both serve the same <span data-tool-count>78</span> tools and the same built-in guide.</p>
 <div class="table-scroll"><table>
 <thead><tr><th>Transport</th><th>How the client signs in</th><th>Where it runs</th></tr></thead>
 <tbody>
@@ -53,7 +53,7 @@
 <tr><td><strong>Remote</strong> (<code>&lt;public_url&gt;/mcp</code>)</td><td>OAuth: you approve the client and its permissions on the console consent page</td><td>On the controller (Streamable HTTP). Off by default.</td></tr>
 </tbody></table></div>
 <p>Tools are grouped as fleet, shares and replication, delivery, zones and route tests, customers, cloud, and guide. The client only sees the tools that its permissions allow. <code>eridian_help</code> and <code>eridian_config_check</code> work without any permission.</p>
-<p class="small muted" data-src="internal/mcpguide/tools.go|eridian_help" data-src-2="docs/mcp-guide.md|51 tools in total">Source: <code>internal/mcpmodules/modules.go</code>, <code>internal/mcpguide/tools.go</code>, <code>docs/mcp-guide.md</code>.</p>
+<p class="small muted" data-src="internal/mcpguide/tools.go|eridian_help" data-src-2="docs/mcp-guide.md|76 tools in total">Source: <code>internal/mcpmodules/modules.go</code>, <code>internal/mcpguide/tools.go</code>, <code>docs/mcp-guide.md</code>.</p>
 
 <h2 id="safety">Safety rules</h2>
 <ul>
@@ -156,6 +156,8 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <tr><td>“Which servers wait for approval?”</td><td><code>eridian_fleet_list</code><pre data-tool="eridian_fleet_list" data-read-only="true"><code>{"membership":"pending","limit":100}</code></pre></td></tr>
 <tr><td>“Which replication links are failing?”</td><td><code>eridian_transfer_list</code><pre data-tool="eridian_transfer_list" data-read-only="true"><code>{"state":"failing"}</code></pre></td></tr>
 <tr><td>“What would two copies per zone change?”</td><td><code>eridian_share_placement</code> (plans, changes nothing)<pre data-tool="eridian_share_placement" data-read-only="true"><code>{"share_id":"share_media","proposed":{"copies":2}}</code></pre></td></tr>
+<tr><td>“What if we add two servers in SFO?”</td><td><code>eridian_share_placement_whatif</code> (plans, changes nothing)<pre data-tool="eridian_share_placement_whatif" data-read-only="true"><code>{"share_id":"share_media","extra_servers":[{"site_id":"site_sfo","count":2}],"compare_copies":[1,2,3]}</code></pre></td></tr>
+<tr><td>“Which servers are still catching up?”</td><td><code>eridian_share_catchup</code><pre data-tool="eridian_share_catchup" data-read-only="true"><code>{"share_id":"share_media","limit":20}</code></pre></td></tr>
 <tr><td>“Trace a request for /img/logo.png.”</td><td><code>eridian_zone_test</code><pre data-tool="eridian_zone_test" data-read-only="true"><code>{"zone_id":"zone_sfo_web","path":"/img/logo.png"}</code></pre></td></tr>
 <tr><td>“Is this agent configuration right?”</td><td><code>eridian_config_check</code> (runs locally, withholds secret values)<pre data-tool="eridian_config_check" data-read-only="true"><code>{"document":{"schema":"eridian.config/v1","roles":["agent"],"data_dir":"/var/lib/eridian","controller_url":"https://eridian.example.net:7404","agent":{"listen":":7401"}},"only_set":true}</code></pre></td></tr>
 </tbody></table></div>

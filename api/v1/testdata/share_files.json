@@ -1,0 +1,64 @@
+{
+  "schema": "eridian.share_files/v1",
+  "share_id": "share_0g00000000000000000000000g",
+  "total": 1,
+  "items": [
+    {
+      "path": "fares.csv",
+      "state": "concurrent",
+      "members": 2,
+      "versions": 2,
+      "latest": {
+        "node_04000000000000000000000004": 2,
+        "node_08000000000000000000000008": 1
+      },
+      "latest_mtime": "2026-12-18T09:30:00Z",
+      "copies": [
+        {
+          "node_id": "node_04000000000000000000000004",
+          "path": "fares.csv",
+          "kind": "file",
+          "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 5,
+          "mtime": "2026-12-18T09:30:00Z",
+          "version": {
+            "node_04000000000000000000000004": 2
+          },
+          "relation": "concurrent"
+        },
+        {
+          "node_id": "node_08000000000000000000000008",
+          "path": "fares.csv",
+          "kind": "file",
+          "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "size": 5,
+          "mtime": "2026-12-18T09:30:00Z",
+          "version": {
+            "node_04000000000000000000000004": 1,
+            "node_08000000000000000000000008": 1
+          },
+          "decision": {
+            "rule": "conflict",
+            "winner_by": "later_mtime",
+            "local": {
+              "node_04000000000000000000000004": 1,
+              "node_08000000000000000000000008": 1
+            },
+            "local_mtime": "2026-12-18T09:30:00Z",
+            "peer": {
+              "node_04000000000000000000000004": 2
+            },
+            "peer_node_id": "node_04000000000000000000000004",
+            "peer_mtime": "2026-12-18T10:30:00Z",
+            "result": {
+              "node_04000000000000000000000004": 2
+            },
+            "at": "2026-12-18T10:30:00Z"
+          },
+          "relation": "concurrent"
+        }
+      ]
+    }
+  ],
+  "reporting": 2
+}

@@ -22,6 +22,9 @@ type ACME struct {
 	// CAFile is an absolute PEM file of extra roots to trust for the
 	// directory (private ACME CAs).
 	CAFile string `json:"ca_file,omitempty"`
+	// CAPEM are extra roots uploaded in the console (acme.ca_pem, card
+	// ST2); they win over CAFile.
+	CAPEM string `json:"-"`
 }
 
 // validateACME checks controller.acme.

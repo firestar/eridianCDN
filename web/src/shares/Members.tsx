@@ -212,8 +212,16 @@ export function Members({ ctx }: { ctx: ShareCtx }) {
                           {m.paused ? <StatusBadge tone="warn">Member paused</StatusBadge> : null}
                           <StatusBadge tone={memberTone(st)}>{memberStateText[st]}</StatusBadge>
                           {lost ? <StatusBadge tone="bad">Not placing: {lost.replace("_", " ")}</StatusBadge> : null}
+                          {m.status?.writable === false ? <StatusBadge tone="bad">Not writable for the service</StatusBadge> : null}
                         </span>
                         {m.status?.message ? <span className="sh-sub">{m.status.message}</span> : null}
+                        {m.status?.writable === false ? (
+                          <span className="sh-sub" role="note">
+                            {m.path} is on {m.status.writable_root ? <code>{m.status.writable_root}</code> : "a mount"}, which is read-only for the Eridian service; writes fail
+                            with &ldquo;read-only file system&rdquo;. Choose a folder under /srv/eridian, or on the server run <code>sudo systemctl edit eridian</code>, add{" "}
+                            <code>[Service]</code> <code>ReadWritePaths={m.path}</code> and restart the service.
+                          </span>
+                        ) : null}
                         {m.status?.reported_at ? <span className="sh-sub">reported {ago(m.status.reported_at)}</span> : null}
                       </td>
                       <td className="sh-nowrap">{roleText[m.role]}</td>

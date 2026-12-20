@@ -19,6 +19,10 @@ import (
 const (
 	SchemaSharePlacement       = "eridian.share_placement/v1"
 	SchemaPlacementPlanRequest = "eridian.placement_plan_request/v1"
+	// PG6: what-if dry run with hypothetical servers and a copies
+	// comparison.
+	SchemaPlacementWhatIfRequest = "eridian.placement_whatif_request/v1"
+	SchemaPlacementWhatIf        = "eridian.placement_whatif/v1"
 )
 
 // Placement limits.
@@ -27,6 +31,8 @@ const (
 	MaxPlacementCopies = 16
 	// MaxPlacementFilters bounds the sites and the groups of a policy.
 	MaxPlacementFilters = 64
+	// MaxWhatIfServers bounds the hypothetical servers of one what-if.
+	MaxWhatIfServers = 1024
 )
 
 // SharePlacement is a share's replica placement policy (in SharePolicy;
@@ -111,6 +117,9 @@ type PlacementNode struct {
 	// space.
 	OverCapacity bool       `json:"over_capacity,omitempty"`
 	ReportedAt   *time.Time `json:"reported_at,omitempty"`
+	// Hypothetical: a server that does not exist, added by a what-if
+	// (PG6); its NodeID is not a node ID.
+	Hypothetical bool `json:"hypothetical,omitempty"`
 }
 
 // PlacementZone is one zone (site) of a placement status.
@@ -177,6 +186,124 @@ func (r *PlacementPlanRequest) Validate() error {
 			e := err.(*Error)
 			return e.WithField("placement." + e.Field)
 		}
+	}
+	return nil
+}
+
+// PlacementExtraServers adds Count hypothetical receiving servers to a
+// site in a what-if. GroupIDs are the groups they would join (for a
+// policy's group filter).
+type PlacementExtraServers struct {
+	SiteID   string   `json:"site_id"`
+	Count    int      `json:"count"`
+	GroupIDs []string `json:"group_ids,omitempty"`
+}
+
+// PlacementWhatIfRequest asks what a policy would store if the share's
+// members were joined by hypothetical servers, and how other copy counts
+// compare (eridian.placement_whatif_request/v1). It changes nothing. Nil
+// placement plans full replication. CompareCopies lists copy counts
+// (0 = full) to plan with the same filters and servers.
+type PlacementWhatIfRequest struct {
+	Schema        string                  `json:"schema"`
+	Placement     *SharePlacement         `json:"placement,omitempty"`
+	ExtraServers  []PlacementExtraServers `json:"extra_servers,omitempty"`
+	CompareCopies []int                   `json:"compare_copies,omitempty"`
+}
+
+// Validate checks PlacementWhatIfRequest invariants (the controller also
+// checks that the sites and groups exist).
+func (r *PlacementWhatIfRequest) Validate() error {
+	if err := CheckSchema(r.Schema, SchemaPlacementWhatIfRequest); err != nil {
+		return err
+	}
+	if r.Placement != nil {
+		if err := r.Placement.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("placement." + e.Field)
+		}
+	}
+	if len(r.ExtraServers) > MaxPlacementFilters {
+		return Errorf(CodeInvalidArgument, "at most %d sites", MaxPlacementFilters).WithField("extra_servers")
+	}
+	seen, total := map[string]bool{}, 0
+	for i, x := range r.ExtraServers {
+		f := fmt.Sprintf("extra_servers[%d].", i)
+		if err := ValidateID(x.SiteID, PrefixSite); err != nil || seen[x.SiteID] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate site id %q", x.SiteID).WithField(f + "site_id")
+		}
+		seen[x.SiteID] = true
+		if x.Count < 1 || x.Count > MaxWhatIfServers {
+			return Errorf(CodeInvalidArgument, "count must be 1 to %d", MaxWhatIfServers).WithField(f + "count")
+		}
+		if total += x.Count; total > MaxWhatIfServers {
+			return Errorf(CodeInvalidArgument, "at most %d hypothetical servers in total", MaxWhatIfServers).WithField(f + "count")
+		}
+		if err := (&SharePlacement{GroupIDs: x.GroupIDs}).Validate(); err != nil {
+			return err.(*Error).WithField(f + err.(*Error).Field)
+		}
+	}
+	if len(r.CompareCopies) > MaxPlacementCopies+1 {
+		return Errorf(CodeInvalidArgument, "at most %d copy counts", MaxPlacementCopies+1).WithField("compare_copies")
+	}
+	cs := map[int]bool{}
+	for i, c := range r.CompareCopies {
+		if c < 0 || c > MaxPlacementCopies || cs[c] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate copy count %d", c).WithField(fmt.Sprintf("compare_copies[%d]", i))
+		}
+		cs[c] = true
+	}
+	return nil
+}
+
+// PlacementScenarioZone is one zone of a what-if scenario.
+type PlacementScenarioZone struct {
+	SiteID          string `json:"site_id"`
+	Available       int    `json:"available"`
+	EffectiveCopies int    `json:"effective_copies"`
+	Insufficient    bool   `json:"insufficient,omitempty"`
+	PlannedBytes    int64  `json:"planned_bytes"`
+	// ServerBytes is each available eligible server's planned share
+	// (PlacementNode.ExpectedBytes); 0 when none is available.
+	ServerBytes int64 `json:"server_bytes"`
+}
+
+// PlacementScenario summarises the plan of one copy count.
+type PlacementScenario struct {
+	Copies            int           `json:"copies"` // 0 = full replication
+	Mode              PlacementMode `json:"mode"`
+	FullBytes         int64         `json:"full_bytes"`
+	PlannedBytes      int64         `json:"planned_bytes"`
+	InsufficientZones int           `json:"insufficient_zones"`
+	// Holders is how many copies of each file the share keeps (the sum
+	// of the zones' effective copies).
+	Holders int                     `json:"holders"`
+	Zones   []PlacementScenarioZone `json:"zones"`
+}
+
+// PlacementWhatIf answers a PlacementWhatIfRequest
+// (eridian.placement_whatif/v1): Plan is the placement status of the
+// requested policy over the members plus the hypothetical servers (marked
+// Hypothetical), Scenarios the plans of CompareCopies in request order.
+type PlacementWhatIf struct {
+	Schema              string               `json:"schema"`
+	ShareID             string               `json:"share_id"`
+	HypotheticalServers int                  `json:"hypothetical_servers"`
+	Plan                SharePlacementStatus `json:"plan"`
+	Scenarios           []PlacementScenario  `json:"scenarios"`
+}
+
+// Validate checks PlacementWhatIf invariants.
+func (w *PlacementWhatIf) Validate() error {
+	if err := CheckSchema(w.Schema, SchemaPlacementWhatIf); err != nil {
+		return err
+	}
+	if err := ValidateID(w.ShareID, PrefixShare); err != nil {
+		return err.(*Error).WithField("share_id")
+	}
+	if err := w.Plan.Validate(); err != nil {
+		e := err.(*Error)
+		return e.WithField("plan." + e.Field)
 	}
 	return nil
 }

@@ -4,7 +4,7 @@
 // ApiClient so CSRF, timeouts and error codes behave like every other view.
 
 import { api, type ApiClient, type RequestOptions } from "./client";
-import type { MemberState, Page, Share, ShareMember, ShareRole } from "./types";
+import type { Connectivity, MemberState, Page, Share, ShareMember, ShareRole } from "./types";
 
 export const ShareSchemas = {
   share: "eridian.share/v1",
@@ -16,11 +16,16 @@ export const ShareSchemas = {
   shareAssignmentResult: "eridian.share_assignment_result/v1",
   placement: "eridian.share_placement/v1",
   placementPlanRequest: "eridian.placement_plan_request/v1",
+  placementWhatIfRequest: "eridian.placement_whatif_request/v1",
+  placementWhatIf: "eridian.placement_whatif/v1",
   conflicts: "eridian.share_conflicts/v1",
   versions: "eridian.share_versions/v1",
+  files: "eridian.share_files/v1",
   action: "eridian.share_action/v1",
   actionRequest: "eridian.share_action_request/v1",
   actionList: "eridian.share_action_list/v1",
+  catchup: "eridian.share_catchup/v1",
+  nodeCatchup: "eridian.node_catchup/v1",
 } as const;
 
 // ---- share.go ----
@@ -82,6 +87,7 @@ export const Limits = {
   maxBatch: 1000,
   maxCopies: 16,
   maxFilters: 64,
+  maxWhatIfServers: 1024,
   minBandwidth: 64 << 10,
   maxRetentionDays: 3650,
   maxRetentionVersions: 1000,
@@ -107,6 +113,8 @@ export interface PlacementNode {
   surplus: number;
   over_capacity?: boolean;
   reported_at?: string;
+  /** PG6 what-if: a server that does not exist; node_id is not a node ID. */
+  hypothetical?: boolean;
 }
 
 export interface PlacementZone {
@@ -141,11 +149,76 @@ export interface PlacementStatus {
   generated_at: string;
 }
 
+/** PG6: hypothetical receiving servers added to a site in a what-if. */
+export interface PlacementExtraServers {
+  site_id: string;
+  count: number;
+  group_ids?: string[];
+}
+
+export interface PlacementWhatIfRequest {
+  placement?: SharePlacement;
+  extra_servers?: PlacementExtraServers[];
+  compare_copies?: number[];
+}
+
+export interface PlacementScenarioZone {
+  site_id: string;
+  available: number;
+  effective_copies: number;
+  insufficient?: boolean;
+  planned_bytes: number;
+  /** Each available eligible server's planned bytes (engine expected_bytes). */
+  server_bytes: number;
+}
+
+export interface PlacementScenario {
+  copies: number;
+  mode: PlacementMode;
+  full_bytes: number;
+  planned_bytes: number;
+  insufficient_zones: number;
+  holders: number;
+  zones: PlacementScenarioZone[];
+}
+
+/** api/v1 PlacementWhatIf (eridian.placement_whatif/v1). */
+export interface PlacementWhatIf {
+  schema: string;
+  share_id: string;
+  hypothetical_servers: number;
+  plan: PlacementStatus;
+  scenarios: PlacementScenario[];
+}
+
 // ---- conflict.go ----
 
 export type ConflictResolution = "keep_both" | "keep_current" | "keep_copy";
 export type ShareActionKind = "restore" | "resolve";
 export type ShareActionState = "pending" | "done" | "failed";
+
+/** Version vector in wire form: node ID → counter of its latest change included. */
+export type VersionVector = Record<string, number>;
+
+/** PG3: the rule that settled two versions of a path. */
+export type VersionRule = "follows" | "conflict" | "edit_beats_delete" | "merged" | "mirror" | "restored";
+/** PG3: the tie-break that picked the winner of concurrent versions. */
+export type WinnerBy = "content_over_delete" | "later_mtime" | "larger_hash";
+
+/** api/v1 VersionDecision: how a member settled its version against a peer's. */
+export interface VersionDecision {
+  rule: VersionRule;
+  winner_by?: WinnerBy;
+  local?: VersionVector;
+  local_mtime?: string;
+  local_deleted?: boolean;
+  peer?: VersionVector;
+  peer_node_id?: string;
+  peer_mtime?: string;
+  peer_deleted?: boolean;
+  result?: VersionVector;
+  at: string;
+}
 
 export interface NodeConflict {
   node_id: string;
@@ -156,6 +229,8 @@ export interface NodeConflict {
   copy_size: number;
   winner_hash?: string;
   detected_at: string;
+  /** Absent from older agents. */
+  decision?: VersionDecision;
 }
 
 export interface ShareConflicts {
@@ -174,6 +249,8 @@ export interface NodeVersion {
   mtime: string;
   reason: "replaced" | "deleted" | "restored";
   retained_at: string;
+  /** Absent from older agents. */
+  decision?: VersionDecision;
 }
 
 export interface ShareVersions {
@@ -182,6 +259,46 @@ export interface ShareVersions {
   total: number;
   bytes: number;
   items: NodeVersion[];
+}
+// ---- PG3: versions across members ----
+
+export type FileRelation = "latest" | "ancestor" | "concurrent";
+export type FileSyncState = "in_sync" | "behind" | "concurrent";
+
+export interface FileVersion {
+  path: string;
+  kind: "file" | "dir" | "symlink";
+  hash?: string;
+  size?: number;
+  mtime?: string;
+  deleted?: boolean;
+  version: VersionVector;
+  decision?: VersionDecision;
+}
+
+export interface NodeFileVersion extends FileVersion {
+  node_id: string;
+  relation: FileRelation;
+}
+
+export interface ShareFile {
+  path: string;
+  state: FileSyncState;
+  members: number;
+  versions: number;
+  latest: VersionVector;
+  latest_mtime?: string;
+  deleted?: boolean;
+  copies?: NodeFileVersion[];
+}
+
+export interface ShareFiles {
+  schema: string;
+  share_id: string;
+  total: number;
+  items: ShareFile[];
+  reporting: number;
+  silent?: string[];
 }
 
 export interface ShareActionRecord {
@@ -212,6 +329,105 @@ export interface ShareActionRequest {
   conflict_id?: string;
   resolution?: ConflictResolution;
 }
+
+// ---- catchup.go (PG7) ----
+
+export type CatchupStatus = "caught_up" | "syncing" | "behind" | "offline" | "sending" | "unknown";
+
+export interface CatchupTransfer {
+  path: string;
+  size: number;
+  chunks: number;
+  chunks_done: number;
+  resumed_chunks?: number;
+  bytes_done: number;
+  from?: string;
+  started_at: string;
+}
+
+export interface CatchupFile {
+  path: string;
+  size: number;
+  bytes: number;
+  chunks: number;
+  staged_chunks?: number;
+}
+
+/** A receiving member's remaining work (ShareReport.Catchup). */
+export interface ShareCatchup {
+  files: number;
+  bytes: number;
+  chunks: number;
+  staged_files?: number;
+  staged_bytes?: number;
+  staged_chunks?: number;
+  partial?: boolean;
+  scanned?: number;
+  received_chunks: number;
+  resumed_chunks?: number;
+  skipped_versions?: number;
+  active?: CatchupTransfer[];
+  top?: CatchupFile[];
+}
+
+export interface CatchupChanged {
+  files: number;
+  bytes: number;
+  paths?: string[];
+}
+
+export interface CatchupMember {
+  node_id: string;
+  name?: string;
+  share_id: string;
+  share_name?: string;
+  role: ShareRole;
+  connectivity: Connectivity;
+  last_seen_at?: string;
+  state: MemberState;
+  status: CatchupStatus;
+  reported_at?: string;
+  catchup?: ShareCatchup;
+  versions_behind: number;
+  will_skip: number;
+  changed_since_seen?: CatchupChanged;
+  progress: number;
+}
+
+export interface CatchupTotals {
+  members: number;
+  online: number;
+  offline: number;
+  caught_up: number;
+  syncing: number;
+  behind: number;
+  files: number;
+  bytes: number;
+  chunks: number;
+  staged_bytes: number;
+  versions_behind: number;
+}
+
+export interface ShareCatchupStatus {
+  schema: string;
+  share_id: string;
+  share_name: string;
+  generated_at: string;
+  totals: CatchupTotals;
+  sources: { node_id: string; name?: string; index_seq: number }[];
+  total: number;
+  items: CatchupMember[];
+}
+
+export interface NodeCatchupStatus {
+  schema: string;
+  node_id: string;
+  connectivity: Connectivity;
+  last_seen_at?: string;
+  generated_at: string;
+  items: CatchupMember[];
+}
+
 
 // ---- client ----
 
@@ -294,6 +510,15 @@ export function shareApi(c: ApiClient = api) {
           ...sig(signal),
         })
       ).data,
+    /** PG6 dry run: the policy over the members plus hypothetical servers, and a copies comparison. */
+    whatIf: async (id: string, req: PlacementWhatIfRequest, signal?: AbortSignal) =>
+      (
+        await c.request<PlacementWhatIf>("POST", `${base(id)}/placement/whatif`, {
+          body: { schema: ShareSchemas.placementWhatIfRequest, ...req },
+          schema: ShareSchemas.placementWhatIf,
+          ...sig(signal),
+        })
+      ).data,
 
     conflicts: (id: string, signal?: AbortSignal) => c.get<ShareConflicts>(`${base(id)}/conflicts`, { schema: ShareSchemas.conflicts, ...sig(signal) }),
     versions: (id: string, q: { node_id?: string; path?: string } = {}, signal?: AbortSignal) =>
@@ -302,6 +527,9 @@ export function shareApi(c: ApiClient = api) {
         schema: ShareSchemas.versions,
         ...sig(signal),
       }),
+    /** PG3: reported versions across members; with path, every member's copy. */
+    files: (id: string, path?: string, signal?: AbortSignal) =>
+      c.get<ShareFiles>(`${base(id)}/files`, { query: { path: path || undefined }, schema: ShareSchemas.files, ...sig(signal) }),
     actions: (id: string, signal?: AbortSignal) => c.get<{ schema: string; share_id: string; items: ShareActionRecord[] }>(`${base(id)}/actions`, { schema: ShareSchemas.actionList, ...sig(signal) }),
     createAction: async (id: string, req: ShareActionRequest) =>
       (
@@ -310,6 +538,12 @@ export function shareApi(c: ApiClient = api) {
           schema: ShareSchemas.action,
         })
       ).data,
+    /** PG7: every member's catch-up row; with nodeId only that server's, with every reported file. */
+    catchup: (id: string, nodeId?: string, signal?: AbortSignal) =>
+      c.get<ShareCatchupStatus>(`${base(id)}/catchup`, { query: { node_id: nodeId || undefined }, schema: ShareSchemas.catchup, ...sig(signal) }),
+    /** PG7: one server's catch-up row in each of its shares. */
+    nodeCatchup: (nodeId: string, signal?: AbortSignal) =>
+      c.get<NodeCatchupStatus>(`/api/v1/nodes/${enc(nodeId)}/catchup`, { schema: ShareSchemas.nodeCatchup, ...sig(signal) }),
   };
 }
 

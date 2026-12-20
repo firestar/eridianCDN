@@ -11,7 +11,12 @@
 #              upgrade v1 -> v2, remove, reinstall, all roles, root enroll);
 #              upgrade = host-upgrade.sh on a fresh host (install v1, backup,
 #              upgrade check, upgrade, rollback = restore + downgrade, roll
-#              forward, remove/wipe, clean reinstall).
+#              forward, remove/wipe, clean reinstall);
+#              settings = host-settings.sh (card ST6, amd64 only): v1 with
+#              a fully populated eridian.json, upgrade, every value imported
+#              to runtime settings, shadowed seeds, downgrade from file,
+#              roll forward. Needs ERIDIAN_SETTINGS_DRILL = a static
+#              linux/amd64 build of tools/settingsdrill.
 #      V1_VERSION / V2_VERSION  semver the v1 / v2 binaries print
 #              (default 0.9.0 / 0.9.1).
 #      ERIDIAN_RESULTS  directory for per-suite logs
@@ -77,8 +82,11 @@ one() { # kind image suite script args...
 	shift 4
 	docker build -q -t "$img" -f "$df" "$here" >/dev/null
 	name=eridian-systemd-test-$kind-$suite-$arch-$$
+	drillmount=
+	[ -n "${ERIDIAN_SETTINGS_DRILL:-}" ] && drillmount="-v $(cd "$(dirname "$ERIDIAN_SETTINGS_DRILL")" && pwd):/d:ro"
+	# shellcheck disable=SC2086 # drillmount is empty or one -v pair
 	docker run -d --rm --name "$name" --privileged --cgroupns=private \
-		--network none --tmpfs /run --tmpfs /run/lock \
+		--network none --tmpfs /run --tmpfs /run/lock $drillmount \
 		-v "$v1:/v1:ro" -v "$v2:/v2:ro" -v "$here:/t:ro" "$img" >/dev/null
 	rc=0
 	docker exec "$name" bash "/t/$script" "$kind" "$@" >"$res/$arch-$kind-$suite.log" 2>&1 || rc=$?
@@ -90,6 +98,10 @@ both() { # kind image pkg1 pkg2
 	st=0
 	if has_suite lifecycle; then one "$1" "$2" lifecycle host-test.sh "/v1/$3" "/v2/$4" "$V2_VERSION" || st=1; fi
 	if has_suite upgrade; then one "$1" "$2" upgrade host-upgrade.sh "/v1/$3" "/v2/$4" "$V1_VERSION" "$V2_VERSION" || st=1; fi
+	if has_suite settings; then
+		[ -n "${ERIDIAN_SETTINGS_DRILL:-}" ] || { echo "settings suite needs ERIDIAN_SETTINGS_DRILL" >&2; return 1; }
+		one "$1" "$2" settings host-settings.sh "/v1/$3" "/v2/$4" "/d/$(basename "$ERIDIAN_SETTINGS_DRILL")" "$V1_VERSION" "$V2_VERSION" || st=1
+	fi
 	return $st
 }
 status=0

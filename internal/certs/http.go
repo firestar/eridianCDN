@@ -113,6 +113,20 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		httpapi.WriteJSON(w, http.StatusOK, p)
 		return nil
 	})))
+	// Whether managed certificates can be ordered now (card ST2): the
+	// Domains page explains what to set when ACME is off.
+	mux.Handle("GET /api/v1/certificates/acme", a.Require(auth.PermServiceRead, handler(func(w http.ResponseWriter, r *http.Request) error {
+		st := apiv1.ACMEStatus{Schema: apiv1.SchemaACMEStatus, SettingsSection: "acme"}
+		if c := s.acmeConfig(); c != nil && c.DirectoryURL != "" {
+			st.Enabled, st.DirectoryURL = true, c.DirectoryURL
+		} else {
+			st.Reason = "No ACME directory is set (or its terms are not accepted). Managed certificates stay pending until an administrator " +
+				"sets the directory URL and accepts the CA's terms in Settings > Managed certificates (ACME); imported certificates work meanwhile."
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, st)
+		return nil
+	})))
 	mux.Handle("POST /api/v1/certificates", a.Require(auth.PermServiceEdit, handler(func(w http.ResponseWriter, r *http.Request) error {
 		var req apiv1.CertificateRequest
 		if err := readJSON(w, r, apiv1.SchemaCertificateRequest, &req); err != nil {

@@ -20,6 +20,8 @@ import type { ShareCtx } from "../shares/ShareDetail";
 import { Card, PageHeader, useToast } from "../ui";
 import "./delivery.css";
 import { useDelivery, type DeliveryData } from "./DeliveryPage";
+import { ResilienceView } from "./Resilience";
+import { RoutePreviewView } from "./RoutePreview";
 import { RouteTestView } from "./RouteTest";
 import { ZONES } from "./serviceModel";
 import { ZonesView } from "./Zones";
@@ -28,6 +30,7 @@ const tabs = [
   { id: "placement", title: "File placement" },
   { id: "zones", title: "Zone routing" },
   { id: "test", title: "Test URL" },
+  { id: "resilience", title: "Resilience" },
 ] as const;
 
 export function ZonesPage({ section, session, headingRef }: { section: Section; session: Session; headingRef: Ref<HTMLHeadingElement> }) {
@@ -54,6 +57,8 @@ export function ZonesPage({ section, session, headingRef }: { section: Section; 
       {tab === "placement" ? <PlacementView session={session} labels={labels} data={data} shareId={q.get("share") ?? ""} /> : null}
       {tab === "zones" ? <ZonesView session={session} labels={labels} data={data} serviceId={q.get("service") ?? ""} /> : null}
       {tab === "test" ? <RouteTestView labels={labels} data={data} initialZone={q.get("zone") ?? ""} initialPath={q.get("path") ?? ""} /> : null}
+      {tab === "test" ? <RoutePreviewView labels={labels} data={data} initialZone={q.get("zone") ?? ""} /> : null}
+      {tab === "resilience" ? <ResilienceView labels={labels} data={data} initialZone={q.get("zone") ?? ""} initialPath={q.get("path") ?? ""} /> : null}
     </>
   );
 }

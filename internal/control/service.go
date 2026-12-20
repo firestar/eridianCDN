@@ -42,6 +42,11 @@ type Options struct {
 	// Now is the clock; use the store's clock in tests.
 	Now func() time.Time
 	// Heartbeat is the long-poll wait agents are told to use; heartbeats
+	// ListenProbes returns the listener probe requests for a node
+	// advertising apiv1.CapabilityListenProbe (ST5 follow-up,
+	// listenctl.Service.ListenProbes); a poll with requests is answered
+	// at once. nil: none.
+	ListenProbes func(nodeID string) []apiv1.ListenProbeRequest
 	// arrive at least this often (default 25s).
 	Heartbeat time.Duration
 	// StaleAfter without a heartbeat marks a node stale (default 60s);
@@ -83,6 +88,10 @@ type Options struct {
 	// the snapshot transaction; approved nodes get the ones joining them
 	// to a peer. nil: never delivered.
 	LinkPolicies func(r *store.ReadTx) ([]apiv1.LinkPolicy, error)
+	// Settings reads the cluster settings delivery (card ST1,
+	// clustersettings.Read) in the snapshot transaction; nil result: the
+	// document does not exist yet. nil: never delivered.
+	Settings func(r *store.ReadTx) (*apiv1.NodeClusterSettings, error)
 	// NodeActionDone receives every node action (card 37b) a node settled
 	// with its outcome (ops.Service.NodeActionFinished); it must not
 	// block long. nil: ignored.
@@ -93,9 +102,32 @@ type Options struct {
 	// delivery (publish.HoldRefusedCredentials). nil: only operator
 	// credentials, for unowned services.
 	OriginCredentials map[string][]string
+	// CredentialRegistry returns the live registry (runtime setting
+	// origins.credentials, card ST2); it replaces OriginCredentials.
+	CredentialRegistry func() map[string][]string
 	// CredentialRefused receives the specs held by that check after each
 	// rebuild (publish.Service.NoteRefusedCredentials). nil: ignored.
 	CredentialRefused func(ctx context.Context, refused []publish.CredentialRefusal)
+	// ConfigReported receives a node's configuration-file report (card
+	// ST3) whenever it changes (agentsettings import of file seeds, legacy
+	// roots); it must not block long. nil: reports are only kept.
+	ConfigReported func(ctx context.Context, nodeID string, rep apiv1.NodeConfigReport)
+	// OriginCredentialKeys reads a stored origin.s3 credential's keys
+	// (card ST3) for an edge whose snapshot references it. nil: edges
+	// cannot fetch stored origin credentials.
+	OriginCredentialKeys func(ctx context.Context, id string) (apiv1.OriginKeys, error)
+	// OriginCredentialImported stores keys an edge uploaded for an import
+	// request as an origin.s3 credential, as the requesting user; it
+	// returns the stored credential ID.
+	OriginCredentialImported func(ctx context.Context, actor apiv1.Actor, factor string, up apiv1.OriginCredentialUpload) (string, error)
+	// Endpoint is what nodes are told about the controller's node
+	// listener (card ST5, listenctl.Service.Endpoint); nil or returning
+	// nil: nothing (snapshots unchanged).
+	Endpoint func() *apiv1.ControllerEndpoint
+	// Observed receives every heartbeat on the node listener with the
+	// node's remote address; ctx carries http.LocalAddrContextKey (card
+	// ST5 reconnect detection and node listener probes). Must not block.
+	Observed func(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.Heartbeat, remote string)
 }
 
 // Service is the controller side of the control stream.
@@ -127,6 +159,9 @@ type Service struct {
 	// modeDirty: a node's peer delivery mode changed since the last
 	// rebuild (it advertised or dropped apiv1.CapabilityPeerSets).
 	modeDirty atomic.Bool
+	// imports are origin credential import requests by node/name (card
+	// ST3; persisted in control_origin_imports, guarded by mu).
+	imports map[string]*originImport
 }
 
 // nodeState is the controller's in-memory view of one node; the
@@ -166,9 +201,19 @@ type nodeState struct {
 	// ackedTransport is the transport settings revision of ackedRev's
 	// snapshot (card 36), valid when ackedKnown.
 	ackedTransport uint64
+	// ackedSettings is the cluster settings revision of ackedRev's
+	// snapshot (card ST1), valid when ackedKnown.
+	ackedSettings uint64
 	// ackedAgent are the resolved agent settings of ackedRev's snapshot
 	// (card 42b), valid when ackedKnown.
 	ackedAgent apiv1.AgentEffective
+	// ackedValues is the node settings hash of ackedRev's snapshot (card
+	// ST3), valid when ackedKnown.
+	ackedValues string
+	// config is the last configuration-file report (card ST3) and
+	// configKey its encoding (in memory only).
+	config    *apiv1.NodeConfigReport
+	configKey string
 	// peerMode: the node's snapshots deliver memberships as peer sets
 	// (apiv1.CapabilityPeerSets) instead of inline peers. modeKnown is
 	// false until a heartbeat said so or a rebuild inferred it from the
@@ -177,6 +222,9 @@ type nodeState struct {
 	// nodeActions: the agent advertised apiv1.CapabilityNodeActions in its
 	// last heartbeat (card 37b; in memory only).
 	nodeActions bool
+	// listenProbe: the agent advertised apiv1.CapabilityListenProbe in its
+	// last heartbeat (ST5 follow-up; in memory only).
+	listenProbe bool
 }
 
 // snapHistory bounds nodeState.hist.
@@ -186,7 +234,9 @@ type snapRevs struct {
 	rev       uint64
 	svcs      map[string]uint64 // service ID -> service revision
 	transport uint64            // transport settings revision (0: defaults)
+	settings  uint64            // cluster settings revision (0: no document)
 	agent     apiv1.AgentEffective
+	values    string // node settings hash (card ST3)
 }
 
 // setSnap makes snap the node's desired snapshot and remembers its
@@ -197,7 +247,7 @@ func (ns *nodeState) setSnap(snap *apiv1.ClusterSnapshot) {
 	for _, sv := range snap.Services {
 		revs[sv.ServiceID] = sv.Revision
 	}
-	ns.hist = append(ns.hist, snapRevs{rev: snap.Revision, svcs: revs, transport: transportRev(snap), agent: agentOf(snap)})
+	ns.hist = append(ns.hist, snapRevs{rev: snap.Revision, svcs: revs, transport: transportRev(snap), settings: settingsRev(snap), agent: agentOf(snap), values: valuesOf(snap)})
 	if len(ns.hist) > snapHistory {
 		ns.hist = slices.Clone(ns.hist[len(ns.hist)-snapHistory:])
 	}
@@ -209,6 +259,12 @@ func transportRev(snap *apiv1.ClusterSnapshot) uint64 {
 		return 0
 	}
 	return snap.Transport.Revision
+}
+func settingsRev(snap *apiv1.ClusterSnapshot) uint64 {
+	if snap.Settings == nil {
+		return 0
+	}
+	return snap.Settings.Revision
 }
 
 func agentOf(snap *apiv1.ClusterSnapshot) apiv1.AgentEffective {
@@ -224,12 +280,14 @@ func (ns *nodeState) noteAck(rev uint64) {
 	for i := len(ns.hist) - 1; i >= 0; i-- {
 		if ns.hist[i].rev == rev {
 			ns.acked, ns.ackedRev, ns.ackedKnown = ns.hist[i].svcs, rev, true
-			ns.ackedTransport, ns.ackedAgent = ns.hist[i].transport, ns.hist[i].agent
+			ns.ackedTransport, ns.ackedAgent, ns.ackedSettings = ns.hist[i].transport, ns.hist[i].agent, ns.hist[i].settings
+			ns.ackedValues = ns.hist[i].values
 			return
 		}
 	}
 	if rev != ns.ackedRev {
 		ns.acked, ns.ackedRev, ns.ackedKnown, ns.ackedTransport, ns.ackedAgent = nil, rev, false, 0, apiv1.AgentEffective{}
+		ns.ackedSettings, ns.ackedValues = 0, ""
 	}
 }
 
@@ -407,6 +465,9 @@ func (s *Service) load(ctx context.Context) error {
 		if err := store.DBError(ctx, rows.Err(), "read control state"); err != nil {
 			return err
 		}
+		if err := s.loadOriginImportsLocked(ctx, r); err != nil {
+			return err
+		}
 		return s.loadPeerSets(ctx, r)
 	})
 }
@@ -563,6 +624,8 @@ type clusterState struct {
 	rollouts publish.Rollouts
 	// transport are the peer transport settings (card 36); nil: defaults.
 	transport *apiv1.TransportSettings
+	// settings are the cluster settings delivery (card ST1); nil: none yet.
+	settings *apiv1.NodeClusterSettings
 	// agent are the agent settings records by group or node ID (card 42b).
 	agent map[string]apiv1.AgentSettings
 	// links are the link policies by node ID, seen from that node (card 42c).
@@ -573,6 +636,12 @@ type clusterState struct {
 	// refused are the service specs held for unbound credential_refs (card
 	// 26c), reported to Options.CredentialRefused.
 	refused []publish.CredentialRefusal
+	// originCreds are the stored origin.s3 credentials by ID and uploads
+	// the pending import uploads by node ID (card ST3).
+	originCreds map[string]apiv1.NodeOriginCredential
+	uploads     map[string][]string
+	// endpoint is the controller node listener endpoint (card ST5).
+	endpoint *apiv1.ControllerEndpoint
 }
 
 func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error) {
@@ -665,7 +734,12 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 	}
 	// Card 26c: specs whose credential_ref is not bound to their owner
 	// under the current registry reach neither snapshots nor routing.
-	cs.services, cs.refused = publish.HoldRefusedCredentials(cs.services, cs.rollouts, creds)
+	// Card ST3: stored origin.s3 credentials (metadata); referenced by ID
+	// they are bound like their name.
+	if cs.originCreds, err = readOriginCredentials(r); err != nil {
+		return cs, err
+	}
+	cs.services, cs.refused = publish.HoldRefusedCredentials(cs.services, cs.rollouts, expandRegistry(creds, cs.originCreds))
 	var zones []apiv1.ZoneRoute
 	err = listAll(r, apiv1.ResourceZone, func(res store.Resource) error {
 		var z apiv1.ZoneRoute
@@ -758,11 +832,23 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		// Peer transport settings (card 36), once changed from defaults.
 		snap.Transport = cs.transport
 		// Resolved agent settings (card 42b), once any level sets one.
-		snap.Agent = resolveAgent(cs, n)
+		snap.Agent, snap.NodeSettings = resolveAgent(cs, n)
 		// Link policies joining it to peers (card 42c).
 		snap.LinkPolicies = cs.links[n.ID]
 		// Agent-side automation actions (card 37b) until acknowledged.
 		snap.Actions = cs.nodeActs[n.ID]
+		// Cluster settings (card ST1), once the document exists.
+		snap.Settings = cs.settings
+		// Stored origin credentials its services use (card ST3; references
+		// only) and file credentials an operator asked it to upload. A held
+		// edge serves nothing, so it gets no references (card ST6): its
+		// fetches are refused until it is released.
+		if n.Delivery != apiv1.DeliveryHeld {
+			snap.OriginCredentials = originRefs(snap.Services, cs.originCreds)
+		}
+		snap.CredentialUploads = cs.uploads[n.ID]
+		// Controller node listener URL (card ST5), once changed.
+		snap.Controller = cs.endpoint
 	}
 	content, _ := json.Marshal(struct {
 		Node   apiv1.NodeIdentity `json:"node"`
@@ -785,8 +871,16 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		Agent *apiv1.AgentEffective `json:"agent,omitempty"`
 		// And link policies (card 42c).
 		LinkPolicies []apiv1.NodeLinkPolicy `json:"link_policies,omitempty"`
+		// And cluster settings (card ST1).
+		Settings *apiv1.NodeClusterSettings `json:"settings,omitempty"`
+		// And node settings and origin credential references (card ST3).
+		NodeSettings      *apiv1.NodeSettingsDelivery  `json:"node_settings,omitempty"`
+		OriginCredentials []apiv1.NodeOriginCredential `json:"origin_credentials,omitempty"`
+		CredentialUploads []string                     `json:"credential_uploads,omitempty"`
+		// And the controller endpoint (card ST5).
+		Controller *apiv1.ControllerEndpoint `json:"controller,omitempty"`
 	}{snap.Node, snap.Site, snap.Groups, snap.Shares, snap.Services, snap.Routes, snap.Certificates, snap.Challenges, snap.Transport, snap.Actions, snap.Agent,
-		snap.LinkPolicies})
+		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller})
 	sum := sha256.Sum256(content)
 	return snap, hex.EncodeToString(sum[:])
 }
@@ -794,31 +888,17 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 // resolveAgent is n's resolved agent settings (card 42b): its own record
 // over its defaults group's; nil while nothing is set, so snapshots and
 // hashes stay as before.
-func resolveAgent(cs clusterState, n apiv1.NodeIdentity) *apiv1.AgentEffective {
+func resolveAgent(cs clusterState, n apiv1.NodeIdentity) (*apiv1.AgentEffective, *apiv1.NodeSettingsDelivery) {
 	if len(cs.agent) == 0 {
-		return nil
+		return nil, nil
 	}
-	var override *apiv1.AgentSettings
-	if rec, ok := cs.agent[n.ID]; ok {
-		override = &rec
-	}
-	refs := make([]apiv1.AgentGroupRef, 0, len(n.GroupIDs))
-	for _, g := range n.GroupIDs {
-		grp, ok := cs.groups[g]
-		if !ok {
-			continue
-		}
-		ref := apiv1.AgentGroupRef{GroupID: g, Name: grp.Name}
-		if rec, ok := cs.agent[g]; ok {
-			ref.Settings = &rec
-		}
-		refs = append(refs, ref)
-	}
-	eff, _, _ := apiv1.ResolveNodeAgent(override, refs)
+	// Card ST3: the cluster default record is the last level.
+	res := resolveNode(cs, n)
+	eff := res.Effective
 	if eff.IsZero() {
-		return nil
+		return nil, res.Delivery()
 	}
-	return &eff
+	return &eff, res.Delivery()
 }
 
 // nodeShares lists the memberships delivered to n: only approved nodes get
@@ -974,12 +1054,22 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 	var cs clusterState
 	if err := st.View(ctx, func(r *store.ReadTx) error {
 		var err error
-		cs, err = readState(r, s.opts.OriginCredentials)
+		reg := s.opts.OriginCredentials
+		if s.opts.CredentialRegistry != nil {
+			reg = s.opts.CredentialRegistry()
+		}
+		cs, err = readState(r, reg)
 		if err == nil && s.opts.TLS != nil {
 			cs.tls, err = s.opts.TLS(r)
 		}
 		if err == nil && s.opts.Transport != nil {
 			cs.transport, err = s.opts.Transport(r)
+		}
+		if err == nil && s.opts.Settings != nil {
+			cs.settings, err = s.opts.Settings(r)
+		}
+		if err == nil && s.opts.Endpoint != nil {
+			cs.endpoint = s.opts.Endpoint()
 		}
 		if err == nil && s.opts.AgentSettings != nil {
 			cs.agent, err = s.opts.AgentSettings(r)
@@ -1004,6 +1094,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 	s.modeDirty.Store(false) // this rebuild reads the current modes
 	s.mu.Lock()
 	cs.lost = s.lostLocked(cs)
+	cs.uploads = s.pendingUploadsLocked()
 	// Peer delivery modes (card 40 follow-up). Nodes not heard from since
 	// this controller started are built as peer-set nodes first; one whose
 	// persisted hash matches only the inline build keeps that mode until
@@ -1176,6 +1267,17 @@ func (s *Service) ServiceAcks(id string) (uint64, map[string]publish.NodeAck) {
 // transport settings revision (card 36; 0: built-in defaults). Nodes
 // without a built snapshot are left out.
 func (s *Service) TransportAcks() map[string]publish.NodeAck {
+	return s.revAcks(transportRev, func(ns *nodeState) uint64 { return ns.ackedTransport })
+}
+
+// SettingsAcks reports every node's desired and acknowledged cluster
+// settings revision (card ST1; 0: no document). Nodes without a built
+// snapshot are left out.
+func (s *Service) SettingsAcks() map[string]publish.NodeAck {
+	return s.revAcks(settingsRev, func(ns *nodeState) uint64 { return ns.ackedSettings })
+}
+
+func (s *Service) revAcks(desired func(*apiv1.ClusterSnapshot) uint64, acked func(*nodeState) uint64) map[string]publish.NodeAck {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]publish.NodeAck, len(s.nodes))
@@ -1183,12 +1285,12 @@ func (s *Service) TransportAcks() map[string]publish.NodeAck {
 		if ns.snap == nil {
 			continue
 		}
-		a := publish.NodeAck{Conn: ns.conn, ApplyError: ns.applyErr, Since: ns.snap.GeneratedAt, Desired: transportRev(ns.snap)}
+		a := publish.NodeAck{Conn: ns.conn, ApplyError: ns.applyErr, Since: ns.snap.GeneratedAt, Desired: desired(ns.snap)}
 		if a.Conn == "" {
 			a.Conn = apiv1.ConnUnknown
 		}
 		if ns.ackedKnown {
-			a.Applied, a.AppliedKnown = ns.ackedTransport, true
+			a.Applied, a.AppliedKnown = acked(ns), true
 		}
 		a.InSync = ns.applied == ns.desired && ns.applyErr == ""
 		out[nid] = a
@@ -1204,6 +1306,9 @@ type AgentAck struct {
 	Desired      apiv1.AgentEffective
 	Applied      apiv1.AgentEffective
 	AppliedKnown bool
+	// DesiredValues/AppliedValues are the node settings hashes (card ST3;
+	// "": none set).
+	DesiredValues, AppliedValues string
 }
 
 // AgentAcks reports every node with a built snapshot.
@@ -1215,12 +1320,12 @@ func (s *Service) AgentAcks() map[string]AgentAck {
 		if ns.snap == nil {
 			continue
 		}
-		a := AgentAck{Conn: ns.conn, ApplyError: ns.applyErr, Desired: agentOf(ns.snap)}
+		a := AgentAck{Conn: ns.conn, ApplyError: ns.applyErr, Desired: agentOf(ns.snap), DesiredValues: valuesOf(ns.snap)}
 		if a.Conn == "" {
 			a.Conn = apiv1.ConnUnknown
 		}
 		if ns.ackedKnown {
-			a.Applied, a.AppliedKnown = ns.ackedAgent, true
+			a.Applied, a.AppliedKnown, a.AppliedValues = ns.ackedAgent, true, ns.ackedValues
 		}
 		out[nid] = a
 	}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { certCovers, SCENARIOS, type ServiceRequest } from "./api";
 import { strategyOf } from "./Rollouts";
-import { requestPath, utilization } from "./RouteTest";
+import { holdsFileText, PROXY_NA, requestPath, utilization } from "./RouteTest";
 import {
   emptyForm,
   fromRequest,
@@ -136,6 +136,13 @@ describe("route test helpers", () => {
     expect(utilization({ bytes_per_second: 50, capacity_bytes_per_second: 200 })).toBe(25);
     expect(utilization({ bytes_per_second: 500, capacity_bytes_per_second: 200 })).toBe(100);
     expect(utilization({})).toBeNull();
+  });
+
+  it("renders replica-index columns as n/a for proxy routes", () => {
+    expect(holdsFileText({ holds_file: true }, true)).toBe(PROXY_NA);
+    expect(holdsFileText({ holds_file: false }, true)).toBe("n/a (proxy)");
+    expect(holdsFileText({ holds_file: true }, false)).toBe("Yes");
+    expect(holdsFileText({ holds_file: false }, false)).toBe("No");
   });
 
   it("offers every simulation scenario of api/v1", () => {

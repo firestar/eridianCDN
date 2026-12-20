@@ -1,0 +1,169 @@
+/* Rollout stage line and plan preview (card PG5). Tokens from styles.css. */
+
+.rl-line {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+}
+.rl-stage {
+  position: relative;
+  padding: 10px 0 12px 16px;
+  border-left: 2px solid var(--line);
+}
+/* The stage cut: a tick on the line where the stage starts. */
+.rl-stage::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 13px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 2px solid var(--control-line);
+}
+.rl-stage + .rl-stage {
+  border-top: 1px dashed var(--line);
+}
+.rl-released {
+  border-left-color: var(--accent-line);
+}
+.rl-released::before {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+}
+.rl-current::before {
+  background: var(--accent);
+}
+.rl-cut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+.rl-nodes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rl-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 8px 3px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--panel-inset);
+  font-size: var(--fs-small);
+}
+.rl-name {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.rl-dot {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--control-line);
+  font-size: 10px;
+  line-height: 1;
+}
+.rl-state,
+.rl-tag {
+  color: var(--muted);
+}
+.rl-tag {
+  padding: 0 4px;
+  border-radius: var(--r-xs);
+  background: var(--badge-bg);
+}
+.rl-node[data-state="applied"] {
+  border-color: var(--good-line);
+}
+.rl-node[data-state="applied"] .rl-dot {
+  background: var(--good-bg);
+  border-color: var(--good);
+  color: var(--good);
+}
+.rl-node[data-state="applying"] .rl-dot,
+.rl-node[data-state="disconnected"] .rl-dot {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.rl-node[data-state="failed"] {
+  border-color: var(--bad-line);
+  background: var(--bad-bg);
+}
+.rl-node[data-state="failed"] .rl-dot {
+  border-color: var(--bad);
+  color: var(--bad);
+  font-weight: var(--fw-semi);
+}
+.rl-node[data-state="failed"] .rl-state {
+  color: var(--bad);
+}
+.rl-node[data-state="pending"],
+.rl-node[data-state="skipped"] {
+  opacity: 0.8;
+}
+.rl-more {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-small);
+}
+.rl-empty {
+  margin: 0;
+}
+
+/* Plan preview and live summary facts. */
+.rl-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-control);
+}
+.rl-facts strong {
+.rl-label {
+  font-weight: 550;
+}
+  color: var(--text-strong);
+}
+.rl-note {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  font-size: var(--fs-control);
+}
+.rl-note.tone-warn {
+  border-color: var(--warn-line);
+}
+.rl-note.tone-bad {
+  border-color: var(--bad-line);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rl-node[data-state="applying"] .rl-dot {
+    animation: rl-pulse 1.4s ease-in-out infinite;
+  }
+}
+@keyframes rl-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}

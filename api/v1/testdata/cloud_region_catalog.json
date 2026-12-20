@@ -1,0 +1,112 @@
+{
+  "schema": "eridian.cloud_region_catalog/v1",
+  "account_id": "cacct_0123456789abcdefghjkmnpqr0",
+  "provider": "aws",
+  "region": "eu-central-1",
+  "currency": "USD",
+  "disk": {
+    "type": "gp3",
+    "min_gib": 8,
+    "max_gib": 16384,
+    "monthly_usd_micros_per_gib": 0
+  },
+  "prices": "loading",
+  "sizes": {
+    "items": [
+      {
+        "id": "t3.small@eu-central-1/linux",
+        "name": "t3.small · 2 vCPU · 2 GiB",
+        "vcpu": 2,
+        "memory_mib": 2048,
+        "arch": "amd64",
+        "os": "linux",
+        "monthly_usd_micros": 17520000,
+        "regions": [
+          "eu-central-1"
+        ],
+        "type": "t3.small",
+        "family": "t3",
+        "price_state": "known"
+      },
+      {
+        "id": "g5.xlarge@eu-central-1/linux",
+        "name": "g5.xlarge · 4 vCPU · 16 GiB",
+        "vcpu": 4,
+        "memory_mib": 16384,
+        "arch": "amd64",
+        "os": "linux",
+        "monthly_usd_micros": 0,
+        "type": "g5.xlarge",
+        "family": "g5",
+        "gpus": 1,
+        "gpu_model": "NVIDIA A10G",
+        "accelerated": true,
+        "price_state": "loading"
+      }
+    ],
+    "total": 2,
+    "next_cursor": "MS4xMjM0"
+  },
+  "images": {
+    "items": [
+      {
+        "id": "ami-0123",
+        "name": "Ubuntu 24.04 LTS",
+        "os": "linux",
+        "arch": "arm64",
+        "family": "ubuntu-24.04",
+        "source": "official",
+        "package_format": "deb",
+        "publisher": "Canonical",
+        "version": "20261201"
+      },
+      {
+        "id": "ami-0456",
+        "name": "Windows Server 2025 Core",
+        "os": "windows",
+        "arch": "amd64",
+        "family": "windows-2025-core",
+        "source": "official",
+        "package_format": "msi",
+        "disabled": true,
+        "reason": "no_package",
+        "detail": "no windows amd64 msi first-boot package is configured"
+      }
+    ],
+    "total": 2
+  },
+  "networks": {
+    "items": [
+      {
+        "id": "subnet-1",
+        "name": "edge-a (10.0.1.0/24)"
+      }
+    ],
+    "total": 1
+  },
+  "facets": {
+    "size_families": [
+      "g5",
+      "t3"
+    ],
+    "image_families": [
+      "ubuntu-24.04",
+      "windows-2025-core"
+    ],
+    "archs": [
+      "amd64",
+      "arm64"
+    ],
+    "os": [
+      "linux",
+      "windows"
+    ],
+    "max_vcpu": 4,
+    "max_memory_mib": 16384,
+    "gpu": true,
+    "sizes": 2,
+    "images": 2,
+    "networks": 1
+  },
+  "fetched_at": "2026-12-20T10:00:00Z"
+}

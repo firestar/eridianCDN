@@ -52,12 +52,15 @@ export interface AgentSettings {
   report_interval_seconds?: number;
   scan_interval_minutes?: number;
   defaults_group_id?: string;
+  /** Card ST3: other node keys by catalog key; keys imported once from the file. */
+  values?: NodeValues;
+  imported?: string[];
   updated_at?: string;
   updated_by?: string;
 }
 
 export type AgentEffective = Partial<Record<AgentKnob, number>>;
-export type AgentSource = "node" | "group" | "default";
+export type AgentSource = "node" | "group" | "cluster" | "default";
 export type AgentApplyState = "applied" | "pending" | "offline" | "failed" | "not_delivered";
 
 export interface AgentGroupRef {
@@ -65,7 +68,6 @@ export interface AgentGroupRef {
   name: string;
   settings?: AgentSettings;
 }
-
 export interface NodeAgentSettings {
   schema: string;
   node_id: string;
@@ -77,6 +79,24 @@ export interface NodeAgentSettings {
   state: AgentApplyState;
   error?: string;
   heartbeat_limit_seconds: number;
+  /** Card ST3: cluster default record, resolved node values with sources, configuration file report. */
+  cluster?: AgentSettings;
+  values?: NodeValues | null;
+  value_sources?: Record<string, AgentSource> | null;
+  file?: NodeFileState;
+}
+
+/** Node setting values by catalog key (card ST3). */
+export type NodeValues = Record<string, unknown>;
+
+export interface NodeFileState {
+  reported: boolean;
+  values?: NodeValues;
+  shadowed?: string[];
+  certificate_files?: number;
+  certificate_names?: string[];
+  roots?: { share_id: string; path: string }[];
+  origin_credential_names?: string[];
 }
 
 export interface GroupAgentSettings {
@@ -201,7 +221,7 @@ export function knobLabel(f: string): string {
   return AGENT_KNOBS.find((k) => k.key === f)?.label ?? f;
 }
 
-export const sourceText: Record<AgentSource, string> = { node: "This server", group: "Group default", default: "Agent default" };
+export const sourceText: Record<AgentSource, string> = { node: "This server", group: "Group default", cluster: "Cluster default", default: "Agent default" };
 export const stateText: Record<AgentApplyState, string> = {
   applied: "Applied",
   pending: "Delivering",
@@ -213,19 +233,25 @@ export const stateText: Record<AgentApplyState, string> = {
 const enc = encodeURIComponent;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 const base = (kind: "groups" | "nodes", id: string) => `/api/v1/${kind}/${enc(id)}/agent-settings`;
-
 export const agentApi = {
   list: (signal?: AbortSignal) => api.get<AgentSettingsList>("/api/v1/agent-settings", { schema: AgentSchemas.list, ...sig(signal) }),
   group: (id: string, signal?: AbortSignal) => api.get<GroupAgentSettings>(base("groups", id), { schema: AgentSchemas.group, ...sig(signal) }),
   node: (id: string, signal?: AbortSignal) => api.get<NodeAgentSettings>(base("nodes", id), { schema: AgentSchemas.node, ...sig(signal) }),
-  async validate(kind: "groups" | "nodes", id: string, d: AgentDraft): Promise<AgentValidation> {
-    return (await api.request<AgentValidation>("POST", `${base(kind, id)}/validate`, { body: fromDraft(d), schema: AgentSchemas.validation })).data;
+  /** values: the record's node setting values (card ST3), kept as they are: PUT replaces the whole record. */
+  async validate(kind: "groups" | "nodes", id: string, d: AgentDraft, values?: NodeValues): Promise<AgentValidation> {
+    return (await api.request<AgentValidation>("POST", `${base(kind, id)}/validate`, { body: withValues(fromDraft(d), values), schema: AgentSchemas.validation }))
+      .data;
   },
-  async apply(kind: "groups" | "nodes", id: string, revision: number, d: AgentDraft): Promise<void> {
+  async apply(kind: "groups" | "nodes", id: string, revision: number, d: AgentDraft, values?: NodeValues): Promise<void> {
     await api.request<unknown>("PUT", base(kind, id), {
-      body: fromDraft(d),
+      body: withValues(fromDraft(d), values),
       ...(revision > 0 ? { ifMatch: revision } : {}),
       schema: kind === "groups" ? AgentSchemas.group : AgentSchemas.node,
     });
   },
 };
+
+function withValues(body: Record<string, unknown>, values?: NodeValues): Record<string, unknown> {
+  if (values && Object.keys(values).length) body["values"] = values;
+  return body;
+}

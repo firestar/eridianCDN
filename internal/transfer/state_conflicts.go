@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -69,6 +70,90 @@ var conflictStateSQL = []string{
 	) WITHOUT ROWID`,
 }
 
+// decisionStateSQL (PG3): the rule behind each conflict and retained
+// version (JSON apiv1.VersionDecision, "" when unknown), and the last
+// rule applied per path (bounded by pruneDecisions).
+var decisionStateSQL = []string{
+	`ALTER TABLE conflicts ADD COLUMN decision TEXT NOT NULL DEFAULT ''`,
+	`ALTER TABLE retained ADD COLUMN decision TEXT NOT NULL DEFAULT ''`,
+	`CREATE TABLE decisions (
+		share_id TEXT NOT NULL,
+		path     TEXT NOT NULL,
+		at_ns    INTEGER NOT NULL,
+		data     TEXT NOT NULL,
+		PRIMARY KEY (share_id, path)
+	) WITHOUT ROWID`,
+	`CREATE INDEX decisions_age ON decisions (share_id, at_ns)`,
+}
+
+// maxDecisionVectorKeys bounds the vector entries one reported decision
+// carries; a decision over vectors naming more nodes keeps its rule only.
+const maxDecisionVectorKeys = 96
+
+// encodeDecision is the stored form of d ("" for nil).
+func encodeDecision(d *apiv1.VersionDecision) string {
+	if d == nil {
+		return ""
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// decodeDecision decodes a stored decision, bounding its vectors.
+func decodeDecision(s string) *apiv1.VersionDecision {
+	if s == "" {
+		return nil
+	}
+	var d apiv1.VersionDecision
+	if json.Unmarshal([]byte(s), &d) != nil || !d.Rule.Valid() {
+		return nil
+	}
+	if len(d.Local)+len(d.Peer)+len(d.Result) > maxDecisionVectorKeys {
+		d.Local, d.Peer, d.Result = nil, nil, nil
+	}
+	return &d
+}
+
+// recordDecision remembers the last rule applied at path.
+func (s *state) recordDecision(ctx context.Context, share, path string, d *apiv1.VersionDecision) error {
+	if d == nil {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO decisions (share_id, path, at_ns, data) VALUES (?, ?, ?, ?)
+		ON CONFLICT (share_id, path) DO UPDATE SET at_ns = excluded.at_ns, data = excluded.data`,
+		share, path, d.At.UnixNano(), encodeDecision(d))
+	return err
+}
+
+// dropDecision forgets the decision at path recorded at (an undone change).
+func (s *state) dropDecision(ctx context.Context, share, path string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM decisions WHERE share_id = ? AND path = ? AND at_ns = ?`, share, path, at.UnixNano())
+	return err
+}
+
+// decision returns the last decision at path, nil when none is kept.
+func (s *state) decision(ctx context.Context, share, path string) (*apiv1.VersionDecision, error) {
+	var data string
+	err := s.db.QueryRowContext(ctx, `SELECT data FROM decisions WHERE share_id = ? AND path = ?`, share, path).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return decodeDecision(data), err
+}
+
+// maxDecisions bounds the per-path decisions kept per share.
+const maxDecisions = 2000
+
+// pruneDecisions keeps the newest maxDecisions decisions of share.
+func (s *state) pruneDecisions(ctx context.Context, share string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM decisions WHERE share_id = ? AND at_ns < coalesce((SELECT at_ns FROM decisions
+		WHERE share_id = ? ORDER BY at_ns DESC LIMIT 1 OFFSET ?), 0)`, share, share, maxDecisions-1)
+	return err
+}
+
 // peerVersion is the stored form of a peer entry's vector.
 func peerVersion(e apiv1.InventoryEntry, peer string) string { return e.Version.String() }
 
@@ -96,7 +181,7 @@ func putPeerTombstone(ctx context.Context, tx *sql.Tx, share, peer string, e api
 // replaces its entries; paths they covered are re-evaluated.
 func clearPeerTombstones(ctx context.Context, tx *sql.Tx, share, peer string) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO pending (share_id, path) SELECT share_id, path FROM remote_deleted
-		WHERE share_id = ? AND node_id = ? ON CONFLICT (share_id, path) DO NOTHING`, share, peer); err != nil {
+		WHERE share_id = ? AND node_id = ? ON CONFLICT (share_id, path) DO UPDATE SET mark = pending.mark + 1`, share, peer); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM remote_deleted WHERE share_id = ? AND node_id = ?`, share, peer)
@@ -133,22 +218,24 @@ type conflictRow struct {
 // addConflict records a conflict copy (idempotent per ID; re-detecting a
 // resolved one reopens it).
 func (s *state) addConflict(ctx context.Context, share string, c apiv1.ShareConflict) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO conflicts (share_id, id, path, copy_path, copy_hash, copy_size, winner_hash, detected_ns)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (share_id, id) DO UPDATE SET winner_hash = excluded.winner_hash,
-		resolved_ns = 0, resolution = '' WHERE conflicts.resolved_ns <> 0`,
-		share, c.ID, c.Path, c.CopyPath, c.CopyHash, c.CopySize, c.WinnerHash, c.DetectedAt.UnixNano())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO conflicts (share_id, id, path, copy_path, copy_hash, copy_size, winner_hash, detected_ns, decision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (share_id, id) DO UPDATE SET winner_hash = excluded.winner_hash,
+		decision = excluded.decision, resolved_ns = 0, resolution = '' WHERE conflicts.resolved_ns <> 0`,
+		share, c.ID, c.Path, c.CopyPath, c.CopyHash, c.CopySize, c.WinnerHash, c.DetectedAt.UnixNano(), encodeDecision(c.Decision))
 	return err
 }
 
 func scanConflict(r interface{ Scan(...any) error }) (conflictRow, error) {
 	var c conflictRow
 	var det int64
-	err := r.Scan(&c.ID, &c.Path, &c.CopyPath, &c.CopyHash, &c.CopySize, &c.WinnerHash, &det, &c.resolvedNs)
+	var dec string
+	err := r.Scan(&c.ID, &c.Path, &c.CopyPath, &c.CopyHash, &c.CopySize, &c.WinnerHash, &det, &c.resolvedNs, &dec)
 	c.DetectedAt = time.Unix(0, det).UTC()
+	c.Decision = decodeDecision(dec)
 	return c, err
 }
 
-const conflictCols = `id, path, copy_path, copy_hash, copy_size, winner_hash, detected_ns, resolved_ns`
+const conflictCols = `id, path, copy_path, copy_hash, copy_size, winner_hash, detected_ns, resolved_ns, decision`
 
 // conflict returns one conflict.
 func (s *state) conflict(ctx context.Context, share, id string) (conflictRow, bool, error) {
@@ -203,21 +290,22 @@ type retainedRow struct {
 }
 
 func (s *state) addRetained(ctx context.Context, share string, r retainedRow) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO retained (share_id, id, path, hash, size, mode, mtime_ns, reason, retained_ns)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, share, r.ID, r.Path, r.Hash, r.Size, int64(r.mode), r.ModTime.UnixNano(),
-		string(r.Reason), r.RetainedAt.UnixNano())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO retained (share_id, id, path, hash, size, mode, mtime_ns, reason, retained_ns, decision)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, share, r.ID, r.Path, r.Hash, r.Size, int64(r.mode), r.ModTime.UnixNano(),
+		string(r.Reason), r.RetainedAt.UnixNano(), encodeDecision(r.Decision))
 	return err
 }
 
-const retainedCols = `id, path, hash, size, mode, mtime_ns, reason, retained_ns`
+const retainedCols = `id, path, hash, size, mode, mtime_ns, reason, retained_ns, decision`
 
 func scanRetained(r interface{ Scan(...any) error }) (retainedRow, error) {
 	var x retainedRow
 	var mode, mt, at int64
-	var reason string
-	err := r.Scan(&x.ID, &x.Path, &x.Hash, &x.Size, &mode, &mt, &reason, &at)
+	var reason, dec string
+	err := r.Scan(&x.ID, &x.Path, &x.Hash, &x.Size, &mode, &mt, &reason, &at, &dec)
 	x.mode, x.Reason = uint32(mode), apiv1.RetainedReason(reason)
 	x.ModTime, x.RetainedAt = time.Unix(0, mt).UTC(), time.Unix(0, at).UTC()
+	x.Decision = decodeDecision(dec)
 	return x, err
 }
 

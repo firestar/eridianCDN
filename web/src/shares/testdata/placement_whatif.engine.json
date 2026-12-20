@@ -1,0 +1,409 @@
+{
+  "schema": "eridian.placement_whatif/v1",
+  "share_id": "share_000000000000000000000000pg",
+  "hypothetical_servers": 5,
+  "plan": {
+    "schema": "eridian.share_placement/v1",
+    "share_id": "share_000000000000000000000000pg",
+    "mode": "hashed",
+    "placement": {
+      "copies": 2
+    },
+    "logical_bytes": 7000003,
+    "logical_files": 120,
+    "full_bytes": 84000036,
+    "planned_bytes": 56000024,
+    "under_replicated": false,
+    "insufficient_zones": 0,
+    "over_capacity_nodes": 0,
+    "pending": 0,
+    "surplus": 0,
+    "zones": [
+      {
+        "site_id": "site_fra",
+        "site_name": "FRA",
+        "members": 2,
+        "eligible": 2,
+        "available": 2,
+        "lost": 0,
+        "copies": 2,
+        "effective_copies": 2,
+        "planned_bytes": 14000006,
+        "nodes": [
+          {
+            "node_id": "node_fra1",
+            "name": "fra-1",
+            "role": "receive_only",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 7000003,
+            "files": 120,
+            "bytes": 7000003,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          },
+          {
+            "node_id": "node_fra2",
+            "name": "fra-2",
+            "role": "receive_only",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 7000003,
+            "files": 120,
+            "bytes": 7000003,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          }
+        ]
+      },
+      {
+        "site_id": "site_lon",
+        "site_name": "LON",
+        "members": 3,
+        "eligible": 3,
+        "available": 3,
+        "lost": 0,
+        "copies": 2,
+        "effective_copies": 2,
+        "planned_bytes": 14000006,
+        "nodes": [
+          {
+            "node_id": "hypothetical.site_lon.001",
+            "name": "New server 1",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0,
+            "hypothetical": true
+          },
+          {
+            "node_id": "hypothetical.site_lon.002",
+            "name": "New server 2",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0,
+            "hypothetical": true
+          },
+          {
+            "node_id": "hypothetical.site_lon.003",
+            "name": "New server 3",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0,
+            "hypothetical": true
+          }
+        ]
+      },
+      {
+        "site_id": "site_nyc",
+        "site_name": "NYC",
+        "members": 5,
+        "eligible": 4,
+        "available": 3,
+        "lost": 1,
+        "copies": 2,
+        "effective_copies": 2,
+        "planned_bytes": 14000006,
+        "nodes": [
+          {
+            "node_id": "node_nyc0",
+            "name": "nyc-src",
+            "role": "send_only",
+            "state": "active",
+            "eligible": false,
+            "expected_bytes": 0,
+            "files": 120,
+            "bytes": 7000003,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          },
+          {
+            "node_id": "node_nyc1",
+            "name": "nyc-1",
+            "role": "receive_only",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 120,
+            "bytes": 3500001,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          },
+          {
+            "node_id": "node_nyc2",
+            "name": "nyc-2",
+            "role": "receive_only",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 120,
+            "bytes": 3500002,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          },
+          {
+            "node_id": "node_nyc3",
+            "name": "nyc-3",
+            "role": "read_write",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 120,
+            "bytes": 3500000,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          },
+          {
+            "node_id": "node_nyc4",
+            "name": "nyc-4",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "lost": true,
+            "lost_reason": "offline",
+            "expected_bytes": 0,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0
+          }
+        ]
+      },
+      {
+        "site_id": "site_sin",
+        "site_name": "SIN",
+        "members": 3,
+        "eligible": 3,
+        "available": 3,
+        "lost": 0,
+        "copies": 2,
+        "effective_copies": 2,
+        "planned_bytes": 14000006,
+        "nodes": [
+          {
+            "node_id": "hypothetical.site_sin.001",
+            "name": "New server 1",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0,
+            "hypothetical": true
+          },
+          {
+            "node_id": "hypothetical.site_sin.002",
+            "name": "New server 2",
+            "role": "receive_only",
+            "state": "pending",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 0,
+            "bytes": 0,
+            "pending": 0,
+            "surplus": 0,
+            "hypothetical": true
+          },
+          {
+            "node_id": "node_sin1",
+            "name": "sin-1",
+            "role": "receive_only",
+            "state": "active",
+            "eligible": true,
+            "expected_bytes": 4666668,
+            "files": 120,
+            "bytes": 7000003,
+            "free_bytes": 1099511627776,
+            "pending": 0,
+            "surplus": 0,
+            "reported_at": "2026-12-20T09:00:00Z"
+          }
+        ]
+      }
+    ],
+    "generated_at": "2026-12-20T10:00:00Z"
+  },
+  "scenarios": [
+    {
+      "copies": 0,
+      "mode": "full",
+      "full_bytes": 84000036,
+      "planned_bytes": 77000033,
+      "insufficient_zones": 0,
+      "holders": 11,
+      "zones": [
+        {
+          "site_id": "site_fra",
+          "available": 2,
+          "effective_copies": 2,
+          "planned_bytes": 14000006,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_lon",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 21000009,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_nyc",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 21000009,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_sin",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 21000009,
+          "server_bytes": 7000003
+        }
+      ]
+    },
+    {
+      "copies": 1,
+      "mode": "hashed",
+      "full_bytes": 84000036,
+      "planned_bytes": 28000012,
+      "insufficient_zones": 0,
+      "holders": 4,
+      "zones": [
+        {
+          "site_id": "site_fra",
+          "available": 2,
+          "effective_copies": 1,
+          "planned_bytes": 7000003,
+          "server_bytes": 3500001
+        },
+        {
+          "site_id": "site_lon",
+          "available": 3,
+          "effective_copies": 1,
+          "planned_bytes": 7000003,
+          "server_bytes": 2333334
+        },
+        {
+          "site_id": "site_nyc",
+          "available": 3,
+          "effective_copies": 1,
+          "planned_bytes": 7000003,
+          "server_bytes": 2333334
+        },
+        {
+          "site_id": "site_sin",
+          "available": 3,
+          "effective_copies": 1,
+          "planned_bytes": 7000003,
+          "server_bytes": 2333334
+        }
+      ]
+    },
+    {
+      "copies": 2,
+      "mode": "hashed",
+      "full_bytes": 84000036,
+      "planned_bytes": 56000024,
+      "insufficient_zones": 0,
+      "holders": 8,
+      "zones": [
+        {
+          "site_id": "site_fra",
+          "available": 2,
+          "effective_copies": 2,
+          "planned_bytes": 14000006,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_lon",
+          "available": 3,
+          "effective_copies": 2,
+          "planned_bytes": 14000006,
+          "server_bytes": 4666668
+        },
+        {
+          "site_id": "site_nyc",
+          "available": 3,
+          "effective_copies": 2,
+          "planned_bytes": 14000006,
+          "server_bytes": 4666668
+        },
+        {
+          "site_id": "site_sin",
+          "available": 3,
+          "effective_copies": 2,
+          "planned_bytes": 14000006,
+          "server_bytes": 4666668
+        }
+      ]
+    },
+    {
+      "copies": 3,
+      "mode": "hashed",
+      "full_bytes": 84000036,
+      "planned_bytes": 77000033,
+      "insufficient_zones": 1,
+      "holders": 11,
+      "zones": [
+        {
+          "site_id": "site_fra",
+          "available": 2,
+          "effective_copies": 2,
+          "insufficient": true,
+          "planned_bytes": 14000006,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_lon",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 21000009,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_nyc",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 21000009,
+          "server_bytes": 7000003
+        },
+        {
+          "site_id": "site_sin",
+          "available": 3,
+          "effective_copies": 3,
+          "planned_bytes": 21000009,
+          "server_bytes": 7000003
+        }
+      ]
+    }
+  ]
+}

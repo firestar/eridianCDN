@@ -65,12 +65,12 @@ type KeyProtection struct {
 // member with its digest, so a restore can be validated before anything is
 // written.
 type BackupManifest struct {
-	Schema          string            `json:"schema"`
-	Kind            BackupKind        `json:"kind"`
-	CreatedAt       time.Time         `json:"created_at"`
+	Schema         string            `json:"schema"`
+	Kind           BackupKind        `json:"kind"`
+	CreatedAt      time.Time         `json:"created_at"`
 	EridianVersion string            `json:"eridian_version"`
-	SchemaVersion   int               `json:"schema_version"`
-	Migrations      []SchemaMigration `json:"migrations"`
+	SchemaVersion  int               `json:"schema_version"`
+	Migrations     []SchemaMigration `json:"migrations"`
 	// ClusterCA is the CA public-key pin ("sha256:<hex>", as in invitation
 	// tokens); empty when the controller had no CA yet.
 	ClusterCA string `json:"cluster_ca,omitempty"`
@@ -211,6 +211,13 @@ type NodeUpgrade struct {
 	IndexPresent          bool            `json:"index_present"`
 	IndexVersion          int             `json:"index_version,omitempty"`
 	SupportedIndexVersion int             `json:"supported_index_version"`
+	// Replication state (<data_dir>/node/transfer.db, agent role) and the
+	// pre-upgrade copies (transfer.db.pre-upgrade-v<N>) an older release
+	// can be rolled back onto.
+	TransferStatePresent          bool     `json:"transfer_state_present,omitempty"`
+	TransferStateVersion          int      `json:"transfer_state_version,omitempty"`
+	SupportedTransferStateVersion int      `json:"supported_transfer_state_version,omitempty"`
+	TransferStateCopies           []string `json:"transfer_state_copies,omitempty"`
 }
 
 // String summarises a migration for CLI output.

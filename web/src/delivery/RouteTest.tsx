@@ -25,9 +25,11 @@ import {
   type RouteFiles,
   type RouteTest,
   type RouteTrace,
+  type RouteTestOptions,
   type SimScenario,
   type ZoneRoute,
 } from "./api";
+import { CacheBadge, CacheSessionPanel, cacheOutcome, emptyTally, tallyAdd, type CacheTally } from "./CacheSession";
 import type { DeliveryData } from "./DeliveryPage";
 import { MultiPick } from "./MultiPick";
 import { Facts, formatRate } from "./parts";
@@ -76,6 +78,8 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
   const [live, setLive] = useState(false);
   const [liveTrace, setLiveTrace] = useState<RouteTrace | null>(null);
   const [liveErr, setLiveErr] = useState<ApiError | null>(null);
+  const [tally, setTally] = useState<CacheTally>(emptyTally());
+  const [lastReq, setLastReq] = useState<{ zoneId: string; path: string; opts: RouteTestOptions } | null>(null);
 
   const svcOf = (z: ZoneRoute | undefined) => data.services.find((s) => s.id === z?.service_id);
   /** Switches zone: lookups, picked nodes and the last result belong to the old one. */
@@ -128,11 +132,18 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
     const z = hit?.zone ?? zone;
     if (!z) return;
     const p = slash(hit?.path ?? path);
+    await send(z.id, p, { method, ...(lookup ? { lookupNodeId: lookup } : {}), ...(simulate ? { simulate } : {}) });
+  };
+  /** Runs one test; Send again repeats the last one and the cache tally counts it. */
+  const send = async (zid: string, p: string, opts: RouteTestOptions) => {
     setBusy(true);
     setError(null);
     setLiveTrace(null);
+    setLastReq({ zoneId: zid, path: p, opts });
     try {
-      setResult(await delivery.testRoute(z.id, p, { method, ...(lookup ? { lookupNodeId: lookup } : {}), ...(simulate ? { simulate } : {}) }));
+      const res = await delivery.testRoute(zid, p, opts);
+      setResult(res);
+      setTally((t) => tallyAdd(t, `${zid} ${opts.method ?? "GET"} ${p}`, res, data.services.find((s) => s.id === res.service_id)));
     } catch (err) {
       setError(toApiError(err));
       setResult(null);
@@ -202,7 +213,11 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
                   />
                 )}
               </Field>
-              {zone ? (
+              {zone && svc?.origin.kind === "proxy" ? (
+                <Field label="Path" hint="Proxy service: any path; edges fetch it from the origin or their cache.">
+                  {(p) => <input {...p} value={path} spellCheck={false} onChange={(e) => setPath(e.target.value)} placeholder={`${svc.path_prefix}file`} />}
+                </Field>
+              ) : zone ? (
                 <FilePicker key={zone.id} zone={zone} start={svc?.path_prefix ?? "/"} onPick={(p) => setPath(p)} />
               ) : (
                 <Field label="File" hint="Choose a zone.">
@@ -261,15 +276,28 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
           <InlineError error={error} />
         </Card>
       )}
+      {result && lastReq && result.edge ? (
+        <CacheSessionPanel t={tally} busy={busy} onSend={() => void send(lastReq.zoneId, lastReq.path, lastReq.opts)} onReset={() => setTally(emptyTally(tally.key))} />
+      ) : null}
       {result ? (
-        <Result r={result} labels={labels} live={live} onLive={setLive} liveTrace={liveTrace} liveErr={liveErr} lookupName={lookupName} zone={data.zones.find((z) => z.id === result.zone_id)} />
+        <Result
+          r={result}
+          labels={labels}
+          live={live}
+          onLive={setLive}
+          liveTrace={liveTrace}
+          liveErr={liveErr}
+          lookupName={lookupName}
+          zone={data.zones.find((z) => z.id === result.zone_id)}
+          svc={data.services.find((s) => s.id === result.service_id)}
+        />
       ) : null}
     </div>
   );
 }
 
 /** Browses the zone's files from a lookup's replica index. */
-function FilePicker({ zone, start, onPick }: { zone: ZoneRoute; start: string; onPick: (path: string) => void }) {
+export function FilePicker({ zone, start, onPick }: { zone: ZoneRoute; start: string; onPick: (path: string) => void }) {
   const [dir, setDir] = useState(start.endsWith("/") ? start : `${start}/`);
   const [list, setList] = useState<RouteFiles | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
@@ -344,6 +372,7 @@ function Result({
   liveErr,
   lookupName,
   zone,
+  svc,
 }: {
   r: RouteTest;
   labels: Labels;
@@ -353,6 +382,7 @@ function Result({
   liveErr: ApiError | null;
   lookupName: (id: string) => string;
   zone: ZoneRoute | undefined;
+  svc?: DeliveryService;
 }) {
   const o = outcomeText[r.outcome];
   const t = r.trace;
@@ -362,6 +392,7 @@ function Result({
   const local = (t?.candidates ?? []).filter((c) => !c.fallback);
   const localReady = local.filter((c) => c.eligible).length;
   const siteName = labels.siteName(zone?.site_id);
+  const proxyOrigin = svc?.origin.kind === "proxy";
   const failed = r.simulation
     ? r.simulation.scenario === "site_unavailable"
       ? `Every edge of ${siteName}`
@@ -411,9 +442,9 @@ function Result({
             },
             r.simulation && { label: "Failed for this request only", value: failed, tone: "warn" as const },
             t && { label: "Strategy", value: strategyLabel(t.strategy) },
-            t && { label: "Resolved file", value: t.key || "—", mono: true },
+            t && { label: proxyOrigin ? "Request path" : "Resolved file", value: t.key || "—", mono: true },
             t && {
-              label: `File replicas in ${siteName}`,
+              label: proxyOrigin ? `Edges ready in ${siteName} (proxy origin, no replica index)` : `File replicas in ${siteName}`,
               value: `${localReady} ready · ${local.length - localReady} not ready`,
               tone: localReady ? undefined : ("warn" as const),
             },
@@ -450,7 +481,7 @@ function Result({
                 <InlineError error={liveErr} />
               </div>
             ) : null}
-            <Candidates list={list} labels={labels} />
+            <Candidates list={list} labels={labels} proxy={proxyOrigin} />
           </>
         ) : (
           <div className="ui-card-body">
@@ -500,7 +531,16 @@ function Result({
       <Card
         title="4 · Final response"
         level={3}
-        actions={e ? <StatusBadge tone={edgeOk ? "good" : "bad"}>{e.status !== undefined ? `${e.status} · ${edgeOk ? "OK" : "Failed"}` : "No response"}</StatusBadge> : <StatusBadge tone="muted">Not requested</StatusBadge>}
+        actions={
+          e ? (
+            <>
+              <StatusBadge tone={edgeOk ? "good" : "bad"}>{e.status !== undefined ? `${e.status} · ${edgeOk ? "OK" : "Failed"}` : "No response"}</StatusBadge>
+              <CacheBadge o={cacheOutcome(r, svc)} />
+            </>
+          ) : (
+            <StatusBadge tone="muted">Not requested</StatusBadge>
+          )
+        }
       >
         {e ? (
           <>
@@ -610,7 +650,16 @@ export function utilization(c: Pick<RouteCandidate, "bytes_per_second" | "capaci
 
 const order = (c: RouteCandidate) => (c.selected ? 0 : c.eligible ? 1 : c.reason === "fallback_not_needed" ? 3 : 2);
 
-function Candidates({ list, labels }: { list: RouteCandidate[]; labels: Labels }) {
+/** Shown in replica-index columns for proxy routes: lookup consults no replica index there. */
+export const PROXY_NA = "n/a (proxy)";
+
+/** "Holds file" cell text; proxy routes have no replica index, so the lookup's holds_file=true is not meaningful. */
+export function holdsFileText(c: Pick<RouteCandidate, "holds_file">, proxy: boolean): string {
+  if (proxy) return PROXY_NA;
+  return c.holds_file ? "Yes" : "No";
+}
+
+function Candidates({ list, labels, proxy = false }: { list: RouteCandidate[]; labels: Labels; proxy?: boolean }) {
   if (list.length === 0)
     return (
       <div className="ui-card-body">
@@ -669,8 +718,8 @@ function Candidates({ list, labels }: { list: RouteCandidate[]; labels: Labels }
                       </span>
                     )}
                   </td>
-                  <td data-label="Holds file">{c.holds_file ? "Yes" : "No"}</td>
-                  <td data-label="Index age">{age(c.index_age_ms)}</td>
+                  <td data-label="Holds file">{holdsFileText(c, proxy)}</td>
+                  <td data-label="Index age">{proxy ? PROXY_NA : age(c.index_age_ms)}</td>
                   <td data-label="Status age">{age(c.health_age_ms)}</td>
                   <td data-label="Load" className="small">
                     {c.health_age_ms >= 0 ? (

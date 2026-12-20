@@ -131,10 +131,13 @@ export interface ReviewDialogProps {
   onConfirm: () => void;
   onClose: () => void;
   size?: "md" | "lg";
+  /** Confirm is not allowed yet (e.g. an acknowledgement in impact is unticked): the button stays focusable but does nothing. */
+  blocked?: boolean;
 }
 
 /** Review step before a change is applied: before → after per setting, impact, then confirm. */
-export function ReviewDialog({ open, title, changes, impact, confirmLabel, danger, busy, error, onConfirm, onClose, size }: ReviewDialogProps) {
+export function ReviewDialog({ open, title, changes, impact, confirmLabel, danger, busy, error, onConfirm, onClose, size, blocked }: ReviewDialogProps) {
+  const inert = busy || blocked;
   return (
     <Dialog
       open={open}
@@ -149,7 +152,7 @@ export function ReviewDialog({ open, title, changes, impact, confirmLabel, dange
           <button type="button" onClick={busy ? undefined : onClose} aria-disabled={busy || undefined}>
             Cancel
           </button>
-          <button type="button" className={danger ? "danger" : "primary"} onClick={busy ? undefined : onConfirm} aria-disabled={busy || undefined} aria-busy={busy || undefined}>
+          <button type="button" className={danger ? "danger" : "primary"} onClick={inert ? undefined : onConfirm} aria-disabled={inert || undefined} aria-busy={busy || undefined}>
             {busy ? <span className="spinner" aria-hidden="true" /> : null}
             {confirmLabel}
           </button>

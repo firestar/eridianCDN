@@ -181,6 +181,9 @@ type ShareMemberStatus struct {
 	ReportedAt *time.Time `json:"reported_at,omitempty"`
 	// ReportedRevision is the membership revision the report is about.
 	ReportedRevision uint64 `json:"reported_revision,omitempty"`
+	// Writable / WritableRoot as reported (card ST2; ShareReport).
+	Writable     *bool  `json:"writable,omitempty"`
+	WritableRoot string `json:"writable_root,omitempty"`
 }
 
 // ShareMember places a share on a node (eridian.share_member/v1,
@@ -288,10 +291,29 @@ type ShareReport struct {
 	VersionCount  int                 `json:"version_count,omitempty"`
 	RetainedBytes int64               `json:"retained_bytes,omitempty"`
 	ActionResults []ShareActionResult `json:"action_results,omitempty"`
+	// FileVersions (PG3): this member's current version of the paths that
+	// matter most (open conflicts and their copies, retained paths, then
+	// the most recently changed), at most MaxReportedFileVersions. All
+	// roles report them. Omitted by older agents.
+	FileVersions []FileVersion `json:"file_versions,omitempty"`
 	// ReceivedBytes are payload bytes this member received for the share
 	// since the agent's boot (cumulative; v25 console transfer rate).
 	// Omitted by older agents.
 	ReceivedBytes *uint64 `json:"received_bytes,omitempty"`
+	// IndexSeq is this member's index change sequence for the share: it
+	// grows by one with every change the index records (PG7 catch-up:
+	// receivers compare it with the sequence they applied). All roles
+	// report it. Omitted by older agents.
+	IndexSeq uint64 `json:"index_seq,omitempty"`
+	// Catchup (PG7): a receiving member's remaining work, staged chunks
+	// and transfers in progress. Omitted by older agents and senders.
+	Catchup *ShareCatchup `json:"catchup,omitempty"`
+	// Writable (card ST2): whether the folder's mount is read-write for
+	// the agent process (Linux; systemd ReadWritePaths); WritableRoot is
+	// that mount point. Absent when unknown (other platforms, older
+	// agents). The console warns when false: writes fail with EROFS.
+	Writable     *bool  `json:"writable,omitempty"`
+	WritableRoot string `json:"writable_root,omitempty"`
 }
 
 // ---- validation ----
@@ -650,6 +672,11 @@ func validateShareReports(reports []ShareReport) error {
 		}
 		if r.Files < 0 || r.Bytes < 0 || r.Pending < 0 || r.Surplus < 0 {
 			return NewError(CodeInvalidArgument, "files, bytes, pending and surplus must be >= 0").WithField(f + ".files")
+		}
+		if r.Catchup != nil {
+			if err := r.Catchup.Validate(f + ".catchup"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -23,6 +23,9 @@ const (
 	SchemaStoredCredentialRotation = "eridian.stored_credential_rotation/v1"
 	SchemaStoredCredentialTest     = "eridian.stored_credential_test/v1"
 	SchemaCredentialCheck          = "eridian.credential_check/v1"
+	// v32: non-secret settings kept inside the sealed data.
+	SchemaCredentialOptions       = "eridian.credential_options/v1"
+	SchemaCredentialOptionsUpdate = "eridian.credential_options_update/v1"
 )
 
 // ResourceStoredCredential is the metadata resource (ID scred_...).
@@ -50,8 +53,52 @@ type StoredCredential struct {
 	CreatedBy string     `json:"created_by"`
 	CreatedAt time.Time  `json:"created_at"`
 	RotatedAt *time.Time `json:"rotated_at,omitempty"`
+	// OptionsUpdatedAt is the last change of the entry's non-secret
+	// options (v32; PATCH /api/v1/credentials/{id}/options).
+	OptionsUpdatedAt *time.Time `json:"options_updated_at,omitempty"`
 	// UsedBy counts consumer resources referencing the entry (derived).
 	UsedBy int `json:"used_by"`
+}
+
+// CredentialOptions are the non-secret settings stored inside an entry's
+// sealed data (v32; GET/PATCH /api/v1/credentials/{id}/options). Options
+// is kind-specific (cloud.azure: CloudAzureOptions) and never carries
+// secret fields. Revision is the entry's revision (ETag).
+type CredentialOptions struct {
+	Schema           string          `json:"schema"`
+	ID               string          `json:"id"`
+	Kind             string          `json:"kind"`
+	Revision         uint64          `json:"revision"`
+	Options          json.RawMessage `json:"options"`
+	OptionsUpdatedAt *time.Time      `json:"options_updated_at,omitempty"`
+	// Changed names the options an update changed (update replies only).
+	Changed []string `json:"changed,omitempty"`
+}
+
+// CredentialOptionsUpdate merges options into an entry without its secret
+// (PATCH /api/v1/credentials/{id}/options, If-Match). Fields present in
+// Options replace the stored value; absent fields stay. Secret fields are
+// refused. No re-authentication: nothing secret is read or written by the
+// caller.
+type CredentialOptionsUpdate struct {
+	Schema  string          `json:"schema"`
+	Options json.RawMessage `json:"options"`
+}
+
+// Validate checks CredentialOptionsUpdate invariants (not the options,
+// which are the kind's).
+func (r *CredentialOptionsUpdate) Validate() error {
+	if err := CheckSchema(r.Schema, SchemaCredentialOptionsUpdate); err != nil {
+		return err
+	}
+	t := bytes.TrimSpace(r.Options)
+	if len(t) == 0 || t[0] != '{' || !json.Valid(t) {
+		return NewError(CodeInvalidArgument, "options must be a JSON object").WithField("options")
+	}
+	if len(t) > MaxStoredCredentialData {
+		return NewError(CodeInvalidArgument, "options are larger than 32 KiB").WithField("options")
+	}
+	return nil
 }
 
 // CredentialReauth confirms the signed-in user for create and rotate:
@@ -141,6 +188,13 @@ type CredentialCheck struct {
 	OK        bool      `json:"ok"`
 	Account   string    `json:"account,omitempty"`
 	Missing   []string  `json:"missing,omitempty"`
-	ErrorCode Code      `json:"error_code,omitempty"`
-	Error     string    `json:"error,omitempty"`
+	// Unverified lists permissions the check could not confirm (v30).
+	Unverified []string `json:"unverified,omitempty"`
+	ErrorCode  Code     `json:"error_code,omitempty"`
+	Error      string   `json:"error,omitempty"`
+	// Field names the data field a failure is about ("data.regions" ...;
+	// v28) so forms can show it next to the input.
+	Field string `json:"field,omitempty"`
+	// Help adds per-item guidance to Missing entries (v28).
+	Help []CloudAccessHelp `json:"help,omitempty"`
 }

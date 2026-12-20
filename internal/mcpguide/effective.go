@@ -95,6 +95,7 @@ func (g *Guide) Effective(raw []byte, roleOverride []apiv1.Role) (*EffectiveRepo
 	}
 	rep.Notes = []string{
 		"Cluster-wide peer transport settings (transport.*) and per-group/per-server agent settings (agent_settings.*) are stored by the controller and replace some of these values on approved nodes at runtime; see the overridden_by keys.",
+		"Runtime settings (settings.*) are managed in the console, API and MCP: file keys they name in overridden_by are imported once and are seeds only afterwards.",
 		"Configuration file changes take effect after a service restart, except certificate files (reloaded automatically) and credential files (read on each use).",
 		"Secret references (key, password and credential files) are reported only as set or unset; their paths and content are withheld.",
 	}
@@ -161,6 +162,14 @@ func (g *Guide) effectiveValue(k ConfigKey, doc map[string]any, cfg *config.Conf
 			if k.DefaultNote != "" {
 				ev.Note = k.DefaultNote
 			}
+		}
+	}
+	for _, o := range k.OverriddenBy {
+		// Runtime settings (card ST1): the file value is a seed only, shadowed
+		// by the cluster setting once imported.
+		if strings.HasPrefix(o, "settings.") && present {
+			ev.Note = "seed only: imported once into the cluster setting " + o +
+				" on the first controller start after upgrade; the console/API value wins afterwards (shadowed)"
 		}
 	}
 	if len(k.OverriddenBy) > 0 && ev.Note == "" {

@@ -58,8 +58,16 @@ type Kind struct {
 	// Rotated runs after a rotation is committed.
 	Rotated func(ctx context.Context, actor apiv1.Actor, e apiv1.StoredCredential, chk apiv1.CredentialCheck)
 	// UsedBy counts consumer resources referencing id; delete is refused
-	// while it is > 0.
 	UsedBy func(r *store.ReadTx, id string) (int, error)
+	// Options returns the non-secret settings kept in data (v32); nil when
+	// the kind has none. Must never return secret fields.
+	Options func(data []byte) (json.RawMessage, error)
+	// MergeOptions applies a patch of non-secret settings to data, refusing
+	// secret or unknown fields, re-validates and returns the new data and
+	// the names of the options that changed.
+	MergeOptions func(data []byte, patch json.RawMessage) ([]byte, []string, error)
+	// OptionsChanged runs after an options update is committed.
+	OptionsChanged func(ctx context.Context, actor apiv1.Actor, e apiv1.StoredCredential, changed []string)
 }
 
 // Options configure the Service.
@@ -311,6 +319,8 @@ type doc struct {
 	CreatedBy string     `json:"created_by"`
 	CreatedAt time.Time  `json:"created_at"`
 	RotatedAt *time.Time `json:"rotated_at,omitempty"`
+	// OptionsUpdatedAt: v32.
+	OptionsUpdatedAt *time.Time `json:"options_updated_at,omitempty"`
 }
 
 func decode(res store.Resource) (apiv1.StoredCredential, error) {
@@ -319,11 +329,12 @@ func decode(res store.Resource) (apiv1.StoredCredential, error) {
 		return apiv1.StoredCredential{}, apiv1.Wrap(apiv1.CodeInternal, err, "decode stored credential")
 	}
 	return apiv1.StoredCredential{Schema: apiv1.SchemaStoredCredential, ID: res.ID, Revision: res.Revision, Kind: d.Kind,
-		Name: d.Name, CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt, RotatedAt: d.RotatedAt}, nil
+		Name: d.Name, CreatedBy: d.CreatedBy, CreatedAt: d.CreatedAt, RotatedAt: d.RotatedAt, OptionsUpdatedAt: d.OptionsUpdatedAt}, nil
 }
 
 func encode(e apiv1.StoredCredential) json.RawMessage {
-	return mustJSON(doc{Kind: e.Kind, Name: e.Name, CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt, RotatedAt: e.RotatedAt})
+	return mustJSON(doc{Kind: e.Kind, Name: e.Name, CreatedBy: e.CreatedBy, CreatedAt: e.CreatedAt, RotatedAt: e.RotatedAt,
+		OptionsUpdatedAt: e.OptionsUpdatedAt})
 }
 
 // Lookup returns the entry id inside a read transaction (found=false when
@@ -441,6 +452,13 @@ func (s *Service) Read(ctx context.Context, id, kind string) ([]byte, error) {
 	if e.Kind != kind {
 		return nil, precondition("credential_kind", "stored credential %s is of kind %s, not %s", id, e.Kind, kind)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.readLocked(id, kind)
+}
+
+// readLocked opens id's secret file (s.mu held).
+func (s *Service) readLocked(id, kind string) ([]byte, error) {
 	fi, err := os.Stat(s.path(id))
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil, precondition("credential_unreadable", "stored credential %s has no secret file on this controller", id)
@@ -452,9 +470,7 @@ func (s *Service) Read(ctx context.Context, id, kind string) ([]byte, error) {
 	if err != nil {
 		return nil, precondition("credential_unreadable", "secret file of %s is not readable", id)
 	}
-	s.mu.Lock()
 	key, err := s.masterKey(false)
-	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +479,137 @@ func (s *Service) Read(ctx context.Context, id, kind string) ([]byte, error) {
 		return nil, precondition("credential_unreadable", "secret file of %s does not decrypt with this controller's master key", id)
 	}
 	return pt, nil
+}
+
+// ---- options (v32) ----
+
+// optionsKind returns e's kind when it has options.
+func (s *Service) optionsKind(e apiv1.StoredCredential) (Kind, error) {
+	k, err := s.kind(e.Kind)
+	if err != nil {
+		return k, err
+	}
+	if k.Options == nil || k.MergeOptions == nil {
+		return k, precondition("no_options", "credentials of kind %s have no editable options; use Rotate credentials", e.Kind)
+	}
+	return k, nil
+}
+
+func optionsOf(e apiv1.StoredCredential, opts json.RawMessage) apiv1.CredentialOptions {
+	return apiv1.CredentialOptions{Schema: apiv1.SchemaCredentialOptions, ID: e.ID, Kind: e.Kind, Revision: e.Revision,
+		Options: opts, OptionsUpdatedAt: e.OptionsUpdatedAt}
+}
+
+// Options returns entry id's non-secret settings.
+func (s *Service) Options(ctx context.Context, id string) (apiv1.CredentialOptions, error) {
+	if err := s.enabled(); err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	e, err := s.Get(ctx, id)
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	k, err := s.optionsKind(e)
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	s.mu.Lock()
+	pt, err := s.readLocked(id, e.Kind)
+	s.mu.Unlock()
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	opts, err := k.Options(pt)
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	return optionsOf(e, opts), nil
+}
+
+// UpdateOptions merges patch (non-secret settings) into entry id's sealed
+// data without the caller seeing or sending the secret; expected is the
+// entry's current revision (If-Match). Not limited to users (API
+// credentials, MCP): no secret passes. An update that changes nothing
+// writes nothing. The previous file is restored if the metadata write
+// fails.
+func (s *Service) UpdateOptions(ctx context.Context, actor apiv1.Actor, id string, expected uint64, patch json.RawMessage) (apiv1.CredentialOptions, error) {
+	if err := s.enabled(); err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	e, err := s.Get(ctx, id)
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	if err := apiv1.CheckRevision(apiv1.ResourceStoredCredential, id, expected, e.Revision); err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	k, err := s.optionsKind(e)
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	st, err := s.store()
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	// commit merges and writes under s.mu; hooks run after it is released.
+	commit := func() ([]byte, []string, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		old, err := s.readLocked(id, e.Kind)
+		if err != nil {
+			return nil, nil, err
+		}
+		pt, changed, err := k.MergeOptions(old, patch)
+		if err != nil || len(changed) == 0 {
+			return old, nil, err
+		}
+		oldBlob, oerr := os.ReadFile(s.path(id))
+		if err := s.writeSealed(id, e.Kind, pt); err != nil {
+			return nil, nil, err
+		}
+		err = st.Update(ctx, func(tx *store.Tx) error {
+			res, err := tx.Get(apiv1.ResourceStoredCredential, id)
+			if err != nil {
+				return err
+			}
+			cur, err := decode(res)
+			if err != nil {
+				return err
+			}
+			now := tx.Now()
+			cur.OptionsUpdatedAt = &now
+			rev, err := tx.Update(apiv1.ResourceStoredCredential, id, e.Revision, encode(cur), store.Change{Actor: actor,
+				Summary: "credential options updated", EventData: mustJSON(map[string]any{"kind": cur.Kind, "name": cur.Name, "changed": changed})})
+			if err != nil {
+				return err
+			}
+			e, e.Revision = cur, rev.Number
+			return nil
+		})
+		if err != nil {
+			if oerr == nil {
+				if rerr := writeAtomic(s.opts.Dir, id+FileExt, oldBlob, false); rerr != nil {
+					s.log.Error("restore of previous stored credential failed", "id", id, "err", rerr)
+				}
+			}
+			return nil, nil, err
+		}
+		return pt, changed, nil
+	}
+	pt, changed, err := commit()
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	if len(changed) > 0 && k.OptionsChanged != nil {
+		k.OptionsChanged(ctx, actor, e, changed)
+	}
+	opts, err := k.Options(pt)
+	if err != nil {
+		return apiv1.CredentialOptions{}, err
+	}
+	out := optionsOf(e, opts)
+	out.Changed = changed
+	return out, nil
 }
 
 // ---- writes ----
@@ -483,7 +630,12 @@ func event(typ string, actor apiv1.Actor, id string, data map[string]any) apiv1.
 }
 
 func checkError(c apiv1.CredentialCheck) error {
-	return apiv1.Errorf(apiv1.CodeFailedPrecondition, "credential check failed: %s", c.Error).
+	msg := c.Error
+	if len(c.Missing) > 0 {
+		// The check message only counts missing items (v28); name them.
+		msg += ": " + strings.Join(c.Missing, ", ")
+	}
+	return apiv1.Errorf(apiv1.CodeFailedPrecondition, "credential check failed: %s", msg).
 		WithDetail("reason", "check_failed").WithDetail("check_code", string(c.ErrorCode))
 }
 

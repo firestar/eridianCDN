@@ -99,6 +99,7 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	}
 	ns.peerMode, ns.modeKnown = pm, true
 	ns.nodeActions = hb.HasCapability(apiv1.CapabilityNodeActions)
+	ns.listenProbe = hb.HasCapability(apiv1.CapabilityListenProbe)
 	ns.shares = make(map[string]apiv1.ShareReport, len(hb.Shares))
 	for _, r := range hb.Shares {
 		ns.shares[r.ShareID] = r
@@ -149,6 +150,18 @@ func (s *Service) ShareReports(id string) (map[string]apiv1.ShareReport, time.Ti
 	return out, ns.lastHB
 }
 
+// Connectivity returns node id's live connectivity and last heartbeat
+// (PG7 catch-up; unknown and zero when it never reported).
+func (s *Service) Connectivity(id string) (apiv1.Connectivity, time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ns := s.nodes[id]
+	if ns == nil || ns.conn == "" {
+		return apiv1.ConnUnknown, time.Time{}
+	}
+	return ns.conn, ns.lastHB
+}
+
 // Exchange handles one control request from authenticated node n: it
 // records the heartbeat, then returns the node's desired revision, with the
 // snapshot when the node has not applied it. While nothing changes it waits
@@ -166,9 +179,15 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 	evs := s.observeLocked(n, hb, now)
 	missing := s.nodes[n.ID].snap == nil
 	usage := deliveredUsage(s.nodes[n.ID].snap, hb.Usage)
+	cfg := s.nodes[n.ID].observeConfigLocked(hb)
 	s.mu.Unlock()
 	if s.modeDirty.Load() {
 		s.Notify() // rebuild in the node's new peer delivery mode
+	}
+	// Card ST3: a changed configuration-file report (file seeds to import
+	// once, legacy roots, certificate files, origin credential names).
+	if cfg != nil && s.opts.ConfigReported != nil {
+		s.opts.ConfigReported(ctx, n.ID, *cfg)
 	}
 	if hb.Telemetry != nil && s.opts.Telemetry != nil {
 		s.opts.Telemetry(n, hb, now)
@@ -238,10 +257,22 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 	if snap == nil {
 		return apiv1.ControlResponse{}, apiv1.NewError(apiv1.CodeUnavailable, "cluster snapshot not built yet")
 	}
+	// Listener probe requests (ST5 follow-up) for agents that run them.
+	probes := func() []apiv1.ListenProbeRequest {
+		if s.opts.ListenProbes == nil || !hb.HasCapability(apiv1.CapabilityListenProbe) {
+			return nil
+		}
+		ps := s.opts.ListenProbes(n.ID)
+		if len(ps) > apiv1.MaxListenProbes {
+			ps = ps[:apiv1.MaxListenProbes]
+		}
+		return ps
+	}
+	lprobes := probes()
 	// Hold the poll only while the agent is current (snapshot and peer
-	// sets) and knows this boot (an agent that has not seen this
-	// controller learns of the restart at once).
-	if snap.Revision == hb.AppliedRevision && len(peers) == 0 && hb.ControllerBoot == s.boot && wait > 0 {
+	// sets), has no probe to run and knows this boot (an agent that has
+	// not seen this controller learns of the restart at once).
+	if snap.Revision == hb.AppliedRevision && len(peers) == 0 && len(lprobes) == 0 && hb.ControllerBoot == s.boot && wait > 0 {
 		t := time.NewTimer(wait)
 		select {
 		case <-wake:
@@ -257,11 +288,12 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		snap = s.nodes[n.ID].snap
 		peers = s.peerUpdatesLocked(snap, hb.PeerSets)
 		s.mu.Unlock()
+		lprobes = probes()
 	}
 	resp := apiv1.ControlResponse{
 		Schema: apiv1.SchemaControl, NodeID: n.ID, ControllerBoot: s.boot, Time: s.now(),
 		Revision: snap.Revision, HeartbeatSeconds: int(s.opts.Heartbeat / time.Second),
-		StaleAfterSeconds: int(s.opts.StaleAfter / time.Second), PeerSets: peers,
+		StaleAfterSeconds: int(s.opts.StaleAfter / time.Second), PeerSets: peers, ListenProbes: lprobes,
 	}
 	if resp.HeartbeatSeconds < 1 {
 		resp.HeartbeatSeconds = 1

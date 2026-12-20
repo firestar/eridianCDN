@@ -1,0 +1,21 @@
+{
+  "schema": "eridian.route_test_request/v1",
+  "path": "/share/test/logo.png",
+  "simulate": {
+    "scenario": "combined",
+    "down_site_ids": [
+      "site_08000000000000000000000008",
+      "site_1g00000000000000000000001g"
+    ],
+    "offline_edge_ids": [
+      "node_04000000000000000000000004"
+    ],
+    "stale_edge_ids": [
+      "node_0c00000000000000000000000c"
+    ],
+    "offline_lookup_ids": [
+      "node_18000000000000000000000018"
+    ]
+  },
+  "trace_only": true
+}

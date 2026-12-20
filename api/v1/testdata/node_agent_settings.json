@@ -39,5 +39,14 @@
     "scan_interval_minutes": "node"
   },
   "state": "applied",
-  "heartbeat_limit_seconds": 25
+  "heartbeat_limit_seconds": 25,
+  "cluster": {
+    "schema": "",
+    "revision": 0
+  },
+  "values": null,
+  "value_sources": null,
+  "file": {
+    "reported": false
+  }
 }

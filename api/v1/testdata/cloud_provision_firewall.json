@@ -1,0 +1,117 @@
+{
+  "schema": "eridian.cloud_provision/v1",
+  "id": "cprv_0123456789abcdefghjkmnpqr0",
+  "revision": 9,
+  "account_id": "cacct_0123456789abcdefghjkmnpqr0",
+  "provider": "aws",
+  "region": "us-west-1",
+  "image": "ami-0abc",
+  "size": "t3.medium",
+  "network": "vpc-edge",
+  "disk_gib": 128,
+  "quantity": 2,
+  "name_prefix": "sfo-cloud",
+  "placement": {
+    "site_id": "site_0123456789abcdefghjkmnpqr0",
+    "group_ids": [
+      "grp_0123456789abcdefghjkmnpqr0"
+    ]
+  },
+  "shares": [
+    {
+      "share_id": "share_0123456789abcdefghjkmnpqr0",
+      "role": "receive_only",
+      "path": "/srv/web-assets"
+    }
+  ],
+  "roles": [
+    "agent",
+    "edge"
+  ],
+  "estimate": {
+    "schema": "eridian.cloud_estimate/v1",
+    "account_id": "cacct_0123456789abcdefghjkmnpqr0",
+    "provider": "aws",
+    "currency": "USD",
+    "quantity": 2,
+    "compute_usd_micros": 32000000,
+    "disk_usd_micros": 10240000,
+    "per_server_usd_micros": 42240000,
+    "monthly_usd_micros": 84480000,
+    "note": "list prices per month, excluding traffic, taxes and discounts"
+  },
+  "firewall": {
+    "entries": [
+      {
+        "name": "eridian-nodes-agent",
+        "kind": "security_group",
+        "action": "reuse",
+        "protocol": "tcp",
+        "ports": [
+          7401
+        ],
+        "sources": [
+          "10.0.0.0/8"
+        ],
+        "roles": [
+          "agent"
+        ],
+        "scope": "vpc vpc-0abc",
+        "note": "existing group sg-0a1 is used as it is"
+      },
+      {
+        "name": "eridian-nodes-edge",
+        "kind": "security_group",
+        "action": "create",
+        "protocol": "tcp",
+        "ports": [
+          7403
+        ],
+        "sources": [
+          "0.0.0.0/0",
+          "::/0"
+        ],
+        "public": true,
+        "roles": [
+          "edge"
+        ],
+        "scope": "vpc vpc-0abc"
+      }
+    ],
+    "lifetime": "kept"
+  },
+  "state": "running",
+  "step": "attempt 1 of 3",
+  "attempts": 1,
+  "max_attempts": 3,
+  "job_id": "job_0123456789abcdefghjkmnpqr0",
+  "servers": [
+    {
+      "index": 1,
+      "name": "sfo-cloud-01",
+      "state": "enrolled",
+      "instance_id": "i-0a1",
+      "address": "198.51.100.7",
+      "invitation_id": "inv_0123456789abcdefghjkmnpqr0",
+      "boot_started_at": "2026-12-18T09:31:00Z",
+      "node_id": "node_0123456789abcdefghjkmnpqr0",
+      "fingerprint": "sha256:ab0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd",
+      "membership": "pending",
+      "delivery": "held",
+      "setup": "applied"
+    },
+    {
+      "index": 2,
+      "name": "sfo-cloud-02",
+      "generation": 1,
+      "state": "booting",
+      "instance_id": "i-0a2",
+      "invitation_id": "inv_1123456789abcdefghjkmnpqr0",
+      "boot_started_at": "2026-12-18T09:31:00Z"
+    }
+  ],
+  "idempotency_key": "console-7f3a",
+  "created_by": "usr_0123456789abcdefghjkmnpqr0",
+  "created_at": "2026-12-18T09:31:00Z",
+  "updated_at": "2026-12-18T09:31:00Z"
+}

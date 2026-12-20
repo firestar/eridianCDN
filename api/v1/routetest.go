@@ -179,6 +179,10 @@ type RouteTrace struct {
 	// Simulated: the lookup applied the request's failure simulation (a
 	// lookup that does not know simulations leaves it false).
 	Simulated bool `json:"simulated,omitempty"`
+	// SimVersion is the simulation claim version the lookup applied
+	// (RouteSimVersion; 0: a card-29 lookup that knows single scenarios
+	// only). Combined simulations need RouteSimVersion.
+	SimVersion int `json:"sim_version,omitempty"`
 }
 
 // Route file listings (card 29): the console offers the files a zone can
@@ -312,11 +316,21 @@ const (
 	// not answer; another lookup of the zone is asked, as a client
 	// resolving the zone hostname to several lookups would.
 	SimLookupOffline SimScenario = "lookup_offline"
+	// SimCombined (card PG2): several failures at once, named explicitly
+	// in RouteSimulation's down_site_ids, offline_edge_ids,
+	// stale_edge_ids and offline_lookup_ids (no defaults, node_ids
+	// unused). Needs a lookup that applies RouteSimVersion claims.
+	SimCombined SimScenario = "combined"
 )
+
+// RouteSimVersion is the simulation claim version a current lookup
+// applies (echoed in RouteTrace.sim_version): 2 adds down sites (any
+// site, not only the route's own) and combined failure sets.
+const RouteSimVersion = 2
 
 // Valid reports whether s is a known scenario.
 func (s SimScenario) Valid() bool {
-	return s == SimEdgeOffline || s == SimEdgeStale || s == SimSiteUnavailable || s == SimLookupOffline
+	return s == SimEdgeOffline || s == SimEdgeStale || s == SimSiteUnavailable || s == SimLookupOffline || s == SimCombined
 }
 
 // RouteSimulation describes a simulated failure. On results NodeIDs are
@@ -324,10 +338,26 @@ func (s SimScenario) Valid() bool {
 type RouteSimulation struct {
 	Scenario SimScenario `json:"scenario"`
 	NodeIDs  []string    `json:"node_ids,omitempty"`
+	// Combined failure sets (scenario combined only). DownSiteIDs: every
+	// edge of these sites is offline (a site the route does not consult
+	// changes nothing: a lookup tries its own site and one fallback site
+	// only). OfflineEdgeIDs answer no status probes; StaleEdgeIDs' replica
+	// indexes expired; OfflineLookupIDs do not answer, so another lookup
+	// of the zone is asked.
+	DownSiteIDs      []string `json:"down_site_ids,omitempty"`
+	OfflineEdgeIDs   []string `json:"offline_edge_ids,omitempty"`
+	StaleEdgeIDs     []string `json:"stale_edge_ids,omitempty"`
+	OfflineLookupIDs []string `json:"offline_lookup_ids,omitempty"`
 }
 
-// MaxSimNodes bounds RouteSimulation.NodeIDs.
+// MaxSimNodes bounds RouteSimulation.NodeIDs (and each combined list).
 const MaxSimNodes = 64
+
+// MaxSimSites bounds RouteSimulation.DownSiteIDs.
+const MaxSimSites = 64
+
+// Combined reports whether s names combined failure sets.
+func (s *RouteSimulation) Combined() bool { return s != nil && s.Scenario == SimCombined }
 
 func (s *RouteSimulation) validate() error {
 	if s == nil {
@@ -336,10 +366,32 @@ func (s *RouteSimulation) validate() error {
 	if !s.Scenario.Valid() {
 		return Errorf(CodeInvalidArgument, "unknown scenario %q", s.Scenario).WithField("simulate.scenario")
 	}
-	if s.Scenario == SimSiteUnavailable && len(s.NodeIDs) > 0 {
-		return NewError(CodeInvalidArgument, "site_unavailable fails every edge of the zone's site; omit node_ids").WithField("simulate.node_ids")
+	sets := len(s.DownSiteIDs) + len(s.OfflineEdgeIDs) + len(s.StaleEdgeIDs) + len(s.OfflineLookupIDs)
+	if s.Scenario != SimCombined {
+		if sets > 0 {
+			return NewError(CodeInvalidArgument, "down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids need scenario combined").WithField("simulate.scenario")
+		}
+		if s.Scenario == SimSiteUnavailable && len(s.NodeIDs) > 0 {
+			return NewError(CodeInvalidArgument, "site_unavailable fails every edge of the zone's site; omit node_ids").WithField("simulate.node_ids")
+		}
+		return validateIDList(s.NodeIDs, PrefixNode, "simulate.node_ids", MaxSimNodes)
 	}
-	return validateIDList(s.NodeIDs, PrefixNode, "simulate.node_ids", MaxSimNodes)
+	if len(s.NodeIDs) > 0 {
+		return NewError(CodeInvalidArgument, "combined names its failures in down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids; omit node_ids").WithField("simulate.node_ids")
+	}
+	if sets == 0 {
+		return NewError(CodeInvalidArgument, "combined needs at least one down site, offline or stale edge, or offline lookup").WithField("simulate")
+	}
+	if err := validateIDList(s.DownSiteIDs, PrefixSite, "simulate.down_site_ids", MaxSimSites); err != nil {
+		return err
+	}
+	if err := validateIDList(s.OfflineEdgeIDs, PrefixNode, "simulate.offline_edge_ids", MaxSimNodes); err != nil {
+		return err
+	}
+	if err := validateIDList(s.StaleEdgeIDs, PrefixNode, "simulate.stale_edge_ids", MaxSimNodes); err != nil {
+		return err
+	}
+	return validateIDList(s.OfflineLookupIDs, PrefixNode, "simulate.offline_lookup_ids", MaxSimNodes)
 }
 
 // Validate checks a RouteTestRequest.
@@ -392,7 +444,8 @@ type RouteTestHop struct {
 	Error     string `json:"error,omitempty"`
 	ElapsedMS int64  `json:"elapsed_ms"`
 	// Headers are selected response headers (Location, Content-Type,
-	// Content-Length, ETag, Last-Modified, Cache-Control, ...).
+	// Content-Length, ETag, Last-Modified, Cache-Control, and X-Cache/Age
+	// from proxy edges: HIT, MISS, STALE, REVALIDATED or BYPASS, ...).
 	Headers map[string]string `json:"headers,omitempty"`
 	// BodyBytes were read (at most MaxRouteTestBody); Truncated: more
 	// followed. SHA256 is "sha256:<hex>" of the bytes read; Preview is the

@@ -704,6 +704,24 @@ Replication only (no effect on publication). `share.policy.placement`
   `over_capacity` (bytes still to place > free), lost reason; summary
   `under_replicated`, `insufficient_zones`, `over_capacity_nodes`. Only
   members on approved nodes count.
+- What-if (PG6, session, `cluster.read`, dry run, nothing written):
+  `POST /api/v1/shares/{id}/placement/whatif`
+  (`eridian.placement_whatif_request/v1`: optional `placement`,
+  `extra_servers[] {site_id, count, group_ids?}` ≤64 sites and ≤1024
+  servers in total, `compare_copies[]` 0–16 unique) →
+  `eridian.placement_whatif/v1` {`plan` = `share_placement/v1` over the
+  real members plus the hypothetical servers, `hypothetical_servers`,
+  `scenarios[]` per compared copy count: mode, full/planned bytes,
+  insufficient zones, `holders` (Σ effective copies), per zone available,
+  effective copies, insufficient, planned and `server_bytes` (= that
+  zone's node `expected_bytes`)}. `placement.WhatIf` appends receive-only
+  `StatusMember`s (`Hypothetical`, IDs `hypothetical.<site>.<nnn>`, never
+  node IDs) and runs the same `Status` once per copy count, so the
+  console never computes placement itself; with no extra servers `plan`
+  equals the plan endpoint's (unit + e2e tested). Hypothetical servers
+  join `group_ids` (the console passes the policy's group filter) and are
+  marked `hypothetical` on `PlacementNode`. Sites and groups must exist
+  (`failed_precondition`, field `extra_servers[i].site_id`).
 ## Conflicts, tombstones, retention and restore (`internal/transfer`)
 
 Multi-writer shares order versions by **version vector**, never by clock,
@@ -777,6 +795,168 @@ they have not seen.
   (retried); a conflict copy name collision with a user file reuses the
   existing file. Console views are described below.
 
+### Rules, decisions and versions across servers (PG3)
+
+Every decision names the rule that settled it, so the console can explain
+outcomes from real member history (the site playground's "Resolve a
+conflict" brought to live data). All additions are optional fields of the
+existing v1 schemas plus one read endpoint.
+
+- Rules (`apiv1.VersionRule`, set by `transfer.decide`): `follows` (one
+  version descends from the other: replaced or deleted), `conflict`
+  (concurrent, different content: winner stays, loser kept as conflict
+  copy), `edit_beats_delete` (concurrent edit and deletion: the deleting
+  member takes the file back, no conflict), `merged` (same change made on
+  two members: vectors merged), `mirror` (receive-only member took the
+  senders' version), `restored` (operator restore or resolution).
+  `winner_by` (`content_over_delete` | `later_mtime` | `larger_hash`)
+  names the tie-break whenever the versions were concurrent (not for
+  `mirror`).
+- `apiv1.VersionDecision`: rule, winner_by, `local` / `peer` / `result`
+  vectors in wire form (node IDs; the own `.` key is mapped), their
+  mtimes and deleted flags, `peer_node_id`, `at`. Recorded on the member:
+  `ShareConflict.decision` (local = the version kept as the copy, peer =
+  the winner), `RetainedVersion.decision` (local = the retained version,
+  peer = what replaced it; restores carry only local), and the last
+  decision per path (merges, deletions, fetches, folders). Decisions with
+  more than 96 vector entries keep only their rule.
+- `transfer.db` schema 4: `conflicts.decision`, `retained.decision` (JSON,
+  `''` for rows from schema 3: reported without a decision) and
+  `decisions (share_id, path, at_ns, data)`, newest 2000 per share kept
+  (pruned with maintenance). A fetch's decision is written right before
+  the verified file is promoted and dropped again if promotion is undone.
+- File versions: every member (all roles) reports
+  `heartbeat.shares[].file_versions` (≤ `MaxReportedFileVersions` = 100,
+  refreshed with the placement figures every 10s): its current version
+  (kind, hash, size, mtime, deleted, wire vector, last decision) of the
+  paths that matter most — open conflict paths and their copies, retained
+  paths, then the most recently changed files (`Index.Recent`, by
+  generation, tombstones included). Folders are left out.
+- API (session, `cluster.read`): `GET /api/v1/shares/{id}/files`
+  (`eridian.share_files/v1`): the union of reported paths, newest change
+  first (≤1000), each with `state` (`in_sync` | `behind` | `concurrent`),
+  `members`, distinct `versions`, `latest` (merged frontier),
+  `latest_mtime`, `deleted`; `reporting` and `silent` (members that sent
+  no file versions: offline, older agent, nothing indexed). `?path=`
+  returns that path with `copies[]`: each member's version and its
+  `relation` to the newest (`latest` | `ancestor` | `concurrent`;
+  `apiv1.RelateVersions`: the frontier is the set of versions no other
+  descends from; several distinct frontier versions, or equal vectors with
+  different content, are concurrent). The controller still holds no file
+  lists of its own: this is what members last reported, bounded.
+- Console: `web/src/shares/Files.tsx` (section `#files`, "Files across
+  servers": search, state filter, then "Versions across servers" for one
+  file — every server's content, vector chips, relation to a chosen
+  reference server (searchable), last rule with its explanation, the
+  file's open conflicts with in-place Keep winner / Keep copy / Keep both,
+  and its retained versions with in-place Restore), `Explain.tsx` (rule
+  badge, explanation, both vectors, comparison, adopted vector),
+  `versions.ts` (pure compare/relation/explanation wording, unit tested),
+  `Conflicts.tsx` (each conflict: "Why?" disclosure and the three in-place
+  resolutions; retained versions: "Why" rule column opening the
+  explanation with Restore). Resolve and restore use the card 24 actions.
+- Fixture: `go run ./tools/conflictfixture -dir .fixture/conflict -port
+  7650` — controller and three real agents (osl-01, lis-02 read_write,
+  ams-03 receive_only); the share is paused for partitioned edits that
+  hit every rule (conflict, edit beats delete, merge, follows), then
+  resumed. Nothing is simulated.
+- Limits: members report a bounded, most-recent set, so a quiet file can
+  drop out of "Files across servers" (it is not a full browser); relations
+  reflect the last reports (≤ report interval old); decisions from before
+  schema 4 and from older agents show "not recorded".
+- Same change reaching a receive-only member (PG3 follow-up): a merge
+  (`Index.SetVersion`) records knowledge only and bumps no generation, so
+  peers never see a member's merged vector. Instead every member computes
+  it: when several peer versions to take have the winner's content,
+  `decide` adopts the winner's vector merged with all of theirs (taking the
+  content takes their histories). A receive-only member behind two writers
+  that made the same change thus ends on the vector they merged to, and
+  `RelateVersions` / the console stay strict (equal vectors = in sync).
+- Re-check race (PG3 follow-up): a poll that stores a new peer version
+  re-marks the path in `pending`; an evaluation or transfer already in
+  flight for it used to delete the row when it finished, so the new
+  version waited for the next peer change or the hourly replan.
+  `transfer.db` schema 6 adds `pending.mark` (bumped by every re-mark);
+  `done` / `retry` only touch the row if its mark is the one read by
+  `due`, otherwise it stays due now.
+### Per-server catch-up (PG7)
+
+The site playground's "Reconnect a server" on live data: a server that was
+disconnected while the source kept editing catches up chunk by chunk,
+verified staged chunks survive a cut and are resumed, and intermediate
+versions are skipped because peers offer only their current version. The
+console shows per server what is still to fetch. Additive v1 fields plus
+two read endpoints (`api/v1/catchup.go`).
+
+- Index sequence: every member reports `heartbeat.shares[].index_seq`
+  (its `inventory.ShareState.Seq`: +1 per visible index change). Inventory
+  documents carry the sender's `seq` (absent from older nodes: the
+  highest entry `seq` counts).
+- Agent (`internal/transfer/catchup.go`): `transfer.db` schema 5 adds
+  `peers.seq` (highest peer sequence applied) and `peers.skipped`.
+  `applyInventory` counts skipped intermediate versions exactly: every
+  peer change after the held sequence is one version, the listed entries
+  above it are the latest of them, the rest were replaced before this
+  node saw them (deltas, or full documents with tombstones; never on the
+  first sync). Receiving members report `heartbeat.shares[].catchup`
+  (`eridian` `ShareCatchup`, refreshed with the placement figures every
+  10s): `files`/`bytes`/`chunks` still to fetch — for up to 1000 pending
+  paths (`partial` beyond) the version `decide` would fetch now
+  (read-only `Replicator.wanted`: same vectors, eviction and placement
+  checks as `evaluateVersions`, no side effects), minus whole chunks
+  already in `.eridian-partial-staging/<hash>.part` (`staged_*`);
+  `received_chunks` / `resumed_chunks` since boot; `skipped_versions`
+  (largest per peer, durable); `sources[]` (≤32: peer, applied seq,
+  synced_at); `active[]` (≤16, live from the receiver's `progressBook`:
+  chunks done, resumed from staging, bytes, peer, start); `top[]` (≤16
+  largest remaining files). While transfers run the agent asks for a
+  heartbeat at most every 10s (`Nudge`); when a burst of transfers ended
+  (even files too small to be seen running) it refreshes the figures at
+  once and asks for one more, so the last report before a disconnect is
+  current.
+- Controller (`internal/shares/catchup.go`, nothing stored): rows from
+  the members' last reports (offline members keep theirs) and
+  `control.Service.Connectivity` (connectivity, last heartbeat).
+  `versions_behind` = largest (source `index_seq` − sequence this member
+  applied) over sending members it has synced with before. For stale or
+  offline members `changed_since_seen` lists the files the sources
+  reported (`file_versions`, PG3, bounded) changed after it was last seen
+  and not held at that hash, and `will_skip` = versions_behind − those
+  files. `status`: `syncing` (active transfers), `behind`, `offline`
+  (stale/offline), `unknown` (no figures: never reported or older agent),
+  `caught_up`, `sending` (send_only). `progress` = (staged chunks + chunks
+  fetched in running transfers) / (that + remaining chunks).
+- API (session, `cluster.read`, infrastructure scope like every share
+  route; there is no separate share.read permission):
+  `GET /api/v1/shares/{id}/catchup` (`eridian.share_catchup/v1`: totals
+  over every member, sources with their `index_seq`, rows most behind
+  first, ≤1000 listed with `total`, each row's `top` cut to 3;
+  `?node_id=` returns that member's row with every reported file, 404 for
+  a non-member) and `GET /api/v1/nodes/{id}/catchup`
+  (`eridian.node_catchup/v1`: the server's row in each of its shares).
+  Bounded at fleet scale: per member a fixed-size report, per request one
+  pass over the share's members.
+- Console: `web/src/shares/Catchup.tsx` — share page section `#catchup`
+  (summary, server search, status select with counts, paged rows of 50
+  with progress bars, what is left, versions behind / to skip,
+  connection; "On reconnect: …" for offline servers; detail panel with
+  transfers in progress, largest remaining files, changed-since-seen
+  paths and chunk tallies) and the server page's "Catch-up" card (one row
+  per share). Polls every 3s while a server syncs, else 10s.
+  `catchup.ts` holds the wording (unit tested).
+- Fixture: `go run ./tools/catchupfixture -dir .fixture/catchup -port
+  7670` — controller and three real agents; ams-03 is stopped while
+  osl-01 saves notes.txt three more times and adds a 24 MiB file, then
+  reconnects under a 256 KiB/s per-transfer limit, is cut mid-file and
+  reconnects to resume (phases logged as `PHASE …`).
+- Limits: figures are as old as the last heartbeat (≤25s, ≤10s while
+  syncing); `changed_since_seen` is a lower bound (sources report a
+  bounded recent set) so `will_skip` is an estimate; `versions_behind`
+  counts index changes (including folder and metadata changes), not only
+  file edits; staged chunks are counted by size and re-verified when the
+  transfer resumes.
+
+
 ## Share management and placement views (console Shares)
 
 - Code: `web/src/shares/` (`SharesPage`, `ShareDetail`, `Members`,
@@ -803,6 +983,21 @@ they have not seen.
   to full puts every file on both, no service exists and nodes stay held.
   `tools/fleetfixture` agents report placement figures, conflicts,
   versions and action results for browser checks.
+- PG6 what-if card on `#placement` (`web/src/shares/WhatIf.tsx`,
+  `whatIfModel.ts`): copies select (Full, 1–16), zone filter chips +
+  searchable site combobox, hypothetical servers per site (combobox +
+  count, or +/− on a site tile), debounced `placement/whatif` call (200
+  ms, stale requests aborted). Shows full vs planned bytes, % saved,
+  copies of each file, sites short, per-server share and bytes range,
+  a Full/1/2/3 (+ chosen) comparison table and a site distribution map
+  (tile per zone: servers × share fraction, squares for holder /
+  hypothetical / lost / not eligible, short sites outlined). "Review &
+  apply…" opens the existing policy editor prefilled (`initial`), which
+  re-runs `placement/plan` before Apply; hypothetical servers are never
+  applied. `whatIfModel.test.ts` checks every derived figure against
+  `web/src/shares/testdata/placement_whatif.engine.json`, written by
+  `internal/placement` `TestWhatIf -update`, so console and engine math
+  cannot drift silently.
 ## Published services and edge serving (`internal/publish`)
 
 Publication is explicit and separate from replication: content leaves only
@@ -872,10 +1067,73 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   relayed, never followed. Controller refuses literal non-public IPs unless
   in `controller.allow_origin_networks`. Object endpoints never get the
   client query (no `?acl`, listing) and never a bucket-root request.
-- Credentials: `edge.origin_credentials[] {name, file}`; file JSON
+- Credentials (card 26, REVISED by card ST3 — USER DECISION 2026-12-20,
+  reversing "secrets never on the controller"): a `credential_ref` names
+  either a stored credential (`scred_...`, kind `origin.s3`, stored
+  encrypted by `internal/secrets`) or a name. A name resolves to the stored
+  origin.s3 credential with that name when one exists (imported), else to
+  the edge's own `edge.origin_credentials[] {name, file}` (file JSON
   `access_key_id`, `secret_access_key`, `session_token`; re-read on
-  mtime/size change; never sent to or stored by the controller; unknown ref
-  fails the endpoint (502).
+  mtime/size change; legacy, import-only). Unknown ref fails the endpoint
+  (502). See "Stored origin credentials" below.
+- Stored origin credentials (card ST3, `internal/origincreds`,
+  `internal/control/node_settings.go`, contract `api/v1/origin_credentials.go`):
+  - Storage: `secrets.Service` (AES-256-GCM, owner-only files, write-only
+    API). Kind `origin.s3` registered by `origincreds.Register` (after
+    `clustersettings.RegisterKinds`): fields `access_key_id`,
+    `secret_access_key`, optional `session_token`; `UsedBy` = services
+    whose endpoints name it by ID or name (delete refused while used).
+    Create/rotate/delete via `/api/v1/credentials` (re-auth: password + MFA).
+  - Scoping: snapshots never carry keys (snapshots are persisted on nodes).
+    `ClusterSnapshot.origin_credentials[] {id,name,revision}` lists only the
+    stored credentials the node's delivered services reference
+    (`control.originRefs`). The edge fetches keys with
+    `POST /node/v1/origin-credentials` (mTLS, `OriginCredentialFetch` →
+    `OriginCredentialBundle`); the controller answers only IDs in that
+    (`control.FetchOriginCredentials`). Edges not serving the service never
+    get it: agent/lookup-only nodes, edges outside the placement or
+    excluded, pending/revoked nodes and (card ST6) edges whose delivery is
+    `held` get no reference, so their fetches are refused; releasing a held
+    edge rebuilds its snapshot with the reference
+    (`TestOriginCredentialSnapshotsOnlyServingEdges`).
+    get it.
+  - Edge: `nodesettings.Applier.syncCredentials` refetches when the
+    referenced set or a revision changes (rotation), holds keys in memory
+    only (`publish.Proxy.SetStoredCredentials`; never written to disk) and
+    releases them when the reference leaves the snapshot (service or
+    membership removed, node revoked). After an edge restart keys return
+    with the first fetch once the controller is reachable.
+  - Ownership (card 26b): an ID ref is bound to the customers of its name
+    (`control.expandRegistry`, `publish.checkStoredCredentials`); the ref
+    must exist and be of kind origin.s3.
+  - Import from edge: edges report file credential names
+    (`Heartbeat.config.origin_credential_names`, never keys).
+    `POST /api/v1/origin-credentials/import {node_id,name,password,code}`
+    (cluster.edit + re-auth) queues an upload; the edge's snapshot lists
+    the name in `credential_uploads`; the edge posts the file's keys to
+    `POST /node/v1/origin-credentials/upload`; the controller stores them
+    as origin.s3 under that name as the requesting user. Import requests
+    persist in `control_origin_imports` (migration 12; metadata only:
+    requester actor + re-auth factor, state, credential ID, error), so a
+    pending import survives a controller restart and the edge is asked
+    again. A pending request older than 24h (`control.OriginImportTTL`)
+    reports failed (`deadline_exceeded`) and is no longer asked for.
+    Browser fixture: `tools/fleetfixture -origin-credential-edges N` (default
+    2) gives the first live edges `media-ro`/`logs-archive` file
+    credentials (fake keys) answered by the real node.settings applier.
+  - Listing (metadata only): `GET /api/v1/origin-credentials/stored`
+    (`eridian.origin_credential_list/v1`: stored entries with services and
+    edges holding them, file names per edge, import requests); MCP
+    `eridian_origin_credentials`. Console: Delivery → Origins → Origin
+    credentials; service form credential picker lists stored entries.
+  - Threat notes: a controller compromise now exposes origin keys (sealed
+    under the controller master key, co-located with the files — same
+    caveat as other stored credentials; backups carry them only in the
+    passphrase-sealed full backup). A compromised edge exposes only keys of
+    services it serves, as before. Keys transit only over the node mTLS
+    listener, are never logged, never in events, snapshots, MCP or API
+    responses; fetches are logged with counts only. Use read-only,
+    bucket-scoped keys.
 - Credential owners: `controller.origin_credentials[] {name,
   customers[]}` binds ref names to customer IDs (names only). An owned
   service may use only refs listing its customer; an unowned service only
@@ -938,9 +1196,41 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   sweeps disk on purge-seq change and every 30 s (also entries of services
   no longer delivered). Partitioned edges stop serving at policy TTL.
   Deleting a service deletes its `service_cache`.
+- Purge dry run (card PG4): `POST /api/v1/services/{id}/purges?dry_run=1`
+  (same request body and permission, `dry_run` 1/true or 0/false, other
+  values 400) answers 200 `eridian.cache_purge_preview/v1` and writes
+  nothing: `applies` (false for share services and proxies without a cache
+  policy, with a warning), `scope` all/paths/prefixes/mixed, sorted
+  paths/prefixes, `current_seq`, `next_seq`, `folded` (retained purges the
+  purge would fold into the floor), `summary`, `warnings`.
+  `publish.PreviewPurge` is the one source: the console purge form
+  (Origins: Preview purge -> Confirm purge N, then a link to re-run the
+  route test expecting MISS) and the MCP `eridian_delivery_purge` preview
+  (`effect` field, impact summary/warnings) both call the dry run.
+- Route tests report the edge's `X-Cache` and `Age` (`routing.probeHeaders`).
+  The console shows an X-Cache badge on the final response of proxy
+  services or "Served from local share copy" for share services, and
+  "Send again" (`web/src/delivery/CacheSession.tsx`) repeats the last
+  request keeping a browser-session tally (requests, cache hits =
+  HIT/STALE, origin fetches = MISS/REVALIDATED/BYPASS, local share serves)
+  and the edge -> origin path of the last answer. The lookup step is a dry
+  trace, but edge hops are real GET/HEAD requests: they fill the cache and
+  reach the origin.
+- Zone routing of proxy services (card PG4): `routing.Build` delivers a
+  zone of a proxy service as `NodeRoute.proxy=true` (no `share_id`,
+  `origin_path` or exclusions; validated) listing every edge whose
+  effective spec is a proxy spec of the service (mid-rollout edges still on
+  a share spec are left out). Lookups skip resolve, replica index and index
+  sync for proxy routes: the key is the request path and every serving,
+  healthy edge is eligible (same strategy, health, fail-fast, simulations
+  except index staleness); none left = 503 "no edge serving this proxy
+  service is available". Edges already accept their `edge_hosts` for proxy
+  services. Console: the URL tester shows a plain path field instead of the
+  replica file picker for proxy zones. Fixture: `go run ./tools/routefixture
+  -publish -proxy` adds a local origin, proxy service `media` and zone
+  `media.sfo.route.test` (edge domain `media-cdn.route.test`).
 - Not done here: HTTP/2-specific tuning, negative caching, per-edge origin
-  health in heartbeats/console, lookup routing of proxy
-  services (zone routing reads the replica index).
+  health in heartbeats/console.
 
 ## Domains, certificates and listeners (`internal/certs`)
 
@@ -1008,7 +1298,7 @@ events.
 ## Service revisions and staged rollout (`internal/publish`)
 
 Contract `api/v1/rollout.go` (goldens `service_draft.json`,
-`service_draft_request.json`, `service_preview.json`, `rollout_request.json`,
+`service_rollout.json`, `service_drift.json`, `rollout_plan.json`). Code: `draft.go`,
 `service_rollout.json`, `service_drift.json`). Code: `draft.go`,
 `rollout.go`, `rollout_http.go`; control side `control.Service.ServiceAcks`,
 `Redeliver`, `Drifted`.
@@ -1033,6 +1323,16 @@ Contract `api/v1/rollout.go` (goldens `service_draft.json`,
   with p < ceil(percent·N/100). Strategy: stages (≤10, cumulative, last
   100), `manual`, `bake_seconds`, `stage_timeout_seconds` (default 900),
   `max_failed_nodes`, `disconnected` skip|wait.
+- Rollout dry run (card PG5, `POST /api/v1/drafts/{id}/rollout/preview`,
+  `eridian.rollout_request/v1` → `eridian.rollout_plan/v1`, service.read,
+  `Cache-Control: no-store`): `PreviewRollout` runs `s.plan` + the same
+  `rolloutNodes` helper `StartRollout` uses (`planNodes` + the 5000-node
+  cap) in a read transaction, so its `nodes` (plan order, stage, name,
+  site, `named` = listed in a stage's `node_ids`) equal the frozen plan
+  a start from the same snapshot gets. `stages[]` counts nodes per stage
+  and cumulative; `strategy` is normalized. Invalid strategy = 400; a
+  draft the start would refuse still gets the plan with `valid: false`
+  and `blocked` = the first error. Nothing is written (no If-Match).
 - Delivery: `publish.ReadRollouts` in `control.readState`;
   `Rollouts.Effective` gives unreleased nodes (and nodes outside the plan)
   the previous spec, or nothing for a new service, in `build`
@@ -1074,10 +1374,33 @@ Contract `api/v1/rollout.go` (goldens `service_draft.json`,
   routes), `internal/control/acks_test.go`, `internal/routing/build_test.go`,
   `roles/controller` `TestRolloutEndToEnd` (3 real agents: canary stage,
   disconnected node, reconnect, rollback, redeliver) and
-  `TestRolloutCustomerScope`.
-- Not here: console UI; per-service apply results from edges
+  `TestRolloutCustomerScope`. `TestPreviewRolloutIsThePlan` checks the
+  dry run equals the started plan for the console presets (canary
+  10/50/100 with a named canary, two stage 25/100, all at once, custom),
+  stores nothing, and reports blocked drafts; `TestRolloutEndToEnd`
+  checks the same over HTTP.
+- Console (card 29 + PG5, `web/src/delivery/Rollouts.tsx`, `StageLine.tsx`,
+  `rolloutPlan.ts`, `rollouts.css`): before the start the strategy form
+  offers a plan select (canary 10/50/100, two stage 25/100, all at once,
+  custom stages), release select (automatic after bake / manual), tolerated
+  failures, optional canary servers per stage, and under a disclosure the
+  stage timeout and disconnected policy. Each change (250 ms debounce)
+  calls the dry run and draws the edge line cut into stages, a summary
+  ("releases revision N to 2, 6 and then 12 of 12 servers"), what happens
+  past the tolerance (pause; released servers keep the new revision, the
+  others the old) and that rollback writes the previous spec as a new
+  revision to every server at once. The live card adds current stage,
+  failures used of tolerated, release mode, a "Next:" line (`nextAction`:
+  waiting for N to apply / baking, releases in ~Ts / advance to release
+  stage k / paused, resume or roll back / completed / rolled back) and the
+  same edge line with each server's state (pending, applying, applied,
+  failed, disconnected, skipped, as text plus a mark); the per-server
+  revision table moved into a "Revisions per server" disclosure. Lines
+  show 48 servers per stage, then "+N more". Unit tests
+  `web/src/delivery/rolloutPlan.test.ts`.
+- Not here: per-service apply results from edges
   (acks are per snapshot); lookup route fields switching per edge
-  mid-rollout.
+  mid-rollout; an MCP tool for the dry run.
 ## First-install wizard (`internal/setup`)
 
 After the owner exists, the console (`/setup`, the auth `SetupURL`) walks
@@ -1272,6 +1595,27 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   the controller answer failed_precondition, never a real decision labelled
   simulated. `lookup_offline` is controller-side: the next lookup of the zone
   is asked (none left: `lookup_unreachable`). `trace_only` skips the edge hop.
+- Combined failure sets (card PG2, `internal/routing/combined.go`):
+  `simulate.scenario = "combined"` with `down_site_ids`, `offline_edge_ids`,
+  `stale_edge_ids`, `offline_lookup_ids` (explicit, no defaults, `node_ids`
+  refused; additive to `route_test_request/v1`). Sites and edges travel as
+  version-2 sim claims (`simClaims{v:2, ds:[sites], o, x}`) signed in the
+  trace token; the lookup fails every edge of a down site (any site; one
+  the route does not consult changes nothing — a lookup tries its own site
+  and one fallback only) and echoes `RouteTrace.sim_version`
+  (`apiv1.RouteSimVersion` = 2). The controller requires
+  `sim_version >= claims.v` (`simHonored`), so a card-29 lookup (simulated
+  but no version) gets failed_precondition for combined sets while single
+  scenarios keep working on it. Offline lookups are skipped controller-side
+  (all down: `lookup_unreachable`, `baseline_node_id` = the skipped lookup).
+- Zone resilience panel (`/zones#resilience`, `web/src/delivery/Resilience.tsx`
+  + `resilienceModel.ts`): zone site, fallback site and other sites with
+  their edges (from a dry baseline trace), site and lookup switches, per-edge
+  Up / Offline / Index stale select; "Send request" runs one real route test
+  with the combined simulation (served locally / fallback / 503 with the
+  307 Location and the one-fallback rule); the failure matrix loops dry
+  `trace_only` tests over every single site, single edge (offline) and site
+  pairs when the zone shows ≤ 6 sites (3 in flight). Reset clears failures.
 - Traced requests are dry: `Lookup.pickEdge` uses `wrrState.peek` and does
   not count a redirect, so tests (and the console's 3 s live candidate
   refresh) never shift production balancing.
@@ -1279,6 +1623,34 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   signs a listing token (`traceClaims.List`); the lookup answers
   `eridian.route_files/v1` from its replica index (`replicaIndex.children`,
   direct children, edge counts, hidden/excluded left out, at most 500).
+- Route previews / traffic replay (card PG1, `internal/routing/preview.go`,
+  `api/v1/routepreview.go`): `POST /api/v1/zones/{id}/route-preview`
+  (cluster.read; customer-scoped callers additionally `CheckCustomer` on the
+  zone's service owner) takes `eridian.route_preview_request/v1`
+  {`strategy` override | `strategies[]` compare (≤ 4, not both; neither =
+  zone strategy), `paths[]` burst (1..100, route-test path rules),
+  `drained_node_ids[]` (edges), `lookup_node_id`} and answers
+  `eridian.route_preview/v1`: per strategy a run of steps (status, message,
+  selected edge, fallback, candidates with reject reasons, `drained`, and for
+  eligible ones `metrics` {in_flight, utilization, bytes/capacity, weight,
+  wrr_current, hash_score = first 8 bytes of SHA-256(key NUL node) hex}),
+  per-edge totals and unrouted count; candidate rows capped at 20000
+  (`candidates_truncated`). The controller POSTs the resolved body to one
+  lookup with a trace token whose `traceClaims.Preview` is the body's
+  SHA-256 (tokens stay < 4 KiB; the body is bound by the signature). The
+  lookup replays each path through `answer`/`choose` as a traced request
+  with `traceRec.pv` (`previewRun`): drained edges are rejected as
+  `draining` (simulated), and `pickTraced` picks on a private `wrrState`
+  seeded from the route's live counters plus the redirects this burst
+  already issued (least_connections spreads like real traffic). The
+  lookup's own `wrr` and `edgeHealth.sent` are never written and no edge is
+  contacted (`TestLookupPreview`, `TestPreviewRunPrivate`). Older lookups
+  answer the POST normally (405) → failed_precondition. Console: Zones →
+  Test URL tab, `web/src/delivery/RoutePreview.tsx` + `routePreview.ts`
+  (hot / mixed bursts from the zone's file listing or custom paths, step /
+  play / scrub replay, strategy columns with per-edge share bars, drain
+  toggles (searchable picker above 8 edges, each change re-runs the
+  preview), "Why this edge" table of compared values).
 
 ## Customers, ownership and quotas (`internal/tenancy`)
 
@@ -1507,6 +1879,89 @@ tests and fixtures. Nothing contacts a real provider in tests.
   `failed` + `setup_error` (a failure, e.g. an overlapping folder, never
   fails the provision). Without a `Setup` the request is refused
   (`reason=no_node_setup`). No spend cap beyond per-request review.
+- Readiness and preconditions (v28, card CS1): `GET /api/v1/cloud-providers`
+  is `CloudProviderPage{items, readiness}`; `readiness`
+  (`eridian.cloud_readiness/v1`, `cloud.Service.Readiness`) reports whether
+  `callback_url` is set, its reachability class (`cloud.ClassifyCallback`:
+  public, or private for loopback, RFC 1918/ULA, link-local, 100.64/10,
+  `.local`/`.internal`/`.lan`/`.home.arpa`, single-label; form only, no
+  DNS), the node port (callback port, default 7404) that must accept
+  inbound TCP from the clouds, package availability per
+  linux amd64/arm64 deb/rpm and windows amd64 msi, and `checks[]` with
+  status ok/warning/blocking, fix text, config key and operator-guide
+  anchor. Only a missing callback URL blocks. Estimate and create share
+  `checkPackage`: an image without `CloudOption.eridian` (adapters set it
+  for the account's own `eridian-image` images) and no package for its
+  OS/arch is `failed_precondition reason=no_package field=image`; nothing
+  is queued or launched. A private callback adds
+  `estimate.warnings[{code: private_callback_url}]` (kept on the
+  provision's estimate). Access checks: `Access.Help` /
+  `CloudAccessCheck.help` / `CredentialCheck.help` carry per-item help
+  (GCP links disabled APIs); `field` carries the credential data field of
+  a failure (adapters build parse errors with `cloud.CredentialError`, Azure
+  binds subscription and resource group errors); a missing-permission
+  failure's `error` names the account reached and the count, the list is
+  only in `missing` (`checkError` still names them for API callers).
+- Setup guides (v28): `web/src/cloud/guides/{aws,azure,gcp}.ts` (types in
+  `types.ts`) hold steps, full permission names, copy blocks (AWS IAM policy
+  JSON + CLI, Azure two custom role JSONs + az script, GCP role YAML +
+  gcloud) and notes. Drift: each adapter exports `RequiredPermissions()`
+  (GCP also `RequiredServices()`); `internal/cloud` test
+  `TestGuidePermissionsFixture` keeps `web/src/cloud/guides/permissions.json`
+  equal to them (`-args -update-guides` rewrites it) and `guides.test.ts`
+  checks each guide's list, copy blocks and step labels against it. The AWS
+  test `TestRequiredPermissionsMatchValidate` ties the list to Validate's
+  probes.
+- Catalog v2 (v29, card CS6; contract `api/v1/cloud_catalog.go`). The v1
+  catalog (`GET …/{id}/catalog`, every region at once) stays for old
+  clients; the console, estimates and MCP use: `GET …/{id}/catalog/regions`
+  (`eridian.cloud_region_list/v1`: every region the credentials see; opt-in
+  regions not enabled `available=false reason=opt_in_required`, regions
+  outside the account's `allowed_regions` `reason=not_allowed`),
+  `GET …/{id}/catalog/regions/{region}` (`eridian.cloud_region_catalog/v1`:
+  disk, `prices` known|loading|unavailable, `facets`, and pages of `sizes`
+  (sorted by known monthly price, unknown last), `images` (enabled first;
+  account, official, shared) and `networks`; `list=` returns one list;
+  filters `q`, `arch`, `os`, `family`, `source`, `gpu`, `vcpu_min|max`,
+  `memory_min|max_gib`, `price_max_usd`; `cursor` (offset bound to the
+  filters by hash; foreign cursors are `invalid_argument`) and `limit`
+  1-500, default 100) and `GET …/regions/{region}/image?ref=`
+  (`eridian.cloud_image/v1`, validates a typed AMI/URN/self-link through
+  the adapter). Adapters implement `cloud.RegionalProvider` (`Regions`,
+  `RegionCatalog` → `RegionOffer` with every size/image/network,
+  `RegionPrices`, `ResolveImage`); `cloud.Regional(p)` falls back to
+  `Provider.Catalog` for adapters without it (not cached by the engine, so
+  v1 adapters behave exactly as before). The engine (`catalog2.go`) caches
+  region lists and offers per account+credential ref for
+  `catalog_ttl_seconds` and prices per region for `price_ttl_seconds`;
+  prices load in a background goroutine (`PriceTimeout`, default 5 min;
+  failures retried after 1 min, stale prices stay shown while reloading).
+  `CloudSize` gains `type`, `family`, `gpus`, `gpu_model`, `accelerated`,
+  `price_state`; `CloudOption` gains `family` (`api/v1.CloudImageFamilies`:
+  Ubuntu LTS, Debian 11-13, RHEL 8-10, Rocky/Alma 8-9, SLES/openSUSE 15,
+  Amazon Linux 2023, Windows Server 2016-2025 Full+Core), `source`,
+  `package_format`, `publisher`, `version`, `disabled`+`reason`+`detail`
+  (the engine marks `no_package` / `unsupported`; `packageFor` matches the
+  image's package format). Estimate/create price from the v2 region view
+  (`selection`): region must be available, size inside `allowed_sizes`
+  (`reason=not_allowed`), a known size and disk price is required
+  (`unavailable reason=price_loading|price_unavailable`; estimates wait up
+  to 20 s for a running price load), typed image references resolve via
+  `ResolveImage` (`CloudProvisionRequest.image` may hold `/`, up to 1024
+  chars). Cost safety: `CloudEstimate.high_cost` above
+  `high_cost_threshold_usd_micros`; create then needs
+  `confirm_high_cost=true` (`failed_precondition
+  reason=high_cost_unconfirmed field=confirm_high_cost`; not part of the
+  idempotency hash). Settings (stored on the controller, console + MCP, no
+  file): `GET/PUT /api/v1/cloud-settings` (`eridian.cloud_settings/v1`,
+  resource `cloud_settings/main`, defaults $1,000, 600 s, 86400 s) and
+  `PUT /api/v1/cloud-accounts/{id}/settings`
+  (`eridian.cloud_account_settings/v1`, If-Match; `allowed_regions`,
+  `allowed_sizes`, `*` patterns; stored as `CloudAccount.settings`; audit
+  `cloud_account.settings_changed`). Fake: `fake.NewRegional(secret, n)`
+  (opt-in region, every family, GPU sizes, `PriceGate`); fixture
+  `tools/cloudfixture -large-catalog N -price-delay D`. CS2-CS4 implement
+  `RegionalProvider` in the AWS/Azure/GCP adapters.
 - Console (`web/src/cloud/`): Accounts → Cloud accounts (status,
   last check, missing permissions, **Add cloud account** (stepped: provider
   → setup steps and minimum permissions → password/JSON-paste credential
@@ -1525,6 +1980,35 @@ tests and fixtures. Nothing contacts a real provider in tests.
   registered as aws/azure/gcp; instances enroll real agent identities.
   Name prefix `flaky-` fails the first generation (retry), `slow-` boots
   after 2 minutes (cancel).
+- Mock provider APIs (card CS8): `internal/cloud/aws/awsmock`,
+  `internal/cloud/azure/azuremock`, `internal/cloud/gcp/gcpmock` are the
+  in-process EC2/STS/SSM/Price List, Entra ID/ARM/Retail Prices and
+  OAuth/Compute/CRM/Billing mocks (signature/JWT/bearer checks, DryRun,
+  idempotency, async operations, injected failures). The adapters' tests
+  use them through thin `mock_test.go` shims (`*Server` embedded, fields
+  exported: `m.Fail`, `m.Denied`, …); `TestMockMatchesAdapter` in each
+  package pins the mock's copies of API facts (versions, scopes, owner
+  IDs, public image projects, name rule) to the adapter's. Never imported
+  by the shipped binary: only `_test.go` and `tools/` (`go list -deps
+  ./cmd/eridian` has no `*mock`, `testing` or `net/http/httptest`).
+- `go run ./tools/cloudfixture -mock-apis` registers the real adapters
+  (`aws.Options.Endpoint`, Azure `LoginURL/ManagementURL/PricesURL`,
+  `gcp.Options.Endpoint`) against those mocks, each on its own 127.0.0.1
+  listener, with mock-format credential files (aws-sandbox, aws-legacy
+  rotated to a wrong secret, azure-dev, gcp-demo, aws-allowlists). An
+  instance boots like the fake Boot: the mock's `OnRun`/`OnDeploy`/
+  `OnInsert` hook parses the controller's first-boot script from user
+  data / customData / startup script (Linux or Windows form) and enrolls
+  under `<dir>/nodes/<provider>/<id>`. Every provider call is appended to
+  `<dir>/requests.jsonl` (`seq, time, provider, method, path, action,
+  status, query, params|body`; headers never; UserData, customData,
+  adminPassword, client_secret, JWT assertion, private keys and any value
+  holding a bootstrap token replaced by `[redacted N bytes]`;
+  `TestRequestLogRedacts`). No seed provision; the fake-only console
+  credential keywords (`limited`, `unverified`, `connectfail`, `wrong`) do
+  not apply; not combinable with `-large-catalog`. Walkthrough evidence
+  (desktop + mobile per provider, recorded SG/NSG/firewall requests):
+  `docs/evidence/cs8-mock-apis/`.
 - First boot (`internal/cloud/bootstrap.go`, shared by adapters):
   `LinuxUserData` (cloud-init `#!/bin/sh`) / `WindowsUserData`
   (`<powershell>`). Installs Eridian only when the image lacks it, from
@@ -1539,48 +2023,150 @@ tests and fixtures. Nothing contacts a real provider in tests.
 
 ### AWS adapter (`internal/cloud/aws`)
 
-No SDK: SigV4-signed EC2/STS query API and Price List Query API
-(`api.pricing.us-east-1`) over HTTPS; commercial partition only (no China
-or GovCloud). Credential file (provider `aws`, owner-only):
+No SDK: SigV4-signed EC2/STS query API, SSM `GetParameters` (JSON 1.1)
+and the Price List Query API (`api.pricing.us-east-1`, whatever region is
+priced; an SCP denying us-east-1 blocks pricing) over HTTPS; commercial
+partition only (no China or GovCloud). Credential file (provider `aws`,
+owner-only; `AKIA…` IAM user keys, or `ASIA…` temporary keys with
+`session_token`):
 
 ```json
 {"access_key_id": "AKIA…", "secret_access_key": "…", "session_token": "optional",
  "regions": ["us-east-1", "eu-central-1"], "instance_types": ["t3.medium", "m7g.large"]}
 ```
-- Validate: `sts:GetCallerIdentity` (account ID), then DryRun probes of
-  `ec2:DescribeRegions|DescribeImages|DescribeInstanceTypes|
-  DescribeInstanceTypeOfferings|DescribeSubnets|DescribeInstances|
-  RunInstances|CreateTags|TerminateInstances` and a one-item
-  `pricing:GetProducts`; `UnauthorizedOperation`/`AccessDenied` → `missing`,
-  other answers inconclusive. Nothing is created.
-- Catalog (cached 10 min per credential, prices 24 h): regions = listed
-  ones (must be enabled) or every enabled region; images per region =
-  latest Canonical Ubuntu 24.04 amd64/arm64, Windows Server 2022 Base, and
-  own AMIs tagged `eridian-image` (≤50); sizes = `instance_types`
-  (default `aws.DefaultInstanceTypes`) offered in the region with on-demand
-  shared-tenancy list prices × 730 h, rounded up, id
-  `<type>@<region>` (Linux) and `<type>@<region>.windows` (license
-  included, amd64); networks = available subnets; disk gp3 16–16384 GiB
-  at the highest listed region's gp3 price (never understates). Pricing
-  denied → catalog fails (`permission_denied`); no prices, no cost review.
+`regions` and `instance_types` are optional allow-lists (card CS2: no
+longer a default limit). Region names must match `aws.RegionPattern`; the
+console form uses the same pattern (`TestRegionPatternMatchesConsole`).
+`instance_types` is a legacy credential-file key only. ST2 gap: size lists
+in credentials (AWS `instance_types`, Azure `vm_sizes`, GCP
+`machine_types`) are no longer read — the engine strips them before every
+adapter call (`cloud.withoutLegacySizes`) and `MigrateLegacyAllowLists`
+(controller start and account connect) copies them once, with the region
+lists (`regions`/`locations`/`zones`), into empty account settings and
+records `legacy_allow_lists` on the account (console Settings note). The
+v1 catalog passes the account's `allowed_sizes` back as the size list
+when every entry is one of the migrated names (`cloud.withAccountSizes`),
+so sizes outside the adapter's default short list stay listed.
+Region lists still scope adapter reads but are deprecated; new Azure
+credentials and option patches refuse non-empty `vm_sizes`
+(`reason=moved_to_account_settings`; `[]` clears a legacy list). The v1
+catalog is filtered by `allowed_sizes` too. The managed size allow-list is the account's
+`allowed_sizes` (card CS6): console Cloud account → Settings (searchable
+catalog size picker per region, plus `*` patterns) and MCP
+`eridian_cloud_account_settings`; it works for every provider and does
+not require re-entering the secret.
+
+- Required actions (`aws.RequiredPermissions`, guide + policy JSON kept in
+  step by `TestGuidePermissionsFixture` / `guides.test.ts`):
+  `ec2:DescribeRegions`, `DescribeImages`, `DescribeInstanceTypes`,
+  `DescribeInstanceTypeOfferings`, `DescribeSubnets`, `DescribeRouteTables`,
+  `DescribeSecurityGroups`, `CreateSecurityGroup`,
+  `AuthorizeSecurityGroupIngress`, `DescribeInstances`, `RunInstances`,
+  `CreateTags`, `TerminateInstances`, `ssm:GetParameters`,
+  `pricing:GetProducts`. `sts:GetCallerIdentity` needs no permission.
+- Validate: `GetCallerIdentity` (the account ID reached is shown), then
+  DryRun probes shaped like Create: the SSM Ubuntu 24.04 AMI and its root
+  device, the first real subnet, its VPC's `default` security group,
+  `TagSpecifications`, an encrypted gp3 disk; `CreateSecurityGroup` in that
+  VPC; `AuthorizeSecurityGroupIngress` on the default group. `DryRunOperation`
+  → allowed, `UnauthorizedOperation`/`AccessDenied` → `missing`, anything
+  else (`VPCIdNotSpecified` without a default VPC, unknown test IDs,
+  throttling) → `unverified` (`CloudAccessCheck.unverified`, v30; does not
+  fail the check, never shown as passed). `ec2:CreateTags` is judged as
+  tag-on-create: RunInstances with tags allowed → allowed (a policy limiting
+  CreateTags to `ec2:CreateAction=RunInstances` passes); denied → retried
+  without tags to tell RunInstances from CreateTags. SSM and pricing:
+  one real read each. Nothing is created.
+- Catalog v2 (`cloud.RegionalProvider`, cached by the engine):
+  - Regions: `DescribeRegions AllRegions=true`; `not-opted-in` →
+    unavailable `opt_in_required` ("enable it in AWS account settings").
+    Names from SSM `/aws/service/global-infrastructure/regions/<id>/longName`,
+    else the built-in map, else the ID; geography from the prefix. Each
+    enabled region is probed (`DescribeInstanceTypeOfferings`, 5 items);
+    an auth error marks it unavailable `restricted` with the region and
+    code in the detail (SCP / IAM region condition), the rest stay usable.
+  - RegionCatalog: every offered type (`DescribeInstanceTypeOfferings`
+    + `DescribeInstanceTypes`, both paginated, no filter; Mac types
+    excluded) with vCPU, memory, arch, GPUs/model and accelerator flag
+    (GPU, FPGA, Inferentia/Trainium, media); a Linux size
+    `<type>@<region>` and, for x86, a license-included Windows size
+    `<type>@<region>.windows`. Images: latest of each official family and
+    arch — Ubuntu 20.04/22.04/24.04 (Canonical `099720109477`), Debian
+    11/12/13 (`136693071363`), Amazon Linux 2023 (`amazon`), Windows Server
+    2016/2019/2022/2025 Full and Core (`amazon`) through SSM public
+    parameters (`/aws/service/canonical/…`, `/aws/service/debian/…`,
+    `/aws/service/ami-amazon-linux-latest/…`, `/aws/service/ami-windows-latest/…`),
+    with owner + name-pattern `DescribeImages` for architectures SSM does
+    not answer (or when SSM fails); RHEL 8/9/10 (`309956199498`, Hourly2,
+    not Access2/BYOS), Rocky 8/9 (`792107900819`), AlmaLinux 8/9
+    (`764336703387`), SLES 15 (`013907871322`, BYOS/SAP/ECS/CHOST excluded)
+    by owner + name pattern. Each carries family, publisher and package
+    format (deb/rpm/msi). Plus the account's own AMIs (`Owner=self`, ≤200;
+    tagged `eridian-image` = Eridian preinstalled) and AMIs shared with it
+    (`ExecutableBy=self`, not public, ≤200). Subnets: name · public|private
+    · VPC · AZ · CIDR, from the route table's IPv4 default route (igw →
+    public; NAT/TGW/instance/VGW → private with egress; none → private,
+    `reason: no_egress`, estimate warning `network_no_egress`), detail with
+    `mapPublicIpOnLaunch`; unreadable route tables → labelled by
+    `mapPublicIpOnLaunch`. Disk gp3 16–16384 GiB.
+  - RegionPrices: `GetProducts` filtered `regionCode`, Compute Instance,
+    `operatingSystem` Linux/Windows, `operation` RunInstances /
+    RunInstances:0002, `tenancy` Shared, `capacitystatus` Used,
+    `preInstalledSw` NA, OnDemand (100 per page, ≤200 pages), plus gp3
+    GB-Mo; × 730 h rounded up. Loaded in the background by the engine,
+    cached `price_ttl` (24 h).
+  - ResolveImage: typed `ami-…` validated by `DescribeImages` (unknown,
+    not available or not x86_64/arm64 → `invalid_argument` field
+    `image`); Marketplace product codes → detail "needs a subscription".
+- v1 `Catalog` (legacy one-shot endpoint, cached 10 min / prices 24 h):
+  built from the v2 calls over every available region, sizes limited to
+  `instance_types` (default `aws.DefaultInstanceTypes`) with a known price,
+  restricted regions skipped, gp3 at the highest region's price.
 - Create: `DescribeImages` (root device, minimum size, OS must match the
-  size), `RunInstances` with `ClientToken` = engine token, subnet, gp3
-  encrypted root `DeleteOnTermination`, IMDSv2 required, user data, tags
-  `Name`, `eridian-token`, `eridian-provision|server|account` on
-  instance and volume. `IdempotentParameterMismatch` (retry with a new
-  invitation) returns the instance the token already launched.
+  size), `DescribeSubnets` + route tables (VPC, public/private), the
+  managed security groups, then `RunInstances` with `ClientToken` = engine
+  token, `NetworkInterface.1` (subnet, groups, `AssociatePublicIpAddress`
+  true on public / false on private subnets, subnet default when routing
+  is unknown, deleted with the instance), gp3 encrypted root
+  `DeleteOnTermination`, IMDSv2 required, user data, tags `Name`,
+  `eridian-token`, `eridian-provision|server|account` on instance and
+  volume. `IdempotentParameterMismatch` returns the instance the token
+  already launched; `OptInRequired` on a Marketplace AMI → `invalid_argument`
+  "subscribe in AWS Marketplace".
+- Managed security groups: `eridian-nodes-agent` (TCP 7401),
+  `eridian-nodes-lookup` (7402), `eridian-nodes-edge` (7403) per VPC, open
+  to `0.0.0.0/0` and `::/0`, attached by the server's roles (none → agent).
+  Found by VPC + name, created on first use (tagged `eridian-managed`,
+  `eridian-role`; untagged when CreateTags is limited to RunInstances),
+  port rule added only when the group has no rule for the port (an
+  operator-narrowed source is kept); `InvalidGroup.Duplicate` /
+  `InvalidPermission.Duplicate` from concurrent launches are reused.
+  Never deleted (Delete terminates the instance only); groups Eridian did
+  not create are never touched.
 - Find: `DescribeInstances` filter `client-token` (terminated ignored).
   Get: state pending/running; shutting-down/terminated/stopping/stopped →
   terminated, or failed when the state reason is `Server.*`/`Client.*`
   (not user shutdown); not found within 5 min of launch → pending
   (eventual consistency). Delete: `TerminateInstances`, not found = done.
 - Errors: throttling/5xx/network retried in-call (4 attempts, jittered
-  backoff from 300 ms; all retried calls idempotent); auth codes →
-  permanent `permission_denied` (AWS message dropped); quota codes →
-  permanent `resource_exhausted`; parameter/AMI/subnet codes → permanent
-  `invalid_argument`; unknown → `unavailable` for the engine's job retries.
-- Tests: `internal/cloud/aws` runs against an in-process mock of EC2/STS/
-  Pricing that verifies signatures (plus the AWS SigV4 `get-vanilla`
+  backoff from 300 ms; all retried calls idempotent); a denied action →
+  permanent `permission_denied` naming it (detail `action`, e.g.
+  `ec2:CreateSecurityGroup`; AWS's encoded message dropped); catalog and
+  price errors name the region (detail `region`); other auth codes →
+  permanent `permission_denied`; quota codes → `resource_exhausted`;
+  parameter/AMI/subnet codes → `invalid_argument`; unknown → `unavailable`
+  for the engine's job retries.
+- KMS: with a customer-managed default EBS key the key policy must allow
+  the IAM user (CreateGrant, Decrypt, GenerateDataKeyWithoutPlaintext,
+  ReEncrypt, DescribeKey), else instances stop at launch (guide note).
+- Tests: `internal/cloud/aws` runs against an in-process mock of
+  EC2/STS/SSM/Pricing that verifies signatures (plus the AWS SigV4
+  `get-vanilla` vector), paginates, honours DryRun, models opt-in and
+  SCP-restricted regions, accounts without a default VPC, 850+ instance
+  types, every image family, own/shared/Marketplace AMIs, route tables and
+  security groups, slow and denied pricing, throttling, lost responses and
+  eventual consistency, and drives the engine end to end; nothing reaches
+  AWS.
   vector), injects throttling, lost responses, eventual consistency and
   denied actions, and drives the engine end to end; nothing reaches AWS.
 
@@ -1595,51 +2181,109 @@ Credential file (provider `azure`, owner-only):
 {"tenant_id": "<GUID or domain>", "client_id": "<app GUID>", "client_secret": "…",
  "subscription_id": "optional GUID", "resource_group": "eridian-nodes",
  "locations": ["westeurope"], "vm_sizes": ["Standard_D2s_v5"],
- "disk_sku": "Premium_LRS|StandardSSD_LRS", "public_ip": true, "ssh_public_key": "optional"}
+ "disk_sku": "Premium_LRS|StandardSSD_LRS|Standard_LRS", "public_ip": true, "ssh_public_key": "optional"}
 ```
+- Console (CS3 gap): Add cloud account / Rotate credentials (Azure) has a
+  "Server options" group: VM size allow-list (validated names, max 256),
+  OS disk type select (Premium SSD default, Standard SSD, Standard HDD)
+  and a public IPv4 switch; defaults are omitted from the stored data.
+  `apiv1.CloudAzureSecret` validates them (`data.vm_sizes|disk_sku`).
+  Standard HDD is priced from the "Standard HDD Managed Disks" S tiers.
+- Server options without the secret (contract v32): `GET|PATCH
+  /api/v1/credentials/{id}/options` (`eridian.credential_options/v1`,
+  `eridian.credential_options_update/v1`; If-Match; kind read/edit grant;
+  no re-authentication and API credentials allowed, since nothing secret
+  passes). `secrets.Kind.Options/MergeOptions/OptionsChanged`; cloud.azure
+  returns `apiv1.CloudAzureOptions` (defaults resolved, identity fields
+  read-only) and merges `apiv1.CloudAzureOptionsPatch` (strict decode:
+  client secret, tenant, client, subscription, resource group refused;
+  `vm_sizes`, `disk_sku`, `public_ip`, `locations`, `ssh_public_key`
+  accepted), re-validates, re-seals in place (restored if the metadata
+  write fails), bumps the entry revision with `options_updated_at` and a
+  "credential options updated" event listing the changed names. The cloud
+  hook drops catalog/price caches of every account using the credential
+  (`InvalidateCatalog`; rotation now does too) and appends
+  `cloud_account.options_changed`. Console: account card "Server options"
+  (read-only) + "Edit options" (size chips from a paged region-catalog
+  search or typed names, disk select, public IPv4 switch, location
+  multi-picker, SSH key). MCP: `eridian_cloud_account_options` (show; with
+  fields preview + confirm). Known gap: while an allow-list is set the
+  catalog lists only allowed sizes, so further sizes are added by name.
 - Selection: `subscription_id` may be omitted when the principal sees
   exactly one enabled subscription (else `failed_precondition` listing
   them); `resource_group` must exist and holds every server resource.
   Account = subscription (`provider_account`).
-- Validate: sign-in, subscription, resource group, then
+- Validate: sign-in (a rejected secret names the client secret's Value,
+  not its Secret ID), subscription, resource group, then
   `Microsoft.Authorization/permissions` on the resource group
-  (deployments read/write/delete/cancel, VMs, extensions, disks, NICs,
-  public IPs), the subscription (skus, images, image versions, vnets read)
-  and vnet resource groups (`subnets/join/action`); not granted →
-  `missing`. Nothing is created.
-- Catalog (cached 10 min per credential, prices 24 h): physical locations
-  (or listed ones, must exist); images = latest Ubuntu 24.04 amd64/arm64
-  and Windows Server 2022 Azure Edition where offered (`<publisher>:<offer>:
-  <sku>:latest`), plus managed images tagged `eridian-image` (value
-  `arm64` marks Arm; id `image:<rg>:<name>`); sizes = `vm_sizes` (default
-  `azure.DefaultVMSizes`) without a location restriction, Gen2, Premium
-  IO when `disk_sku` is Premium, priced pay-as-you-go × 730 h rounded up
-  (spot/low priority ignored), id `<size>@<location>[.windows]`, plus the
-  Standard static IPv4 price when `public_ip`; networks = vnet subnets
-  (Azure-reserved and delegated subnets skipped), id `<rg>:<vnet>:<subnet>`;
-  disk = tiers P4–P50 / E4–E50 at the highest location price, 30 GiB to
-  the largest priced tier (≤4095). No price → catalog fails.
+  (deployments, VMs, extensions, disks, NICs, network security groups,
+  public IPs) and the subscription (locations, skus, managed/gallery images,
+  marketplace publishers/offers/skus/versions, operation polls,
+  MarketplaceOrdering agreements read, vnets read, `subnets/join/action`);
+  not granted → `missing`. The full list is `azure.RequiredPermissions()`
+  (guide fixture `web/src/cloud/guides/permissions.json`); a test checks
+  every ARM action the mock sees is in it, and another checks the built-in
+  role alternative from the guide against it. Listed locations must exist
+  (error bound to `data.locations`). No virtual network with a usable
+  subnet in an allowed location → `missing` "a usable subnet" with the
+  `az network vnet create` hint; otherwise `subnets/join/action` must be
+  granted on the subscription or on one of the vnets' resource groups (a
+  vnet in another resource group works). Tenant domains are lowercased
+  first. Nothing is created.
+- Catalog v2 (card CS3, `RegionalProvider`; the engine caches per
+  account): `Regions` = every physical location of the subscription with
+  the API's display name and geography; locations outside `locations` →
+  `not_allowed`; available locations without a usable subnet carry reason
+  `no_network` and the how-to (the console preselects one with a subnet).
+  Nothing is fetched per location until one is opened, so there is no
+  catalog-wide timeout. `RegionCatalog(location)` = every
+  `Microsoft.Compute/skus` VM size of the location (all pages; vCPU,
+  memory, arch, GPUs, accelerated networking, Hyper-V generations), Linux
+  plus x64 Windows entries; `NotAvailableForSubscription`/location or zone
+  restrictions → disabled `unavailable` with the reason; non-Premium-IO
+  points to Cloud > Accounts > Server options > Edit options). `vm_sizes` is only an
+  optional allow-list (`DefaultVMSizes` limits only the legacy v1 catalog;
+  the allow-list is set under Server options or in the credential form). Images = latest version of
+  the allow-list is set in the console credential form). Images = latest version of
+  every SKU listed through publishers/offers/skus/versions for Canonical
+  (Ubuntu LTS), Debian, RedHat, resf (Rocky), almalinux, SUSE and
+  MicrosoftWindowsServer 2016–2025 Datacenter/Core/Azure Edition, Gen1/Gen2
+  and arm64, tagged family/package format (deb/rpm/msi); plus the
+  subscription's managed images and Azure Compute Gallery images (latest
+  version replicated to the location); typed URNs/resource IDs via
+  `ResolveImage`. Marketplace plan images whose terms the subscription has
+  not accepted (MarketplaceOrdering `agreements/current`) are disabled
+  `terms_required` with the `az vm image terms accept` command; Eridian
+  never accepts terms itself. `RegionPrices` = Retail Prices for the
+  location (paginated, run by the engine in the background, cached 24 h).
+  The v1 `Catalog` (single response, `DefaultVMSizes`) stays for old
+  callers.
 - Create: one incremental ARM template deployment per server in the
-  resource group, named `erd-<token>` (VM too; NIC `-nic`, IP `-ip`, disk
-  `-osdisk`): Standard static IP → NIC on the subnet → VM (image checked:
-  OS must match size, disk ≥ image size; osDisk/NIC `deleteOption:
+  resource group, named `mrd-<token>` (VM too; NIC `-nic`, IP `-ip`, NSG
+  `-nsg`, disk `-osdisk`): Standard static IP → network security group
+  with inbound TCP allow rules for the server's roles only (7401 peer,
+  7402 lookup, 7403 edge; agent when no roles) → NIC on the subnet with the
+  NSG → VM (image checked: OS must match size, disk ≥ image size;
+  marketplace plan images get the `plan` block; osDisk/NIC `deleteOption:
   Delete`, admin `eridianadmin`, Linux SSH key only (throwaway unless
   `ssh_public_key`), Windows random password never stored) → Windows
   `CustomScriptExtension` that runs and deletes
-  `C:\AzureData\CustomData.bin`. Custom data (`LinuxUserData` /
-  `WindowsScript`) and the password are `secureString` parameters. Tags
-  `eridian-token`, `eridian-provision|server|account` on the deployment
-  and every resource. Returns pending at once; a running/succeeded
-  deployment for the token is returned as is (lost answers →
-  `DeploymentActive` = success); a failed one is rolled back (resources
-  deleted) and redeployed; a synchronous rejection (template/quota
-  preflight) rolls back leftovers.
+  `C:\AzureData\CustomData.bin`. Before deploying, `subnets/join/action`
+  is checked on the chosen network's resource group. Custom data
+  (`LinuxUserData` / `WindowsScript`) and the password are `secureString`
+  parameters. Tags `eridian-token`, `eridian-provision|server|account` on
+  the deployment and every resource. Returns pending at once; a
+  running/succeeded deployment for the token is returned as is (lost
+  answers → `DeploymentActive` = success); a failed one is rolled back
+  (resources incl. the NSG deleted) and redeployed; a synchronous rejection
+  (template/quota preflight) rolls back leftovers.
 - Find/Get: deployment running → pending, failed/canceled → failed (code
   logged), succeeded → VM state (PowerState running → running with public
   or private address; stopped/deallocated/deleting → terminated; VM gone →
   terminated, nothing left → nil). Delete: cancel a running deployment and
-  wait for it to stop, then delete VM, NIC, IP, OS disk and the deployment
-  record, waiting on each `Azure-AsyncOperation`/`Location`; missing = done.
+  wait for it to stop, then delete VM, NIC, IP, NSG, OS disk and the
+  deployment record, waiting on each `Azure-AsyncOperation`/`Location`;
+  missing = done.
 - Errors: 429/5xx/network and transient codes (AllocationFailed, NIC still
   reserved, AnotherOperationInProgress …) retried in-call (4 attempts,
   jittered backoff from 500 ms, `Retry-After` capped at 15 s); expired
@@ -1650,13 +2294,17 @@ Credential file (provider `azure`, owner-only):
   are only sent to the management host (poll and paging links checked).
 - Limits: a create that fails and whose rollback also fails is retried by
   the engine; if the engine gives up first, a NIC/IP without a VM may stay
-  behind (tagged `eridian-provision`). No availability zones, accelerated
-  networking or spot. Windows Server images only on amd64.
+  behind (tagged `eridian-provision`). No availability zones or spot.
+  Windows Server images only on amd64. Marketplace terms are never
+  accepted by Eridian (operator runs the shown `az` command).
 - Tests: `internal/cloud/azure` runs against an in-process mock of Entra ID,
-  ARM (deployments and deletes as asynchronous operations) and Retail
-  Prices that injects throttling, lost answers, expired tokens, failed and
-  rejected deployments and denied permissions, and drives the engine end to
-  end; nothing reaches Azure.
+  ARM (deployments and deletes as asynchronous operations, NSGs, skus with
+  restrictions and 700+ paged SKUs, every publisher's offers/skus/versions,
+  managed and gallery images, marketplace agreements, vnets in other
+  resource groups and none at all) and Retail Prices that injects
+  throttling, lost answers, expired tokens, failed and rejected deployments
+  and denied permissions, records every ARM action called, and drives the
+  engine end to end; nothing reaches Azure.
 
 ### GCP adapter (`internal/cloud/gcp`)
 
@@ -1675,15 +2323,57 @@ with Eridian fields:
  "project": "optional override", "zones": ["us-central1-a"], "machine_types": ["e2-medium", "t2a-standard-2"],
  "no_external_ip": false}
 ```
-- Validate: token, then `testIamPermissions` on the project for
-  `compute.projects.get|zones.list|machineTypes.list|images.list|images.get|
-  images.useReadOnly|subnetworks.list|subnetworks.use|
-  subnetworks.useExternalIp|instances.create|instances.get|instances.delete|
-  instances.setMetadata|instances.setLabels|disks.create|disks.setLabels|
-  zoneOperations.get`; Compute/Resource Manager/Billing API disabled →
-  `missing` `service:<api>`; billing catalog denied → missing. Account =
+- Validate (card CS4): token, then three probes that always all run, so
+  every problem is reported in one pass: `testIamPermissions` on the
+  project for every `gcp.RequiredPermissions()` entry (full names in
+  `web/src/cloud/guides/permissions.json`), `projects.get` (Compute) and one
+  Billing Catalog page. Disabled API → `missing` `service:<api>` with help
+  text carrying the console link and `gcloud services enable <api>
+  --project <p>` (for the key's own project too when `project` overrides
+  it); Resource Manager disabled + Compute 403 → `compute.projects.get`
+  missing; `BILLING_DISABLED` → `billing:<project>` with the
+  `gcloud billing projects link` command. With nothing missing, listed
+  `zones` are checked against `zones.list`: unknown, DOWN or deprecated →
+  permanent `failed_precondition` bound to `data.zones` (a region typed as
+  a zone already fails the credential's shape check, same field). Account =
   project ID. Nothing is created.
-- Catalog (cached 10 min per credential, prices 24 h): catalog "regions"
+- Catalog v2 (`RegionalProvider`, card CS4): regions are every zone of the
+  project (`zones.list`; only the credential's `zones` when set), named
+  `<zone> · <city>` (built-in region map, API description as fallback),
+  geography from the prefix, DOWN/deprecated zones listed unavailable
+  (`restricted`). A zone's offer lists every machine type of the zone
+  (`zones/<z>/machineTypes`, paginated; deprecated types skipped;
+  `machine_types` is an optional allow-list, no default limit): arch from
+  the API `architecture` field (no family guess), shared-core flag,
+  accelerators (`gpus`, `gpu_model`, `accelerated`), readable names
+  (`n2-standard-4 · N2 general purpose · 4 vCPU · 16 GiB`), Linux plus
+  Windows for dedicated-core x86 types. Hyperdisk-only families (C4, C4A,
+  C4D, N4, N4A, N4D, X4, M4, A4, A4X, H4D, `*-metal`) are listed disabled
+  (`unavailable`) because Eridian boots from pd-balanced. Images: the
+  latest non-deprecated image of every family in `ubuntu-os-cloud`
+  (LTS only), `ubuntu-os-pro-cloud` (Pro LTS), `debian-cloud`,
+  `rhel-cloud`, `rocky-linux-cloud`, `almalinux-cloud`, `suse-cloud`,
+  `opensuse-cloud` and `windows-cloud` (Server 2016/2019/2022/2025, Core
+  included), all arches, tagged with the curated family, `source`
+  official, publisher, version (creation date) and `package_format`
+  (deb/rpm by project, msi for Windows); plus up to 500 of the project's
+  own current images (`source` account, format from licenses or name,
+  `eridian` when labelled `eridian-image`). Public images are listed once
+  per credential per catalog TTL (global, shared by every zone). Networks:
+  the region's subnetworks. Prices load separately (`RegionPrices`): the
+  Billing Catalog SKU list is downloaded once per credential, cached 24 h,
+  concurrent loads share one download; every family is priced (core + RAM
+  + GPUs × per-GPU SKU "Nvidia <model> GPU running in …", C2 "Compute
+  optimized" and M1 "Memory-optimized" aliases); a type with any
+  component unpriced is left out (price `unavailable`). `ResolveImage`
+  accepts `<project>:<image>`, `projects/P/global/images/N`,
+  `projects/P/global/images/family/F`, self-links
+  (`https://www.googleapis.com/compute/v1/…`,
+  `https://compute.googleapis.com/compute/v1/…`) and
+  `global/images/[family/]X` in the account's project, validated with
+  `images.get` / `images.getFromFamily`; unknown, unshared or
+  only-deprecated families → `invalid_argument` on `image`.
+- Catalog v1 (`GET …/catalog`, kept for v1 clients; cached 10 min per credential, prices 24 h): catalog "regions"
   are zones (listed ones, must be UP, or every UP zone), named
   `<zone> · <city>`; images (global) = latest `ubuntu-os-cloud`
   `ubuntu-2404-lts-amd64|arm64` and `windows-cloud` `windows-2022`, plus
@@ -1702,14 +2392,19 @@ with Eridian fields:
   preemptible, custom, sole-tenant, commitment SKUs ignored; highest tier
   price). A zone whose region has no disk price, or a type without core/
   RAM price, offers no sizes; no disk price at all → catalog fails.
-- Create: image read (OS must match size, disk ≥ image size), then
+- Create: image resolved (`<project>:<image>` or any typed reference
+  above; OS must match size, disk ≥ image size), then the managed
+  firewall (below), then
   `instances.insert` named from the token (`cprv_<id>-<n>[-g<gen>]` →
   `cprv-<id>-<n>[-g<gen>]`; names are unique per zone, so a retry or lost
   answer gets `alreadyExists` and the existing instance is returned when
   its `eridian-token` label matches, else permanent
   `failed_precondition`). Boot disk pd-balanced `autoDelete`, subnetwork
-  with ephemeral external IP unless `no_external_ip`, no service account,
-  labels `eridian-token|provision|server|account|name` on instance and
+  with ephemeral external IP unless `no_external_ip` (the subnetwork then
+  needs Cloud NAT to reach the controller), no service account, network
+  tags `eridian-node` plus `eridian-agent|eridian-lookup|eridian-edge`
+  per role, labels `eridian-token|provision|server|account|name` on
+  instance and
   disk (sanitized to label rules). Metadata `startup-script` /
   `windows-startup-script-ps1`: Compute Engine runs it at every boot, so
   it wraps `LinuxUserData` / `WindowsScript` to run until it succeeds
@@ -1730,10 +2425,28 @@ with Eridian fields:
   `unavailable` (engine job retries); 401/403/`SERVICE_DISABLED`/OAuth
   `invalid_grant` → permanent `permission_denied`; 400/404/409 → permanent
   `invalid_argument`.
+- Managed inbound firewall (card CS4): before the insert, the
+  subnetwork's network is read (`subnetworks.get`) and, for each role the
+  server runs, the rule `eridian-peer-<network>` (tcp 7401, target tag
+  `eridian-agent`), `eridian-lookup-<network>` (tcp 7402,
+  `eridian-lookup`) or `eridian-edge-<network>` (tcp 7403, `eridian-edge`)
+  is looked up by name (`firewalls.get`) and created when missing
+  (`firewalls.insert`: INGRESS, priority 1000, source 0.0.0.0/0,
+  description "Managed by Eridian…"; needs `compute.firewalls.create` and
+  `compute.networks.updatePolicy`). Names longer than 63 characters are
+  shortened with a hash. Existing rules (ours or a same-named one) are
+  reused untouched; Eridian never updates or deletes a firewall rule, so
+  operator rules (80/443 forwarding, narrower sources) stay as they are.
+  A concurrent create (`alreadyExists`) counts as present; a denied create
+  fails the server before any instance exists. Results are remembered for
+  the catalog TTL so a batch checks each rule once. Shared VPC networks
+  (network in another project) are skipped: the host project's admins own
+  that firewall. `compute.firewalls.list` is not needed (lookup by name).
 - Limits: SKU matching relies on Google's description wording (checked
-  against fixtures, not the live catalog); unknown families are simply not
-  offered. No Hyperdisk-only families (N4/C4/C4A), Spot, GPUs, shared VPC
-  host-project subnets or OS Login. The startup script (with the
+  against fixtures, not the live catalog); a family or GPU model without a
+  matching SKU stays unpriced. Hyperdisk-only families are listed but not
+  provisionable; no Spot, sole-tenant, TPU pricing or OS Login. The
+  startup script (with the
   single-use token) stays in instance metadata, readable on the instance
   and by principals with `compute.instances.get`.
 - Tests: `internal/cloud/gcp` runs against an in-process mock of the token
@@ -1926,6 +2639,153 @@ additive `ClusterSnapshot.transport`, `FleetTelemetry.sites`
   above 8 groups; "Inherit all defaults"); Sites and groups → group row
   "Agent defaults" toggles the group panel. Review → validate → Apply
   with If-Match; warnings need an explicit acknowledgement.
+
+## Runtime settings (`internal/clustersettings`, contract v31)
+
+Rule "no file-only configuration" (card ST1; ST2-ST4 add keys): every
+setting is managed through the console, the API and MCP. Contract
+`api/v1/cluster_settings.go`.
+
+- Catalog `apiv1.ClusterSettingKeys()` (`GET /api/v1/settings/catalog`,
+  `eridian.settings_catalog/v1`): per key type (int, bool, string, enum,
+  url, cidr_list, secret_ref), bounds, default, section, scope (`cluster`
+  or `node`), consumer (`controller` or `nodes`) and the configuration-file
+  key that seeds it. Adding a key = one catalog entry + `FileSeed` mapping +
+  the consumer reading `Service.Value`.
+- One versioned document per scope: resource `settings`, ID `cluster`,
+  `{current, history <= 20, imported}`; values by key, canonicalized
+  (`SettingKey.CheckValue`); absent keys use the default. Endpoints:
+  `GET /api/v1/settings/cluster` (cluster.read, ETag; view with effective
+  value + source per key, history, per-node delivery),
+  `POST .../validate` (writes nothing), `PUT` (cluster.edit, If-Match;
+  replaces every value; identical values refused), `POST .../rollback`
+  (If-Match; 0 = defaults; stored as a new revision). Node-scope keys
+  (per group/server) stay on the agent settings resolver
+  (`api/v1/agent_settings.go`: server override → group → file seed) and
+  are listed in the catalog for the console; they are refused in the
+  cluster document.
+- Nil until first write: no document exists until an operator change or a
+  file import, so `ClusterSnapshot.settings` (`NodeClusterSettings`:
+  revision + node-consumed values) is absent and snapshot hashes do not
+  change on upgrade. Delivery: `control.Options.Settings =
+  clustersettings.Read`; acks via `snapRevs.settings` /
+  `control.Service.SettingsAcks` (shared `revAcks` with transport).
+- Upgrade import: `Service.Run` (lifecycle, after `controller.store`)
+  imports `FileSeed(cfg)` once per key: keys never imported before are
+  recorded in `imported`, non-default values not already set are written as
+  one revision by actor `system:import` (`updated_by` `system:import`,
+  audited). Idempotent; with no non-default file values nothing is written.
+  Afterwards file keys are seeds only: the view marks `file_shadowed`, the
+  guide key has `overridden_by: settings.<key>` and `eridian_config_check`
+  notes "seed only". File values are never deleted (downgrade fallback).
+- Live consumers: `Service.Value(key)` / typed getters (`OriginNetworks`),
+  `OnChange(fn)` after load and every write. Sample key wired end to end:
+  `origins.allow_networks` (file `controller.allow_origin_networks`) →
+  `publish.Options.OriginNetworks` (checked on each service write; no
+  restart).
+- Secrets: documents hold `scred_` IDs only (`secret_ref` keys, existence
+  and kind checked in the write transaction). `RegisterKinds` adds
+  `smtp.password`, `remote.ssh_key`, `remote.ssh_password`,
+  `remote.winrm_basic`, `origin.s3` to `internal/secrets` (field shapes in
+  `secrets.go`; delete refused while a value names the entry).
+- MCP (`internal/mcpfleet/settings.go`): `eridian_settings_get`,
+  `eridian_settings_validate`, `eridian_settings_set` (values merge into the
+  current document, null resets; preview → confirmation → apply, bound to
+  the previewed revision). Guide topic `runtime-settings`.
+- Console `web/src/settings` (`/settings`, cluster.read): section TOC, one
+  card per catalog section, per key source badge (Default / File seed /
+  Cluster / Group / Server), shadowed-file notice, Override / Use default,
+  review dialog (warnings need acknowledging), delivery per server, history
+  and rollback; node-scope sections embed the agent settings group editor
+  (searchable group Combobox).
+- Not in ST1 (follow-ups): nodes reporting local file values in heartbeats
+  and the controller creating server overrides where they differ; renaming
+  the delivered agent settings type to node settings; keys beyond the
+  sample (ST2-ST4; ST2 also migrates the cloud callback_url/packages).
+## Node settings (card ST3, contract v33)
+
+Per-node configuration-file settings managed on the controller. Contract
+`api/v1/node_settings.go`; catalog `apiv1.NodeSettingKeys()` (part of
+`ClusterSettingKeys`, scope `node`).
+
+- Keys: the card 42b typed knobs (`agent.transfer_cap_mib_per_second`,
+  `agent.report_interval_seconds`, `agent.scan_interval_minutes`) plus,
+  in `AgentSettings.values`: `agent.transfer.concurrency`,
+  `agent.transfer.min_free_bytes`, `agent.advertise`,
+  `edge.capacity_bytes_per_second`, `edge.cache_max_bytes`,
+  `edge.public_https_port`, `edge.allow_origin_networks`, `log.level`,
+  `log.format`, `shutdown_timeout_seconds`.
+- Records: resource `agent_settings` — one per group, one per node, and
+  the cluster default record ID `cluster` (`apiv1.NodeDefaultsID`;
+  `GET/PUT /api/v1/settings/node`, `POST .../validate`, view
+  `eridian.node_defaults/v1`). Resolution (`apiv1.ResolveNode`), per key:
+  server → defaults group → cluster default → the node's file → built-in.
+  Node view `eridian.node_agent_settings/v1` adds `cluster`, `values`,
+  `value_sources`, `file` (reported file values, shadowed keys, local
+  certificate files in use, legacy roots, file credential names).
+- Delivery: `ClusterSnapshot.node_settings {values}` (keys some record
+  sets; absent while none), approved nodes only. Acks: hash per snapshot
+  revision (`snapRevs.values`, `AgentAck.DesiredValues/AppliedValues`);
+  state `applied` needs both typed knobs and values acknowledged.
+- Live apply (`internal/nodesettings.Applier`, service `node.settings`,
+  last in `roles.Build`): log level/format (`internal/logx` switch; derived
+  loggers follow), shutdown timeout (`lifecycle.Group.Timeout`), advertise
+  (`control.Agent.SetPeerAddress` + nudge), edge cache size
+  (`Proxy.SetCacheMax`: resize + immediate LRU eviction), origin networks
+  (`Proxy.SetAllow`: new origin transport, idle connections closed),
+  public HTTPS port (`Edge.SetPublicHTTPSPort`: redirects and Alt-Svc),
+  capacity (`routing.EdgeServer.SetCapacity`); replicator applies
+  concurrency (over transport settings and the file) and min free bytes
+  each poll (`Replicator.applyNode`). Unset keys return to the file value.
+- File values are seeds: nodes send `Heartbeat.config`
+  (`nodesettings.Report`: non-default file values by catalog key, legacy
+  `agent.roots`, local certificate file count/names, origin credential
+  names). On change the controller (`controller.ConfigImporter`) runs
+  `agentsettings.Service.Import`: each key once (recorded in
+  `AgentSettings.imported`), written to the node's record only when it
+  differs from what the node would otherwise resolve to (actor
+  `system:import`). Later file edits show as shadowed and are never
+  re-imported.
+- Legacy `agent.roots[]` (deprecated): imported once as `send_only` share
+  memberships (actor `system:import`; existing memberships and missing
+  shares left alone). On the node a membership of the same share and folder
+  takes the static root over (`shares.Node`), so no restart is needed.
+- `edge.certificates[]` / `lookup.certificates[]` stay as emergency
+  fallback; the console shows a warning on the server when files are in use.
+- Console: server detail "Node settings" panel (values in use with source,
+  file seed notes, override form), group panel in Sites and groups and in
+  Settings, cluster defaults in Settings → Agents. MCP: `eridian_settings_*`
+  documents `node_defaults`, `group`, `server` (card ST4).
+
+
+## Settings integration and upgrade drill (card ST6)
+
+- Package drill `scripts/test-packages/systemd/host-settings.sh` (suite
+  `settings` of `run.sh`, amd64; API checks by `tools/settingsdrill`, a
+  static helper mounted at `/d`): install a release before runtime settings
+  (1.0.1) with a fully populated `eridian.json` (cloud, smtp, acme, mcp,
+  remote_enroll, edge, agent, origin credentials, log, shutdown; aux files
+  under `/etc/eridian/drill`), single-host setup, backup, upgrade. Checks:
+  cluster document revision 1 by `system:import` with every file key
+  (`file_value` == effective, not shadowed), the server override imports
+  every node key once and applies it, listen document == file, file
+  credentials (smtp password, ssh key, cloud) and the edge file credential
+  listed for import, remote MCP still on, file untouched. Console changes
+  (cluster `smtp.timeout`, server `log.level`) flag the file values
+  shadowed and survive a restart. Downgrade: the older package alone
+  refuses the newer database (`schema version ... newer than this build
+  supports`); restoring the pre-upgrade backup plus the older package serve
+  from the file. Node side: 1.0.1 also refuses the agent's `transfer.db`
+  (schema 6 > 3, PG3/PG7); it is outside the controller backup. Before
+  migrating, the agent writes `transfer.db.pre-upgrade-v<old>` (VACUUM INTO,
+  0600; a failed copy aborts the migration); the drill checks the copy after
+  the upgrade and restores it per docs/backup-upgrade-recovery.md (Node
+  rollback), then checks 1.0.1's agent opens it. `eridian upgrade check`
+  reports the state schema and copies (NodeUpgrade.transfer_state_*). Roll
+  forward imports again. A file value equal to the built-in default is
+  recorded in `imported` but not stored (effective value unchanged).
+- Run: `ERIDIAN_SETTINGS_DRILL=<static settingsdrill> SUITES=settings
+  V1_VERSION=1.0.1 V2_VERSION=<rc> run.sh <1.0.1 pkgdir> <rc pkgdir> all amd64`.
 
 ## Link policies and the share filter (`internal/linkpolicy`)
 
@@ -2151,6 +3011,7 @@ Golden files in `api/v1/testdata/` pin encodings.
 | `eridian.service/v1`, `eridian.service_request/v1` | `Service`, `ServiceRequest` | resource `service` (`svc_`); lowercase `domains` (≤32, no IP/wildcard/port), `path_prefix` `/` or `/x/`, `listeners` http/https, `origin` share + optional subfolder, `targets` sites/groups/nodes/exclusions, `index_document`, `policy_ttl_seconds`; request normalizes case, empty prefix → `/`, ttl 0 → 3600 |
 | `eridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state`, `delivered`, member `path`; `serving` count |
 | `eridian.share_placement/v1`, `eridian.placement_plan_request/v1` | `SharePlacementStatus`, `PlacementZone`, `PlacementNode`, `PlacementPlanRequest` | placement status / dry-run plan; policy `SharePlacement` in `share.policy.placement` (copies 0–16, ≤64 site/group IDs) |
+| `eridian.placement_whatif_request/v1`, `eridian.placement_whatif/v1` | `PlacementWhatIfRequest`, `PlacementExtraServers`, `PlacementWhatIf`, `PlacementScenario`, `PlacementScenarioZone` | PG6 what-if dry run: hypothetical servers per site (≤1024), copies comparison |
 | (snapshot field) | `NodeService` | `cluster_snapshot.services`: binding for this edge; origin share must be in `snapshot.shares` |
 | `eridian.customer/v1`, `eridian.customer_request/v1`, `eridian.customer_suspension/v1` | `Customer`, `CustomerRequest`, `CustomerSuspension` | resource `customer` (`cust_`); `domains` claims (≤256, ≥2 labels, no overlap), `share_ids` (≤256), `quota` requests/bytes per UTC month + action `advisory`/`suspend`; `suspended` + `suspend_reason`; live `state`, `usage` in responses only |
 | `eridian.customer_usage/v1` | `CustomerUsage`, `ServiceUsage` | period `YYYY-MM`, start/end, totals, `exceeded_at`, `services` |
@@ -2161,6 +3022,7 @@ Golden files in `api/v1/testdata/` pin encodings.
 | `eridian.cloud_provider/v1`, `eridian.cloud_account/v1`, `eridian.cloud_account_request/v1` | `CloudProviderInfo`, `CloudAccount`, `CloudAccountRequest` | resource `cloud_account` (`cacct_`): provider, display name (unique per provider), `credential_ref` (name only), `status` connected/error/disconnected, `last_check`; derived `dependent_servers`, `active_provisions` |
 | `eridian.cloud_catalog/v1`, `eridian.cloud_provision_request/v1`, `eridian.cloud_estimate/v1` | `CloudCatalog`, `CloudProvisionRequest`, `CloudEstimate` | prices integer micro-USD/month excl. traffic; optional `disk.tiers` (tier-billed disks; estimate uses the smallest tier holding `disk_gib`); request repeats `confirm_monthly_usd_micros`, optional `idempotency_key` |
 | `eridian.cloud_provision/v1`, `eridian.cloud_server/v1` | `CloudProvision`, `CloudServer` | resource `cloud_provision` (`cprv_`): reviewed `estimate`, state queued/running/awaiting_approval/completed(derived)/failed/canceled, `cleanup`, per-server state, instance, invitation, node, fingerprint, `generation` |
+| (estimate / provision field, v34) | `CloudFirewallPlan`, `CloudFirewallEntry` | `cloud_estimate.firewall` and `cloud_provision.firewall` (recorded at create; not repeated in its estimate): `entries[]` name, kind `security_group`/`nsg`/`firewall_rule`, optional `rule`, action `create`/`reuse`/`unknown`, protocol, `ports`, `sources` (a reused rule's current ones), `public` (0.0.0.0/0, ::/0 or *), roles, scope, targets, note; plan `note` (Shared VPC, lookup failed), `lifetime` `kept`/`deleted_with_server`. Adapters implement optional `cloud.FirewallPlanner` (read-only calls; AWS DescribeSubnets+DescribeSecurityGroups, Azure static from the template's `securityRules`, GCP subnetwork + firewalls.get); the engine bounds it to 15 s and turns errors into a note, never failing the estimate (card CS7) |
 | `eridian.job/v1`, `eridian.job_page/v1` | `Job`, `JobPage` | job history newest first; redacted `payload`/`result`, derived `subject`, `retryable`/`cancelable` (ops jobs only), `timeline` (detail only), per-state `counts` |
 | `eridian.automation_rule/v1`, `eridian.automation_rule_request/v1`, `eridian.automation_dry_run/v1` | `AutomationRule`, `AutomationRuleRequest`, `AutomationDryRun` | resource `automation_rule` (`arule_`): condition, action, scope, thresholds, consecutive/recovery samples, cooldown, budget, hourly rate, approval, delivery; dry run lists matches with `outcome` |
 | `eridian.automation_approval/v1`, `eridian.approval_decision/v1` | `AutomationApproval`, `ApprovalDecision` | `appr_`: pending/approved/rejected/expired, `job_id` once approved |
@@ -2196,6 +3058,7 @@ v1.ErrNotFound)`, `v1.CodeOf(err)`.
 | `internal/ops` | jobs, automation, alerts |
 | `internal/backup` | backup, restore, upgrade check |
 | `internal/agentsettings`, `web/src/servers/AgentSettings.tsx` | agent settings per group and server |
+| `internal/clustersettings`, `web/src/settings` | runtime settings framework (card ST1) |
 | `internal/fleet`, `web/src/servers`, `tools/fleetfixture` | fleet management |
 | `internal/setup` | first-install wizard |
 | `internal/mcp*` | MCP server, remote transport, guide, fleet and delivery tools |

@@ -83,6 +83,9 @@ func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerF
 //	GET    /api/v1/nodes/{id}/shares                   Page[eridian.share_member/v1] (all of the node's memberships)
 //	GET    /api/v1/shares/{id}/placement               eridian.share_placement/v1 (card 12: zones, copies, capacity, backlog)
 //	POST   /api/v1/shares/{id}/placement/plan          eridian.placement_plan_request/v1 -> eridian.share_placement/v1 (dry run)
+//	POST   /api/v1/shares/{id}/placement/whatif        eridian.placement_whatif_request/v1 -> eridian.placement_whatif/v1 (PG6 dry run: hypothetical servers, copies compare)
+//	GET    /api/v1/shares/{id}/catchup                 eridian.share_catchup/v1 (PG7: per-server catch-up; node_id)
+//	GET    /api/v1/nodes/{id}/catchup                  eridian.node_catchup/v1 (PG7: the server's catch-up per share)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -294,6 +297,23 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		httpapi.WriteJSON(w, http.StatusOK, st)
 		return nil
 	}))
+	// PG6 what-if: hypothetical servers and a copies comparison, also a
+	// dry run.
+	mux.Handle("POST /api/v1/shares/{id}/placement/whatif", read(func(w http.ResponseWriter, r *http.Request) error {
+		var req apiv1.PlacementWhatIfRequest
+		if err := readJSON(w, r, maxBody, apiv1.SchemaPlacementWhatIfRequest, &req); err != nil {
+			return err
+		}
+		res, err := s.PlacementWhatIf(r.Context(), r.PathValue("id"), req)
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, res)
+		return nil
+	}))
 	// Conflicts, retained versions, restore and resolve (card 24).
 	s.conflictRoutes(mux, a)
+	// Per-server catch-up status (PG7).
+	s.catchupRoutes(mux, a)
 }

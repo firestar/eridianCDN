@@ -1,8 +1,9 @@
 // One server (v25 layout): header with status and the next action, then
 // full-width cards for the management connection and CDN delivery, a
 // two-column row (site, usage and identity beside agent settings), share
-// memberships and automation actions. Every state change is reviewed in a
-// dialog first and is checked against the revision that was shown.
+// memberships with their catch-up (PG7) and automation actions. Every
+// state change is reviewed in a dialog first and is checked against the
+// revision that was shown.
 
 import { useCallback, useEffect, useState, type FormEvent, type Ref } from "react";
 import { api, type ApiError } from "../api/client";
@@ -16,9 +17,11 @@ import { NodeActionsPanel } from "../ops/NodeActions";
 import { auditHref, newNodeRuleHref, nodeAlertsHref } from "../ops/model";
 import { linkHandler } from "../router";
 import { Field, InlineError, toApiError } from "../setup";
+import { NodeCatchup } from "../shares/Catchup";
 import { roleText } from "../shares/model";
 import { Card, DataTable, Meter, PageHeader, ReviewDialog, StatusBadge, type Column, type ReviewChange, type Tone } from "../ui";
 import { AgentSettingsPanel } from "./AgentSettings";
+import { NodeSettingsPanel } from "./NodeSettings";
 import { ago, canEdit, inventoryLink, NodeStatusBadges, nodeStatus, normFingerprint, SERVERS, usePoll, when, type Labels } from "./common";
 import { osName } from "./Inventory";
 import { Pairs, usageTone } from "./parts";
@@ -207,7 +210,14 @@ export function NodeDetail({
               version={`${n.revision}:${d.health.desired_revision}:${d.health.applied_revision}:${d.health.connectivity}`}
             />
           </div>
+          <NodeSettingsPanel
+            target={{ kind: "nodes", id: n.id }}
+            title="Node settings"
+            edit={edit && live}
+            version={`${n.revision}:${d.health.desired_revision}:${d.health.applied_revision}:${d.health.connectivity}`}
+          />
           <Shares d={d} labels={labels} />
+          {d.shares.length ? <NodeCatchup nodeId={n.id} /> : null}
           <NodeActionsPanel nodeId={n.id} />
           {edit && n.membership !== "decommissioned" ? (
             <Card title="Retire server" level={3}>

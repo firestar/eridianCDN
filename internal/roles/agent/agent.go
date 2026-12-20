@@ -24,6 +24,7 @@ import (
 	"eridian/internal/httpapi"
 	"eridian/internal/inventory"
 	"eridian/internal/lifecycle"
+	"eridian/internal/listenslot"
 	"eridian/internal/nodeactions"
 	"eridian/internal/shares"
 	"eridian/internal/transfer"
@@ -40,7 +41,9 @@ func Services(cfg *config.Config, log *slog.Logger) []lifecycle.Service {
 		health := httpapi.NewHealth(apiv1.RoleAgent)
 		mux := http.NewServeMux()
 		mux.Handle("GET /healthz", health)
-		svcs = append(svcs, &httpapi.Server{Label: "agent.peer", Addr: cfg.Agent.Listen, Handler: mux, Health: health, Logger: log})
+		// Card ST5: a slot, so the address can move as a trial.
+		svcs = append(svcs, listenslot.NewHTTP(&httpapi.Server{Label: "agent.peer", Addr: cfg.Agent.Listen, Handler: mux, Health: health, Logger: log},
+			apiv1.NodeKeyListenAgent))
 	}
 	return svcs
 }
@@ -125,6 +128,10 @@ func PeerAddress(cfg *config.Config) string {
 	return advertised(cfg.Agent.Listen)
 }
 
+// Advertised is the heartbeat form of a listen address: listen when its
+// host is specific, else ":port" (card ST5: listeners that moved).
+func Advertised(listen string) string { return advertised(listen) }
+
 // advertised is listen when its host is specific, else ":port".
 func advertised(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
@@ -181,7 +188,8 @@ func Transfer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, inv *in
 	acts := Actions(cfg, ctl, inv, rep, log)
 	out := make([]lifecycle.Service, 0, len(svcs)+2)
 	for _, s := range svcs {
-		if hs, ok := s.(*httpapi.Server); ok && hs.Label == "agent.peer" {
+		if ls, ok := s.(*listenslot.Service); ok && ls.Template != nil && ls.Template.Label == "agent.peer" {
+			hs := ls.Template
 			mux := http.NewServeMux()
 			mux.Handle("GET /healthz", hs.Health)
 			(&transfer.Server{Creds: ec, Shares: sn, Inventory: inv, Log: log.With("component", "transfer")}).Routes(mux)

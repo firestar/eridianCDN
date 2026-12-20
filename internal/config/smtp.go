@@ -30,6 +30,13 @@ type SMTP struct {
 	CAFile string `json:"ca_file,omitempty"`
 	// Timeout bounds one delivery (default 30s, 1s-5m).
 	Timeout Duration `json:"timeout,omitempty"`
+	// PasswordRef is the stored credential (kind smtp.password) holding the
+	// password; set from the cluster settings (card ST2), never the file.
+	// It wins over PasswordFile.
+	PasswordRef string `json:"-"`
+	// CAPEM are extra roots uploaded in the console (smtp.ca_pem, card
+	// ST2); they win over CAFile.
+	CAPEM string `json:"-"`
 }
 
 // SMTP security modes.
@@ -101,8 +108,8 @@ func (c *Config) validateSMTP(ve *ValidationError) {
 	if a, err := mail.ParseAddress(s.From); err != nil || a.Address == "" {
 		ve.add(p+".from", "must be an address such as \"Eridian <alerts@example.com>\"")
 	}
-	if (s.Username == "") != (s.PasswordFile == "") {
-		ve.add(p+".password_file", "username and password_file go together")
+	if (s.Username == "") != (s.PasswordFile == "" && s.PasswordRef == "") {
+		ve.add(p+".password_file", "username and password go together")
 	} else if s.PasswordFile != "" && !filepath.IsAbs(s.PasswordFile) {
 		ve.add(p+".password_file", "must be an absolute path")
 	}

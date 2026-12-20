@@ -506,6 +506,83 @@ func (s *Service) PreviewDraft(ctx context.Context, id string) (apiv1.ServicePre
 	return pv, err
 }
 
+// rolloutNodes is the frozen node plan a rollout of p gets under the
+// normalized strategy strat; StartRollout and PreviewRollout share it so
+// the dry run is the plan.
+func rolloutNodes(p draftPlan, strat apiv1.RolloutStrategy) ([]apiv1.RolloutNode, error) {
+	nodes := planNodes(p.nodes, p.prevMembers, p.nextMembers, p.cur, p.next, strat)
+	if len(nodes) > apiv1.MaxRolloutNodes {
+		return nodes, apiv1.Errorf(apiv1.CodeFailedPrecondition, "a rollout covers at most %d nodes", apiv1.MaxRolloutNodes)
+	}
+	return nodes, nil
+}
+
+// PreviewRollout is a dry run of StartRollout for draft id with strategy
+// req (card PG5): the stages each node would land in, computed by the same
+// planner from the same snapshot. Nothing is written. An invalid strategy
+// is an error; a draft StartRollout would refuse yields Valid false and
+// the reason in Blocked, with the plan still filled.
+func (s *Service) PreviewRollout(ctx context.Context, id string, req apiv1.RolloutRequest) (apiv1.RolloutPlan, error) {
+	if err := validID(id, apiv1.PrefixDraft, "id"); err != nil {
+		return apiv1.RolloutPlan{}, err
+	}
+	st, err := s.store()
+	if err != nil {
+		return apiv1.RolloutPlan{}, err
+	}
+	strat := req.Strategy
+	strat.Normalize()
+	if err := strat.Validate(); err != nil {
+		return apiv1.RolloutPlan{}, err
+	}
+	var out apiv1.RolloutPlan
+	err = st.View(ctx, func(r *store.ReadTx) error {
+		d, err := loadDraft(r, id)
+		if err != nil {
+			return err
+		}
+		p, err := s.plan(r, d)
+		if err != nil {
+			return err
+		}
+		out = apiv1.RolloutPlan{Schema: apiv1.SchemaRolloutPlan, DraftID: d.ID, DraftRevision: d.Revision, ServiceID: d.ServiceID,
+			ToRevision: p.next.Revision, Strategy: strat, Stages: make([]apiv1.RolloutPlanStage, len(strat.Stages)), Nodes: []apiv1.RolloutPlanNode{}}
+		if p.cur != nil {
+			out.FromRevision = p.cur.Revision
+		}
+		for _, pr := range p.preview.Problems {
+			if pr.Severity == apiv1.SeverityError {
+				out.Blocked = "draft is not valid: " + pr.Message
+				break
+			}
+		}
+		nodes, perr := rolloutNodes(p, strat)
+		if perr != nil && out.Blocked == "" {
+			out.Blocked = perr.Error()
+		}
+		out.Valid = out.Blocked == ""
+		named := map[string]bool{}
+		for _, stg := range strat.Stages {
+			for _, nid := range stg.NodeIDs {
+				named[nid] = true
+			}
+		}
+		idx := nodeMap(p.nodes)
+		for _, rn := range nodes {
+			n := idx[rn.NodeID]
+			out.Nodes = append(out.Nodes, apiv1.RolloutPlanNode{NodeID: rn.NodeID, Name: n.Name, SiteID: n.SiteID, Stage: rn.Stage, Named: named[rn.NodeID]})
+			out.Stages[rn.Stage].Nodes++
+		}
+		cum := 0
+		for i := range out.Stages {
+			cum += out.Stages[i].Nodes
+			out.Stages[i].Percent, out.Stages[i].Cumulative = strat.Stages[i].Percent, cum
+		}
+		return nil
+	})
+	return out, err
+}
+
 // StartRollout activates draft id (at revision expected) with strategy
 // req: the service takes the draft's spec as a new revision and stage 1
 // is released; nodes of later stages keep the previous spec. A draft with
@@ -549,9 +626,9 @@ func (s *Service) StartRollout(ctx context.Context, actor apiv1.Actor, id string
 				return e.WithDetail("problems", fmt.Sprint(len(p.preview.Problems)))
 			}
 		}
-		nodes := planNodes(p.nodes, p.prevMembers, p.nextMembers, p.cur, p.next, strat)
-		if len(nodes) > apiv1.MaxRolloutNodes {
-			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "a rollout covers at most %d nodes", apiv1.MaxRolloutNodes)
+		nodes, err := rolloutNodes(p, strat)
+		if err != nil {
+			return err
 		}
 		now := tx.Now()
 		ro = apiv1.ServiceRollout{Schema: apiv1.SchemaServiceRollout, ID: apiv1.NewID(apiv1.PrefixRollout), ServiceID: d.ServiceID,

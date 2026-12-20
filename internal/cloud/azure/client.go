@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +29,8 @@ const (
 	subscriptionsVersion = "2022-12-01"
 	permissionsVersion   = "2022-04-01"
 	pricesVersion        = "2023-01-01-preview"
+	galleryVersionAPI    = "2023-07-03"
+	marketplaceVersion   = "2021-01-01"
 	// managementScope is the OAuth scope of Azure Resource Manager.
 	managementScope = "https://management.azure.com/.default"
 	maxBody         = 32 << 20
@@ -41,6 +44,25 @@ type apiError struct {
 	Status  int
 	Code    string
 	Message string
+	// AADSTS is Entra ID's numeric sign-in error (from its description,
+	// which is never passed on) to say which credential field is wrong.
+	AADSTS string
+}
+
+var aadstsRe = regexp.MustCompile(`AADSTS(\d{4,9})`)
+
+// loginHint names the credential field a rejected sign-in is about and
+// how to fix it.
+func loginHint(e *apiError) (field, hint string) {
+	switch e.AADSTS {
+	case "90002", "900023", "90013":
+		return "data.tenant_id", "the directory (tenant) ID or domain was not found; copy it from Microsoft Entra ID → Overview"
+	case "700016":
+		return "data.client_id", "no application with this client ID exists in the directory; copy the Application (client) ID of the app registration"
+	case "7000215", "7000222":
+		return "data.client_secret", "paste the client secret's Value, not its Secret ID (Certificates & secrets shows both; the Value is shown only once), and check it has not expired"
+	}
+	return "", "check tenant_id and client_id, and paste the client secret's Value, not its Secret ID"
 }
 
 func (e *apiError) Error() string {
@@ -150,7 +172,12 @@ func classify(err error) error {
 	msg := fmt.Sprintf("azure %s: %s: %s", e.Service, e.Code, trim(e.Message))
 	switch {
 	case e.Service == "login" && (e.Status == 400 || e.Status == 401 || e.Status == 403 || in(authCodes, e.Code)):
-		return cloud.Permanent(apiv1.Errorf(apiv1.CodePermissionDenied, "azure login: %s: the credentials were rejected", e.Code))
+		field, hint := loginHint(e)
+		ae := apiv1.Errorf(apiv1.CodePermissionDenied, "azure login: %s: the credentials were rejected; %s", e.Code, hint)
+		if field != "" {
+			ae = ae.WithField(field)
+		}
+		return cloud.Permanent(ae)
 	case in(authCodes, e.Code) || e.Status == 401 || e.Status == 403:
 		return cloud.Permanent(apiv1.NewError(apiv1.CodePermissionDenied, msg))
 	case in(preconditionCodes, e.Code):
@@ -217,6 +244,9 @@ func decodeError(service string, status int, body []byte) *apiError {
 			// Entra ID: {"error":"invalid_client","error_description":…}
 			_ = json.Unmarshal(x.Error, &e.Code)
 			e.Message = "sign-in failed"
+			if m := aadstsRe.FindStringSubmatch(x.Description); m != nil {
+				e.AADSTS = m[1]
+			}
 		} else {
 			e.Code, e.Message = x.Code, x.Message+x.LowerCaseMessage
 		}
@@ -440,10 +470,17 @@ func (s *session) doURL(ctx context.Context, method, u string, in, out any) (res
 	return r, nil
 }
 
+// Page bounds: ARM lists (SKUs of a location: a few pages) and Retail
+// Prices pages; a longer list fails instead of being cut silently.
+const (
+	maxPages      = 200
+	maxPricePages = 1000
+)
+
 // list follows nextLink pages, calling each with the raw value array.
 func (s *session) list(ctx context.Context, path string, q url.Values, each func(json.RawMessage) error) error {
 	u := s.armURL(path, q)
-	for range 50 {
+	for range maxPages {
 		var page struct {
 			Value    []json.RawMessage `json:"value"`
 			NextLink string            `json:"nextLink"`
@@ -464,7 +501,7 @@ func (s *session) list(ctx context.Context, path string, q url.Values, each func
 		}
 		u = page.NextLink
 	}
-	return nil
+	return &apiError{Service: "arm", Status: 502, Code: "InternalServerError", Message: fmt.Sprintf("more than %d result pages", maxPages)}
 }
 
 // sameHost guards bearer tokens: polling and paging links are only
@@ -533,11 +570,12 @@ func (s *session) wait(ctx context.Context, r response) error {
 }
 
 // prices reads the public Retail Prices API (no credentials), following
-// NextPageLink.
+// NextPageLink (100 items per page: a location's VM meters take dozens
+// of pages).
 func (c *client) retailPrices(ctx context.Context, filter string, each func(retailItem)) error {
 	u := strings.TrimRight(c.ep.prices, "/") + "/api/retail/prices?" + url.Values{"api-version": {pricesVersion}, "$filter": {filter}}.Encode()
 	base, _ := url.Parse(c.ep.prices)
-	for range 100 {
+	for range maxPricePages {
 		r, err := c.send(ctx, "prices", func() (*http.Request, error) { return http.NewRequest(http.MethodGet, u, nil) }, nil)
 		if err != nil {
 			return err
@@ -561,7 +599,7 @@ func (c *client) retailPrices(ctx context.Context, filter string, each func(reta
 		}
 		u = page.NextPageLink
 	}
-	return nil
+	return &apiError{Service: "prices", Status: 502, Code: "InternalServerError", Message: fmt.Sprintf("more than %d price pages", maxPricePages)}
 }
 
 type retailItem struct {

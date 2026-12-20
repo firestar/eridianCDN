@@ -1,0 +1,53 @@
+{
+  "schema": "eridian.rollout_plan/v1",
+  "draft_id": "sdr_0w00000000000000000000000w",
+  "draft_revision": 2,
+  "service_id": "svc_10000000000000000000000010",
+  "from_revision": 2,
+  "to_revision": 3,
+  "strategy": {
+    "stages": [
+      {
+        "percent": 10,
+        "node_ids": [
+          "node_08000000000000000000000008"
+        ]
+      },
+      {
+        "percent": 100
+      }
+    ],
+    "bake_seconds": 60,
+    "stage_timeout_seconds": 900,
+    "max_failed_nodes": 1,
+    "disconnected": "skip"
+  },
+  "valid": true,
+  "stages": [
+    {
+      "percent": 10,
+      "nodes": 1,
+      "cumulative": 1
+    },
+    {
+      "percent": 100,
+      "nodes": 1,
+      "cumulative": 2
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "node_08000000000000000000000008",
+      "name": "lon-edge-01",
+      "site_id": "site_0c00000000000000000000000c",
+      "stage": 0,
+      "named": true
+    },
+    {
+      "node_id": "node_04000000000000000000000004",
+      "name": "sfo-edge-01",
+      "site_id": "site_08000000000000000000000008",
+      "stage": 1
+    }
+  ]
+}

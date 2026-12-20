@@ -1,6 +1,7 @@
 package gcp
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math/big"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -27,7 +29,8 @@ const (
 	maxPages   = 200
 )
 
-// imageFamilies are the public images offered (latest of each family).
+// imageFamilies are the public images the v1 catalog offers (latest of
+// each family). Catalog v2 offers every family of publicImageProjects.
 var imageFamilies = []struct {
 	project, family, label string
 }{
@@ -36,7 +39,8 @@ var imageFamilies = []struct {
 	{"windows-cloud", "windows-2022", "Windows Server 2022 Datacenter"},
 }
 
-// regionNames are display names; unknown regions show their ID.
+// regionNames are display names (the Compute API has none); unknown
+// regions show their ID.
 var regionNames = map[string]string{
 	"us-central1": "Iowa", "us-east1": "South Carolina", "us-east4": "Northern Virginia", "us-east5": "Columbus",
 	"us-south1": "Dallas", "us-west1": "Oregon", "us-west2": "Los Angeles", "us-west3": "Salt Lake City",
@@ -48,13 +52,28 @@ var regionNames = map[string]string{
 	"europe-southwest1": "Madrid", "me-west1": "Tel Aviv", "me-central1": "Doha", "me-central2": "Dammam",
 	"africa-south1": "Johannesburg", "asia-east1": "Taiwan", "asia-east2": "Hong Kong", "asia-northeast1": "Tokyo",
 	"asia-northeast2": "Osaka", "asia-northeast3": "Seoul", "asia-south1": "Mumbai", "asia-south2": "Delhi",
-	"asia-southeast1": "Singapore", "asia-southeast2": "Jakarta", "australia-southeast1": "Sydney",
-	"australia-southeast2": "Melbourne",
+	"asia-southeast1": "Singapore", "asia-southeast2": "Jakarta", "asia-southeast3": "Bangkok",
+	"australia-southeast1": "Sydney", "australia-southeast2": "Melbourne", "us-central2": "Oklahoma",
 }
 
-// armFamilies are machine families with Arm CPUs (used when the API omits
-// the architecture).
-var armFamilies = set("t2a", "c4a", "n4a", "a4x")
+// regionGeography groups a region by its name prefix.
+func regionGeography(region string) string {
+	switch p, _, _ := strings.Cut(region, "-"); p {
+	case "us", "northamerica":
+		return "North America"
+	case "southamerica":
+		return "South America"
+	case "europe":
+		return "Europe"
+	case "me":
+		return "Middle East"
+	case "africa":
+		return "Africa"
+	case "asia", "australia":
+		return "Asia Pacific"
+	}
+	return ""
+}
 
 // sharedCores is the billed vCPU fraction of shared-core machine types.
 var sharedCores = map[string]*big.Rat{
@@ -98,6 +117,19 @@ func (im gceImage) usable() bool {
 	return im.Deprecated == nil || im.Deprecated.State == "" || im.Deprecated.State == "ACTIVE" || im.Deprecated.State == "DEPRECATED"
 }
 
+// current reports whether the image is READY and not deprecated (catalog
+// listings; typed references may still name deprecated images).
+func (im gceImage) current() bool {
+	return im.Status == "READY" && (im.Deprecated == nil || im.Deprecated.State == "" || im.Deprecated.State == "ACTIVE")
+}
+
+func (im gceImage) deprecation() string {
+	if im.Deprecated == nil || im.Deprecated.State == "ACTIVE" {
+		return ""
+	}
+	return im.Deprecated.State
+}
+
 func (im gceImage) os() string {
 	for _, l := range im.Licenses {
 		if strings.Contains(l, "/projects/windows-cloud/") {
@@ -112,14 +144,10 @@ func (im gceImage) os() string {
 	return "linux"
 }
 
+// arch is the image architecture as the API reports it; images that
+// predate the field are x86.
 func (im gceImage) arch() string {
-	switch im.Architecture {
-	case "ARM64":
-		return "arm64"
-	case "X86_64":
-		return "amd64"
-	}
-	if strings.Contains(im.Name, "arm64") {
+	if im.Architecture == "ARM64" {
 		return "arm64"
 	}
 	return "amd64"
@@ -138,20 +166,138 @@ func (im gceImage) option() apiv1.CloudOption {
 			label = im.Name
 		}
 	}
-	return apiv1.CloudOption{ID: imageID(im.project, im.Name), Name: fmt.Sprintf("%s · %s (%s)", trim(label), im.arch(), im.Name),
-		OS: im.os(), Arch: im.arch()}
+	o := apiv1.CloudOption{ID: imageID(im.project, im.Name), Name: fmt.Sprintf("%s · %s (%s)", trim(label), im.arch(), im.Name),
+		OS: im.os(), Arch: im.arch(), Eridian: im.eridian(), Family: im.curatedFamily(), PackageFormat: im.packageFormat(),
+		Publisher: im.publisher(), Version: im.version(), Source: apiv1.ImageAccount}
+	if publicProject(im.project) {
+		o.Source = apiv1.ImageOfficial
+	}
+	return o
 }
 
+// eridian reports whether the image is one of the project's own images
+// labelled eridian-image (Eridian preinstalled).
+func (im gceImage) eridian() bool {
+	_, ok := im.Labels[ImageLabel]
+	return ok && !publicProject(im.project)
+}
+
+// typeInfo is a machine type as the catalog uses it.
 type typeInfo struct {
 	name         string
 	vcpu, memMiB int
 	shared       bool
 	arch         string
+	gpus         int
+	gpuType      string // accelerator type, e.g. nvidia-l4
 }
 
 func family(machineType string) string {
 	f, _, _ := strings.Cut(machineType, "-")
 	return f
+}
+
+// gceMachineType is a Compute Engine machine type.
+type gceMachineType struct {
+	Name         string `json:"name"`
+	GuestCpus    int    `json:"guestCpus"`
+	MemoryMb     int    `json:"memoryMb"`
+	IsSharedCpu  bool   `json:"isSharedCpu"`
+	Architecture string `json:"architecture"`
+	Accelerators []struct {
+		GuestAcceleratorType  string `json:"guestAcceleratorType"`
+		GuestAcceleratorCount int    `json:"guestAcceleratorCount"`
+	} `json:"accelerators"`
+	Deprecated *struct {
+		State string `json:"state"`
+	} `json:"deprecated"`
+}
+
+// info converts mt; ok is false for deprecated or malformed types. The
+// architecture comes from the API (ARM64 for every Arm type; types that
+// predate the field are x86).
+func (mt gceMachineType) info() (typeInfo, bool) {
+	if mt.GuestCpus <= 0 || mt.MemoryMb <= 0 || !machineTypeRe.MatchString(mt.Name) ||
+		(mt.Deprecated != nil && mt.Deprecated.State != "" && mt.Deprecated.State != "ACTIVE") {
+		return typeInfo{}, false
+	}
+	info := typeInfo{name: mt.Name, vcpu: mt.GuestCpus, memMiB: mt.MemoryMb, shared: mt.IsSharedCpu, arch: "amd64"}
+	if mt.Architecture == "ARM64" {
+		info.arch = "arm64"
+	}
+	for _, a := range mt.Accelerators {
+		if a.GuestAcceleratorCount > 0 {
+			info.gpus += a.GuestAcceleratorCount
+			info.gpuType = a.GuestAcceleratorType
+		}
+	}
+	return info, true
+}
+
+// familyLabels describe machine families for readable size names.
+var familyLabels = map[string]string{
+	"e2": "E2 general purpose", "n1": "N1 general purpose", "n2": "N2 general purpose", "n2d": "N2D general purpose (AMD)",
+	"n4": "N4 general purpose", "n4d": "N4D general purpose (AMD)", "n4a": "N4A general purpose (Arm)",
+	"c3": "C3 general purpose", "c3d": "C3D general purpose (AMD)", "c4": "C4 general purpose",
+	"c4a": "C4A general purpose (Arm)", "c4d": "C4D general purpose (AMD)", "t2d": "Tau T2D (AMD)", "t2a": "Tau T2A (Arm)",
+	"f1": "F1 shared-core", "g1": "G1 shared-core", "c2": "C2 compute-optimized", "c2d": "C2D compute-optimized (AMD)",
+	"h3": "H3 compute-optimized", "h4d": "H4D compute-optimized (AMD)", "m1": "M1 memory-optimized", "m2": "M2 memory-optimized",
+	"m3": "M3 memory-optimized", "m4": "M4 memory-optimized", "x4": "X4 memory-optimized", "z3": "Z3 storage-optimized",
+	"a2": "A2 accelerator-optimized", "a3": "A3 accelerator-optimized", "a4": "A4 accelerator-optimized",
+	"a4x": "A4X accelerator-optimized (Arm)", "g2": "G2 accelerator-optimized", "g4": "G4 accelerator-optimized",
+}
+
+// familyLabel is the readable family of a machine type.
+func familyLabel(machineType string) string {
+	f := family(machineType)
+	if l := familyLabels[f]; l != "" {
+		return l
+	}
+	return strings.ToUpper(f)
+}
+
+// gpuModel is a readable accelerator name ("nvidia-tesla-a100" -> "NVIDIA A100").
+func gpuModel(acc string) string {
+	var out []string
+	for _, w := range strings.Split(acc, "-") {
+		switch w {
+		case "", "tesla":
+		case "nvidia":
+			out = append(out, "NVIDIA")
+		default:
+			out = append(out, strings.ToUpper(w))
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// gpuKey normalizes an accelerator type or a GPU SKU description so both
+// match ("nvidia-h100-80gb" and "Nvidia H100 80GB GPU" -> "80gb h100").
+func gpuKey(s string) string {
+	var words []string
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	}) {
+		if w != "nvidia" && w != "tesla" && w != "gpu" {
+			words = append(words, w)
+		}
+	}
+	sort.Strings(words)
+	return strings.Join(words, " ")
+}
+
+// sizeName is a readable size label: "n2-standard-4 · N2 general purpose ·
+// 4 vCPU · 16 GiB", with GPUs and shared cores noted.
+func sizeName(info typeInfo) string {
+	cpu := fmt.Sprintf("%d vCPU", info.vcpu)
+	if info.shared {
+		cpu += " (shared)"
+	}
+	name := fmt.Sprintf("%s · %s · %s · %s", info.name, familyLabel(info.name), cpu, memLabel(info.memMiB))
+	if info.gpus > 0 {
+		name += fmt.Sprintf(" · %d× %s", info.gpus, gpuModel(info.gpuType))
+	}
+	return name
 }
 
 // Catalog lists zones (as regions), images, machine types with on-demand
@@ -212,24 +358,18 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 		out.Disk.MonthlyUSDMicrosPerGiB = max(out.Disk.MonthlyUSDMicrosPerGiB, dm)
 		for _, t := range a.MachineTypes {
 			info, ok := types[z][t]
-			if !ok {
+			if !ok || hyperdiskOnly(t) {
 				continue
 			}
-			cpu := fmt.Sprintf("%d vCPU", info.vcpu)
-			if info.shared {
-				cpu += " (shared)"
-			}
-			label := fmt.Sprintf("%s · %s · %s", t, cpu, memLabel(info.memMiB))
-			if m, ok := pb.monthly(info, r, "linux"); ok {
-				out.Sizes = append(out.Sizes, apiv1.CloudSize{ID: sizeRef{t, z, "linux"}.id(), Name: label, VCPU: info.vcpu,
-					MemoryMiB: info.memMiB, Arch: info.arch, OS: "linux", MonthlyUSDMicros: m, Regions: []string{z}})
-			}
-			if info.arch != "amd64" {
-				continue
-			}
-			if m, ok := pb.monthly(info, r, "windows"); ok {
-				out.Sizes = append(out.Sizes, apiv1.CloudSize{ID: sizeRef{t, z, "windows"}.id(), Name: label + " · Windows", VCPU: info.vcpu,
-					MemoryMiB: info.memMiB, Arch: info.arch, OS: "windows", MonthlyUSDMicros: m, Regions: []string{z}})
+			for _, os := range []string{"linux", "windows"} {
+				if os == "windows" && info.arch != "amd64" {
+					continue
+				}
+				if m, ok := pb.monthly(info, r, os); ok {
+					sz := sizeOf(info, z, os)
+					sz.MonthlyUSDMicros = m
+					out.Sizes = append(out.Sizes, sz)
+				}
 			}
 		}
 	}
@@ -258,10 +398,32 @@ func memLabel(mib int) string {
 	return fmt.Sprintf("%.1f GiB", float64(mib)/1024)
 }
 
-// zones returns the zones offered: the listed ones (must be UP) or every
-// zone that is UP.
-func (p *Provider) zones(ctx context.Context, a *account) ([]string, error) {
-	up := map[string]bool{}
+// zoneInfo is a zone as zones.list reports it.
+type zoneInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
+	Region      string `json:"region"`
+	Deprecated  *struct {
+		State string `json:"state"`
+	} `json:"deprecated"`
+}
+
+func (z zoneInfo) up() bool {
+	return z.Status == "UP" && (z.Deprecated == nil || z.Deprecated.State == "" || z.Deprecated.State == "ACTIVE")
+}
+
+// state says why a zone is not up.
+func (z zoneInfo) state() string {
+	if z.Status != "UP" {
+		return cmp.Or(strings.ToLower(z.Status), "not up")
+	}
+	return strings.ToLower(z.Deprecated.State)
+}
+
+// listZones returns every zone of the project (zones.list, paginated).
+func (p *Provider) listZones(ctx context.Context, a *account) (map[string]zoneInfo, error) {
+	out := map[string]zoneInfo{}
 	next := ""
 	for range maxPages {
 		q := url.Values{"maxResults": {"500"}}
@@ -269,30 +431,37 @@ func (p *Provider) zones(ctx context.Context, a *account) ([]string, error) {
 			q.Set("pageToken", next)
 		}
 		var page struct {
-			Items []struct {
-				Name   string `json:"name"`
-				Status string `json:"status"`
-			} `json:"items"`
-			NextPageToken string `json:"nextPageToken"`
+			Items         []zoneInfo `json:"items"`
+			NextPageToken string     `json:"nextPageToken"`
 		}
 		if err := p.c.do(ctx, a, "compute", http.MethodGet, "projects/"+a.project+"/zones", q, nil, &page); err != nil {
 			return nil, err
 		}
 		for _, z := range page.Items {
-			if z.Status == "UP" && zoneRe.MatchString(z.Name) {
-				up[z.Name] = true
+			if zoneRe.MatchString(z.Name) {
+				out[z.Name] = z
 			}
 		}
 		if next = page.NextPageToken; next == "" {
 			break
 		}
 	}
+	return out, nil
+}
+
+// zones returns the zones the v1 catalog offers: the listed ones (must be
+// UP) or every zone that is UP.
+func (p *Provider) zones(ctx context.Context, a *account) ([]string, error) {
+	all, err := p.listZones(ctx, a)
+	if err != nil {
+		return nil, err
+	}
 	var out []string
 	if len(a.Zones) > 0 {
 		seen := map[string]bool{}
 		for _, z := range a.Zones {
-			if !up[z] {
-				return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "gcp: zone %s is not available to project %s", z, a.project))
+			if !all[z].up() {
+				return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "gcp: zone %s is not available to project %s", z, a.project).WithField("data.zones"))
 			}
 			if !seen[z] {
 				seen[z] = true
@@ -300,14 +469,18 @@ func (p *Provider) zones(ctx context.Context, a *account) ([]string, error) {
 			}
 		}
 	} else {
-		out = sortedKeys(up)
+		for z, info := range all {
+			if info.up() {
+				out = append(out, z)
+			}
+		}
 	}
 	sort.Strings(out)
 	return out, nil
 }
 
-// machineTypes returns the wanted machine types by zone (one aggregated
-// list filtered by name).
+// machineTypes returns the v1 catalog's machine types by zone (one
+// aggregated list filtered by name, paginated).
 func (p *Provider) machineTypes(ctx context.Context, a *account) (map[string]map[string]typeInfo, error) {
 	wanted := set(a.MachineTypes...)
 	terms := make([]string, 0, len(a.MachineTypes))
@@ -323,16 +496,7 @@ func (p *Provider) machineTypes(ctx context.Context, a *account) (map[string]map
 		}
 		var page struct {
 			Items map[string]struct {
-				MachineTypes []struct {
-					Name         string `json:"name"`
-					GuestCpus    int    `json:"guestCpus"`
-					MemoryMb     int    `json:"memoryMb"`
-					IsSharedCpu  bool   `json:"isSharedCpu"`
-					Architecture string `json:"architecture"`
-					Deprecated   *struct {
-						State string `json:"state"`
-					} `json:"deprecated"`
-				} `json:"machineTypes"`
+				MachineTypes []gceMachineType `json:"machineTypes"`
 			} `json:"items"`
 			NextPageToken string `json:"nextPageToken"`
 		}
@@ -345,16 +509,9 @@ func (p *Provider) machineTypes(ctx context.Context, a *account) (map[string]map
 				continue
 			}
 			for _, mt := range list.MachineTypes {
-				if !wanted[mt.Name] || mt.GuestCpus <= 0 || mt.MemoryMb <= 0 ||
-					(mt.Deprecated != nil && mt.Deprecated.State != "" && mt.Deprecated.State != "ACTIVE") {
+				info, ok := mt.info()
+				if !ok || !wanted[mt.Name] {
 					continue
-				}
-				info := typeInfo{name: mt.Name, vcpu: mt.GuestCpus, memMiB: mt.MemoryMb, shared: mt.IsSharedCpu, arch: "amd64"}
-				switch {
-				case mt.Architecture == "ARM64":
-					info.arch = "arm64"
-				case mt.Architecture == "" && armFamilies[family(mt.Name)]:
-					info.arch = "arm64"
 				}
 				if out[zone] == nil {
 					out[zone] = map[string]typeInfo{}
@@ -518,12 +675,21 @@ func (s sku) price(unit string) (*big.Rat, bool) {
 // skuExcluded are description words of SKUs that are not on-demand list
 // prices of predefined machine types.
 var skuExcluded = []string{"spot", "preemptible", "custom", "sole tenancy", "commit", "reserved", "extended",
-	"premium", "dws", "flex", "calendar", "confidential"}
+	"premium", "dws", "flex", "calendar", "confidential", "workstation"}
+
+// skuFamilyAliases name the families whose SKU descriptions do not start
+// with the family ("Compute optimized Core running in Americas" is C2).
+var skuFamilyAliases = []struct{ prefix, family string }{
+	{"compute optimized ", "c2"},
+	{"memory-optimized ", "m1"},
+	{"memory optimized ", "m1"},
+}
 
 // classifySKU tells which price a SKU carries: "core" and "ram" of a
 // machine family (descriptions "<FAMILY> [vendor] Instance Core|Ram
-// running in <area>"), "disk" (zonal pd-balanced capacity) or "windows"
-// (per-vCPU Windows Server license).
+// running in <area>", plus the C2/M1 aliases), "gpu" (per GPU-hour; fam is
+// the gpuKey of the model), "disk" (zonal pd-balanced capacity) or
+// "windows" (per-vCPU Windows Server license).
 func classifySKU(s sku) (kind, fam string) {
 	if s.Category.UsageType != "OnDemand" {
 		return "", ""
@@ -544,8 +710,24 @@ func classifySKU(s sku) (kind, fam string) {
 			return "disk", ""
 		}
 	case "Compute":
+		if s.Category.ResourceGroup == "GPU" {
+			model, _, ok := strings.Cut(d, " running in ")
+			if ok && strings.HasSuffix(model, " gpu") {
+				return "gpu", gpuKey(model)
+			}
+			return "", ""
+		}
 		d = strings.TrimPrefix(d, "tau ")
-		f, rest, _ := strings.Cut(d, " ")
+		var f, rest string
+		for _, al := range skuFamilyAliases {
+			if r, ok := strings.CutPrefix(d, al.prefix); ok {
+				f, rest = al.family, "instance "+strings.TrimPrefix(r, "instance ")
+				break
+			}
+		}
+		if f == "" {
+			f, rest, _ = strings.Cut(d, " ")
+		}
 		switch {
 		case strings.Contains(rest, "instance core"):
 			return "core", f
@@ -557,12 +739,17 @@ func classifySKU(s sku) (kind, fam string) {
 }
 
 // priceBook holds USD list prices: per vCPU-hour and GiB-hour by machine
-// family and region, pd-balanced per GiB-month by region, and the Windows
-// license per vCPU-hour.
+// family and region, per GPU-hour by GPU model and region, pd-balanced per
+// GiB-month by region, and the Windows license per vCPU-hour.
 type priceBook struct {
-	core, ram map[string]map[string]*big.Rat
-	disk      map[string]*big.Rat
-	windows   *big.Rat
+	core, ram, gpu map[string]map[string]*big.Rat
+	disk           map[string]*big.Rat
+	windows        *big.Rat
+}
+
+func newPriceBook() *priceBook {
+	return &priceBook{core: map[string]map[string]*big.Rat{}, ram: map[string]map[string]*big.Rat{},
+		gpu: map[string]map[string]*big.Rat{}, disk: map[string]*big.Rat{}}
 }
 
 func maxRat(cur, v *big.Rat) *big.Rat {
@@ -591,6 +778,8 @@ func (pb *priceBook) add(s sku) {
 		put(pb.core, "h")
 	case "ram":
 		put(pb.ram, "GiBy.h")
+	case "gpu":
+		put(pb.gpu, "h")
 	case "disk":
 		if v, ok := s.price("GiBy.mo"); ok {
 			for _, r := range s.ServiceRegions {
@@ -619,8 +808,10 @@ func ratMicros(r *big.Rat, mult int64) (int64, bool) {
 }
 
 // monthly is the on-demand monthly list price of a machine type in region:
-// (billed vCPUs × core price + GiB × RAM price) × 730 h, plus the Windows
-// license per vCPU for os "windows" (not offered on shared-core types).
+// (billed vCPUs × core price + GiB × RAM price + GPUs × GPU price) × 730 h,
+// plus the Windows license per vCPU for os "windows" (not offered on
+// shared-core types). A component without a list price leaves the type
+// unpriced, so an estimate never understates.
 func (pb *priceBook) monthly(t typeInfo, region, os string) (int64, bool) {
 	fam := family(t.name)
 	core, ok1 := pb.core[fam][region]
@@ -638,6 +829,13 @@ func (pb *priceBook) monthly(t typeInfo, region, os string) (int64, bool) {
 	}
 	hourly := new(big.Rat).Mul(cores, core)
 	hourly.Add(hourly, new(big.Rat).Mul(big.NewRat(int64(t.memMiB), 1024), ram))
+	if t.gpus > 0 {
+		g, ok := pb.gpu[gpuKey(t.gpuType)][region]
+		if !ok {
+			return 0, false
+		}
+		hourly.Add(hourly, new(big.Rat).Mul(new(big.Rat).SetInt64(int64(t.gpus)), g))
+	}
 	if os == "windows" {
 		if t.shared || pb.windows == nil {
 			return 0, false
@@ -647,15 +845,35 @@ func (pb *priceBook) monthly(t typeInfo, region, os string) (int64, bool) {
 	return ratMicros(hourly, hoursPerMonth)
 }
 
-// priceBook reads Compute Engine's public SKUs (cached for PriceTTL).
+// priceBook reads Compute Engine's public SKUs (every family, GPUs, disks,
+// licenses), cached for PriceTTL (default 24h). The SKU list is global, so
+// one download serves every region's prices; concurrent loads for the same
+// credential wait for the first instead of downloading again.
 func (p *Provider) priceBook(ctx context.Context, a *account) (*priceBook, error) {
+	cached := func() *priceBook {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if e, ok := p.prices[a.ck]; ok && p.opts.Now().Before(e.expires) {
+			return e.p
+		}
+		return nil
+	}
+	if pb := cached(); pb != nil {
+		return pb, nil
+	}
 	p.mu.Lock()
-	if e, ok := p.prices[a.ck]; ok && p.opts.Now().Before(e.expires) {
-		p.mu.Unlock()
-		return e.p, nil
+	load := p.priceLoads[a.ck]
+	if load == nil {
+		load = &sync.Mutex{}
+		p.priceLoads[a.ck] = load
 	}
 	p.mu.Unlock()
-	pb := &priceBook{core: map[string]map[string]*big.Rat{}, ram: map[string]map[string]*big.Rat{}, disk: map[string]*big.Rat{}}
+	load.Lock()
+	defer load.Unlock()
+	if pb := cached(); pb != nil {
+		return pb, nil
+	}
+	pb := newPriceBook()
 	next := ""
 	for range maxPages {
 		q := url.Values{"currencyCode": {"USD"}, "pageSize": {"5000"}}

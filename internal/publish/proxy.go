@@ -53,7 +53,8 @@ type Proxy struct {
 	once    sync.Once
 	initErr error
 	cache   *diskCache
-	client  *http.Client
+	// client is replaced when the allowed origin networks change (card ST3).
+	client atomic.Pointer[http.Client]
 	health  healthBook
 	creds   *credStore
 
@@ -91,10 +92,7 @@ func (p *Proxy) init() error {
 			p.MaxBytes = DefaultCacheMaxBytes
 		}
 		p.cache, p.initErr = openCache(p.Dir, p.MaxBytes, p.now())
-		p.client = &http.Client{Transport: originTransport(p.Allow),
-			// Redirects are answers, never followed: following could leave
-			// the configured origin (and its restrictions).
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		p.client.Store(newOriginClient(p.Allow))
 		p.creds = &credStore{files: p.Credentials}
 		p.flights = map[string]*flight{}
 	})
@@ -378,7 +376,7 @@ func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.D
 		cancel()
 		return nil, err
 	}
-	resp, err := p.client.Do(req)
+	resp, err := p.client.Load().Do(req)
 	if !timer.Stop() && ctx.Err() == nil {
 		if resp != nil {
 			resp.Body.Close()
@@ -692,7 +690,7 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		}
 		return fillResult{resp: resp, ep: ep}
 	}
-	limit := min(svc.Cache.MaxObjectBytes, p.MaxBytes/2)
+	limit := min(svc.Cache.MaxObjectBytes, p.cache.limit()/2)
 	ttl, ok := freshness(svc.Cache, resp.Header, now)
 	if !ok || resp.ContentLength > limit {
 		return fillResult{resp: resp, ep: ep}

@@ -30,8 +30,9 @@ eridian setup-url                                      # e.g. http://host:7400/
 
 1. The console listens on `127.0.0.1:7400` by default. From your workstation:
    `ssh -L 7400:127.0.0.1:7400 user@host`, then open `http://127.0.0.1:7400/`.
-   To listen elsewhere, set `controller.listen` in `/etc/eridian/eridian.json`
-   and `sudo systemctl restart eridian`.
+   To listen elsewhere, change it in **Settings › Listen addresses** (tried on
+   the new address, confirmed from it, reverted on timeout; no restart). The
+   file's `controller.listen` is only the first-start seed.
 2. Create the owner with the bootstrap token (valid 24 h, single use, file
    deleted afterwards; a lost or expired token is rotated within a minute).
    Passwords need 12+ characters.
@@ -133,7 +134,10 @@ Certificates (console Delivery → certificates; contract in architecture.md
 
 systemd allows writes only to `/var/lib/eridian` and `/srv/eridian`. For share
 roots elsewhere: `sudo systemctl edit eridian` →
-`[Service]` / `ReadWritePaths=/data/shares`.
+`[Service]` / `ReadWritePaths=/data/shares`, `chown eridian:eridian /data/shares`,
+`systemctl restart eridian` (details: `packaging/linux/README.md`). Folders
+outside the writable paths fail with EROFS; the agent reports each member
+folder's writability and the share page warns "Not writable for the service".
 Replication leaves `agent.transfer.min_free_bytes` free (default 256 MiB). Plan
 disk for the share size plus retained deletions and conflicts.
 
@@ -185,9 +189,49 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
   in-place restore keeps the ones present). Keep `master.key` with the data
   directory: without it stored credentials cannot be read.
 - `controller.cloud.callback_url` must be the public `https://…:7404` address new
-  servers can reach. Packages for the new servers come from
-  `controller.cloud.packages` (https URL + sha256, verified before install).
-- Connecting an account runs an access check; missing permissions are listed.
+  servers can reach, and `controller.cloud.packages` must hold a package for
+  every platform you provision with public images. See
+  [Cloud provisioning readiness](#cloud-provisioning-readiness).
+- The **Prepare access** step of Add cloud account shows, per provider, the
+  setup steps, every permission the access check looks for (full names), a
+  copyable policy/role document (AWS IAM policy JSON, two Azure custom role
+  JSONs, GCP custom role YAML) and a CLI script (`aws`, `az`, `gcloud`) that
+  creates the identity. These lists are generated from the adapters and a
+  test fails when they drift.
+- Connecting an account runs an access check. When the credentials
+  authenticate but lack permissions, the console says which provider account
+  was reached and lists each missing permission once, with a link where one
+  helps (for example enabling a disabled GCP API). Errors about one credential
+  field (regions, locations, zones, subscription ID, resource group) are shown
+  next to that field.
+- Permissions the check could not confirm either way (for example AWS
+  DryRun probes in an account without a default VPC) are listed as **not
+  verified**: the account still connects, nothing is shown as passed, and a
+  refusal at provisioning time names the denied action (for example
+  `ec2:CreateSecurityGroup`).
+- AWS firewall: Eridian creates or reuses security groups
+  `eridian-nodes-agent` (TCP 7401), `eridian-nodes-lookup` (7402) and
+  `eridian-nodes-edge` (7403) in each VPC it launches into, open to the
+  internet, and attaches those of each server's roles. They are kept when
+  servers are deleted; delete them yourself once no server uses them.
+  Security groups Eridian did not create are never changed. Public subnets
+  give servers a public IPv4 address (billed by AWS); a private subnet
+  without NAT is warned about in the cost review.
+- If **Save** stores the credential but connecting the account then fails,
+- Azure firewall: every server gets its own network security group
+  `mrd-<token>-nsg` on its network interface, allowing only its roles' ports
+  from anywhere (7401 peer, 7402 lookup, 7403 edge); Azure's default rules
+  deny the rest. It is deleted with the server (and on a rolled-back create).
+  Servers join an existing subnet, which may be in another resource group
+  (the subscription role covers `subnets/join/action` there). Locations
+  without a usable subnet are marked **no subnet yet** with the
+  `az network vnet create` command; the console preselects one that has a
+  subnet. Marketplace images sold under a plan (Rocky Linux, some AlmaLinux)
+  show **accept terms first** with the `az vm image terms accept` command
+  until the subscription accepts them. Paste the client secret's **Value**,
+  not its Secret ID; new roles take 5–10 minutes to propagate.
+  the stored credential is removed and the wizard returns to the credentials
+  step: the secret was cleared for safety, so enter it again, test and save.
 - **Cost review is mandatory.** The console shows an estimate of
   (size price + disk price) × quantity from list prices (monthly, 730 h);
   create fails with `reason=cost_changed` if the price moved since you looked.
@@ -202,6 +246,25 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
   managed.
 
 Always confirm the instance is gone in the provider console after cleanup.
+
+### Cloud provisioning readiness
+
+GET `/api/v1/cloud-providers` returns `readiness`
+(`eridian.cloud_readiness/v1`); the Add cloud account guide shows it as a
+checklist and the Provisioning page shows a banner while anything is wrong.
+
+| Check | Status when wrong | Fix |
+| --- | --- | --- |
+| Callback URL set | **blocking**: create is refused (`reason=no_callback_url`) | Set `controller.cloud.callback_url` to the https URL of `controller.node_listen` as reached from the cloud, e.g. `https://ctl.example.com:7404`; restart. |
+| Callback URL reachable from clouds | warning (the estimate carries `private_callback_url`) | Loopback, RFC 1918 / unique-local, link-local, 100.64/10, `.local`, `.internal`, `.lan`, `.home.arpa` and single-label names cannot be reached from a cloud. Use a public name or address (port forward or TLS pass-through proxy to the node listener) or a VPN/peering that routes the cloud network to the controller. Only the URL's form is checked; DNS is not resolved. |
+| Controller node port | always listed | Allow inbound TCP from the cloud networks to the controller node listener on the callback URL's port (default 7404) in the host firewall and any firewall/NAT in front of it. Content traffic never uses this port. |
+| First-boot packages | warning | `controller.cloud.packages`: one entry per platform (`linux` amd64/arm64 `.deb` or `.rpm`, `windows` amd64 `.msi`) with an https `url` and `sha256`. Linux servers pick deb or rpm themselves, so either format counts for an architecture. |
+
+A request whose image does not include Eridian and has no matching package
+is refused by the estimate and by create (`failed_precondition`,
+`reason=no_package`, field `image`); nothing is launched. Images with
+Eridian preinstalled are the account's own images tagged (AWS, Azure) or
+labelled (GCP) `eridian-image`; they need no package.
 
 ## 9. SFO example (copyable)
 
@@ -277,10 +340,33 @@ eridian upgrade check
 
 Upgrade nodes after the controller. Uninstall keeps config and state.
 
+**Settings after an upgrade from 1.0.1 or earlier.** On the first start the
+controller imports every setting the configuration file sets into the runtime
+settings once (cluster document revision 1 by `system:import`; listen
+addresses; each server's file values into its server override when it first
+reports them). Effective values do not change. From then on change settings in
+**Settings** (or the API / MCP `eridian_settings_*`); the file is a seed only and
+the console marks file values that differ as *shadowed*. Secrets in files
+(SMTP password, SSH/WinRM keys, cloud credential files, edge origin key files)
+keep working and are listed under Settings › File credentials and Delivery ›
+Origin credentials for import into stored credentials. The file is never
+rewritten, so a downgrade runs from it: stop, restore the pre-upgrade backup
+(the older release refuses the newer database on its own), install the older
+that backup. Hosts with the agent role: 1.0.1 also refuses the agent's newer
+replication state (`transfer: state schema 6 is newer than supported 3`); it
+is not in the controller backup. The agent copies it to
+`<data_dir>/node/transfer.db.pre-upgrade-v3` before migrating; with the
+service stopped, move `transfer.db`, `transfer.db-wal` and `transfer.db-shm`
+aside and copy that file to `transfer.db` (`cp -p`) before starting the older
+release. Steps: [Node rollback](backup-upgrade-recovery.md#node-rollback-agent-replication-state).
+`eridian upgrade check` lists the copies.
+
 ## 11. Verification status
 
 Checked while writing: both SFO configs pass `eridian config validate`; the
 CLI usage, ports and defaults above match `internal/cli`, `internal/config`
 and `internal/auth`. Package install, remove/reinstall, backup, verify and
-restore are exercised by `scripts/test-packages/container-test.sh`. Not run
+restore are exercised by `scripts/test-packages/container-test.sh`; the
+settings upgrade (1.0.1 with every section populated → this release → downgrade
+→ roll forward) by `scripts/test-packages/systemd/host-settings.sh`. Not run
 here: a live SFO deployment, a real ACME CA, real cloud accounts, Windows.

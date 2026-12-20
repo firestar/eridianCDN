@@ -53,7 +53,22 @@ read-only system (`ProtectSystem=strict`), private /tmp and devices, a syscall
 filter and restricted address families. It can write only `/var/lib/eridian`
 and `/srv/eridian`. For share roots elsewhere add a drop-in:
 
-    systemctl edit eridian    # [Service]\nReadWritePaths=/data/shares
+    sudo systemctl edit eridian
+    # in the editor:
+    [Service]
+    ReadWritePaths=/data/shares
+    # then:
+    sudo chown eridian:eridian /data/shares
+    sudo systemctl restart eridian
+
+List several folders separated by spaces, or one `ReadWritePaths=` line
+each. The folder must exist (or start the entry with `-` to ignore a missing
+one) and belong to, or be writable by, the `eridian` user. Without the
+drop-in, writes outside the writable paths fail with "read-only file system"
+(EROFS) although the folder looks writable from a shell. The agent reports,
+for every share folder, whether its mount is writable for the service and
+which mount holds it; the console marks members outside the writable paths
+on the share page ("Not writable for the service") with this fix.
 
 ## Upgrade, remove, purge
 

@@ -70,7 +70,8 @@ func (s *Service) worker(ctx context.Context, n int) {
 	owner := fmt.Sprintf("remote_enroll/%d", n)
 	for {
 		st := s.src.Store()
-		if st != nil {
+		// Workers above the live concurrency idle (card ST2 pool resize).
+		if st != nil && n < s.concurrency() {
 			job, err := st.Claim(ctx, owner, s.opts.Lease, JobType)
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("claim remote enrollment job", "err", err)
@@ -202,10 +203,14 @@ func (s *Service) finishFailed(ctx context.Context, id string, res attemptResult
 // attempt runs one try: verify the package, issue a fresh invitation, let
 // the driver deliver it, then confirm the callback.
 func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job store.Job) (res attemptResult) {
-	t, cred, ok := s.cfg.Target(e.Target)
+	t, cred, ok, cerr := s.target(ctx, e.Target)
 	if !ok {
 		return attemptResult{err: permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "target %q is no longer configured", e.Target))}
 	}
+	if cerr != nil {
+		return attemptResult{err: cerr}
+	}
+	live := s.conf()
 	log := s.log.With("remote_enrollment", e.ID, "target", t.Name, "transport", t.Transport)
 	progress := func(state apiv1.RemoteState, step string, events ...apiv1.Event) error {
 		_, err := s.mutate(context.WithoutCancel(ctx), e.ID, systemActor, 0, "remote enrollment: "+step, func(d *apiv1.RemoteEnrollment) error {
@@ -226,7 +231,7 @@ func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job sto
 	var pkg *signedPackage
 	if t.Transport != apiv1.RemoteAgent {
 		var err error
-		if pkg, err = verifyPackage(s.cfg.PackageDir, t.Package, s.keys); err != nil {
+		if pkg, err = verifyPackage(live.PackageDir, t.Package, s.trustedKeys()); err != nil {
 			return attemptResult{err: err}
 		}
 		if _, err := s.mutate(context.WithoutCancel(ctx), e.ID, systemActor, 0, "package signature verified", func(d *apiv1.RemoteEnrollment) error {
@@ -260,7 +265,7 @@ func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job sto
 	}
 
 	sess := &session{
-		Target: t, Cred: cred, Token: inv.Token, Name: e.Name, CallbackURL: s.cfg.CallbackURL,
+		Target: t, Cred: cred, Token: inv.Token, Name: e.Name, CallbackURL: live.CallbackURL,
 		Roles: targetRoles(t), Package: pkg, Now: s.opts.Now, Log: log,
 		Progress: func(state apiv1.RemoteState, step string) error { return progress(state, step) },
 		Verified: func(hostKey string) {

@@ -9,6 +9,7 @@ import { linkHandler } from "../router";
 import { Field, InlineError, toApiError } from "../setup";
 import { canEdit, ConfirmButton, inventoryLink, type Labels } from "./common";
 import { AgentSettingsPanel } from "./AgentSettings";
+import { NodeSettingsPanel } from "./NodeSettings";
 
 export function LabelsView({ session, labels }: { session: Session; labels: Labels }) {
   const edit = canEdit(session);
@@ -139,6 +140,7 @@ function LabelPanel({
                 {kind === "groups" && settingsFor === s.id ? (
                   <li id={`agent-${s.id}`} className="label-settings">
                     <AgentSettingsPanel kind="groups" id={s.id} name={s.name} edit={edit} />
+                    <NodeSettingsPanel target={{ kind: "groups", id: s.id }} title={`Node settings · ${s.name}`} edit={edit} />
                   </li>
                 ) : null}
               </Fragment>

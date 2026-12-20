@@ -87,7 +87,7 @@ export function controllerChecks(w: Pick<SetupWizard, "node_listener" | "local_n
     { label: "Controller online", ok: true },
     w.node_listener
       ? { label: "Server listener configured", ok: true }
-      : { label: "Server listener not configured", ok: false, note: "No server can enroll until controller.node_listen is set and the controller restarted." },
+      : { label: "Server listener not configured", ok: false, note: "No server can enroll until the node listener is set in Settings › Listen addresses." },
     w.local_node.available
       ? { label: "This host can join as the first server", ok: true }
       : { label: "This host cannot join by itself", ok: false, note: w.local_node.reason ?? "No agent runs in the controller process; join another server by invitation." },

@@ -284,6 +284,36 @@
 .sv-grid > * {
   min-width: 0;
 }
+/* Catalog v2 pickers (card CS6): image and size side by side, stacked when narrow. */
+.sv-grid-wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+.sv-specific {
+  margin: 2px 0 4px;
+}
+.sv-specific summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--accent);
+  min-height: 28px;
+}
+.sv-specific .form-row {
+  align-items: flex-end;
+  margin-top: 6px;
+}
+.sv-specific .form-row > :first-child {
+  flex: 1 1 280px;
+}
+.high-cost {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: 6px;
+  background: var(--warn-bg);
+}
 .sv-nav {
   display: flex;
   flex-wrap: wrap;

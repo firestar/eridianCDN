@@ -70,10 +70,14 @@ func structKeys(t *testing.T, typ reflect.Type, prefix string, out map[string]bo
 	}
 }
 
+// catalogKeys lists the documented keys of scope that start with prefix,
+// without it (every key of the scope when prefix is empty).
 func catalogKeys(scope mcpguide.Scope, prefix string) map[string]bool {
 	out := map[string]bool{}
 	for _, k := range mcpguide.Default().ConfigKeys(scope) {
-		out[strings.TrimPrefix(k.Key, prefix)] = true
+		if strings.HasPrefix(k.Key, prefix) {
+			out[strings.TrimPrefix(k.Key, prefix)] = true
+		}
 	}
 	return out
 }
@@ -135,6 +139,21 @@ func TestCoverageAgentSettings(t *testing.T) {
 	diffSets(t, "agent settings", want, catalogKeys(mcpguide.ScopeGroupNode, "agent_settings."))
 }
 
+// TestCoverageCloudSettings: the catalog documents every cloud setting
+// (card CS6) and the account allow-lists.
+func TestCoverageCloudSettings(t *testing.T) {
+	diffSets(t, "cloud settings", settingFields(t, apiv1.CloudSettings{}), catalogKeys(mcpguide.ScopeCluster, "cloud_settings."))
+	want := settingFields(t, apiv1.CloudAccountSettings{})
+	for _, k := range []string{"allowed_regions", "allowed_sizes"} {
+		if !want[k] {
+			t.Errorf("CloudAccountSettings has no %s", k)
+		}
+		if _, ok := mcpguide.Default().ConfigKey("cloud_account." + k); !ok {
+			t.Errorf("cloud_account.%s not documented", k)
+		}
+	}
+}
+
 // TestCoverageEnvironment: every variable the CLI, backup and the Linux
 // installer read is documented, and every documented variable appears in
 // one of its source files.
@@ -174,23 +193,29 @@ func dur(d time.Duration) string { return d.String() }
 // production constant it describes.
 func TestDefaultsMatchSource(t *testing.T) {
 	want := map[string]string{
-		"shutdown_timeout":                     dur(config.DefaultShutdownTimeout),
-		"log.level":                            config.DefaultLogLevel,
-		"log.format":                           config.DefaultLogFormat,
-		"agent.scan_interval":                  dur(config.DefaultScanInterval),
-		"controller.remote_enroll.concurrency": strconv.Itoa(config.DefaultRemoteConcurrency),
-		"controller.cloud.concurrency":         strconv.Itoa(config.DefaultCloudConcurrency),
-		"controller.cloud.enroll_timeout":      dur(config.DefaultCloudEnrollTimeout),
-		"controller.smtp.security":             config.SMTPStartTLS,
-		"controller.smtp.timeout":              dur(config.DefaultSMTPTimeout),
-		"controller.mcp.enabled":               strconv.FormatBool(config.MCP{}.Enabled),
-		"controller.mcp.dynamic_registration":  strconv.FormatBool((&config.MCP{}).DynamicRegistrationEnabled()),
-		"controller.mcp.access_token_ttl":      dur(config.DefaultMCPAccessTokenTTL),
-		"controller.mcp.refresh_token_ttl":     dur(config.DefaultMCPRefreshTokenTTL),
-		"edge.cache_max_bytes":                 strconv.Itoa(config.DefaultCacheMaxBytes),
-		"edge.capacity_bytes_per_second":       strconv.Itoa(routing.DefaultCapacity),
-		"agent.transfer.concurrency":           strconv.Itoa(transfer.DefaultConcurrency),
-		"agent.transfer.min_free_bytes":        strconv.Itoa(transfer.DefaultMinFree),
+		"shutdown_timeout":                              dur(config.DefaultShutdownTimeout),
+		"log.level":                                     config.DefaultLogLevel,
+		"log.format":                                    config.DefaultLogFormat,
+		"agent.scan_interval":                           dur(config.DefaultScanInterval),
+		"controller.remote_enroll.concurrency":          strconv.Itoa(config.DefaultRemoteConcurrency),
+		"controller.cloud.concurrency":                  strconv.Itoa(config.DefaultCloudConcurrency),
+		"controller.cloud.enroll_timeout":               dur(config.DefaultCloudEnrollTimeout),
+		"controller.smtp.security":                      config.SMTPStartTLS,
+		"controller.smtp.timeout":                       dur(config.DefaultSMTPTimeout),
+		"controller.mcp.enabled":                        strconv.FormatBool(config.MCP{}.Enabled),
+		"controller.mcp.dynamic_registration":           strconv.FormatBool((&config.MCP{}).DynamicRegistrationEnabled()),
+		"controller.mcp.access_token_ttl":               dur(config.DefaultMCPAccessTokenTTL),
+		"controller.mcp.refresh_token_ttl":              dur(config.DefaultMCPRefreshTokenTTL),
+		"edge.cache_max_bytes":                          strconv.Itoa(config.DefaultCacheMaxBytes),
+		"edge.capacity_bytes_per_second":                strconv.Itoa(routing.DefaultCapacity),
+		"agent.transfer.concurrency":                    strconv.Itoa(transfer.DefaultConcurrency),
+		"cloud_settings.high_cost_threshold_usd_micros": strconv.Itoa(apiv1.DefaultHighCostThresholdUSDMicros),
+		"cloud_settings.catalog_ttl_seconds":            strconv.Itoa(apiv1.DefaultCatalogTTLSeconds),
+		"cloud_settings.price_ttl_seconds":              strconv.Itoa(apiv1.DefaultPriceTTLSeconds),
+		// v32: Azure credential server options (defaults resolved by the API).
+		"cloud_credential.azure.disk_sku":  (&apiv1.CloudAzureSecret{}).AzureOptions().DiskSKU,
+		"cloud_credential.azure.public_ip": strconv.FormatBool((&apiv1.CloudAzureSecret{}).AzureOptions().PublicIP),
+		"agent.transfer.min_free_bytes":                 strconv.Itoa(transfer.DefaultMinFree),
 	}
 	def := apiv1.DefaultTransportSettings()
 	dv := reflect.ValueOf(def)
@@ -200,6 +225,12 @@ func TestDefaultsMatchSource(t *testing.T) {
 			continue
 		}
 		want["transport."+name] = fmt.Sprint(dv.Field(i).Interface())
+	}
+	// Runtime settings (card ST1): the catalog's defaults.
+	for _, k := range apiv1.ClusterSettingKeys() {
+		if k.Scope == apiv1.SettingsScopeCluster {
+			want["settings."+k.Key] = string(k.Default)
+		}
 	}
 	// Defaults documented from comments and installer scripts, checked by
 	// other tests or by reading: no exported constant.
@@ -310,6 +341,15 @@ func TestControllerSettingRanges(t *testing.T) {
 			ok bool
 		}{{lo, true}, {hi, true}, {lo - 1, false}, {hi + 1, false}} {
 			var errs []apiv1.TransportProblem
+			if strings.HasPrefix(k.Key, "cloud_settings.") {
+				cs := apiv1.DefaultCloudSettings()
+				setField(t, &cs, name, c.n)
+				err := cs.Validate()
+				if rejected := err != nil && err.(*apiv1.Error).Field == name; rejected == c.ok {
+					t.Errorf("%s = %d: documented %q, validation accepted=%v", k.Key, c.n, k.Values, !rejected)
+				}
+				continue
+			}
 			if k.Scope == mcpguide.ScopeCluster {
 				ts := apiv1.DefaultTransportSettings()
 				setField(t, &ts, name, c.n)

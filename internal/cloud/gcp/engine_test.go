@@ -64,7 +64,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 	m := newMock(t)
 	bootCtx, stopBoot := context.WithCancel(ctx)
 	defer stopBoot()
-	m.onInsert = func(inst mockInst) {
+	m.OnInsert = func(inst mockInst) {
 		tok := tokenFromScript(inst.Script)
 		if !strings.Contains(inst.Script, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
 			t.Errorf("bad startup script for %s", inst.Name)
@@ -81,7 +81,9 @@ func TestProvisionThroughEngine(t *testing.T) {
 		"machine_types": []string{"e2-medium", "n2-standard-2"}}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "gcp-main", Provider: apiv1.CloudGCP, File: credFile}}}
+	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "gcp-main", Provider: apiv1.CloudGCP, File: credFile}},
+		// Public images need a first-boot package (fixture URL, never fetched).
+		Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: "https://pkg.example.test/eridian_amd64.deb", SHA256: strings.Repeat("ab", 32)}}}
 	svc := cloud.New(auth.Static(st), en, cfg, cloud.Options{Providers: []cloud.Provider{m.provider()},
 		Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, Retry: 30 * time.Millisecond,
 		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second})
@@ -92,12 +94,12 @@ func TestProvisionThroughEngine(t *testing.T) {
 
 	owner := apiv1.Actor{Kind: apiv1.ActorUser, ID: apiv1.NewID(apiv1.PrefixUser)}
 	// Missing permissions block connecting.
-	m.set(func(m *mockGCP) { m.denied["compute.instances.create"] = true })
+	m.set(func(m *mockGCP) { m.Denied["compute.instances.create"] = true })
 	if _, err := svc.CreateAccount(ctx, owner, apiv1.CloudAccountRequest{Schema: apiv1.SchemaCloudAccountRequest,
 		Provider: apiv1.CloudGCP, Name: "GCP sandbox", CredentialRef: "gcp-main"}); err == nil {
 		t.Fatal("connect with a missing permission succeeded")
 	}
-	m.set(func(m *mockGCP) { delete(m.denied, "compute.instances.create") })
+	m.set(func(m *mockGCP) { delete(m.Denied, "compute.instances.create") })
 	acc, err := svc.CreateAccount(ctx, owner, apiv1.CloudAccountRequest{Schema: apiv1.SchemaCloudAccountRequest,
 		Provider: apiv1.CloudGCP, Name: "GCP sandbox", CredentialRef: "gcp-main"})
 	if err != nil || acc.Status != apiv1.CloudConnected || acc.LastCheck.ProviderAccount != mockProject {
@@ -123,9 +125,9 @@ func TestProvisionThroughEngine(t *testing.T) {
 		t.Fatalf("estimate: %+v %v", est, err)
 	}
 	m.set(func(m *mockGCP) {
-		m.fail["instances.insert"] = []mockFail{{429, "rateLimitExceeded"}}
-		m.lose["instances.insert"] = 1
-		m.opPolls = 2
+		m.Fail["instances.insert"] = []mockFail{{Status: 429, Reason: "rateLimitExceeded"}}
+		m.Lose["instances.insert"] = 1
+		m.OpPolls = 2
 	})
 	req.ConfirmMonthlyUSDMicros = est.MonthlyUSDMicros
 	p, created, err := svc.CreateProvision(ctx, owner, req)
@@ -171,7 +173,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 
 	// Quota exceeded on the second server fails the provision permanently
 	// and cleanup deletes the first.
-	m.set(func(m *mockGCP) { m.opFail["insert"] = []string{"", "QUOTA_EXCEEDED"}; m.opPolls = 0 })
+	m.set(func(m *mockGCP) { m.OpFail["insert"] = []string{"", "QUOTA_EXCEEDED"}; m.OpPolls = 0 })
 	req.IdempotencyKey = "quota-run"
 	q, _, err := svc.CreateProvision(ctx, owner, req)
 	if err != nil {

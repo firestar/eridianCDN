@@ -4,10 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -17,33 +16,14 @@ import (
 	"eridian/internal/cloud"
 )
 
-// Image owners and name patterns of the public images offered (latest of
-// each family per region), plus the account's own AMIs tagged
-// eridian-image (for example images with Eridian preinstalled).
-const (
-	ownerCanonical = "099720109477"
-	ownerAmazon    = "amazon"
-	// ImageTag marks an account's own AMIs to offer.
-	ImageTag = "eridian-image"
-)
-
-var imageFamilies = []struct {
-	family, pattern, label string
-}{
-	{"ubuntu-amd64", "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*", "Ubuntu 24.04 LTS"},
-	{"ubuntu-arm64", "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-arm64-server-*", "Ubuntu 24.04 LTS"},
-	{"windows-2022", "Windows_Server-2022-English-Full-Base-*", "Windows Server 2022"},
-}
-
 // Disk bounds for gp3 boot volumes.
 const (
 	diskMinGiB = 16
 	diskMaxGiB = 16384
-	// hoursPerMonth converts hourly list prices (AWS bills 730 h/month).
-	hoursPerMonth = 730
 )
 
-// regionNames are display names; unknown regions show their ID.
+// regionNames are display names used when SSM global-infrastructure
+// parameters cannot be read; regions missing here show their ID.
 var regionNames = map[string]string{
 	"us-east-1": "US East (N. Virginia)", "us-east-2": "US East (Ohio)", "us-west-1": "US West (N. California)",
 	"us-west-2": "US West (Oregon)", "ca-central-1": "Canada (Central)", "ca-west-1": "Canada West (Calgary)",
@@ -53,72 +33,30 @@ var regionNames = map[string]string{
 	"eu-south-1": "Europe (Milan)", "eu-south-2": "Europe (Spain)",
 	"ap-northeast-1": "Asia Pacific (Tokyo)", "ap-northeast-2": "Asia Pacific (Seoul)", "ap-northeast-3": "Asia Pacific (Osaka)",
 	"ap-southeast-1": "Asia Pacific (Singapore)", "ap-southeast-2": "Asia Pacific (Sydney)", "ap-southeast-3": "Asia Pacific (Jakarta)",
-	"ap-southeast-4": "Asia Pacific (Melbourne)", "ap-southeast-5": "Asia Pacific (Malaysia)", "ap-southeast-7": "Asia Pacific (Thailand)",
-	"ap-south-1": "Asia Pacific (Mumbai)", "ap-south-2": "Asia Pacific (Hyderabad)", "ap-east-1": "Asia Pacific (Hong Kong)",
+	"ap-southeast-4": "Asia Pacific (Melbourne)", "ap-southeast-5": "Asia Pacific (Malaysia)", "ap-southeast-6": "Asia Pacific (New Zealand)",
+	"ap-southeast-7": "Asia Pacific (Thailand)", "ap-east-1": "Asia Pacific (Hong Kong)", "ap-east-2": "Asia Pacific (Taipei)",
+	"ap-south-1": "Asia Pacific (Mumbai)", "ap-south-2": "Asia Pacific (Hyderabad)",
 	"me-south-1": "Middle East (Bahrain)", "me-central-1": "Middle East (UAE)", "il-central-1": "Israel (Tel Aviv)",
 	"af-south-1": "Africa (Cape Town)",
 }
 
-type cachedCatalog struct {
-	c       apiv1.CloudCatalog
-	expires time.Time
-}
-
-type cachedPrices struct {
-	p       regionPrices
-	expires time.Time
-}
-
-// regionPrices are monthly micro-USD list prices in one region.
-type regionPrices struct {
-	Linux   map[string]int64 // by instance type
-	Windows map[string]int64
-	GP3     int64 // per GiB-month
-}
-
-type xmlImage struct {
-	ImageID         string `xml:"imageId"`
-	Name            string `xml:"name"`
-	Description     string `xml:"description"`
-	CreationDate    string `xml:"creationDate"`
-	Architecture    string `xml:"architecture"`
-	Platform        string `xml:"platform"`
-	PlatformDetails string `xml:"platformDetails"`
-	RootDeviceName  string `xml:"rootDeviceName"`
-	State           string `xml:"imageState"`
-	Devices         []struct {
-		Name string `xml:"deviceName"`
-		Size int    `xml:"ebs>volumeSize"`
-	} `xml:"blockDeviceMapping>item"`
-	family string
-}
-
-func (im xmlImage) os() string {
-	if im.Platform == "windows" || strings.Contains(strings.ToLower(im.PlatformDetails), "windows") {
-		return "windows"
+// geography groups a region by its name prefix.
+func geography(region string) string {
+	switch region[:2] {
+	case "us", "ca", "mx":
+		return "North America"
+	case "sa":
+		return "South America"
+	case "eu":
+		return "Europe"
+	case "ap":
+		return "Asia Pacific"
+	case "me", "il":
+		return "Middle East"
+	case "af":
+		return "Africa"
 	}
-	return "linux"
-}
-
-func (im xmlImage) arch() string {
-	switch im.Architecture {
-	case "x86_64":
-		return "amd64"
-	case "arm64":
-		return "arm64"
-	}
-	return im.Architecture
-}
-
-// rootSize is the smallest boot disk the image allows.
-func (im xmlImage) rootSize() int {
-	min := diskMinGiB
-	for _, d := range im.Devices {
-		if d.Name == im.RootDeviceName && d.Size > min {
-			min = d.Size
-		}
-	}
-	return min
+	return ""
 }
 
 func credKey(cred cloud.Credential) string {
@@ -126,10 +64,326 @@ func credKey(cred cloud.Credential) string {
 	return hex.EncodeToString(h[:])
 }
 
-// Catalog lists regions, images, sizes with on-demand list prices, subnets
-// and the gp3 disk. It is cached per credential for CatalogTTL.
-func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.CloudCatalog, error) {
+type awsRegion struct {
+	Name   string `xml:"regionName"`
+	OptIn  string `xml:"optInStatus"` // opt-in-not-required, opted-in, not-opted-in
+	enable bool
+}
+
+// describeRegions lists every region, enabled or not (AllRegions).
+func (p *Provider) describeRegions(ctx context.Context, k keys, home string) ([]awsRegion, error) {
+	var out struct {
+		Regions []awsRegion `xml:"regionInfo>item"`
+	}
+	if err := p.c.query(ctx, k, "ec2", home, url.Values{"Action": {"DescribeRegions"}, "AllRegions": {"true"}}, &out); err != nil {
+		return nil, err
+	}
+	var list []awsRegion
+	for _, r := range out.Regions {
+		if !regionRe.MatchString(r.Name) {
+			continue
+		}
+		r.enable = r.OptIn != "not-opted-in"
+		list = append(list, r)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	return list, nil
+}
+
+// displayNames reads the regions' long names from the SSM
+// global-infrastructure parameters, falling back to regionNames and then
+// the ID.
+func (p *Provider) displayNames(ctx context.Context, k keys, home string, ids []string) map[string]string {
+	names := make([]string, len(ids))
+	for i, id := range ids {
+		names[i] = "/aws/service/global-infrastructure/regions/" + id + "/longName"
+	}
+	vals, err := p.ssmParameters(ctx, k, home, names)
+	if err != nil {
+		p.log.Debug("aws region names from SSM unavailable", "code", codeOf(err))
+	}
+	out := make(map[string]string, len(ids))
+	for _, id := range ids {
+		n := trim(vals["/aws/service/global-infrastructure/regions/"+id+"/longName"])
+		if n == "" {
+			n = regionNames[id]
+		}
+		if n == "" {
+			n = id
+		}
+		out[id] = n
+	}
+	return out
+}
+
+// Regions lists every region the account can see (catalog v2). Opt-in
+// regions it has not enabled are unavailable (opt_in_required); enabled
+// regions that refuse the credentials (a service control policy, an IAM
+// region condition) are skipped as restricted, naming the error.
+func (p *Provider) Regions(ctx context.Context, cred cloud.Credential) ([]apiv1.CloudRegionInfo, error) {
 	c, k, err := parseCredential(cred)
+	if err != nil {
+		return nil, err
+	}
+	home := homeRegion(c)
+	all, err := p.describeRegions(ctx, k, home)
+	if err != nil {
+		return nil, inRegion(home, "ec2:DescribeRegions", err)
+	}
+	if len(c.Regions) > 0 {
+		known := map[string]awsRegion{}
+		for _, r := range all {
+			known[r.Name] = r
+		}
+		all = all[:0:0]
+		for _, id := range slices.Compact(slices.Sorted(slices.Values(c.Regions))) {
+			r, ok := known[id]
+			if !ok {
+				r = awsRegion{Name: id, OptIn: "unknown"}
+			}
+			all = append(all, r)
+		}
+	}
+	ids := make([]string, len(all))
+	for i, r := range all {
+		ids[i] = r.Name
+	}
+	names := p.displayNames(ctx, k, home, ids)
+	out := make([]apiv1.CloudRegionInfo, len(all))
+	sem := make(chan struct{}, p.opts.Concurrency)
+	var wg sync.WaitGroup
+	for i, r := range all {
+		info := apiv1.CloudRegionInfo{ID: r.Name, Name: names[r.Name], Geography: geography(r.Name), Available: r.enable}
+		switch {
+		case r.OptIn == "unknown":
+			info.Available, info.Reason = false, apiv1.RegionRestricted
+			info.Detail = "not a region this AWS account can see"
+		case !r.enable:
+			info.Reason = apiv1.RegionOptInRequired
+			info.Detail = "opt-in region not enabled for this AWS account; enable it in AWS account settings (Account → AWS Regions), then refresh"
+		}
+		out[i] = info
+		if !info.Available {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			err := p.c.query(ctx, k, "ec2", r.Name, url.Values{"Action": {"DescribeInstanceTypeOfferings"}, "LocationType": {"region"}, "MaxResults": {"5"}}, nil)
+			if code := codeOf(err); authCodes[code] {
+				out[i].Available, out[i].Reason = false, apiv1.RegionRestricted
+				out[i].Detail = fmt.Sprintf("%s refused the credentials (%s on ec2:DescribeInstanceTypeOfferings); a service control policy or IAM region condition may block it", r.Name, code)
+				p.log.Warn("aws region skipped", "region", r.Name, "code", code)
+			} else if err != nil {
+				p.log.Debug("aws region probe inconclusive", "region", r.Name, "err", err)
+			}
+		}()
+	}
+	wg.Wait()
+	return out, nil
+}
+
+type typeInfo struct {
+	Type        string
+	VCPU        int
+	MemMiB      int
+	Arch        string
+	Current     bool
+	GPUs        int
+	GPUModel    string
+	Accelerated bool
+}
+
+type xmlType struct {
+	Type    string   `xml:"instanceType"`
+	Current bool     `xml:"currentGeneration"`
+	VCPU    int      `xml:"vCpuInfo>defaultVCpus"`
+	MemMiB  int      `xml:"memoryInfo>sizeInMiB"`
+	Arch    []string `xml:"processorInfo>supportedArchitectures>item"`
+	GPUs    []struct {
+		Name         string `xml:"name"`
+		Manufacturer string `xml:"manufacturer"`
+		Count        int    `xml:"count"`
+	} `xml:"gpuInfo>gpus>item"`
+	FPGAs     []struct{} `xml:"fpgaInfo>fpgas>item"`
+	Inference []struct{} `xml:"inferenceAcceleratorInfo>accelerators>item"`
+	Neuron    []struct{} `xml:"neuronInfo>neuronDevices>item"`
+	Media     []struct{} `xml:"mediaAcceleratorInfo>accelerators>item"`
+}
+
+func (t xmlType) info() (typeInfo, bool) {
+	ti := typeInfo{Type: t.Type, VCPU: t.VCPU, MemMiB: t.MemMiB, Current: t.Current}
+	for _, a := range t.Arch {
+		switch a {
+		case "x86_64":
+			ti.Arch = "amd64"
+		case "arm64":
+			if ti.Arch == "" {
+				ti.Arch = "arm64"
+			}
+		}
+	}
+	var models []string
+	for _, g := range t.GPUs {
+		ti.GPUs += g.Count
+		if m := strings.TrimSpace(g.Manufacturer + " " + g.Name); m != "" && !slices.Contains(models, m) {
+			models = append(models, m)
+		}
+	}
+	ti.GPUModel = strings.Join(models, ", ")
+	ti.Accelerated = ti.GPUs > 0 || len(t.FPGAs) > 0 || len(t.Inference) > 0 || len(t.Neuron) > 0 || len(t.Media) > 0
+	// Mac instances need dedicated hosts; Eridian cannot launch them.
+	return ti, ti.Arch != "" && instanceTypeRe.MatchString(t.Type) && !strings.HasPrefix(t.Type, "mac")
+}
+
+// regionTypes lists every instance type offered in region with its
+// details (DescribeInstanceTypeOfferings, DescribeInstanceTypes; both
+// paginated, no filter).
+func (p *Provider) regionTypes(ctx context.Context, k keys, region string) ([]typeInfo, error) {
+	offered := map[string]bool{}
+	next := ""
+	for range 100 {
+		v := url.Values{"Action": {"DescribeInstanceTypeOfferings"}, "LocationType": {"region"}, "MaxResults": {"1000"}}
+		if next != "" {
+			v.Set("NextToken", next)
+		}
+		var res struct {
+			Types []string `xml:"instanceTypeOfferingSet>item>instanceType"`
+			Next  string   `xml:"nextToken"`
+		}
+		if err := p.c.query(ctx, k, "ec2", region, v, &res); err != nil {
+			return nil, inRegion(region, "ec2:DescribeInstanceTypeOfferings", err)
+		}
+		for _, t := range res.Types {
+			offered[t] = true
+		}
+		if next = res.Next; next == "" {
+			break
+		}
+	}
+	var out []typeInfo
+	next = ""
+	for range 200 {
+		v := url.Values{"Action": {"DescribeInstanceTypes"}, "MaxResults": {"100"}}
+		if next != "" {
+			v.Set("NextToken", next)
+		}
+		var res struct {
+			Types []xmlType `xml:"instanceTypeSet>item"`
+			Next  string    `xml:"nextToken"`
+		}
+		if err := p.c.query(ctx, k, "ec2", region, v, &res); err != nil {
+			return nil, inRegion(region, "ec2:DescribeInstanceTypes", err)
+		}
+		for _, t := range res.Types {
+			if ti, ok := t.info(); ok && offered[t.Type] {
+				out = append(out, ti)
+			}
+		}
+		if next = res.Next; next == "" {
+			break
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
+	return out, nil
+}
+
+func memLabel(mib int) string {
+	if mib%1024 == 0 {
+		return fmt.Sprintf("%d GiB", mib/1024)
+	}
+	return fmt.Sprintf("%.1f GiB", float64(mib)/1024)
+}
+
+// sizes are the catalog sizes of the types: a Linux size each, and a
+// license-included Windows size for x86 types.
+func sizes(region string, types []typeInfo, allow []string) []apiv1.CloudSize {
+	var out []apiv1.CloudSize
+	for _, t := range types {
+		if len(allow) > 0 && !slices.Contains(allow, t.Type) {
+			continue
+		}
+		family, _, _ := strings.Cut(t.Type, ".")
+		label := fmt.Sprintf("%s · %d vCPU · %s", t.Type, t.VCPU, memLabel(t.MemMiB))
+		if t.GPUs > 0 {
+			label += fmt.Sprintf(" · %d× %s", t.GPUs, t.GPUModel)
+		} else if t.Accelerated {
+			label += " · accelerator"
+		}
+		if !t.Current {
+			label += " · previous generation"
+		}
+		z := apiv1.CloudSize{Name: label, VCPU: t.VCPU, MemoryMiB: t.MemMiB, Arch: t.Arch, Regions: []string{region},
+			Type: t.Type, Family: family, GPUs: t.GPUs, GPUModel: t.GPUModel, Accelerated: t.Accelerated}
+		lz := z
+		lz.ID, lz.OS = sizeRef{t.Type, region, "linux"}.id(), "linux"
+		out = append(out, lz)
+		if t.Arch == "amd64" {
+			wz := z
+			wz.ID, wz.OS, wz.Name = sizeRef{t.Type, region, "windows"}.id(), "windows", label+" · Windows"
+			out = append(out, wz)
+		}
+	}
+	return out
+}
+
+// RegionCatalog lists every size, image and subnet of region (catalog
+// v2). Prices come from RegionPrices.
+func (p *Provider) RegionCatalog(ctx context.Context, cred cloud.Credential, region string) (cloud.RegionOffer, error) {
+	c, k, err := parseCredential(cred)
+	if err != nil {
+		return cloud.RegionOffer{}, err
+	}
+	if !regionRe.MatchString(region) {
+		return cloud.RegionOffer{}, invalid("region", "aws: %q is not a region", region)
+	}
+	var (
+		types      []typeInfo
+		imgs, nets []apiv1.CloudOption
+		terr, ierr error
+		nerr       error
+		wg         sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() { defer wg.Done(); types, terr = p.regionTypes(ctx, k, region) }()
+	go func() {
+		defer wg.Done()
+		if imgs, ierr = p.regionImages(ctx, k, region); ierr != nil {
+			ierr = inRegion(region, "ec2:DescribeImages", ierr)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if nets, nerr = p.subnets(ctx, k, region); nerr != nil {
+			nerr = inRegion(region, "ec2:DescribeSubnets", nerr)
+		}
+	}()
+	wg.Wait()
+	for _, err := range []error{terr, ierr, nerr} {
+		if err != nil {
+			return cloud.RegionOffer{}, err
+		}
+	}
+	return cloud.RegionOffer{Sizes: sizes(region, types, c.InstanceTypes), Images: imgs, Networks: nets, Currency: "USD",
+		Disk: apiv1.CloudDisk{Type: "gp3", MinGiB: diskMinGiB, MaxGiB: diskMaxGiB}}, nil
+}
+
+// ---- v1 one-shot catalog ----
+
+type cachedCatalog struct {
+	c       apiv1.CloudCatalog
+	expires time.Time
+}
+
+// Catalog is the v1 catalog (GET …/catalog): every available region in
+// one response, sizes limited to the credential's instance_types (default
+// DefaultInstanceTypes) and listed only with a known price. Regions that
+// refuse the credentials are skipped. Cached per credential for
+// CatalogTTL.
+func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.CloudCatalog, error) {
+	c, _, err := parseCredential(cred)
 	if err != nil {
 		return apiv1.CloudCatalog{}, err
 	}
@@ -140,79 +394,65 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 		return e.c, nil
 	}
 	p.mu.Unlock()
-	regions, err := p.regions(ctx, k, c)
+	regions, err := p.Regions(ctx, cred)
 	if err != nil {
-		return apiv1.CloudCatalog{}, classify(err)
+		return apiv1.CloudCatalog{}, err
 	}
-	types, err := p.instanceTypes(ctx, k, homeRegion(c), c.InstanceTypes)
-	if err != nil {
-		return apiv1.CloudCatalog{}, classify(err)
+	var use []apiv1.CloudRegionInfo
+	for _, r := range regions {
+		if r.Available {
+			use = append(use, r)
+		} else if len(c.Regions) > 0 && r.Reason != apiv1.RegionRestricted {
+			return apiv1.CloudCatalog{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "aws: region %s is not enabled for this account", r.ID).WithField("data.regions"))
+		} else if len(c.Regions) > 0 && r.Detail == "not a region this AWS account can see" {
+			return apiv1.CloudCatalog{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "aws: region %s is not enabled for this account", r.ID).WithField("data.regions"))
+		}
 	}
-	type regionResult struct {
-		images  []xmlImage
-		offered map[string]bool
-		subnets []apiv1.CloudOption
-		prices  regionPrices
-		err     error
+	allow := c.InstanceTypes
+	if len(allow) == 0 {
+		allow = DefaultInstanceTypes
 	}
-	results := make([]regionResult, len(regions))
+	type result struct {
+		offer  cloud.RegionOffer
+		prices cloud.RegionPrices
+		err    error
+	}
+	results := make([]result, len(use))
 	sem := make(chan struct{}, p.opts.Concurrency)
 	var wg sync.WaitGroup
-	for i, r := range regions {
+	for i, r := range use {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			res := &results[i]
-			if res.images, res.err = p.regionImages(ctx, k, r); res.err != nil {
-				return
+			if res.offer, res.err = p.RegionCatalog(ctx, cred, r.ID); res.err == nil {
+				res.prices, res.err = p.v1Prices(ctx, cred, r.ID)
 			}
-			if res.offered, res.err = p.offerings(ctx, k, r, c.InstanceTypes); res.err != nil {
-				return
-			}
-			if res.subnets, res.err = p.subnets(ctx, k, r); res.err != nil {
-				return
-			}
-			res.prices, res.err = p.regionPrices(ctx, k, ck, r)
 		}()
 	}
 	wg.Wait()
 	out := apiv1.CloudCatalog{Currency: "USD", Regions: []apiv1.CloudRegion{}, Images: []apiv1.CloudOption{},
 		Sizes: []apiv1.CloudSize{}, Networks: []apiv1.CloudOption{},
 		Disk: apiv1.CloudDisk{Type: "gp3", MinGiB: diskMinGiB, MaxGiB: diskMaxGiB}}
-	for i, r := range regions {
+	for i, r := range use {
 		res := results[i]
 		if res.err != nil {
-			return apiv1.CloudCatalog{}, classify(fmt.Errorf("%s: %w", r, res.err))
+			return apiv1.CloudCatalog{}, res.err
 		}
-		name := regionNames[r]
-		if name == "" {
-			name = r
-		}
-		out.Regions = append(out.Regions, apiv1.CloudRegion{ID: r, Name: name})
-		for _, im := range res.images {
-			out.Images = append(out.Images, apiv1.CloudOption{ID: im.ImageID, Name: imageLabel(im), OS: im.os(), Arch: im.arch(), Regions: []string{r}})
-		}
-		out.Networks = append(out.Networks, res.subnets...)
-		for _, t := range c.InstanceTypes {
-			info, ok := types[t]
-			if !ok || !res.offered[t] {
-				continue
-			}
-			label := fmt.Sprintf("%s · %d vCPU · %s", t, info.vcpu, memLabel(info.memMiB))
-			if m, ok := res.prices.Linux[t]; ok {
-				out.Sizes = append(out.Sizes, apiv1.CloudSize{ID: sizeRef{t, r, "linux"}.id(), Name: label, VCPU: info.vcpu,
-					MemoryMiB: info.memMiB, Arch: info.arch, OS: "linux", MonthlyUSDMicros: m, Regions: []string{r}})
-			}
-			if m, ok := res.prices.Windows[t]; ok && info.arch == "amd64" {
-				out.Sizes = append(out.Sizes, apiv1.CloudSize{ID: sizeRef{t, r, "windows"}.id(), Name: label + " · Windows", VCPU: info.vcpu,
-					MemoryMiB: info.memMiB, Arch: info.arch, OS: "windows", MonthlyUSDMicros: m, Regions: []string{r}})
+		out.Regions = append(out.Regions, apiv1.CloudRegion{ID: r.ID, Name: r.Name})
+		out.Images = append(out.Images, res.offer.Images...)
+		out.Networks = append(out.Networks, res.offer.Networks...)
+		for _, z := range sizes(r.ID, typesOf(res.offer.Sizes), allow) {
+			if m, ok := res.prices.Sizes[z.ID]; ok {
+				z.MonthlyUSDMicros = m
+				out.Sizes = append(out.Sizes, z)
 			}
 		}
 		// One disk price for the catalog: the highest regional gp3 price,
 		// so an estimate never understates the disk cost.
-		out.Disk.MonthlyUSDMicrosPerGiB = max(out.Disk.MonthlyUSDMicrosPerGiB, res.prices.GP3)
+		out.Disk.MonthlyUSDMicrosPerGiB = max(out.Disk.MonthlyUSDMicrosPerGiB, res.prices.DiskPerGiB)
 	}
 	if out.Disk.MonthlyUSDMicrosPerGiB == 0 {
 		return apiv1.CloudCatalog{}, apiv1.NewError(apiv1.CodeUnavailable, "aws pricing: no gp3 list price found; cannot review cost")
@@ -223,388 +463,14 @@ func (p *Provider) Catalog(ctx context.Context, cred cloud.Credential) (apiv1.Cl
 	return out, nil
 }
 
-func imageLabel(im xmlImage) string {
-	switch im.family {
-	case "":
-		n := im.Name
-		if n == "" {
-			n = im.Description
-		}
-		return fmt.Sprintf("%s · %s (%s)", trim(n), im.arch(), im.ImageID)
-	default:
-		for _, f := range imageFamilies {
-			if f.family == im.family {
-				return fmt.Sprintf("%s · %s (%s)", f.label, im.arch(), im.ImageID)
-			}
-		}
-	}
-	return im.ImageID
-}
-
-func memLabel(mib int) string {
-	if mib%1024 == 0 {
-		return fmt.Sprintf("%d GiB", mib/1024)
-	}
-	return fmt.Sprintf("%.1f GiB", float64(mib)/1024)
-}
-
-func (p *Provider) regions(ctx context.Context, k keys, c Credential) ([]string, error) {
-	var out struct {
-		Regions []string `xml:"regionInfo>item>regionName"`
-	}
-	if err := p.c.query(ctx, k, "ec2", homeRegion(c), url.Values{"Action": {"DescribeRegions"}}, &out); err != nil {
-		return nil, err
-	}
-	enabled := set(out.Regions...)
-	var rs []string
-	if len(c.Regions) > 0 {
-		for _, r := range c.Regions {
-			if !enabled[r] {
-				return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "aws: region %s is not enabled for this account", r))
-			}
-			rs = append(rs, r)
-		}
-	} else {
-		rs = out.Regions
-	}
-	sort.Strings(rs)
-	return slicesCompact(rs), nil
-}
-
-func slicesCompact(s []string) []string {
-	out := s[:0]
-	for i, v := range s {
-		if i == 0 || v != s[i-1] {
-			out = append(out, v)
+// typesOf recovers the type list from a region's sizes (Linux entries).
+func typesOf(list []apiv1.CloudSize) []typeInfo {
+	var out []typeInfo
+	for _, z := range list {
+		if z.OS == "linux" {
+			out = append(out, typeInfo{Type: z.Type, VCPU: z.VCPU, MemMiB: z.MemoryMiB, Arch: z.Arch, Current: !strings.HasSuffix(z.Name, "previous generation"),
+				GPUs: z.GPUs, GPUModel: z.GPUModel, Accelerated: z.Accelerated})
 		}
 	}
 	return out
-}
-
-type typeInfo struct {
-	vcpu, memMiB int
-	arch         string
-}
-
-func (p *Provider) instanceTypes(ctx context.Context, k keys, region string, names []string) (map[string]typeInfo, error) {
-	out := map[string]typeInfo{}
-	for start := 0; start < len(names); start += 100 {
-		v := url.Values{"Action": {"DescribeInstanceTypes"}}
-		for i, n := range names[start:min(start+100, len(names))] {
-			v.Set(fmt.Sprintf("InstanceType.%d", i+1), n)
-		}
-		var res struct {
-			Types []struct {
-				Type   string   `xml:"instanceType"`
-				VCPU   int      `xml:"vCpuInfo>defaultVCpus"`
-				MemMiB int      `xml:"memoryInfo>sizeInMiB"`
-				Arch   []string `xml:"processorInfo>supportedArchitectures>item"`
-			} `xml:"instanceTypeSet>item"`
-		}
-		if err := p.c.query(ctx, k, "ec2", region, v, &res); err != nil {
-			return nil, err
-		}
-		for _, t := range res.Types {
-			info := typeInfo{vcpu: t.VCPU, memMiB: t.MemMiB}
-			for _, a := range t.Arch {
-				switch a {
-				case "x86_64":
-					info.arch = "amd64"
-				case "arm64":
-					info.arch = "arm64"
-				}
-			}
-			if info.arch != "" {
-				out[t.Type] = info
-			}
-		}
-	}
-	return out, nil
-}
-
-func (p *Provider) offerings(ctx context.Context, k keys, region string, names []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	next := ""
-	for range 20 {
-		v := url.Values{"Action": {"DescribeInstanceTypeOfferings"}, "LocationType": {"region"}, "Filter.1.Name": {"instance-type"}}
-		for i, n := range names {
-			v.Set(fmt.Sprintf("Filter.1.Value.%d", i+1), n)
-		}
-		if next != "" {
-			v.Set("NextToken", next)
-		}
-		var res struct {
-			Types []string `xml:"instanceTypeOfferingSet>item>instanceType"`
-			Next  string   `xml:"nextToken"`
-		}
-		if err := p.c.query(ctx, k, "ec2", region, v, &res); err != nil {
-			return nil, err
-		}
-		for _, t := range res.Types {
-			out[t] = true
-		}
-		if next = res.Next; next == "" {
-			break
-		}
-	}
-	return out, nil
-}
-
-// publicImages returns the latest available image of each family.
-func (p *Provider) publicImages(ctx context.Context, k keys, region string) ([]xmlImage, error) {
-	v := url.Values{"Action": {"DescribeImages"}, "Owner.1": {ownerCanonical}, "Owner.2": {ownerAmazon},
-		"Filter.1.Name": {"state"}, "Filter.1.Value.1": {"available"}, "Filter.2.Name": {"name"}}
-	for i, f := range imageFamilies {
-		v.Set(fmt.Sprintf("Filter.2.Value.%d", i+1), f.pattern)
-	}
-	var res struct {
-		Images []xmlImage `xml:"imagesSet>item"`
-	}
-	if err := p.c.query(ctx, k, "ec2", region, v, &res); err != nil {
-		return nil, err
-	}
-	latest := map[string]xmlImage{}
-	for _, im := range res.Images {
-		for _, f := range imageFamilies {
-			if ok, _ := matchGlob(f.pattern, im.Name); ok {
-				im.family = f.family
-				if cur, ok := latest[f.family]; !ok || im.CreationDate > cur.CreationDate {
-					latest[f.family] = im
-				}
-			}
-		}
-	}
-	var out []xmlImage
-	for _, f := range imageFamilies {
-		if im, ok := latest[f.family]; ok && amiRe.MatchString(im.ImageID) {
-			out = append(out, im)
-		}
-	}
-	return out, nil
-}
-
-// matchGlob matches AWS name filters (only '*' wildcards).
-func matchGlob(pattern, s string) (bool, error) {
-	parts := strings.Split(pattern, "*")
-	if !strings.HasPrefix(s, parts[0]) {
-		return false, nil
-	}
-	s = s[len(parts[0]):]
-	for i, part := range parts[1:] {
-		if i == len(parts)-2 {
-			return strings.HasSuffix(s, part), nil
-		}
-		j := strings.Index(s, part)
-		if j < 0 {
-			return false, nil
-		}
-		s = s[j+len(part):]
-	}
-	return s == "", nil
-}
-
-func (p *Provider) regionImages(ctx context.Context, k keys, region string) ([]xmlImage, error) {
-	out, err := p.publicImages(ctx, k, region)
-	if err != nil {
-		return nil, err
-	}
-	var own struct {
-		Images []xmlImage `xml:"imagesSet>item"`
-	}
-	v := url.Values{"Action": {"DescribeImages"}, "Owner.1": {"self"}, "Filter.1.Name": {"state"}, "Filter.1.Value.1": {"available"},
-		"Filter.2.Name": {"tag-key"}, "Filter.2.Value.1": {ImageTag}}
-	if err := p.c.query(ctx, k, "ec2", region, v, &own); err != nil {
-		return nil, err
-	}
-	sort.Slice(own.Images, func(i, j int) bool { return own.Images[i].CreationDate > own.Images[j].CreationDate })
-	for i, im := range own.Images {
-		if i == 50 {
-			break
-		}
-		if amiRe.MatchString(im.ImageID) && (im.arch() == "amd64" || im.arch() == "arm64") {
-			out = append(out, im)
-		}
-	}
-	return out, nil
-}
-
-func (p *Provider) subnets(ctx context.Context, k keys, region string) ([]apiv1.CloudOption, error) {
-	var out []apiv1.CloudOption
-	next := ""
-	for range 20 {
-		v := url.Values{"Action": {"DescribeSubnets"}, "Filter.1.Name": {"state"}, "Filter.1.Value.1": {"available"}}
-		if next != "" {
-			v.Set("NextToken", next)
-		}
-		var res struct {
-			Subnets []struct {
-				ID   string `xml:"subnetId"`
-				VPC  string `xml:"vpcId"`
-				AZ   string `xml:"availabilityZone"`
-				CIDR string `xml:"cidrBlock"`
-				Tags []struct {
-					Key   string `xml:"key"`
-					Value string `xml:"value"`
-				} `xml:"tagSet>item"`
-			} `xml:"subnetSet>item"`
-			Next string `xml:"nextToken"`
-		}
-		if err := p.c.query(ctx, k, "ec2", region, v, &res); err != nil {
-			return nil, err
-		}
-		for _, s := range res.Subnets {
-			if !subnetRe.MatchString(s.ID) {
-				continue
-			}
-			name := s.ID
-			for _, t := range s.Tags {
-				if t.Key == "Name" && t.Value != "" {
-					name = trim(t.Value) + " (" + s.ID + ")"
-				}
-			}
-			out = append(out, apiv1.CloudOption{ID: s.ID, Name: fmt.Sprintf("%s · %s · %s · %s", name, s.VPC, s.AZ, s.CIDR), Regions: []string{region}})
-		}
-		if next = res.Next; next == "" {
-			break
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-// ---- Price List Query API ----
-
-type priceFilter struct {
-	Type  string `json:"Type"`
-	Field string `json:"Field"`
-	Value string `json:"Value"`
-}
-
-type priceRequest struct {
-	ServiceCode   string        `json:"ServiceCode"`
-	Filters       []priceFilter `json:"Filters"`
-	FormatVersion string        `json:"FormatVersion"`
-	MaxResults    int           `json:"MaxResults,omitempty"`
-	NextToken     string        `json:"NextToken,omitempty"`
-}
-
-type priceResponse struct {
-	PriceList []string `json:"PriceList"`
-	NextToken string   `json:"NextToken"`
-}
-
-// priceItem is one PriceList entry (a JSON document in a string).
-type priceItem struct {
-	Product struct {
-		Attributes map[string]string `json:"attributes"`
-	} `json:"product"`
-	Terms struct {
-		OnDemand map[string]struct {
-			PriceDimensions map[string]struct {
-				Unit         string            `json:"unit"`
-				PricePerUnit map[string]string `json:"pricePerUnit"`
-			} `json:"priceDimensions"`
-		} `json:"OnDemand"`
-	} `json:"terms"`
-}
-
-// usdMicros converts a decimal USD amount times mult to micro-USD,
-// rounding up (estimates never understate).
-func usdMicros(dec string, mult int64) (int64, bool) {
-	r, ok := new(big.Rat).SetString(strings.TrimSpace(dec))
-	if !ok || r.Sign() < 0 {
-		return 0, false
-	}
-	r.Mul(r, new(big.Rat).SetInt64(mult*1_000_000))
-	q, m := new(big.Int).QuoRem(r.Num(), r.Denom(), new(big.Int))
-	if m.Sign() > 0 {
-		q.Add(q, big.NewInt(1))
-	}
-	if !q.IsInt64() {
-		return 0, false
-	}
-	return q.Int64(), true
-}
-
-// onDemandPrice returns the item's on-demand price in micro-USD per unit
-// times mult, when it has exactly the unit wanted.
-func (it priceItem) onDemandPrice(unit string, mult int64) (int64, bool) {
-	for _, term := range it.Terms.OnDemand {
-		for _, d := range term.PriceDimensions {
-			if !strings.EqualFold(d.Unit, unit) {
-				continue
-			}
-			if v, ok := usdMicros(d.PricePerUnit["USD"], mult); ok && v > 0 {
-				return v, true
-			}
-		}
-	}
-	return 0, false
-}
-
-func (p *Provider) products(ctx context.Context, k keys, filters []priceFilter, each func(priceItem)) error {
-	next := ""
-	for range 100 {
-		var res priceResponse
-		err := p.c.jsonCall(ctx, k, "pricing", pricingRegion, "AWSPriceListService.GetProducts",
-			priceRequest{ServiceCode: "AmazonEC2", Filters: filters, FormatVersion: "aws_v1", MaxResults: 100, NextToken: next}, &res)
-		if err != nil {
-			return err
-		}
-		for _, s := range res.PriceList {
-			var it priceItem
-			if json.Unmarshal([]byte(s), &it) == nil {
-				each(it)
-			}
-		}
-		if next = res.NextToken; next == "" {
-			return nil
-		}
-	}
-	return nil
-}
-
-// regionPrices reads on-demand Linux and Windows (license included)
-// shared-tenancy prices and the gp3 price for region, cached for PriceTTL.
-func (p *Provider) regionPrices(ctx context.Context, k keys, ck, region string) (regionPrices, error) {
-	key := ck + "/" + region
-	p.mu.Lock()
-	if e, ok := p.prices[key]; ok && p.opts.Now().Before(e.expires) {
-		p.mu.Unlock()
-		return e.p, nil
-	}
-	p.mu.Unlock()
-	out := regionPrices{Linux: map[string]int64{}, Windows: map[string]int64{}}
-	tm := func(field, value string) priceFilter {
-		return priceFilter{Type: "TERM_MATCH", Field: field, Value: value}
-	}
-	for _, os := range []struct {
-		operation string
-		into      map[string]int64
-	}{{"RunInstances", out.Linux}, {"RunInstances:0002", out.Windows}} {
-		err := p.products(ctx, k, []priceFilter{tm("regionCode", region), tm("productFamily", "Compute Instance"),
-			tm("operation", os.operation), tm("tenancy", "Shared"), tm("capacitystatus", "Used"), tm("marketoption", "OnDemand")},
-			func(it priceItem) {
-				t := it.Product.Attributes["instanceType"]
-				if v, ok := it.onDemandPrice("Hrs", hoursPerMonth); ok && t != "" {
-					os.into[t] = max(os.into[t], v)
-				}
-			})
-		if err != nil {
-			return out, err
-		}
-	}
-	err := p.products(ctx, k, []priceFilter{tm("regionCode", region), tm("productFamily", "Storage"), tm("volumeApiName", "gp3")},
-		func(it priceItem) {
-			if v, ok := it.onDemandPrice("GB-Mo", 1); ok {
-				out.GP3 = max(out.GP3, v)
-			}
-		})
-	if err != nil {
-		return out, err
-	}
-	p.mu.Lock()
-	p.prices[key] = cachedPrices{p: out, expires: p.opts.Now().Add(p.opts.PriceTTL)}
-	p.mu.Unlock()
-	return out, nil
 }

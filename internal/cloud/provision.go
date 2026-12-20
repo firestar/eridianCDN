@@ -154,7 +154,12 @@ func requireConnected(a apiv1.CloudAccount) error {
 	}
 }
 
-// Estimate prices a request without writing anything.
+// Estimate prices a request without writing anything. It refuses what
+// CreateProvision would refuse about the request itself (an image that
+// needs a first-boot package nobody configured, a size whose price is not
+// known yet) and carries warnings that do not block (a callback URL
+// clouds cannot reach). It reads the per-region v2 catalog (card CS6), so
+// typed image references are resolved through the provider.
 func (s *Service) Estimate(ctx context.Context, req apiv1.CloudProvisionRequest) (apiv1.CloudEstimate, error) {
 	if err := req.Validate(); err != nil {
 		return apiv1.CloudEstimate{}, err
@@ -169,11 +174,71 @@ func (s *Service) Estimate(ctx context.Context, req apiv1.CloudProvisionRequest)
 	if err := requireConnected(a); err != nil {
 		return apiv1.CloudEstimate{}, err
 	}
-	c, err := s.catalog(ctx, a)
+	ss, err := s.open(ctx, a)
 	if err != nil {
 		return apiv1.CloudEstimate{}, err
 	}
-	return estimate(a, c, req)
+	c, err := s.selection(ctx, ss, req)
+	if err != nil {
+		return apiv1.CloudEstimate{}, err
+	}
+	e, err := estimate(a, c, req)
+	if err != nil {
+		return apiv1.CloudEstimate{}, err
+	}
+	if err := s.checkPackage(c, req); err != nil {
+		return apiv1.CloudEstimate{}, err
+	}
+	e.Warnings = s.warnings()
+	// An adapter marks a network whose servers cannot reach the internet
+	// (a private subnet without NAT) with Reason no_egress: warn, the
+	// servers would never reach the controller unless it is private too.
+	if n, ok := findOption(c.Networks, req.Network); ok && n.Reason == apiv1.NetworkNoEgress {
+		e.Warnings = append(e.Warnings, apiv1.CloudWarning{Code: "network_no_egress",
+			Message: fmt.Sprintf("network %s: %s", n.ID, cmp.Or(n.Detail, "has no route to the internet; the servers may never enroll"))})
+	}
+	e.HighCostThresholdUSDMicros = ss.set.HighCostThresholdUSDMicros
+	e.HighCost = e.MonthlyUSDMicros > ss.set.HighCostThresholdUSDMicros
+	// The inbound rules the adapter will create or reuse (card CS7):
+	// operators see which ports open to which sources before paying.
+	e.Firewall = planFirewall(ctx, ss.p, ss.cred, req)
+	return e, nil
+}
+
+// checkPackage refuses (no_package, field image) an image without
+// Eridian when controller.cloud.packages has nothing to install on it:
+// the server would boot and never enroll. Adapters mark images with
+// Eridian preinstalled (CloudOption.Eridian); the check itself is the
+// same for every provider.
+func (s *Service) checkPackage(c apiv1.CloudCatalog, req apiv1.CloudProvisionRequest) error {
+	img, _ := findOption(c.Images, req.Image)
+	if img.Eridian {
+		return nil
+	}
+	var size apiv1.CloudSize
+	for _, z := range c.Sizes {
+		if z.ID == req.Size {
+			size = z
+		}
+	}
+	platOS, arch, ok := s.packageFor(img, size)
+	if ok {
+		return nil
+	}
+	return precondition("no_package",
+		"image %q does not include Eridian and controller.cloud.packages has no %s %s package to install on first boot; add one or pick an image with Eridian preinstalled",
+		req.Image, platOS, cmp.Or(arch, "any-arch")).WithField("image").WithDetail("os", platOS).WithDetail("arch", arch)
+}
+
+// warnings are the non-blocking problems of every request.
+func (s *Service) warnings() []apiv1.CloudWarning {
+	cb := s.conf().CallbackURL
+	reach, reason, _ := ClassifyCallback(cb)
+	if reach != apiv1.CallbackPrivate {
+		return nil
+	}
+	return []apiv1.CloudWarning{{Code: "private_callback_url",
+		Message: fmt.Sprintf("the callback URL (setting cloud.callback_url, %s) is %s; the new servers may never enroll", hostOf(cb), reasonText[reason])}}
 }
 
 // ---- idempotency ----
@@ -189,7 +254,7 @@ func requestKey(user, key string) string {
 }
 
 func requestHash(req apiv1.CloudProvisionRequest) string {
-	req.ConfirmMonthlyUSDMicros, req.Roles, req.NamePrefix, req.MaxAttempts = 0, req.ServerRoles(), req.Prefix(), req.Attempts()
+	req.ConfirmMonthlyUSDMicros, req.ConfirmHighCost, req.Roles, req.NamePrefix, req.MaxAttempts = 0, false, req.ServerRoles(), req.Prefix(), req.Attempts()
 	h := sha256.Sum256(mustJSON(req))
 	return hex.EncodeToString(h[:])
 }
@@ -251,8 +316,8 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 			"confirm_monthly_usd_micros is required: review POST /api/v1/cloud-provisions/estimate and repeat its monthly_usd_micros").
 			WithField("confirm_monthly_usd_micros")
 	}
-	if s.cfg.CallbackURL == "" {
-		return p, false, precondition("no_callback_url", "controller.cloud.callback_url is not configured; new servers could not enroll")
+	if s.conf().CallbackURL == "" {
+		return p, false, precondition("no_callback_url", "the callback URL (setting cloud.callback_url) is not set; new servers could not enroll")
 	}
 	if needsSetup(req.Placement, req.Shares) && s.opts.Setup == nil {
 		return p, false, precondition("no_node_setup", "this controller cannot place new servers or assign shares on enrollment")
@@ -265,6 +330,15 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 		return p, false, precondition("cost_changed", "the estimate is now %d micro-USD per month, not the confirmed %d; review it again",
 			est.MonthlyUSDMicros, req.ConfirmMonthlyUSDMicros).WithField("confirm_monthly_usd_micros").
 			WithDetail("monthly_usd_micros", strconv.FormatInt(est.MonthlyUSDMicros, 10))
+	}
+	// Server-enforced extra confirmation above the controller's
+	// high-cost threshold (cloud settings, card CS6).
+	if est.HighCost && !req.ConfirmHighCost {
+		return p, false, precondition("high_cost_unconfirmed",
+			"the estimate of $%.2f per month is above the high-cost threshold of $%.2f; confirm it explicitly (confirm_high_cost)",
+			float64(est.MonthlyUSDMicros)/1e6, float64(est.HighCostThresholdUSDMicros)/1e6).WithField("confirm_high_cost").
+			WithDetail("monthly_usd_micros", strconv.FormatInt(est.MonthlyUSDMicros, 10)).
+			WithDetail("threshold_usd_micros", strconv.FormatInt(est.HighCostThresholdUSDMicros, 10))
 	}
 	id := apiv1.NewID(apiv1.PrefixCloudProvision)
 	err = st.Update(ctx, func(tx *store.Tx) error {
@@ -293,9 +367,13 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 			return err
 		}
 		now := tx.Now()
+		// The reviewed firewall plan is recorded once, on the provision
+		// (v34), not repeated inside its estimate.
+		reviewed := est
+		reviewed.Firewall = nil
 		p = apiv1.CloudProvision{Schema: apiv1.SchemaCloudProvision, ID: id, AccountID: a.ID, Provider: a.Provider,
 			Region: req.Region, Image: req.Image, Size: req.Size, Network: req.Network, DiskGiB: req.DiskGiB,
-			Quantity: req.Quantity, NamePrefix: req.Prefix(), Roles: req.ServerRoles(), Estimate: est,
+			Quantity: req.Quantity, NamePrefix: req.Prefix(), Roles: req.ServerRoles(), Estimate: reviewed, Firewall: est.Firewall,
 			State: apiv1.CloudQueued, Step: "queued", MaxAttempts: req.Attempts(), JobID: job.ID,
 			IdempotencyKey: req.IdempotencyKey, CreatedBy: actor.ID, CreatedAt: now, UpdatedAt: now}
 		if !req.Placement.Empty() {

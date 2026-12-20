@@ -118,7 +118,7 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
     setError(null);
     setDone("");
     try {
-      const v = await agentApi.validate(view.kind, id, draft);
+      const v = await agentApi.validate(view.kind, id, draft, rec.values);
       setVal(v);
       setChecked(draft);
       setAck(false);
@@ -133,7 +133,7 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
     setBusy(true);
     setError(null);
     try {
-      await agentApi.apply(view.kind, id, base, draft);
+      await agentApi.apply(view.kind, id, base, draft, rec.values);
       setVal(null);
       setOrigin(draft);
       setDone(node ? "Applied. The server picks up the new values with its next snapshot." : `Applied to ${val?.affected ?? 0} server(s).`);
@@ -178,7 +178,15 @@ function Editor({ view, id, edit, reload }: { view: View; id: string; edit: bool
                 `${k.label} · ${k.unit}`,
                 <>
                   {node.effective[k.key] === undefined ? fmtAgent(k.key, undefined) : node.effective[k.key]}
-                  {node.sources[k.key] === "node" ? " · Override" : node.sources[k.key] === "group" ? "" : node.effective[k.key] === undefined ? "" : ` · ${sourceText.default}`}
+                  {node.sources[k.key] === "node"
+                    ? " · Override"
+                    : node.sources[k.key] === "group"
+                      ? ""
+                      : node.sources[k.key] === "cluster"
+                        ? ` · ${sourceText.cluster}`
+                        : node.effective[k.key] === undefined
+                          ? ""
+                          : ` · ${sourceText.default}`}
                   {k.key === "report_interval_seconds" && (node.effective[k.key] ?? 0) > hb ? ` · reports every ${hb} s` : ""}
                 </>,
               ]),

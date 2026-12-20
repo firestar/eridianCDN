@@ -1,7 +1,9 @@
 // Conflicts, retained versions and restore (card 24 API): settle a
 // concurrent edit on the member that detected it, restore a retained
 // version (its hash is verified first; the current file is retained), and
-// follow each action until the member reports it done or failed.
+// follow each action until the member reports it done or failed. PG3:
+// each conflict and retained version explains the rule that decided it
+// with both version vectors, and resolves or restores in place.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ApiError } from "../api/client";
@@ -21,8 +23,17 @@ import { linkHandler, navigate } from "../router";
 import { ago, usePoll, when } from "../servers/common";
 import { Field, InlineError, toApiError } from "../setup";
 import { Card, Dialog, ReviewDialog, StatusBadge } from "../ui";
+import { Explain, RuleBadge } from "./Explain";
 import { allNodes, formatBytes, formatCount, matches, pageOf, sharePath } from "./model";
 import type { ShareCtx } from "./ShareDetail";
+import { ruleText } from "./versions";
+
+/** In-place resolution buttons (label, resolution). */
+export const quickResolutions: { res: ConflictResolution; label: string }[] = [
+  { res: "keep_current", label: "Keep winner" },
+  { res: "keep_copy", label: "Keep copy" },
+  { res: "keep_both", label: "Keep both" },
+];
 
 const resolutionText: Record<ConflictResolution, string> = {
   keep_both: "Keep both (copy becomes a normal file)",
@@ -165,8 +176,9 @@ export function Conflicts({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
   const { conflicts, versions, actions, error, pending, nameOf } = h;
   const [vq, setVq] = useState("");
   const [vpage, setVpage] = useState(0);
-  const [resolving, setResolving] = useState<NodeConflict | null>(null);
+  const [resolving, setResolving] = useState<{ c: NodeConflict; res: ConflictResolution } | null>(null);
   const [restoring, setRestoring] = useState<NodeVersion | null>(null);
+  const [why, setWhy] = useState<NodeVersion | null>(null);
   useEffect(() => setVpage(0), [vq, h.node, h.path]);
 
   const shownVersions = (versions?.items ?? []).filter((v) => matches(vq, v.path, nameOf(v.node_id), v.reason));
@@ -190,19 +202,7 @@ export function Conflicts({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
           {conflicts?.items.length ? (
             <ul className="sh-conflicts" aria-label="Open conflicts">
               {conflicts.items.map((c) => (
-                <li key={`${c.node_id}/${c.id}`}>
-                  <div>
-                    <strong className="mono">{c.path}</strong>
-                    <div className="muted small">
-                      on {nameOf(c.node_id)} · detected {ago(c.detected_at)} · copy <span className="mono">{c.copy_path}</span> ({formatBytes(c.copy_size)})
-                    </div>
-                  </div>
-                  {edit ? (
-                    <button type="button" className="danger" aria-label={`Resolve ${c.path} on ${nameOf(c.node_id)}`} onClick={() => setResolving(c)}>
-                      Resolve
-                    </button>
-                  ) : null}
-                </li>
+                <ConflictRow key={`${c.node_id}/${c.id}`} c={c} h={h} edit={edit} onResolve={(res) => setResolving({ c, res })} />
               ))}
             </ul>
           ) : null}
@@ -240,6 +240,7 @@ export function Conflicts({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
                     Modified
                   </th>
                   <th scope="col">Retained</th>
+                  <th scope="col">Why</th>
                   {edit ? (
                     <th scope="col">
                       <span className="visually-hidden">Restore</span>
@@ -256,6 +257,20 @@ export function Conflicts({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
                     <td className="col-opt small">{when(v.mtime)}</td>
                     <td className="small">
                       {reasonText[v.reason]} · {ago(v.retained_at)}
+                    </td>
+                    <td>
+                      {v.decision ? (
+                        <button
+                          type="button"
+                          className="sh-why"
+                          aria-label={`Why ${v.path} was retained on ${nameOf(v.node_id)}: ${ruleText[v.decision.rule]}`}
+                          onClick={() => setWhy(v)}
+                        >
+                          <RuleBadge rule={v.decision.rule} />
+                        </button>
+                      ) : (
+                        <span className="muted small">Not recorded</span>
+                      )}
                     </td>
                     {edit ? (
                       <td>
@@ -308,14 +323,67 @@ export function Conflicts({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
         </Card>
       ) : null}
 
-      {resolving ? <ResolveDialog c={resolving} h={h} onClose={() => setResolving(null)} /> : null}
+      {resolving ? <ResolveDialog c={resolving.c} initial={resolving.res} h={h} onClose={() => setResolving(null)} /> : null}
       {restoring ? <RestoreDialog v={restoring} h={h} busy={ctx.busy} onClose={() => setRestoring(null)} /> : null}
+      {why ? (
+        <WhyDialog
+          v={why}
+          h={h}
+          edit={edit}
+          onRestore={() => {
+            setRestoring(why);
+            setWhy(null);
+          }}
+          onClose={() => setWhy(null)}
+        />
+      ) : null}
     </>
   );
 }
 
-function ResolveDialog({ c, h, onClose }: { c: NodeConflict; h: ShareHistory; onClose: () => void }) {
-  const [res, setRes] = useState<ConflictResolution>("keep_both");
+/** One open conflict: what happened, the rule (disclosed) and in-place resolutions. */
+export function ConflictRow({ c, h, edit, onResolve }: { c: NodeConflict; h: ShareHistory; edit: boolean; onResolve: (res: ConflictResolution) => void }) {
+  const [open, setOpen] = useState(false);
+  const name = h.nameOf(c.node_id);
+  const panel = `why-${c.node_id}-${c.id}`;
+  return (
+    <li className="sh-conflict">
+      <div>
+        <strong className="mono">{c.path}</strong>
+        <div className="muted small">
+          on {name} · detected {ago(c.detected_at)} · copy <span className="mono">{c.copy_path}</span> ({formatBytes(c.copy_size)})
+        </div>
+      </div>
+      <div className="sh-row-actions sh-wrap">
+        <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((o) => !o)}>
+          {open ? "Hide why" : "Why?"}
+        </button>
+        {edit
+          ? quickResolutions.map((q) => (
+              <button key={q.res} type="button" className={q.res === "keep_both" ? undefined : "danger"} aria-label={`${q.label}: ${c.path} on ${name}`} onClick={() => onResolve(q.res)}>
+                {q.label}
+              </button>
+            ))
+          : null}
+      </div>
+      {open ? (
+        <div id={panel} className="sh-conflict-why">
+          {c.decision ? (
+            <Explain d={c.decision} self={c.node_id} nameOf={h.nameOf} copyPath={c.copy_path} />
+          ) : (
+            <p className="muted small">
+              {name} detected this conflict before it recorded version vectors (or runs an older agent): the winner kept the name by the later save
+              time, then the larger hash.
+            </p>
+          )}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+export function ResolveDialog({ c, h, initial = "keep_both", onClose }: { c: NodeConflict; h: ShareHistory; initial?: ConflictResolution; onClose: () => void }) {
+  const [res, setRes] = useState<ConflictResolution>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const name = h.nameOf(c.node_id);
@@ -358,13 +426,44 @@ function ResolveDialog({ c, h, onClose }: { c: NodeConflict; h: ShareHistory; on
             </select>
           )}
         </Field>
+        {c.decision ? <Explain d={c.decision} self={c.node_id} nameOf={h.nameOf} copyPath={c.copy_path} /> : null}
         <InlineError error={error} />
       </div>
     </Dialog>
   );
 }
 
-function RestoreDialog({ v, h, busy, onClose }: { v: NodeVersion; h: ShareHistory; busy: boolean; onClose: () => void }) {
+/** Why a version was retained, with a way to restore it. */
+function WhyDialog({ v, h, edit, onRestore, onClose }: { v: NodeVersion; h: ShareHistory; edit: boolean; onRestore: () => void; onClose: () => void }) {
+  return (
+    <Dialog
+      open
+      title={`Why it was retained · ${v.path}`}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" onClick={onClose}>
+            Close
+          </button>
+          {edit ? (
+            <button type="button" className="primary" onClick={onRestore}>
+              Restore this version
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="sh-dialog-body">
+        <p className="muted">
+          On {h.nameOf(v.node_id)} · {reasonText[v.reason]} {ago(v.retained_at)} · {formatBytes(v.size)} · saved {when(v.mtime)}
+        </p>
+        {v.decision ? <Explain d={v.decision} self={v.node_id} nameOf={h.nameOf} /> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+export function RestoreDialog({ v, h, busy, onClose }: { v: NodeVersion; h: ShareHistory; busy: boolean; onClose: () => void }) {
   const [error, setError] = useState<ApiError | null>(null);
   const name = h.nameOf(v.node_id);
   const restore = async () => {

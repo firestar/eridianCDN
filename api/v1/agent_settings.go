@@ -1,6 +1,8 @@
 package v1
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -51,13 +53,23 @@ type AgentSettings struct {
 	ReportIntervalSeconds *int `json:"report_interval_seconds,omitempty"`
 	// ScanIntervalMinutes is the period of the full inventory reconcile
 	// (agent.scan_interval); change notifications still apply at once.
+	// (agent.scan_interval); change notifications still apply at once.
 	ScanIntervalMinutes *int `json:"scan_interval_minutes,omitempty"`
+	// Values set the other node keys of the settings catalog (card ST3,
+	// NodeValueKeys) by catalog key; absent keys inherit.
+	Values map[string]json.RawMessage `json:"values,omitempty"`
+	// Imported (node records only) lists the keys imported once from the
+	// node's configuration file (card ST3); the file is a seed only after.
+	Imported []string `json:"imported,omitempty"`
 	// DefaultsGroupID (node records only) picks which of the node's groups
 	// supplies its defaults; empty: the first of its groups with settings,
 	// by name.
-	DefaultsGroupID string     `json:"defaults_group_id,omitempty"`
-	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
-	UpdatedBy       string     `json:"updated_by,omitempty"` // actor ID
+	DefaultsGroupID string `json:"defaults_group_id,omitempty"`
+	// Note says why this version was written (PUT body or rollback;
+	// recorded in the version history, never part of the values).
+	Note      string     `json:"note,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	UpdatedBy string     `json:"updated_by,omitempty"` // actor ID
 }
 
 // AgentField names one knob.
@@ -95,7 +107,8 @@ func AgentFields() []AgentField {
 }
 
 // Problems returns every error; warnings come from the service, which
-// knows the controller's heartbeat.
+// Problems returns every error; warnings come from the service, which
+// knows the controller's heartbeat. Values are canonicalized in place.
 func (s *AgentSettings) Problems() []TransportProblem {
 	var errs []TransportProblem
 	for _, f := range agentFields {
@@ -103,8 +116,15 @@ func (s *AgentSettings) Problems() []TransportProblem {
 			errs = append(errs, TransportProblem{string(f.name), fmt.Sprintf("must be %d-%d (or empty to inherit)", f.min, f.max)})
 		}
 	}
+	errs = append(errs, NodeValuesProblems(s.Values)...)
 	if s.DefaultsGroupID != "" && ValidateID(s.DefaultsGroupID, PrefixGroup) != nil {
 		errs = append(errs, TransportProblem{"defaults_group_id", "must be a group ID"})
+	}
+	if len(s.Imported) > 64 {
+		errs = append(errs, TransportProblem{"imported", "at most 64 keys"})
+	}
+	if checkNote(s.Note) != nil {
+		errs = append(errs, TransportProblem{"note", "must be at most 256 printable characters"})
 	}
 	return errs
 }
@@ -127,14 +147,23 @@ func (s *AgentSettings) Empty() bool {
 			return false
 		}
 	}
-	return s.DefaultsGroupID == ""
+	return s.DefaultsGroupID == "" && len(s.Values) == 0
 }
 
-// SameValues reports whether s and o set the same knobs and defaults group.
+// SameValues reports whether s and o set the same knobs, values and
+// defaults group.
 func (s *AgentSettings) SameValues(o *AgentSettings) bool {
 	for _, f := range agentFields {
 		a, b := *f.get(s), *f.get(o)
 		if (a == nil) != (b == nil) || (a != nil && *a != *b) {
+			return false
+		}
+	}
+	if len(s.Values) != len(o.Values) {
+		return false
+	}
+	for k, v := range s.Values {
+		if w, ok := o.Values[k]; !ok || !bytes.Equal(v, w) {
 			return false
 		}
 	}
@@ -240,16 +269,23 @@ func ResolveNodeAgent(override *AgentSettings, groups []AgentGroupRef) (AgentEff
 // ResolveAgent resolves a node's effective values from its override
 // (nil: none) and its defaults group's settings (nil: none).
 func ResolveAgent(override, group *AgentSettings) (AgentEffective, AgentSources) {
+	return resolveLevels([]agentLevel{{override, AgentSourceNode}, {group, AgentSourceGroup}})
+}
+
+type agentLevel struct {
+	s   *AgentSettings
+	src AgentSource
+}
+
+// resolveLevels takes each typed knob from the first level setting it.
+func resolveLevels(levels []agentLevel) (AgentEffective, AgentSources) {
 	var (
 		eff AgentEffective
 		src AgentSources
 	)
 	for i, f := range agentFields {
 		*src.at(i) = AgentSourceDefault
-		for _, lvl := range []struct {
-			s   *AgentSettings
-			src AgentSource
-		}{{override, AgentSourceNode}, {group, AgentSourceGroup}} {
+		for _, lvl := range levels {
 			if lvl.s == nil {
 				continue
 			}
@@ -262,7 +298,6 @@ func ResolveAgent(override, group *AgentSettings) (AgentEffective, AgentSources)
 	return eff, src
 }
 
-// AgentChange is one knob a change sets differently; From/To are display
 // values ("inherit (…)" or a number).
 type AgentChange struct {
 	Field AgentField `json:"field"`
@@ -298,6 +333,29 @@ func DiffAgentSettings(a, b *AgentSettings) []AgentChange {
 	}
 	if a.DefaultsGroupID != b.DefaultsGroupID {
 		out = append(out, AgentChange{Field: "defaults_group_id", From: orInherit(a.DefaultsGroupID), To: orInherit(b.DefaultsGroupID)})
+	}
+	keys := map[string]bool{}
+	for k := range a.Values {
+		keys[k] = true
+	}
+	for k := range b.Values {
+		keys[k] = true
+	}
+	names := make([]string, 0, len(keys))
+	for k := range keys {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	raw := func(v json.RawMessage) string {
+		if v == nil {
+			return "inherit"
+		}
+		return string(v)
+	}
+	for _, k := range names {
+		if x, y := raw(a.Values[k]), raw(b.Values[k]); x != y {
+			out = append(out, AgentChange{Field: AgentField(k), From: x, To: y})
+		}
 	}
 	return out
 }
@@ -357,6 +415,13 @@ type NodeAgentSettings struct {
 	State          AgentApplyState `json:"state"`
 	Error          string          `json:"error,omitempty"`
 	HeartbeatLimit int             `json:"heartbeat_limit_seconds"` // the controller's heartbeat; report intervals above it act as it
+	// Card ST3: the cluster default record, the resolved node values
+	// (keys some record sets) with their sources, and the node's
+	// configuration file report.
+	Cluster      AgentSettings              `json:"cluster"`
+	Values       map[string]json.RawMessage `json:"values"`
+	ValueSources map[string]AgentSource     `json:"value_sources"`
+	File         NodeFileState              `json:"file"`
 }
 
 // GroupAgentSettings is one group's view

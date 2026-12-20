@@ -66,7 +66,8 @@ owner's inbox).
 credential may carry any of:
 
 `audit.read`, `team.read`, `cluster.read`, `cluster.edit`, `customer.read`,
-`customer.edit`, `customer.manage`, `service.read`, `service.edit`
+`customer.edit`, `customer.manage`, `service.read`, `service.edit`,
+`credentials.secret_write`
 
 that the owner holds when it is created. `team.manage` and `setup.manage`
 are never grantable (`invalid_argument`). Asking for a permission the owner
@@ -75,6 +76,16 @@ default read-only set: `audit.read`, `team.read`, `cluster.read`,
 `customer.read`, `service.read`, limited to those the owner holds (a
 customer-scoped member gets `customer.read`, `service.read`).
 
+`credentials.secret_write` (owners and operators hold it; never a default)
+lets the credential write secret material where a browser must re-enter
+its password: stored-credential create/rotate (`POST /api/v1/credentials`,
+`/{id}/rotate`), credential imports and settings keys marked re-auth. The
+request then carries no `password`/`code` (sending one is
+`invalid_argument`); without the grant it is `permission_denied` (detail
+`permission`, `reason: reauth_required`). Audit events record the factor
+`grant:credentials.secret_write`. Grant it only to credentials that must
+store secrets: a leaked token with it can replace origin, SMTP and
+remote-enrollment secrets.
 ## Managing credentials (console, browser session only)
 
 All routes need the session cookie; writes need `X-CSRF-Token`. Create and

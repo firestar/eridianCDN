@@ -95,6 +95,8 @@ func noStore(w http.ResponseWriter, status int, v any) {
 //	POST   /api/v1/automation/approvals/{id}/approve|reject  eridian.approval_decision/v1
 //	GET    /api/v1/ops/settings                         eridian.ops_settings/v1 + ETag
 //	PUT    /api/v1/ops/settings                         If-Match (omit only before the first write)
+//	GET    /api/v1/ops/settings/history                 eridian.ops_settings_history/v1 (earlier versions)
+//	POST   /api/v1/ops/settings/rollback                If-Match + eridian.version_rollback/v1 -> settings
 //	POST   /api/v1/ops/test-email                       queue a test email to the caller -> job
 //	GET    /api/v1/alerts?state=&node=&rule=&source=&before=&limit=   eridian.alert_page/v1
 //	GET    /api/v1/alerts/{id}
@@ -289,6 +291,30 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return err
 		}
 		v, err := s.PutSettings(r.Context(), p.Actor(), rev, next)
+		if err != nil {
+			return err
+		}
+		writeSettings(w, v)
+		return nil
+	}))
+	mux.Handle("GET /api/v1/ops/settings/history", handle(read, func(w http.ResponseWriter, r *http.Request, _ *auth.Principal) error {
+		v, err := s.SettingsHistory(r.Context())
+		if err != nil {
+			return err
+		}
+		noStore(w, http.StatusOK, v)
+		return nil
+	}))
+	mux.Handle("POST /api/v1/ops/settings/rollback", handle(edit, func(w http.ResponseWriter, r *http.Request, p *auth.Principal) error {
+		rev, err := ifMatch(r, true)
+		if err != nil {
+			return err
+		}
+		var rb apiv1.VersionRollback
+		if err := readJSON(w, r, apiv1.SchemaVersionRollback, &rb); err != nil {
+			return err
+		}
+		v, err := s.RollbackSettings(r.Context(), p.Actor(), rev, rb)
 		if err != nil {
 			return err
 		}

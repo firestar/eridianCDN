@@ -99,7 +99,15 @@ type Replicator struct {
 	ready chan struct{}
 	wake  chan struct{}
 	stats counters
-	links linkBook // directional link observations (card 35)
+	// progress tracks transfers in flight (PG7 catch-up); lastNudge paces
+	// the heartbeats asked for while they run; finished marks a transfer
+	// that ended since the last settle and settled one heartbeat owed for
+	// the settled figures (under mu).
+	progress  progressBook
+	lastNudge time.Time
+	finished  bool
+	settled   bool
+	links     linkBook // directional link observations (card 35)
 
 	mu         sync.Mutex
 	st         *state
@@ -161,9 +169,13 @@ type problem struct {
 type counters struct {
 	files, bytes, chunks, corruptChunks, resumedBytes, diskFull, failures, evicted atomic.Int64
 	conflicts, deletions                                                           atomic.Int64 // card 24
-	// shareBytes are chunk bytes received per share (v25 console rate).
+	// shareBytes are chunk bytes received per share (v25 console rate);
+	// chunkBy / resumedBy are chunks verified from peers and kept from
+	// staging on resume per share (PG7 catch-up tallies).
 	shareMu    sync.Mutex
 	shareBytes map[string]uint64
+	chunkBy    map[string]int64
+	resumedBy  map[string]int64
 }
 
 func (c *counters) addShare(id string, n int64) {
@@ -182,6 +194,23 @@ func (c *counters) shareReceived(id string) uint64 {
 	c.shareMu.Lock()
 	defer c.shareMu.Unlock()
 	return c.shareBytes[id]
+}
+
+// addChunks counts verified (received) and resumed chunks of share id.
+func (c *counters) addChunks(id string, received, resumed int64) {
+	c.shareMu.Lock()
+	defer c.shareMu.Unlock()
+	if c.chunkBy == nil {
+		c.chunkBy, c.resumedBy = map[string]int64{}, map[string]int64{}
+	}
+	c.chunkBy[id] += received
+	c.resumedBy[id] += resumed
+}
+
+func (c *counters) shareChunks(id string) (received, resumed int64) {
+	c.shareMu.Lock()
+	defer c.shareMu.Unlock()
+	return c.chunkBy[id], c.resumedBy[id]
 }
 
 // Stats is a snapshot of the replicator's counters.
@@ -312,6 +341,43 @@ func (r *Replicator) applyAgent(a *apiv1.AgentEffective) {
 	r.mu.Unlock()
 }
 
+// applyNode makes the node settings (card ST3; nil: none) effective:
+// agent.transfer.concurrency (over the transport settings and the file)
+// and agent.transfer.min_free_bytes for the next downloads. Call after
+// applyTransport.
+func (r *Replicator) applyNode(d *apiv1.NodeSettingsDelivery) {
+	r.mu.Lock()
+	if n, ok := d.Int(apiv1.NodeKeyConcurrency); ok && n >= 1 && n <= 64 {
+		r.conc = int(n)
+	}
+	recv := r.recv
+	r.mu.Unlock()
+	if recv == nil {
+		return
+	}
+	if n, ok := d.Int(apiv1.NodeKeyMinFree); ok && n >= 0 {
+		v := uint64(n)
+		recv.minFreeLive.Store(&v)
+	} else {
+		recv.minFreeLive.Store(nil)
+	}
+}
+
+// MinFreeInUse is the free space downloads leave (bytes).
+func (r *Replicator) MinFreeInUse() uint64 {
+	r.init()
+	r.mu.Lock()
+	recv := r.recv
+	r.mu.Unlock()
+	if recv == nil {
+		return r.MinFree
+	}
+	if p := recv.minFreeLive.Load(); p != nil {
+		return *p
+	}
+	return recv.minFree
+}
+
 // TransferCap is the per-transfer cap in use, bytes/s (0: none).
 func (r *Replicator) TransferCap() uint64 {
 	r.init()
@@ -361,7 +427,7 @@ func (r *Replicator) Run(ctx context.Context) error {
 	r.client = newPeerClient(r.Creds, r.now)
 	r.client.links = &r.links
 	r.recv = &receiver{client: r.client, shares: r.Shares, now: r.now, minFree: r.MinFree, freeSpace: fs, stats: &r.stats,
-		limiters: r.limiters, attempts: r.linkAttempts, openPart: r.openPart, afterChunk: r.afterChunk}
+		limiters: r.limiters, attempts: r.linkAttempts, openPart: r.openPart, afterChunk: r.afterChunk, progress: &r.progress}
 	r.mu.Unlock()
 	defer r.client.closeAll()
 	close(r.ready)
@@ -457,6 +523,7 @@ func (r *Replicator) step(ctx, wctx context.Context, wg *sync.WaitGroup) {
 	r.applyTransport(snap.Transport)
 	r.applyLinks(snap.LinkPolicies)
 	r.applyAgent(snap.Agent)
+	r.applyNode(snap.NodeSettings)
 	self := snap.Node
 	self.ID = selfID
 	receiving := map[string]apiv1.NodeShare{}
@@ -512,7 +579,12 @@ func (r *Replicator) step(ctx, wctx context.Context, wg *sync.WaitGroup) {
 		r.placementPass(ctx, ix, sh, pl, self.ID, ss.Root, now)
 		r.maintainShare(ctx, ix, sh, self.ID, ss.Root, now)
 	}
-	r.refreshStats(ctx, ix, snap.Shares, now)
+	if r.catchupSettled() {
+		// Transfers just stopped: report the settled figures at once.
+		clear(r.lastStats)
+	}
+	r.refreshStats(ctx, ix, snap.Shares, plans, self.ID, now)
+	r.maybeNudge(now)
 }
 
 // forget drops state of shares no longer received and peers no longer
@@ -680,7 +752,7 @@ func (r *Replicator) plan(ctx, wctx context.Context, wg *sync.WaitGroup, ix *inv
 			continue
 		}
 		if !act {
-			if err := r.st.done(ctx, sh.ShareID, row.path); err != nil {
+			if err := r.st.done(ctx, row); err != nil {
 				r.Log.Warn("cannot update replication work", "err", err)
 			}
 			continue
@@ -710,6 +782,7 @@ func (r *Replicator) plan(ctx, wctx context.Context, wg *sync.WaitGroup, ix *inv
 			delete(r.busy, key)
 			delete(r.busy, hkey)
 			r.active--
+			r.finished = true // catch-up figures are refreshed once the burst ends
 			r.mu.Unlock()
 			r.Kick()
 		}()
@@ -729,7 +802,7 @@ func (r *Replicator) evaluate(ctx context.Context, ix *inventory.Index, sh apiv1
 func (r *Replicator) finish(ctx context.Context, share string, row pendingRow, err error) {
 	if err == nil {
 		r.setProblem(share, nil)
-		if derr := r.st.done(ctx, share, row.path); derr != nil {
+		if derr := r.st.done(ctx, row); derr != nil {
 			r.Log.Warn("cannot update replication work", "err", derr)
 		}
 		return
@@ -758,7 +831,7 @@ func (r *Replicator) finish(ctx context.Context, share string, row pendingRow, e
 	if len(msg) > 512 {
 		msg = msg[:512]
 	}
-	if rerr := r.st.retry(ctx, share, row.path, attempts, r.now().Add(d), msg); rerr != nil {
+	if rerr := r.st.retry(ctx, row, attempts, r.now().Add(d), msg); rerr != nil {
 		r.Log.Warn("cannot update replication work", "err", rerr)
 	}
 }

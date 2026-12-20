@@ -603,9 +603,12 @@ type OpsSettings struct {
 	// notifications stay in-app only (email "suppressed").
 	MaxEmailsPerHour int `json:"max_emails_per_hour"`
 	// ApprovalTTLSeconds is how long an approval stays pending (300-604800).
-	ApprovalTTLSeconds int        `json:"approval_ttl_seconds"`
-	UpdatedAt          *time.Time `json:"updated_at,omitempty"`
-	UpdatedBy          string     `json:"updated_by,omitempty"`
+	ApprovalTTLSeconds int `json:"approval_ttl_seconds"`
+	// Note says why this version was written (recorded in the version
+	// history; never a setting).
+	Note      string     `json:"note,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	UpdatedBy string     `json:"updated_by,omitempty"`
 	// EmailConfigured (responses only) reports whether controller.smtp is
 	// set in the configuration file.
 	EmailConfigured bool `json:"email_configured"`
@@ -635,7 +638,10 @@ func (s *OpsSettings) Validate() error {
 	if err := inRange("max_emails_per_hour", s.MaxEmailsPerHour, 1, 10000); err != nil {
 		return err
 	}
-	return inRange("approval_ttl_seconds", s.ApprovalTTLSeconds, 300, 604800)
+	if err := inRange("approval_ttl_seconds", s.ApprovalTTLSeconds, 300, 604800); err != nil {
+		return err
+	}
+	return checkNote(s.Note)
 }
 
 // ---- Alerts ----------------------------------------------------------------

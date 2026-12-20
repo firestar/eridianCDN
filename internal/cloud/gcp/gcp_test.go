@@ -70,26 +70,26 @@ func TestValidate(t *testing.T) {
 	m := newMock(t)
 	p := m.provider()
 	// A rate-limited token endpoint is retried.
-	m.set(func(m *mockGCP) { m.fail["token"] = []mockFail{{503, "temporarily_unavailable"}} })
+	m.set(func(m *mockGCP) { m.Fail["token"] = []mockFail{{Status: 503, Reason: "temporarily_unavailable"}} })
 	acc, err := p.Validate(ctx, testCred(nil))
 	if err != nil || acc.ProviderAccount != mockProject || len(acc.Missing) != 0 {
 		t.Fatalf("validate: %+v %v", acc, err)
 	}
 	if m.count("token") != 2 || m.count("testIamPermissions") != 1 || m.count("projects.get") != 1 || m.count("skus") != 1 {
-		t.Fatalf("calls: %v", m.calls)
+		t.Fatalf("calls: %v", m.Calls)
 	}
 	// Missing permissions and disabled APIs are reported, not errors.
 	m.set(func(m *mockGCP) {
-		m.denied["compute.instances.create"] = true
-		m.denied["compute.subnetworks.use"] = true
-		m.disabled["billing"] = true
+		m.Denied["compute.instances.create"] = true
+		m.Denied["compute.subnetworks.use"] = true
+		m.Disabled["billing"] = true
 	})
 	acc, err = p.Validate(ctx, testCred(nil))
 	want := []string{"compute.subnetworks.use", "compute.instances.create", "service:cloudbilling.googleapis.com"}
 	if err != nil || strings.Join(acc.Missing, ",") != strings.Join(want, ",") {
 		t.Fatalf("missing: %+v %v", acc, err)
 	}
-	m.set(func(m *mockGCP) { m.disabled["compute"] = true })
+	m.set(func(m *mockGCP) { m.Disabled["compute"] = true })
 	acc, _ = p.Validate(ctx, testCred(nil))
 	if !strings.Contains(strings.Join(acc.Missing, ","), "service:compute.googleapis.com") {
 		t.Fatalf("compute disabled: %+v", acc)
@@ -123,8 +123,8 @@ func TestCatalog(t *testing.T) {
 	if strings.Join(zones, ",") != "europe-west4-a=europe-west4-a · Netherlands,us-central1-a=us-central1-a · Iowa,us-central1-b=us-central1-b · Iowa" {
 		t.Fatalf("zones: %v", zones)
 	}
-	if !strings.Contains(m.lastFilter, `(name = "e2-medium") OR (name = "n2-standard-2") OR (name = "t2a-standard-2")`) {
-		t.Fatalf("filter %q", m.lastFilter)
+	if !strings.Contains(m.LastFilter, `(name = "e2-medium") OR (name = "n2-standard-2") OR (name = "t2a-standard-2")`) {
+		t.Fatalf("filter %q", m.LastFilter)
 	}
 	sizes := map[string]apiv1.CloudSize{}
 	for _, s := range cat.Sizes {
@@ -188,7 +188,7 @@ func TestCatalog(t *testing.T) {
 	// Cached: no further API calls.
 	before := m.count("skus")
 	if _, err := p.Catalog(ctx, testCred(testTypes)); err != nil || m.count("skus") != before || m.count("zones.list") != 1 {
-		t.Fatalf("cache: %v %v", err, m.calls)
+		t.Fatalf("cache: %v %v", err, m.Calls)
 	}
 	// SKUs are paged (3 per page in the mock).
 	if before != (len(mockSKUs)+2)/3 {
@@ -207,7 +207,7 @@ func TestCatalog(t *testing.T) {
 
 	// Billing denied: no prices, no catalog.
 	m3 := newMock(t)
-	m3.set(func(m *mockGCP) { m.disabled["billing"] = true })
+	m3.set(func(m *mockGCP) { m.Disabled["billing"] = true })
 	_, err = m3.provider().Catalog(ctx, testCred(nil))
 	permanentCode(t, err, apiv1.CodePermissionDenied)
 }
@@ -310,9 +310,9 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	m := newMock(t)
 	p := m.provider()
 	m.set(func(m *mockGCP) {
-		m.fail["instances.insert"] = []mockFail{{503, "backendError"}, {403, "rateLimitExceeded"}}
-		m.lose["instances.insert"] = 1
-		m.opPolls = 3
+		m.Fail["instances.insert"] = []mockFail{{Status: 503, Reason: "backendError"}, {Status: 403, Reason: "rateLimitExceeded"}}
+		m.Lose["instances.insert"] = 1
+		m.OpPolls = 3
 	})
 	inst, err := p.Create(ctx, testCred(nil), linuxRequest(testToken))
 	// The lost insert's operation was never waited on: the instance found
@@ -334,7 +334,7 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	}
 	// An instance with the same name Eridian did not create is not adopted.
 	m.set(func(m *mockGCP) {
-		m.insts["us-central1-a/"+inst.ID].Body.Labels = map[string]string{"owner": "someone"}
+		m.Insts["us-central1-a/"+inst.ID].Body.Labels = map[string]string{"owner": "someone"}
 	})
 	_, err = p.Create(ctx, testCred(nil), linuxRequest(testToken))
 	permanentCode(t, err, apiv1.CodeFailedPrecondition)
@@ -343,7 +343,7 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 		t.Fatalf("tokens minted: %d", m.count("token"))
 	}
 	// An expired/revoked access token is refreshed once.
-	m.set(func(m *mockGCP) { m.tokens = map[string]bool{} })
+	m.set(func(m *mockGCP) { m.Tokens = map[string]bool{} })
 	if _, err := p.Get(ctx, testCred(nil), "us-central1-a", inst.ID); err != nil || m.count("token") != 2 {
 		t.Fatalf("refresh: %v %d", err, m.count("token"))
 	}
@@ -354,14 +354,14 @@ func TestQuotaAndCapacityErrors(t *testing.T) {
 	m := newMock(t)
 	p := m.provider()
 	// Synchronous quota rejection.
-	m.set(func(m *mockGCP) { m.fail["instances.insert"] = []mockFail{{403, "quotaExceeded"}} })
+	m.set(func(m *mockGCP) { m.Fail["instances.insert"] = []mockFail{{Status: 403, Reason: "quotaExceeded"}} })
 	_, err := p.Create(ctx, testCred(nil), linuxRequest(testToken))
 	permanentCode(t, err, apiv1.CodeResourceExhausted)
 	if m.count("instances.insert") != 1 {
 		t.Fatal("quota errors must not be retried in-call")
 	}
 	// Quota exceeded reported by the zone operation: the instance is gone.
-	m.set(func(m *mockGCP) { m.opFail["insert"] = []string{"QUOTA_EXCEEDED"} })
+	m.set(func(m *mockGCP) { m.OpFail["insert"] = []string{"QUOTA_EXCEEDED"} })
 	_, err = p.Create(ctx, testCred(nil), linuxRequest(testToken))
 	permanentCode(t, err, apiv1.CodeResourceExhausted)
 	if !strings.Contains(err.Error(), "Quota 'CPUS' exceeded") {
@@ -371,7 +371,7 @@ func TestQuotaAndCapacityErrors(t *testing.T) {
 		t.Fatalf("failed instance still found: %+v", got)
 	}
 	// Zone out of capacity: transient for the engine.
-	m.set(func(m *mockGCP) { m.opFail["insert"] = []string{"ZONE_RESOURCE_POOL_EXHAUSTED"} })
+	m.set(func(m *mockGCP) { m.OpFail["insert"] = []string{"ZONE_RESOURCE_POOL_EXHAUSTED"} })
 	_, err = p.Create(ctx, testCred(nil), linuxRequest(testToken))
 	if apiv1.CodeOf(err) != apiv1.CodeUnavailable || cloud.IsPermanent(err) {
 		t.Fatalf("capacity: %v", err)
@@ -414,14 +414,14 @@ func TestFindGetDelete(t *testing.T) {
 	}
 	// Deletion still running past OpTimeout: retryable.
 	slow := New(Options{Endpoint: m.endpoint, Backoff: time.Millisecond, OpPoll: time.Millisecond, OpTimeout: 30 * time.Millisecond, HTTPClient: m.srv.Client()})
-	m.set(func(m *mockGCP) { m.opPolls = 1 << 30 })
+	m.set(func(m *mockGCP) { m.OpPolls = 1 << 30 })
 	err = slow.Delete(ctx, cred, "us-central1-a", inst.ID)
 	if apiv1.CodeOf(err) != apiv1.CodeUnavailable || cloud.IsPermanent(err) {
 		t.Fatalf("slow delete: %v", err)
 	}
-	m.set(func(m *mockGCP) { m.opPolls = 0 })
+	m.set(func(m *mockGCP) { m.OpPolls = 0 })
 	// The engine retries: the next delete waits the (new) operation out.
-	m.set(func(m *mockGCP) { m.insts["us-central1-a/"+inst.ID].Status = "RUNNING" })
+	m.set(func(m *mockGCP) { m.Insts["us-central1-a/"+inst.ID].Status = "RUNNING" })
 	if err := p.Delete(ctx, cred, "us-central1-a", inst.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +441,9 @@ func TestFindGetDelete(t *testing.T) {
 		t.Fatalf("bad id: %v", err)
 	}
 	// Delete failures that are not transient surface as such.
-	m.set(func(m *mockGCP) { m.fail["instances.delete"] = []mockFail{{403, "insufficientPermissions"}} })
+	m.set(func(m *mockGCP) {
+		m.Fail["instances.delete"] = []mockFail{{Status: 403, Reason: "insufficientPermissions"}}
+	})
 	permanentCode(t, p.Delete(ctx, cred, "us-central1-a", inst.ID), apiv1.CodePermissionDenied)
 }
 

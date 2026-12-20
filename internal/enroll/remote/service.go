@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,12 @@ var systemActor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "remote_enroll"}
 // Options configure the Service.
 type Options struct {
 	Logger *slog.Logger
+	// Live returns the current controller.remote_enroll from the runtime
+	// settings (card ST2). nil: the cfg given to New.
+	Live func() *config.RemoteEnroll
+	// Secrets decrypts stored credentials (kinds remote.*) targets name by
+	// scred_ ID (card ST2). nil: only file credentials.
+	Secrets SecretReader
 	// Lease is the job lease; workers heartbeat at a third of it.
 	Lease time.Duration
 	// Poll is how often idle workers look for queued jobs (they are also
@@ -103,11 +110,89 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.RemoteEnroll, opt
 // Name implements lifecycle.Service.
 func (s *Service) Name() string { return "controller.remote_enroll" }
 
+// SecretReader decrypts a stored credential of kind.
+type SecretReader interface {
+	Read(ctx context.Context, id, kind string) ([]byte, error)
+}
+
+// conf is the live controller.remote_enroll.
+func (s *Service) conf() *config.RemoteEnroll {
+	if s.opts.Live != nil {
+		if c := s.opts.Live(); c != nil {
+			return c
+		}
+	}
+	return &s.cfg
+}
+
+// trustedKeys are the live package-signing keys.
+func (s *Service) trustedKeys() []ed25519.PublicKey {
+	if s.opts.Live == nil {
+		return s.keys
+	}
+	var out []ed25519.PublicKey
+	for _, k := range s.conf().TrustedKeys {
+		if pub, err := config.ParseTrustedKey(k); err == nil {
+			out = append(out, pub)
+		}
+	}
+	return out
+}
+
 func (s *Service) concurrency() int {
-	if s.cfg.Concurrency > 0 {
-		return s.cfg.Concurrency
+	if c := s.conf().Concurrency; c > 0 {
+		return min(c, config.MaxRemoteConcurrency)
 	}
 	return config.DefaultRemoteConcurrency
+}
+
+// target resolves a target and its credential: a file credential by name,
+// or a stored credential (scred_...) decrypted now. Target.User overrides
+// the credential's user.
+func (s *Service) target(ctx context.Context, name string) (*config.RemoteTarget, *config.RemoteCredential, bool, error) {
+	t, cred, ok := s.conf().Target(name)
+	if !ok {
+		return nil, nil, false, nil
+	}
+	if cred == nil && strings.HasPrefix(t.Credential, apiv1.PrefixStoredCredential+"_") {
+		c, err := s.storedCredential(ctx, t)
+		if err != nil {
+			return t, nil, true, err
+		}
+		cred = c
+	}
+	if cred != nil && t.User != "" {
+		c := *cred
+		c.User = t.User
+		cred = &c
+	}
+	return t, cred, true, nil
+}
+
+func (s *Service) storedCredential(ctx context.Context, t *config.RemoteTarget) (*config.RemoteCredential, error) {
+	if s.opts.Secrets == nil {
+		return nil, permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "stored credential %s cannot be read on this controller", t.Credential))
+	}
+	kinds := map[string]string{apiv1.CredentialKindRemoteSSHKey: config.CredSSHKey, apiv1.CredentialKindRemoteSSHPass: config.CredSSHPassword,
+		apiv1.CredentialKindRemoteWinRMBasic: config.CredWinRMBasic}
+	var lastErr error
+	for _, kind := range apiv1.RemoteTargetCredentialKinds[string(t.Transport)] {
+		b, err := s.opts.Secrets.Read(ctx, t.Credential, kind)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		var m map[string]string
+		if json.Unmarshal(b, &m) != nil {
+			return nil, permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "stored credential %s is unreadable", t.Credential))
+		}
+		return &config.RemoteCredential{Name: t.Credential, Kind: kinds[kind], User: m["username"],
+			KeyPEM: m["private_key"], Passphrase: m["passphrase"], Password: m["password"]}, nil
+	}
+	if lastErr == nil {
+		lastErr = apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s targets cannot use stored credentials", t.Transport)
+	}
+	return nil, permanent(lastErr)
 }
 
 // Run waits for the store and the cluster CA, then runs workers until ctx
@@ -125,8 +210,14 @@ func (s *Service) Run(ctx context.Context) error {
 	case <-ctx.Done():
 		return nil
 	}
+	// Sized for the maximum when settings are live: workers above the
+	// current concurrency idle (card ST2 pool resize).
+	n := config.MaxRemoteConcurrency
+	if s.opts.Live == nil {
+		n = s.concurrency()
+	}
 	var wg sync.WaitGroup
-	for i := range s.concurrency() {
+	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -193,8 +284,9 @@ func (s *Service) present(r *store.ReadTx, e apiv1.RemoteEnrollment) apiv1.Remot
 
 // Targets lists the configured targets (no credentials).
 func (s *Service) Targets() []apiv1.RemoteTarget {
-	out := make([]apiv1.RemoteTarget, 0, len(s.cfg.Targets))
-	for _, t := range s.cfg.Targets {
+	targets := s.conf().Targets
+	out := make([]apiv1.RemoteTarget, 0, len(targets))
+	for _, t := range targets {
 		d := apiv1.RemoteTarget{
 			Schema: apiv1.SchemaRemoteTarget, Name: t.Name, Transport: t.Transport, Address: t.Address,
 			HostKey: t.HostKey, Credential: t.Credential, Package: t.Package, Roles: targetRoles(&t),
@@ -228,9 +320,9 @@ func (s *Service) Create(ctx context.Context, actor apiv1.Actor, req apiv1.Remot
 	if actor.Kind != apiv1.ActorUser {
 		return apiv1.RemoteEnrollment{}, apiv1.NewError(apiv1.CodePermissionDenied, "remote enrollments are started by users")
 	}
-	t, _, ok := s.cfg.Target(req.Target)
+	t, _, ok := s.conf().Target(req.Target)
 	if !ok {
-		return apiv1.RemoteEnrollment{}, apiv1.Errorf(apiv1.CodeNotFound, "no configured target %q (targets are listed in controller.remote_enroll.targets)", req.Target).WithField("target")
+		return apiv1.RemoteEnrollment{}, apiv1.Errorf(apiv1.CodeNotFound, "no configured target %q (targets are listed in Settings > Remote enrollment, setting remote.targets)", req.Target).WithField("target")
 	}
 	st, err := s.store()
 	if err != nil {
@@ -441,7 +533,7 @@ func (s *Service) Retry(ctx context.Context, actor apiv1.Actor, id string, expec
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "only failed or canceled enrollments can be retried (state %s)", e.State).
 				WithDetail("state", string(e.State))
 		}
-		if _, _, ok := s.cfg.Target(e.Target); !ok {
+		if _, _, ok := s.conf().Target(e.Target); !ok {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "target %q is no longer configured", e.Target)
 		}
 		job, err := tx.Enqueue(store.JobSpec{

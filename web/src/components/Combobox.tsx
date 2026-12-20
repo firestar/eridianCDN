@@ -5,6 +5,9 @@ export interface ComboOption {
   label: string;
   /** Secondary text, also searched (e.g. an ID). */
   hint?: string;
+  /** Listed but not selectable; reason stays visible (e.g. an opt-in region not enabled). */
+  disabled?: boolean;
+  reason?: string;
 }
 
 const SHOWN = 50;
@@ -55,7 +58,7 @@ export function Combobox({
   }, [active, open]);
 
   const pick = (o: ComboOption | undefined) => {
-    if (!o) return;
+    if (!o || o.disabled) return;
     onChange(o.value);
     setOpen(false);
     setQuery("");
@@ -126,12 +129,17 @@ export function Combobox({
               data-i={i}
               role="option"
               aria-selected={o.value === value}
-              className={i === active ? "active" : undefined}
+              aria-disabled={o.disabled || undefined}
+              className={[i === active ? "active" : "", o.disabled ? "disabled" : ""].filter(Boolean).join(" ") || undefined}
               onMouseMove={() => setActive(i)}
               onClick={() => pick(o)}
             >
               <span>{o.label}</span>
-              {o.hint ? <span className="combo-hint">{o.hint}</span> : null}
+              {o.disabled && o.reason ? (
+                <span className="combo-hint vcombo-reason">Unavailable: {o.reason}</span>
+              ) : o.hint ? (
+                <span className="combo-hint">{o.hint}</span>
+              ) : null}
             </li>
           ))}
         </ul>

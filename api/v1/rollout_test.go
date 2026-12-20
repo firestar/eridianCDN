@@ -54,6 +54,15 @@ func TestRolloutGolden(t *testing.T) {
 			Nodes: []NodeDrift{{NodeID: fixedID(PrefixNode, 1), State: DriftDrifted, DesiredRevision: 3, AppliedRevision: 2,
 				Connectivity: ConnOnline, Since: t0}}, Drifted: 1, Redelivered: []string{fixedID(PrefixNode, 1)}},
 			func() any { return &ServiceDrift{} }},
+		{"rollout_plan.json", SchemaRolloutPlan, &RolloutPlan{Schema: SchemaRolloutPlan, DraftID: fixedID(PrefixDraft, 7), DraftRevision: 2,
+			ServiceID: fixedID(PrefixService, 8), FromRevision: 2, ToRevision: 3,
+			Strategy: RolloutStrategy{Stages: []RolloutStage{{Percent: 10, NodeIDs: []string{fixedID(PrefixNode, 2)}}, {Percent: 100}},
+				BakeSeconds: 60, StageTimeoutSeconds: 900, MaxFailedNodes: 1, Disconnected: DisconnectedSkip},
+			Valid:  true,
+			Stages: []RolloutPlanStage{{Percent: 10, Nodes: 1, Cumulative: 1}, {Percent: 100, Nodes: 1, Cumulative: 2}},
+			Nodes: []RolloutPlanNode{{NodeID: fixedID(PrefixNode, 2), Name: "lon-edge-01", SiteID: fixedID(PrefixSite, 3), Stage: 0, Named: true},
+				{NodeID: fixedID(PrefixNode, 1), Name: "sfo-edge-01", SiteID: fixedID(PrefixSite, 2), Stage: 1}}},
+			func() any { return &RolloutPlan{} }},
 	} {
 		t.Run(c.file, func(t *testing.T) { checkGolden(t, c.file, c.schema, c.doc, c.fresh) })
 	}

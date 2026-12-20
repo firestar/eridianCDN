@@ -11,8 +11,21 @@ import { Combobox } from "../components/Combobox";
 import { Empty } from "../components/States";
 import { when, type Labels } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { delivery, splitList, type CachePurgeRequest, type DeliveryService, type ServiceCache } from "./api";
+import { linkHandler } from "../router";
+import {
+  delivery,
+  splitList,
+  type CachePurge,
+  type CachePurgePreview,
+  type CachePurgeRequest,
+  type DeliveryService,
+  type ServiceCache,
+  type ZoneRoute,
+} from "./api";
+import { zoneTestHref } from "./serviceModel";
 import type { DeliveryData } from "./DeliveryPage";
+import { OriginCredentialsPanel } from "./OriginCredentials";
+import { useEdges } from "./ServiceForm";
 
 export function OriginsView({ session, labels, data }: { session: Session; labels: Labels; data: DeliveryData }) {
   const edit = can(session, "service.edit");
@@ -21,6 +34,9 @@ export function OriginsView({ session, labels, data }: { session: Session; label
     if (!svc && data.services.length) setSvc(data.services[0]!.id);
   }, [svc, data.services]);
   const s = data.services.find((x) => x.id === svc);
+  // Origin credential edges and import candidates by server name (ST3 follow-up).
+  const edges = useEdges();
+  const nodeName = (id: string) => edges.nodes.find((n) => n.node.id === id)?.node.name ?? id;
   const proxies = data.services.filter((x) => x.origin.kind === "proxy").length;
   return (
     <div className="stack wide">
@@ -47,9 +63,16 @@ export function OriginsView({ session, labels, data }: { session: Session; label
             )}
           </Field>
           {s ? <OriginDetail s={s} labels={labels} /> : null}
-          {s && s.origin.kind === "proxy" ? <Purges key={s.id} s={s} edit={!!edit} /> : null}
+          {s && s.origin.kind === "proxy" ? <Purges key={s.id} s={s} edit={!!edit} zones={data.zones} /> : null}
+          {s && s.origin.kind !== "proxy" ? (
+            <p className="muted small" data-testid="share-purge-note">
+              Cache purges do not apply: edges serve this service from their local share copy and keep no cache, so a changed file is served as
+              soon as it replicates.
+            </p>
+          ) : null}
         </section>
       ) : null}
+      {can(session, "cluster.read") ? <OriginCredentialsPanel edit={!!can(session, "cluster.edit")} nodeName={nodeName} /> : null}
     </div>
   );
 }
@@ -144,13 +167,31 @@ function OriginDetail({ s, labels }: { s: DeliveryService; labels: Labels }) {
   );
 }
 
-export function Purges({ s, edit }: { s: DeliveryService; edit: boolean }) {
+/** What a purge request covers, as one line. */
+export function purgeScopeText(p: { all?: boolean; paths?: string[]; prefixes?: string[] }): string {
+  return p.all ? "everything" : [...(p.paths ?? []), ...(p.prefixes ?? []).map((x) => `${x}*`)].join(", ");
+}
+
+const scopeLabel: Record<CachePurgePreview["scope"], string> = {
+  all: "Everything",
+  paths: "Exact paths (every query variant)",
+  prefixes: "Path prefixes",
+  mixed: "Paths and prefixes",
+};
+
+/**
+ * Cache purges (cards 26, PG4): Preview runs the controller's dry run
+ * (POST .../purges?dry_run=1, nothing recorded) and shows what is affected
+ * and the next sequence; Confirm purge then sends the same request.
+ */
+export function Purges({ s, edit, zones = [] }: { s: DeliveryService; edit: boolean; zones?: ZoneRoute[] }) {
   const [cache, setCache] = useState<ServiceCache | null>(null);
   const [mode, setMode] = useState<"paths" | "prefixes" | "all">("paths");
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
-  const [done, setDone] = useState("");
+  const [done, setDone] = useState<CachePurge | null>(null);
+  const [preview, setPreview] = useState<{ req: CachePurgeRequest; p: CachePurgePreview } | null>(null);
   const [nonce, setNonce] = useState(0);
   useEffect(() => {
     const ctl = new AbortController();
@@ -160,28 +201,44 @@ export function Purges({ s, edit }: { s: DeliveryService; edit: boolean }) {
     );
     return () => ctl.abort();
   }, [s.id, nonce]);
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  // Any edit of the form invalidates a shown preview.
+  useEffect(() => setPreview(null), [mode, text]);
+  const request = (): CachePurgeRequest => {
+    const list = splitList(text);
+    return mode === "all" ? { all: true } : mode === "paths" ? { paths: list } : { prefixes: list };
+  };
+  const act = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
-    setDone("");
     try {
-      const list = splitList(text);
-      const req: CachePurgeRequest = mode === "all" ? { all: true } : mode === "paths" ? { paths: list } : { prefixes: list };
-      const p = await delivery.purge(s.id, req);
-      setDone(`Purge ${p.seq} accepted; edges drop matching entries with their next snapshot.`);
-      setText("");
-      setNonce((n) => n + 1);
+      await fn();
     } catch (err) {
       setError(toApiError(err));
     } finally {
       setBusy(false);
     }
   };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setDone(null);
+    const req = request();
+    void act(async () => setPreview({ req, p: await delivery.purgePreview(s.id, req) }));
+  };
+  const confirm = () =>
+    preview &&
+    act(async () => {
+      const p = await delivery.purge(s.id, preview.req);
+      setDone(p);
+      setPreview(null);
+      setText("");
+      setNonce((n) => n + 1);
+    });
+  const zone = zones.find((z) => z.service_id === s.id);
+  const retest = done && zone ? zoneTestHref(zone.id, done.paths?.[0] ?? done.prefixes?.[0] ?? s.path_prefix) : "";
   return (
     <div className="stack">
       <h4>Cache purges</h4>
-      {!s.cache ? <p className="muted small">This service does not cache; purges have nothing to drop.</p> : null}
+      {!s.cache ? <p className="muted small">This service does not cache (every answer is X-Cache BYPASS); purges have nothing to drop.</p> : null}
       {edit ? (
         <form className="form-grid" onSubmit={submit} aria-label={`Purge cache of ${s.name}`}>
           <Field label="Scope">
@@ -199,16 +256,66 @@ export function Purges({ s, edit }: { s: DeliveryService; edit: boolean }) {
             </Field>
           ) : null}
           <div className="form-actions">
-            <button type="submit" className="primary" disabled={busy || (mode !== "all" && !splitList(text).length)}>
-              {busy ? "Purging…" : "Purge"}
+            <button type="submit" disabled={busy || (mode !== "all" && !splitList(text).length)}>
+              {busy && !preview ? "Checking…" : "Preview purge"}
             </button>
           </div>
         </form>
       ) : null}
+      {preview ? (
+        <section className="panel stack" aria-labelledby="purge-preview-h" data-testid="purge-preview">
+          <h5 id="purge-preview-h">{preview.p.applies ? `Purge ${preview.p.next_seq} preview — nothing purged yet` : "Purge does not apply"}</h5>
+          <dl className="kv compact">
+            <div>
+              <dt>Scope</dt>
+              <dd>{scopeLabel[preview.p.scope]}</dd>
+            </div>
+            <div>
+              <dt>Affected</dt>
+              <dd className="mono small break">{purgeScopeText(preview.p)}</dd>
+            </div>
+            <div>
+              <dt>Domains</dt>
+              <dd className="small break">{preview.p.domains.join(", ") || "—"}</dd>
+            </div>
+            <div>
+              <dt>Sequence</dt>
+              <dd>{preview.p.applies ? `${preview.p.current_seq} → ${preview.p.next_seq}` : `${preview.p.current_seq} (unchanged)`}</dd>
+            </div>
+          </dl>
+          <ul className="small">
+            {preview.p.summary.map((x) => (
+              <li key={x}>{x}</li>
+            ))}
+          </ul>
+          {preview.p.warnings?.length ? (
+            <ul className="small tone-warn" role="note">
+              {preview.p.warnings.map((x) => (
+                <li key={x}>{x}</li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="form-actions">
+            {preview.p.applies ? (
+              <button type="button" className="danger" disabled={busy} onClick={() => void confirm()}>
+                {busy ? "Purging…" : `Confirm purge ${preview.p.next_seq}`}
+              </button>
+            ) : null}
+            <button type="button" disabled={busy} onClick={() => setPreview(null)}>
+              Cancel
+            </button>
+          </div>
+        </section>
+      ) : null}
       <InlineError error={error} />
       {done ? (
         <p className="form-ok" role="status">
-          {done}
+          Purge {done.seq} accepted; edges drop matching entries with their next snapshot.{" "}
+          {retest ? (
+            <a href={retest} onClick={linkHandler(retest)}>
+              Test the URL again (expect X-Cache MISS)
+            </a>
+          ) : null}
         </p>
       ) : null}
       {cache ? (
@@ -231,7 +338,7 @@ export function Purges({ s, edit }: { s: DeliveryService; edit: boolean }) {
                 {[...cache.purges].reverse().map((p) => (
                   <tr key={p.seq}>
                     <td>{p.seq}</td>
-                    <td className="mono small break">{p.all ? "everything" : [...(p.paths ?? []), ...(p.prefixes ?? []).map((x) => `${x}*`)].join(", ")}</td>
+                    <td className="mono small break">{purgeScopeText(p)}</td>
                     <td>{when(p.created_at)}</td>
                     <td className="small">{p.actor.kind}</td>
                   </tr>

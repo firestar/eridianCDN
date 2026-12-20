@@ -42,10 +42,10 @@ func keeps(p apiv1.ShareRetention) bool { return p.Days > 0 && p.Versions > 0 }
 // retainFile keeps the file at p (whose content is hash) as a retained
 // version before it is replaced or removed: a hard link where the volume
 // supports it (the original inode is never written again: it is replaced
-// by rename or unlinked), a copy otherwise. It returns the retained ID
-// ("" when the policy keeps nothing) and an undo for a change that did
-// not happen.
-func (r *Replicator) retainFile(ctx context.Context, rt *os.Root, sh apiv1.NodeShare, p, hash string, reason apiv1.RetainedReason) (string, func(), error) {
+// by rename or unlinked), a copy otherwise. dec (PG3) is the decision
+// that replaces it, nil when unknown. It returns the retained ID ("" when
+// the policy keeps nothing) and an undo for a change that did not happen.
+func (r *Replicator) retainFile(ctx context.Context, rt *os.Root, sh apiv1.NodeShare, p, hash string, reason apiv1.RetainedReason, dec *apiv1.VersionDecision) (string, func(), error) {
 	nop := func() {}
 	if !keeps(sh.Policy.Retention) {
 		return "", nop, nil
@@ -61,7 +61,7 @@ func (r *Replicator) retainFile(ctx context.Context, rt *os.Root, sh apiv1.NodeS
 	id := newRetainID()
 	dst := retainName(id)
 	row := retainedRow{RetainedVersion: apiv1.RetainedVersion{ID: id, Path: p, Hash: hash, Size: fi.Size(),
-		ModTime: fi.ModTime().UTC(), Reason: reason, RetainedAt: r.now().UTC()}, mode: uint32(fi.Mode().Perm())}
+		ModTime: fi.ModTime().UTC(), Reason: reason, RetainedAt: r.now().UTC(), Decision: dec}, mode: uint32(fi.Mode().Perm())}
 	// A link carries the original's (old) mtime: record it before the
 	// orphan sweep can see it. A copy is new, so the sweep leaves it be.
 	r.versions.retainMu.Lock()
@@ -248,7 +248,7 @@ func (r *Replicator) putInPlace(ctx context.Context, rt *os.Root, sh apiv1.NodeS
 	case !has || row.Deleted || row.Kind != apiv1.KindFile || fi.Size() != row.Size || fi.ModTime().UnixNano() != row.MtimeNs:
 		return localChanged(p)
 	default:
-		if _, undo, err = r.retainFile(ctx, rt, sh, p, row.Hash, apiv1.RetainedRestored); err != nil {
+		if _, undo, err = r.retainFile(ctx, rt, sh, p, row.Hash, apiv1.RetainedRestored, restoredDecision(row, r.selfID(), r.now())); err != nil {
 			return err
 		}
 	}

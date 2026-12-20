@@ -75,6 +75,9 @@ const (
 	maxCloudOptionID       = 128
 	maxCloudIdempotencyKey = 64
 	maxCloudSharePath      = 1024
+	// MaxCloudImageRef bounds an image reference: typed images may be
+	// GCP self-links or Azure resource IDs (v29).
+	MaxCloudImageRef = 1024
 )
 
 var (
@@ -98,6 +101,12 @@ func validOptionID(s string) bool {
 	return s != "" && len(s) <= maxCloudOptionID && !strings.ContainsAny(s, " \t\r\n\x00/\\")
 }
 
+// ValidImageRef reports whether s can name an image: a catalog ID or a
+// typed reference (AMI ID, Azure URN or resource ID, GCP self-link).
+func ValidImageRef(s string) bool {
+	return s != "" && len(s) <= MaxCloudImageRef && utf8.ValidString(s) && !strings.ContainsAny(s, " \t\r\n\x00\\\"<>")
+}
+
 // CloudProviderInfo lists a provider as shown to operators
 // (eridian.cloud_provider/v1, GET /api/v1/cloud-providers): whether this
 // build has its adapter and which credential references are configured for
@@ -107,6 +116,83 @@ type CloudProviderInfo struct {
 	Provider       CloudProvider `json:"provider"`
 	Available      bool          `json:"available"` // adapter compiled in
 	CredentialRefs []string      `json:"credential_refs"`
+}
+
+// SchemaCloudReadiness versions CloudReadiness (v28).
+const SchemaCloudReadiness = "eridian.cloud_readiness/v1"
+
+// CloudProviderPage is the GET /api/v1/cloud-providers response: the
+// usual page of providers plus, since v28, the controller-wide readiness
+// for provisioning (clients that only read items keep working).
+type CloudProviderPage struct {
+	Items      []CloudProviderInfo `json:"items"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+	Readiness  *CloudReadiness     `json:"readiness,omitempty"`
+}
+
+// Callback reachability classes (CloudReadiness.CallbackReachability).
+const (
+	CallbackUnset   = "unset"   // controller.cloud.callback_url not configured
+	CallbackPublic  = "public"  // a public address or DNS name (not resolved)
+	CallbackPrivate = "private" // loopback, RFC 1918, link-local, .local or another LAN-only name
+)
+
+// Readiness check states, worst last.
+const (
+	ReadyOK       = "ok"
+	ReadyWarning  = "warning"  // provisioning works but servers may fail to enroll
+	ReadyBlocking = "blocking" // provisioning is refused until fixed
+)
+
+// CloudReadiness says whether this controller can provision servers that
+// enroll (eridian.cloud_readiness/v1): the callback URL new servers call,
+// whether clouds can reach it, the controller node port that must be open
+// to them and which first-boot packages are configured. Checks lists each
+// item with how to fix it; Ready is false when any check is blocking.
+type CloudReadiness struct {
+	Schema string `json:"schema"`
+	Ready  bool   `json:"ready"`
+	// CallbackURL is controller.cloud.callback_url ("" when unset).
+	CallbackURL          string `json:"callback_url,omitempty"`
+	CallbackSet          bool   `json:"callback_set"`
+	CallbackReachability string `json:"callback_reachability"` // unset, public, private
+	// CallbackReason explains a private classification: loopback,
+	// private_network (RFC 1918 / unique local), link_local,
+	// shared_address (100.64/10), local_name (.local, .localhost,
+	// .internal, .lan, .home.arpa ...) or single_label (no dot).
+	CallbackReason string `json:"callback_reason,omitempty"`
+	// NodePort is the TCP port of the callback URL; inbound traffic from
+	// the cloud networks must reach the controller node listener on it.
+	NodePort int `json:"node_port"`
+	// Packages lists every OS/arch/format new servers may need with
+	// whether controller.cloud.packages has it.
+	Packages []CloudPackageAvailability `json:"packages"`
+	Checks   []CloudReadinessCheck      `json:"checks"`
+}
+
+// CloudPackageAvailability is one first-boot package platform.
+type CloudPackageAvailability struct {
+	OS        string `json:"os"`     // linux, windows
+	Arch      string `json:"arch"`   // amd64, arm64
+	Format    string `json:"format"` // deb, rpm, msi
+	Available bool   `json:"available"`
+}
+
+// CloudReadinessCheck is one readiness item.
+type CloudReadinessCheck struct {
+	ID     string `json:"id"` // callback_url, callback_reachable, node_port, packages
+	Status string `json:"status"`
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+	// Fix says what to change; ConfigKey and Doc point at the setting and
+	// the operator guide section.
+	Fix       string `json:"fix,omitempty"`
+	ConfigKey string `json:"config_key,omitempty"`
+	Doc       string `json:"doc,omitempty"`
+	// SettingKey is the runtime settings key to change in the console or
+	// with eridian_settings_set (card ST2; applies without a restart).
+	// ConfigKey stays as the configuration-file key that seeds it.
+	SettingKey string `json:"setting_key,omitempty"`
 }
 
 // CloudAccountStatus is whether an account may provision.
@@ -136,9 +222,26 @@ type CloudAccessCheck struct {
 	// reach (AWS account ID, Azure subscription, GCP project).
 	ProviderAccount string `json:"provider_account,omitempty"`
 	// Missing lists permissions the provider reported as not granted.
-	Missing   []string `json:"missing,omitempty"`
-	ErrorCode Code     `json:"error_code,omitempty"`
-	Error     string   `json:"error,omitempty"` // non-secret
+	Missing []string `json:"missing,omitempty"`
+	// Unverified lists permissions the provider check could not confirm
+	// either way (v30, AWS DryRun answers that are neither allowed nor a
+	// clear denial). They do not fail the check.
+	Unverified []string `json:"unverified,omitempty"`
+	ErrorCode  Code     `json:"error_code,omitempty"`
+	Error      string   `json:"error,omitempty"` // non-secret
+	// Field names the credential field the failure is about
+	// ("data.regions", "data.subscription_id" ...; v28).
+	Field string `json:"field,omitempty"`
+	// Help adds per-item guidance to Missing entries (v28), for example
+	// a link that enables a disabled API.
+	Help []CloudAccessHelp `json:"help,omitempty"`
+}
+
+// CloudAccessHelp explains how to fix one missing item.
+type CloudAccessHelp struct {
+	Item string `json:"item"` // the Missing entry it is about
+	Text string `json:"text"`
+	URL  string `json:"url,omitempty"` // https, provider console or docs
 }
 
 // CloudAccount is a provider account reference (eridian.cloud_account/v1,
@@ -159,12 +262,37 @@ type CloudAccount struct {
 	// DependentServers counts servers created through this account whose
 	// instance may still exist (derived, responses only).
 	DependentServers int `json:"dependent_servers"`
+	// Settings limit which regions and sizes the account offers (v29;
+	// PUT /api/v1/cloud-accounts/{id}/settings).
+	Settings *CloudAccountSettings `json:"settings,omitempty"`
+	// LegacyAllowLists records the one-time move of allow-lists out of the
+	// credential (ST2 gap; nil: nothing was moved). Stored, read-only.
+	LegacyAllowLists *CloudLegacyAllowLists `json:"legacy_allow_lists,omitempty"`
 	// ActiveProvisions counts queued or running provisions (derived).
 	ActiveProvisions int        `json:"active_provisions"`
 	DisconnectedAt   *time.Time `json:"disconnected_at,omitempty"`
 	CreatedBy        string     `json:"created_by"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+}
+
+// CloudLegacyAllowLists describes allow-lists found in an account's
+// credential (AWS regions/instance_types, Azure locations/vm_sizes, GCP
+// zones/machine_types) and moved once into the account's non-secret
+// settings (allowed_regions/allowed_sizes). Size lists in a credential are
+// no longer read. A region list in a credential still limits which regions
+// the provider is asked about but is deprecated: allowed_regions is the
+// allow-list, so remove the list from the credential when convenient.
+type CloudLegacyAllowLists struct {
+	MigratedAt time.Time `json:"migrated_at"`
+	// Regions and Sizes are the lists found in the credential.
+	Regions []string `json:"regions,omitempty"`
+	Sizes   []string `json:"sizes,omitempty"`
+	// Copied names the settings filled from them ("allowed_regions",
+	// "allowed_sizes"); Kept the ones left alone because the account
+	// already had its own list.
+	Copied []string `json:"copied,omitempty"`
+	Kept   []string `json:"kept,omitempty"`
 }
 
 // Validate checks CloudAccount invariants.
@@ -278,7 +406,125 @@ type CloudAzureSecret struct {
 	SubscriptionID string   `json:"subscription_id,omitempty"`
 	ResourceGroup  string   `json:"resource_group"`
 	Locations      []string `json:"locations,omitempty"`
+	// SSHPublicKey is an optional OpenSSH public key installed for the
+	// administrator of Linux servers (card CS3); without one nobody can
+	// sign in by SSH.
+	SSHPublicKey string `json:"ssh_public_key,omitempty"`
+	// VMSizes is an optional allow-list of VM size names (empty: every
+	// size of the location is offered).
+	VMSizes []string `json:"vm_sizes,omitempty"`
+	// DiskSKU is the OS disk type (AzureDiskSKUs; empty: Premium_LRS).
+	DiskSKU string `json:"disk_sku,omitempty"`
+	// PublicIP gives each server a static public IPv4 (nil: true).
+	PublicIP *bool `json:"public_ip,omitempty"`
 }
+
+// CloudAzureOptions are the non-secret settings of a cloud.azure stored
+// credential (v32; GET /api/v1/credentials/{id}/options), with defaults
+// resolved: DiskSKU is never empty and PublicIP is the effective value.
+// Identity fields (tenant, client, subscription, resource group) are shown
+// read-only; changing them needs Rotate credentials.
+type CloudAzureOptions struct {
+	TenantID       string   `json:"tenant_id"`
+	ClientID       string   `json:"client_id"`
+	SubscriptionID string   `json:"subscription_id,omitempty"`
+	ResourceGroup  string   `json:"resource_group"`
+	Locations      []string `json:"locations"`
+	VMSizes        []string `json:"vm_sizes"`
+	DiskSKU        string   `json:"disk_sku"`
+	PublicIP       bool     `json:"public_ip"`
+	SSHPublicKey   string   `json:"ssh_public_key,omitempty"`
+}
+
+// CloudAzureOptionsPatch is the options of a cloud.azure
+// CredentialOptionsUpdate: present fields replace the stored value (an
+// empty list clears an allow-list, "" restores the default disk type or
+// removes the SSH key). Every other field, secret or identity, is refused.
+type CloudAzureOptionsPatch struct {
+	Locations    *[]string `json:"locations,omitempty"`
+	VMSizes      *[]string `json:"vm_sizes,omitempty"`
+	DiskSKU      *string   `json:"disk_sku,omitempty"`
+	PublicIP     *bool     `json:"public_ip,omitempty"`
+	SSHPublicKey *string   `json:"ssh_public_key,omitempty"`
+}
+
+// AzureOptions returns a's non-secret options with defaults resolved.
+func (a *CloudAzureSecret) AzureOptions() CloudAzureOptions {
+	o := CloudAzureOptions{TenantID: a.TenantID, ClientID: a.ClientID, SubscriptionID: a.SubscriptionID, ResourceGroup: a.ResourceGroup,
+		Locations: append([]string{}, a.Locations...), VMSizes: append([]string{}, a.VMSizes...), DiskSKU: a.DiskSKU,
+		PublicIP: a.PublicIP == nil || *a.PublicIP, SSHPublicKey: a.SSHPublicKey}
+	if o.DiskSKU == "" {
+		o.DiskSKU = AzureDiskSKUs[0]
+	}
+	return o
+}
+
+// Apply merges p into a and returns the names of the options that changed
+// (sorted by field order). Call a.Validate afterwards.
+func (p *CloudAzureOptionsPatch) Apply(a *CloudAzureSecret) []string {
+	var changed []string
+	before := a.AzureOptions()
+	if p.Locations != nil {
+		a.Locations = normList(*p.Locations)
+		if !slices.Equal(before.Locations, a.Locations) {
+			changed = append(changed, "locations")
+		}
+	}
+	if p.VMSizes != nil {
+		a.VMSizes = normList(*p.VMSizes)
+		if !slices.Equal(before.VMSizes, a.VMSizes) {
+			changed = append(changed, "vm_sizes")
+		}
+	}
+	if p.DiskSKU != nil {
+		a.DiskSKU = strings.TrimSpace(*p.DiskSKU)
+		if a.DiskSKU == AzureDiskSKUs[0] {
+			a.DiskSKU = "" // the default is stored as empty
+		}
+		if a.AzureOptions().DiskSKU != before.DiskSKU {
+			changed = append(changed, "disk_sku")
+		}
+	}
+	if p.PublicIP != nil {
+		v := *p.PublicIP
+		a.PublicIP = nil // nil means true
+		if !v {
+			a.PublicIP = &v
+		}
+		if v != before.PublicIP {
+			changed = append(changed, "public_ip")
+		}
+	}
+	if p.SSHPublicKey != nil {
+		a.SSHPublicKey = strings.TrimSpace(*p.SSHPublicKey)
+		if a.SSHPublicKey != before.SSHPublicKey {
+			changed = append(changed, "ssh_public_key")
+		}
+	}
+	return changed
+}
+
+// normList trims entries, drops empty ones and duplicates (order kept);
+// nil when nothing is left.
+func normList(in []string) []string {
+	var out []string
+	for _, s := range in {
+		s = strings.TrimSpace(s)
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// AzureDiskSKUs are the OS disk types an Azure credential may choose.
+var AzureDiskSKUs = []string{"Premium_LRS", "StandardSSD_LRS", "Standard_LRS"}
+
+// MaxAzureVMSizes bounds CloudAzureSecret.VMSizes.
+const MaxAzureVMSizes = 256
+
+// MaxSSHPublicKey bounds CloudAzureSecret.SSHPublicKey.
+const MaxSSHPublicKey = 16 << 10
 
 // CloudGCPSecret is a service account JSON key file, pasted whole (kind
 // cloud.gcp; card 33).
@@ -296,6 +542,11 @@ var (
 	azureTenantRe = regexp.MustCompile(`^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[a-z0-9][a-z0-9.-]{1,250}\.[a-z]{2,})$`)
 	azureRGRe     = regexp.MustCompile(`^[A-Za-z0-9._()-]{0,89}[A-Za-z0-9_()-]$`)
 	cloudPlaceRe  = regexp.MustCompile(`^[a-z][a-z0-9-]{1,39}$`)
+	// Azure location names have no hyphens (westeurope, eastus2).
+	azureLocationRe = regexp.MustCompile(`^[a-z][a-z0-9]{2,39}$`)
+	sshKeyTypeRe    = regexp.MustCompile(`^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+=*( .*)?$`)
+	// Azure VM size names (the adapter's vmSizeRe): Standard_D2s_v5.
+	azureVMSizeRe = regexp.MustCompile(`^(Standard|Basic)_[A-Za-z0-9_-]{1,60}$`)
 )
 
 // secretField names a field of the stored-credential data ("data.<name>");
@@ -330,8 +581,11 @@ func (a *CloudAWSSecret) Validate() error {
 	return validPlaces("regions", a.Regions)
 }
 
-// Validate checks the Azure service principal's shape.
+// Validate checks the Azure service principal's shape. A tenant domain is
+// lowercased first (domains are case-insensitive).
 func (a *CloudAzureSecret) Validate() error {
+	a.TenantID = strings.ToLower(strings.TrimSpace(a.TenantID))
+	a.SSHPublicKey = strings.TrimSpace(a.SSHPublicKey)
 	switch {
 	case !azureTenantRe.MatchString(a.TenantID):
 		return secretField("tenant_id", "directory (tenant) ID GUID or domain")
@@ -343,8 +597,29 @@ func (a *CloudAzureSecret) Validate() error {
 		return secretField("subscription_id", "subscription ID GUID")
 	case !azureRGRe.MatchString(a.ResourceGroup):
 		return secretField("resource_group", "name of an existing resource group")
+	case a.SSHPublicKey != "" && (len(a.SSHPublicKey) > MaxSSHPublicKey || strings.ContainsAny(a.SSHPublicKey, "\r\n") || !sshKeyTypeRe.MatchString(a.SSHPublicKey)):
+		return secretField("ssh_public_key", "one OpenSSH public key line (ssh-ed25519 AAAA… or ssh-rsa AAAA…)")
 	}
-	return validPlaces("locations", a.Locations)
+	if err := validPlaces("locations", a.Locations); err != nil {
+		return err
+	}
+	for _, l := range a.Locations {
+		if !azureLocationRe.MatchString(l) {
+			return secretField("locations", "Azure location names are lowercase letters and digits without hyphens (for example westeurope)")
+		}
+	}
+	if len(a.VMSizes) > MaxAzureVMSizes {
+		return secretField("vm_sizes", fmt.Sprintf("at most %d VM sizes", MaxAzureVMSizes))
+	}
+	for _, s := range a.VMSizes {
+		if !azureVMSizeRe.MatchString(s) {
+			return secretField("vm_sizes", "VM size names such as Standard_D2s_v5")
+		}
+	}
+	if a.DiskSKU != "" && !slices.Contains(AzureDiskSKUs, a.DiskSKU) {
+		return secretField("disk_sku", "Premium_LRS, StandardSSD_LRS or Standard_LRS")
+	}
+	return nil
 }
 
 // Validate checks the GCP key file's shape.
@@ -383,6 +658,24 @@ type CloudOption struct {
 	// OS/Arch describe images ("linux"/"windows", "amd64"/"arm64").
 	OS   string `json:"os,omitempty"`
 	Arch string `json:"arch,omitempty"`
+	// Eridian marks images with Eridian preinstalled (the account's own
+	// images tagged or labelled eridian-image; v28): they need no
+	// first-boot package.
+	Eridian bool `json:"eridian,omitempty"`
+	// v29 (catalog v2) image metadata: the curated family
+	// (CloudImageFamilies ID), where the image comes from (official,
+	// account, shared, specific), the package format its OS installs (deb,
+	// rpm, msi), its publisher and version.
+	Family        string `json:"family,omitempty"`
+	Source        string `json:"source,omitempty"`
+	PackageFormat string `json:"package_format,omitempty"`
+	Publisher     string `json:"publisher,omitempty"`
+	Version       string `json:"version,omitempty"`
+	// Disabled options are listed but cannot be picked; Reason
+	// (no_package, unsupported ...) and Detail say why (v29).
+	Disabled bool   `json:"disabled,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // AvailableIn reports whether the option can be used in region.
@@ -410,7 +703,24 @@ type CloudSize struct {
 	OS               string   `json:"os,omitempty"`
 	MonthlyUSDMicros int64    `json:"monthly_usd_micros"`
 	Regions          []string `json:"regions,omitempty"`
+	// v29 (catalog v2): the provider instance type ("t3.small",
+	// "Standard_D2s_v5", "e2-standard-2"; allow-lists match it), its
+	// family or series, GPUs and accelerator flags.
+	Type        string `json:"type,omitempty"`
+	Family      string `json:"family,omitempty"`
+	GPUs        int    `json:"gpus,omitempty"`
+	GPUModel    string `json:"gpu_model,omitempty"`
+	Accelerated bool   `json:"accelerated,omitempty"` // GPU, FPGA or other accelerator
+	// PriceState is known, loading (MonthlyUSDMicros not known yet) or
+	// unavailable (v2 only; v1 catalogs list priced sizes only).
+	PriceState string `json:"price_state,omitempty"`
+	Disabled   bool   `json:"disabled,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
+
+// PriceIsKnown reports whether MonthlyUSDMicros is a real list price.
+func (s CloudSize) PriceIsKnown() bool { return s.PriceState == "" || s.PriceState == PriceKnown }
 
 // AvailableIn reports whether the size can be used in region.
 func (s CloudSize) AvailableIn(region string) bool {
@@ -543,6 +853,10 @@ type CloudProvisionRequest struct {
 	// creation fails with failed_precondition (reason=cost_changed) when the
 	// current estimate differs.
 	ConfirmMonthlyUSDMicros int64 `json:"confirm_monthly_usd_micros,omitempty"`
+	// ConfirmHighCost acknowledges an estimate above the controller's
+	// high-cost threshold (cloud settings; v29): without it such a request
+	// fails with failed_precondition, reason high_cost_unconfirmed.
+	ConfirmHighCost bool `json:"confirm_high_cost,omitempty"`
 	// IdempotencyKey makes a retried POST return the provision the first
 	// one created instead of provisioning again (per user).
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -562,10 +876,13 @@ func (r *CloudProvisionRequest) Validate() error {
 	if err := ValidateID(r.AccountID, PrefixCloudAccount); err != nil {
 		return err.(*Error).WithField("account_id")
 	}
-	for _, f := range []struct{ name, v string }{{"region", r.Region}, {"image", r.Image}, {"size", r.Size}, {"network", r.Network}} {
+	for _, f := range []struct{ name, v string }{{"region", r.Region}, {"size", r.Size}, {"network", r.Network}} {
 		if !validOptionID(f.v) {
 			return Errorf(CodeInvalidArgument, "%s required", f.name).WithField(f.name)
 		}
+	}
+	if !ValidImageRef(r.Image) {
+		return Errorf(CodeInvalidArgument, "image required: a catalog image ID or an image reference up to %d characters without spaces", MaxCloudImageRef).WithField("image")
 	}
 	if r.DiskGiB < 1 || r.DiskGiB > MaxCloudDiskGiB {
 		return Errorf(CodeInvalidArgument, "disk_gib must be 1-%d", MaxCloudDiskGiB).WithField("disk_gib")
@@ -635,6 +952,25 @@ type CloudEstimate struct {
 	// confirm_monthly_usd_micros to provision.
 	MonthlyUSDMicros int64  `json:"monthly_usd_micros"`
 	Note             string `json:"note,omitempty"`
+	// Warnings are problems that do not block provisioning but may keep
+	// the new servers from enrolling (v28), for example a callback URL
+	// clouds cannot reach.
+	Warnings []CloudWarning `json:"warnings,omitempty"`
+	// HighCost is set when MonthlyUSDMicros is above the controller's
+	// threshold (v29): creating it needs confirm_high_cost=true.
+	HighCost                   bool  `json:"high_cost,omitempty"`
+	HighCostThresholdUSDMicros int64 `json:"high_cost_threshold_usd_micros,omitempty"`
+	// Firewall is the inbound firewall the servers get (v34): rules the
+	// adapter creates or reuses, their ports and sources. Absent when the
+	// adapter cannot plan it.
+	Firewall *CloudFirewallPlan `json:"firewall,omitempty"`
+}
+
+// CloudWarning is a non-blocking problem with a request.
+type CloudWarning struct {
+	Code    string `json:"code"` // private_callback_url ...
+	Message string `json:"message"`
+	Field   string `json:"field,omitempty"`
 }
 
 // CloudProvisionState is the progress of a provisioning request.
@@ -752,7 +1088,11 @@ type CloudProvision struct {
 	Roles     []Role                 `json:"roles"`
 	// Estimate is the reviewed cost; MonthlyUSDMicros equals the confirmed
 	// amount.
-	Estimate CloudEstimate       `json:"estimate"`
+	Estimate CloudEstimate `json:"estimate"`
+	// Firewall is the inbound firewall plan reviewed when the provision
+	// was created (v34; the estimate's firewall). Absent for provisions
+	// created before v34 or through adapters without a planner.
+	Firewall *CloudFirewallPlan  `json:"firewall,omitempty"`
 	State    CloudProvisionState `json:"state"`
 	Step     string              `json:"step,omitempty"`
 	// Attempts counts started attempts across retries; MaxAttempts bounds
@@ -813,6 +1153,9 @@ func (p *CloudProvision) Validate() error {
 		}
 	}
 	if err := validatePlacement(p.Placement, p.Shares); err != nil {
+		return err
+	}
+	if err := p.Firewall.Validate(); err != nil {
 		return err
 	}
 	switch p.Cleanup {

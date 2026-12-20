@@ -93,9 +93,48 @@ Older builds refuse a newer schema:
 
 1. Stop the service.
 2. Restore the pre-upgrade archive with `--force`.
-3. Install the older package.
+3. On hosts with the agent role, roll back the node state too (next section).
+4. Install the older package.
 
 Changes made after the upgrade are lost.
+
+### Node rollback (agent replication state)
+
+The controller backup does not cover node-local state. The agent's
+replication state, `<data_dir>/node/transfer.db` (peer inventories, pending
+work, conflict records, version decisions, catch-up), has its own schema, and
+an older release refuses a newer one:
+`transfer: state schema 6 is newer than supported 3`.
+
+Before migrating it, the agent writes a consistent copy at the old schema to
+`<data_dir>/node/transfer.db.pre-upgrade-v<old>` (mode 0600; one per schema,
+replaced by the next upgrade from that schema). If the copy cannot be written,
+the agent does not migrate and does not start. `eridian upgrade check` lists
+the copies, notes the migration a new build will run, and on a too-new state
+names the copy to restore.
+
+To roll a node back (as root, Linux paths; on Windows use
+`eridian service stop|start` and `<data_dir>\node`):
+
+```
+systemctl stop eridian
+cd /var/lib/eridian/node
+mkdir -p rolled-back
+mv transfer.db transfer.db-wal transfer.db-shm rolled-back/ 2>/dev/null
+cp -p transfer.db.pre-upgrade-v3 transfer.db   # v<schema of the older release>
+# install the older package (controller hosts: restore the archive first), then
+systemctl start eridian
+```
+
+`cp -p` keeps the `eridian` owner and mode 0600. 1.0.1 reads schema 3.
+Work recorded after the upgrade (new conflict records, decisions) is not in the
+copy; conflict copies on disk stay. Peer inventories are fetched again. Delete
+`rolled-back/` once the node runs. Rolling forward migrates the restored state
+again and writes a fresh copy.
+
+No copy (state upgraded by a build without this step, or deleted): move
+`transfer.db*` aside instead. The state is rebuilt from peers, but its
+conflict records and decisions are lost.
 
 ## Controller replacement (host lost)
 

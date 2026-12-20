@@ -1,0 +1,64 @@
+{
+  "schema": "eridian.route_preview/v1",
+  "zone_id": "zone_14000000000000000000000014",
+  "service_id": "svc_10000000000000000000000010",
+  "lookup_node_id": "node_18000000000000000000000018",
+  "lookup_name": "sfo-lookup-01",
+  "route_strategy": "least_utilization",
+  "generated_at": "2026-12-18T10:30:00Z",
+  "snapshot_revision": 7,
+  "runs": [
+    {
+      "strategy": "consistent_hash",
+      "steps": [
+        {
+          "path": "/share/a.jpg",
+          "key": "a.jpg",
+          "status": 307,
+          "selected_node_id": "node_04000000000000000000000004",
+          "candidates": [
+            {
+              "node_id": "node_04000000000000000000000004",
+              "site_id": "site_0g00000000000000000000000g",
+              "host": "sfo-edge-01.cdn.mysite.com",
+              "state": "serving",
+              "holds_file": true,
+              "eligible": true,
+              "selected": true,
+              "metrics": {
+                "in_flight": 2,
+                "utilization": 0.25,
+                "bytes_per_second": 26214400,
+                "capacity_bytes_per_second": 104857600,
+                "weight": 100,
+                "wrr_current": 100,
+                "hash_score": "f00dfeedcafe0001"
+              }
+            },
+            {
+              "node_id": "node_08000000000000000000000008",
+              "site_id": "site_0g00000000000000000000000g",
+              "host": "sfo-edge-02.cdn.mysite.com",
+              "state": "serving",
+              "holds_file": true,
+              "eligible": false,
+              "drained": true,
+              "reason": "draining",
+              "detail": "preview: drained for this preview only"
+            }
+          ]
+        }
+      ],
+      "totals": [
+        {
+          "node_id": "node_04000000000000000000000004",
+          "site_id": "site_0g00000000000000000000000g",
+          "host": "sfo-edge-01.cdn.mysite.com",
+          "requests": 1,
+          "share": 1
+        }
+      ],
+      "unrouted": 0
+    }
+  ]
+}

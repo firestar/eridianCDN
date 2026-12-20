@@ -1,0 +1,98 @@
+{
+  "schema": "eridian.share_catchup/v1",
+  "share_id": "share_0g00000000000000000000000g",
+  "share_name": "web",
+  "generated_at": "2026-12-18T10:30:00Z",
+  "totals": {
+    "members": 2,
+    "online": 1,
+    "offline": 1,
+    "caught_up": 0,
+    "syncing": 0,
+    "behind": 0,
+    "files": 2,
+    "bytes": 9437184,
+    "chunks": 3,
+    "staged_bytes": 4194304,
+    "versions_behind": 5
+  },
+  "sources": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "name": "origin",
+      "index_seq": 42
+    }
+  ],
+  "total": 2,
+  "items": [
+    {
+      "node_id": "node_08000000000000000000000008",
+      "name": "edge-2",
+      "share_id": "share_0g00000000000000000000000g",
+      "share_name": "web",
+      "role": "receive_only",
+      "connectivity": "offline",
+      "last_seen_at": "2026-12-18T10:20:00Z",
+      "state": "active",
+      "status": "offline",
+      "reported_at": "2026-12-18T10:20:00Z",
+      "catchup": {
+        "files": 2,
+        "bytes": 9437184,
+        "chunks": 3,
+        "staged_files": 1,
+        "staged_bytes": 4194304,
+        "staged_chunks": 1,
+        "received_chunks": 7,
+        "resumed_chunks": 1,
+        "skipped_versions": 4,
+        "active": [
+          {
+            "path": "video/intro.mp4",
+            "size": 12582912,
+            "chunks": 3,
+            "chunks_done": 2,
+            "resumed_chunks": 1,
+            "bytes_done": 8388608,
+            "from": "node_04000000000000000000000004",
+            "started_at": "2026-12-18T10:30:00Z"
+          }
+        ],
+        "top": [
+          {
+            "path": "video/intro.mp4",
+            "size": 12582912,
+            "bytes": 4194304,
+            "chunks": 1,
+            "staged_chunks": 2
+          }
+        ]
+      },
+      "versions_behind": 5,
+      "will_skip": 4,
+      "changed_since_seen": {
+        "files": 1,
+        "bytes": 12582912,
+        "paths": [
+          "video/intro.mp4"
+        ]
+      },
+      "progress": 0.5
+    },
+    {
+      "node_id": "node_04000000000000000000000004",
+      "name": "origin",
+      "share_id": "share_0g00000000000000000000000g",
+      "share_name": "web",
+      "role": "send_only",
+      "connectivity": "online",
+      "last_seen_at": "2026-12-18T10:30:00Z",
+      "state": "active",
+      "status": "sending",
+      "reported_at": "2026-12-18T10:30:00Z",
+      "versions_behind": 0,
+      "will_skip": 0,
+      "progress": 1
+    }
+  ]
+}

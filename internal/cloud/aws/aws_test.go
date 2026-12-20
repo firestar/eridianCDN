@@ -2,7 +2,10 @@ package aws
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,22 +40,26 @@ func TestSigV4Vector(t *testing.T) {
 	}
 }
 
+// TestValidate: the account reached, missing permissions, bad keys.
 func TestValidate(t *testing.T) {
 	m := newMock(t)
 	p := m.provider()
 	ctx := context.Background()
 	acc, err := p.Validate(ctx, testCred(`,"regions":["us-east-1"]`))
-	if err != nil || acc.ProviderAccount != mockAccount || len(acc.Missing) != 0 {
+	if err != nil || acc.ProviderAccount != mockAccount || len(acc.Missing) != 0 || len(acc.Unverified) != 0 {
 		t.Fatalf("validate: %+v %v", acc, err)
 	}
-	if len(m.instances()) != 0 {
-		t.Fatal("validate launched an instance")
+	if len(m.instances()) != 0 || m.group(vpcUSE, "eridian-access-check") != nil {
+		t.Fatal("validate created something")
 	}
+	// Clear denials are missing; with RunInstances denied the tag
+	// permission cannot be told apart and is unverified, not passed.
 	m.set(func(m *mockAWS) {
-		m.denied["RunInstances"], m.denied["TerminateInstances"], m.denied["GetProducts"] = true, true, true
+		m.Denied["RunInstances"], m.Denied["TerminateInstances"], m.Denied["GetProducts"] = true, true, true
 	})
 	acc, err = p.Validate(ctx, testCred(""))
-	if err != nil || !slices.Equal(acc.Missing, []string{"ec2:RunInstances", "ec2:TerminateInstances", "pricing:GetProducts"}) {
+	if err != nil || !slices.Equal(acc.Missing, []string{"ec2:RunInstances", "ec2:TerminateInstances", "pricing:GetProducts"}) ||
+		!slices.Equal(acc.Unverified, []string{"ec2:CreateTags"}) {
 		t.Fatalf("missing: %+v %v", acc, err)
 	}
 	bad := cloud.Credential{Ref: "aws-bad", Data: []byte(`{"access_key_id":"` + mockAccessKey + `","secret_access_key":"wrong-secret-wrong-secret"}`)}
@@ -68,94 +75,99 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestCatalog(t *testing.T) {
-	m := newMock(t)
-	p := m.provider()
+func TestValidateProbeShapes(t *testing.T) {
 	ctx := context.Background()
-	cred := testCred(`,"regions":["us-east-1","eu-central-1"],"instance_types":["t3.medium","t4g.medium","m7i.large","z9.nope"]`)
-	c, err := p.Catalog(ctx, cred)
+	// The RunInstances probe uses the first real subnet, its VPC's default
+	// security group, tags and a gp3 encrypted disk of the SSM Ubuntu
+	// image; CreateSecurityGroup the subnet's VPC.
+	m := newMock(t)
+	if _, err := m.provider().Validate(ctx, testCred("")); err != nil {
+		t.Fatal(err)
+	}
+	defaultSG := m.group(vpcUSE, "default").ID
+	var run, sg url.Values
+	var dry []url.Values
+	m.set(func(m *mockAWS) { dry = slices.Clone(m.DryRuns) })
+	for _, f := range dry {
+		switch f.Get("Action") {
+		case "RunInstances":
+			if run == nil {
+				run = f
+			}
+		case "CreateSecurityGroup":
+			sg = f
+		}
+	}
+	for k, v := range map[string]string{"ImageId": amiUbuntu, "NetworkInterface.1.SubnetId": subnetUSE, "NetworkInterface.1.SecurityGroupId.1": defaultSG,
+		"BlockDeviceMapping.1.DeviceName": "/dev/sda1", "BlockDeviceMapping.1.Ebs.VolumeType": "gp3", "BlockDeviceMapping.1.Ebs.Encrypted": "true",
+		"TagSpecification.1.ResourceType": "instance", "TagSpecification.2.ResourceType": "volume"} {
+		if run.Get(k) != v {
+			t.Fatalf("RunInstances probe %s = %q, want %q", k, run.Get(k), v)
+		}
+	}
+	if sg.Get("VpcId") != vpcUSE {
+		t.Fatalf("CreateSecurityGroup probe: %v", sg)
+	}
+	// CreateTags allowed only with ec2:CreateAction=RunInstances: tag-on-
+	// create works, so nothing is flagged.
+	m.set(func(m *mockAWS) { m.TagsOnlyOnRun = true })
+	if acc, err := m.provider().Validate(ctx, testCred("")); err != nil || len(acc.Missing) != 0 || len(acc.Unverified) != 0 {
+		t.Fatalf("tag on create: %+v %v", acc, err)
+	}
+	// Tags refused while launching is allowed: CreateTags missing only.
+	m.set(func(m *mockAWS) { m.Denied["CreateTags"] = true })
+	if acc, err := m.provider().Validate(ctx, testCred("")); err != nil || !slices.Equal(acc.Missing, []string{"ec2:CreateTags"}) || len(acc.Unverified) != 0 {
+		t.Fatalf("tags denied: %+v %v", acc, err)
+	}
+	m.set(func(m *mockAWS) { m.Denied["CreateTags"] = false })
+	// Inconclusive answers are unverified, never passed.
+	m.set(func(m *mockAWS) {
+		m.DryAnswer["TerminateInstances"] = "InvalidInstanceID.NotFound"
+		m.DryAnswer["DescribeRouteTables"] = "RequestLimitExceeded"
+	})
+	acc, err := m.provider().Validate(ctx, testCred(""))
+	if err != nil || len(acc.Missing) != 0 || !slices.Equal(acc.Unverified, []string{"ec2:DescribeRouteTables", "ec2:TerminateInstances"}) {
+		t.Fatalf("inconclusive: %+v %v", acc, err)
+	}
+	// An account without a default VPC (no subnet in the home region):
+	// RunInstances and CreateSecurityGroup answer VPCIdNotSpecified,
+	// Authorize an unknown group: unverified, not missing, not passed.
+	m2 := newMock(t)
+	acc, err = m2.provider().Validate(ctx, testCred(`,"regions":["us-west-2"]`))
+	if err != nil || len(acc.Missing) != 0 ||
+		!slices.Equal(acc.Unverified, []string{"ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:RunInstances", "ec2:CreateTags"}) {
+		t.Fatalf("no default VPC: %+v %v", acc, err)
+	}
+	// SSM denied: missing, and the RunInstances probe still finds a real
+	// image through DescribeImages.
+	m3 := newMock(t)
+	m3.set(func(m *mockAWS) { m.Denied["GetParameters"] = true })
+	acc, err = m3.provider().Validate(ctx, testCred(""))
+	if err != nil || !slices.Equal(acc.Missing, []string{"ssm:GetParameters"}) || len(acc.Unverified) != 0 {
+		t.Fatalf("ssm denied: %+v %v", acc, err)
+	}
+}
+
+// TestRegionPatternMatchesConsole: the console's AWS region check is the
+// adapter's RegionPattern.
+func TestRegionPatternMatchesConsole(t *testing.T) {
+	b, err := os.ReadFile("../../../web/src/cloud/credentials.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Regions) != 2 || c.Regions[0].ID != "eu-central-1" || c.Regions[1].Name != "US East (N. Virginia)" {
-		t.Fatalf("regions: %+v", c.Regions)
+	if !strings.Contains(string(b), "/"+RegionPattern+"/") {
+		t.Fatalf("web/src/cloud/credentials.ts does not use the AWS region pattern /%s/", RegionPattern)
 	}
-	imgs := map[string]apiv1.CloudOption{}
-	for _, im := range c.Images {
-		imgs[im.ID] = im
-	}
-	if _, old := imgs[amiOld]; old || len(imgs) != 5 {
-		t.Fatalf("images: %+v", c.Images)
-	}
-	if u := imgs[amiUbuntu]; u.OS != "linux" || u.Arch != "amd64" || !slices.Equal(u.Regions, []string{"us-east-1"}) || !strings.HasPrefix(u.Name, "Ubuntu 24.04 LTS · amd64") {
-		t.Fatalf("ubuntu: %+v", u)
-	}
-	if w := imgs[amiWindows]; w.OS != "windows" || w.Arch != "amd64" {
-		t.Fatalf("windows: %+v", w)
-	}
-	if a := imgs[amiArm]; a.Arch != "arm64" {
-		t.Fatalf("arm: %+v", a)
-	}
-	if s := imgs[amiSelf]; s.OS != "linux" || !strings.Contains(s.Name, "eridian-node-1.2.0") {
-		t.Fatalf("own image: %+v", s)
-	}
-	sizes := map[string]apiv1.CloudSize{}
-	for _, s := range c.Sizes {
-		sizes[s.ID] = s
-	}
-	want := map[string]int64{
-		"t3.medium@us-east-1":            30_368_000, // $0.0416/h × 730
-		"t3.medium@us-east-1.windows":    43_800_000,
-		"t4g.medium@us-east-1":           24_528_000,
-		"m7i.large@us-east-1":            73_584_000,
-		"m7i.large@us-east-1.windows":    140_744_000,
-		"t3.medium@eu-central-1":         35_040_000,
-		"t3.medium@eu-central-1.windows": 48_472_000,
-		"m7i.large@eu-central-1":         84_607_000,
-	}
-	if len(sizes) != len(want) {
-		t.Fatalf("sizes: %+v", c.Sizes)
-	}
-	for id, micros := range want {
-		if s := sizes[id]; s.MonthlyUSDMicros != micros || len(s.Regions) != 1 {
-			t.Fatalf("size %s: %+v, want %d", id, s, micros)
+}
+
+func groupIDs(f map[string][]string) []string {
+	var out []string
+	for i := 1; ; i++ {
+		v := f["NetworkInterface.1.SecurityGroupId."+strconv.Itoa(i)]
+		if len(v) == 0 {
+			return out
 		}
-	}
-	if s := sizes["t4g.medium@us-east-1"]; s.Arch != "arm64" || s.OS != "linux" || s.VCPU != 2 || s.MemoryMiB != 4096 || s.Name != "t4g.medium · 2 vCPU · 4 GiB" {
-		t.Fatalf("t4g: %+v", s)
-	}
-	if s := sizes["t3.medium@us-east-1.windows"]; s.OS != "windows" || !strings.HasSuffix(s.Name, "Windows") {
-		t.Fatalf("windows size: %+v", s)
-	}
-	if len(c.Networks) != 4 || c.Networks[0].Regions[0] == "" || !strings.Contains(c.Networks[0].Name+c.Networks[1].Name+c.Networks[2].Name+c.Networks[3].Name, "edge-a ("+subnetUSE+")") {
-		t.Fatalf("networks: %+v", c.Networks)
-	}
-	// gp3: the higher of $0.08 and $0.0952 per GiB-month.
-	if c.Disk.Type != "gp3" || c.Disk.MonthlyUSDMicrosPerGiB != 95_200 || c.Disk.MinGiB != 16 {
-		t.Fatalf("disk: %+v", c.Disk)
-	}
-	if m.sigErrors != 0 {
-		t.Fatalf("%d requests failed signature checks", m.sigErrors)
-	}
-	// Cached: a second read makes no calls.
-	before := m.count("DescribeImages") + m.count("GetProducts")
-	if _, err := p.Catalog(ctx, cred); err != nil || m.count("DescribeImages")+m.count("GetProducts") != before {
-		t.Fatalf("catalog not cached: %v", err)
-	}
-	// Every enabled region when the credential lists none; a region the
-	// account has not enabled is refused.
-	c, err = m.provider().Catalog(ctx, testCred(""))
-	if err != nil || len(c.Regions) != 3 {
-		t.Fatalf("all regions: %+v %v", c.Regions, err)
-	}
-	_, err = m.provider().Catalog(ctx, testCred(`,"regions":["ap-south-2"]`))
-	if !cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
-		t.Fatalf("disabled region: %v", err)
-	}
-	m.set(func(m *mockAWS) { m.denied["GetProducts"] = true })
-	_, err = m.provider().Catalog(ctx, cred)
-	if !cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodePermissionDenied {
-		t.Fatalf("pricing denied: %v", err)
+		out = append(out, v[0])
 	}
 }
 
@@ -174,7 +186,8 @@ func TestCreateRequestShape(t *testing.T) {
 	}
 	f := got[0].Params
 	for k, v := range map[string]string{
-		"ClientToken": "cprv_test-1", "ImageId": amiUbuntu, "InstanceType": "t3.medium", "SubnetId": subnetUSE,
+		"ClientToken": "cprv_test-1", "ImageId": amiUbuntu, "InstanceType": "t3.medium", "NetworkInterface.1.SubnetId": subnetUSE,
+		"NetworkInterface.1.DeviceIndex": "0", "NetworkInterface.1.AssociatePublicIpAddress": "true",
 		"MinCount": "1", "MaxCount": "1", "BlockDeviceMapping.1.DeviceName": "/dev/sda1",
 		"BlockDeviceMapping.1.Ebs.VolumeSize": "32", "BlockDeviceMapping.1.Ebs.VolumeType": "gp3",
 		"BlockDeviceMapping.1.Ebs.DeleteOnTermination": "true", "BlockDeviceMapping.1.Ebs.Encrypted": "true",
@@ -184,6 +197,18 @@ func TestCreateRequestShape(t *testing.T) {
 		if f.Get(k) != v {
 			t.Fatalf("%s = %q, want %q", k, f.Get(k), v)
 		}
+	}
+	// Managed groups of the roles (agent 7401, edge 7403), created in the
+	// subnet's VPC, tagged, and passed to RunInstances.
+	agent, edge := m.group(vpcUSE, "eridian-nodes-agent"), m.group(vpcUSE, "eridian-nodes-edge")
+	if agent == nil || edge == nil || m.group(vpcUSE, "eridian-nodes-lookup") != nil {
+		t.Fatal("managed security groups not created per role")
+	}
+	if !slices.Equal(agent.Ports, []int{7401}) || !slices.Equal(edge.Ports, []int{7403}) || agent.Tags["eridian-managed"] != "security-group" || edge.Tags["eridian-role"] != "edge" {
+		t.Fatalf("groups: %+v %+v", agent, edge)
+	}
+	if ids := groupIDs(f); !slices.Equal(ids, []string{agent.ID, edge.ID}) {
+		t.Fatalf("security groups %v, want %s %s", ids, agent.ID, edge.ID)
 	}
 	tags := map[string]string{}
 	for i := 1; f.Get("TagSpecification.1.Tag."+strconv.Itoa(i)+".Key") != ""; i++ {
@@ -202,14 +227,24 @@ func TestCreateRequestShape(t *testing.T) {
 		t.Fatalf("user data:\n%s", ud)
 	}
 
-	// Windows: license-included size, PowerShell user data, 30 GiB root.
+	// Windows: license-included size, PowerShell user data, 30 GiB root,
+	// private NAT subnet (no public address), lookup role: the existing
+	// groups are reused, only the lookup group is new.
+	creates := m.count("CreateSecurityGroup")
 	w := linuxRequest("cprv_test-2")
-	w.Image, w.Size, w.DiskGiB = amiWindows, "t3.medium@us-east-1.windows", 40
+	w.Image, w.Size, w.DiskGiB, w.Network = amiWindows, "t3.medium@us-east-1.windows", 40, subnetNAT
+	w.Bootstrap.Roles = []apiv1.Role{apiv1.RoleAgent, apiv1.RoleLookup}
 	if _, err := p.Create(ctx, testCred(""), w); err != nil {
 		t.Fatal(err)
 	}
-	if ud := m.instances()[1].UserData; !strings.HasPrefix(ud, "<powershell>\n") || strings.Count(ud, testInvite) != 1 {
+	wi := m.instances()[1]
+	if ud := wi.UserData; !strings.HasPrefix(ud, "<powershell>\n") || strings.Count(ud, testInvite) != 1 {
 		t.Fatalf("windows user data:\n%s", ud)
+	}
+	lookup := m.group(vpcUSE, "eridian-nodes-lookup")
+	if lookup == nil || m.count("CreateSecurityGroup") != creates+1 || !slices.Equal(groupIDs(wi.Params), []string{agent.ID, lookup.ID}) ||
+		wi.Params.Get("NetworkInterface.1.AssociatePublicIpAddress") != "false" {
+		t.Fatalf("reuse / private subnet: %v %v", groupIDs(wi.Params), wi.Params.Get("NetworkInterface.1.AssociatePublicIpAddress"))
 	}
 
 	bad := map[string]func(r *cloud.CreateRequest){
@@ -217,20 +252,84 @@ func TestCreateRequestShape(t *testing.T) {
 		"disk below image root": func(r *cloud.CreateRequest) {
 			r.Image, r.Size, r.DiskGiB = amiWindows, "t3.medium@us-east-1.windows", 20
 		},
-		"size of another region": func(r *cloud.CreateRequest) { r.Size = "t3.medium@eu-central-1" },
-		"not a subnet":           func(r *cloud.CreateRequest) { r.Network = "edge-net" },
-		"unknown image":          func(r *cloud.CreateRequest) { r.Image = "ami-0fff00000000000f1" },
-		"no callback url":        func(r *cloud.CreateRequest) { r.Bootstrap.CallbackURL = "" },
+		"size of another region":   func(r *cloud.CreateRequest) { r.Size = "t3.medium@eu-central-1" },
+		"not a subnet":             func(r *cloud.CreateRequest) { r.Network = "edge-net" },
+		"unknown subnet":           func(r *cloud.CreateRequest) { r.Network = "subnet-0fff0000ff" },
+		"unknown image":            func(r *cloud.CreateRequest) { r.Image = "ami-0fff00000000000f1" },
+		"no callback url":          func(r *cloud.CreateRequest) { r.Bootstrap.CallbackURL = "" },
+		"marketplace unsubscribed": func(r *cloud.CreateRequest) { r.Image = amiMarket },
 	}
 	for name, mut := range bad {
 		r := linuxRequest("cprv_bad-" + strings.ReplaceAll(name, " ", "-")[:8])
 		mut(&r)
-		if _, err := p.Create(ctx, testCred(""), r); !cloud.IsPermanent(err) {
+		_, err := p.Create(ctx, testCred(""), r)
+		if !cloud.IsPermanent(err) {
 			t.Fatalf("%s: want permanent error, got %v", name, err)
+		}
+		if name == "marketplace unsubscribed" && (apiv1.CodeOf(err) != apiv1.CodeInvalidArgument || !strings.Contains(err.Error(), "AWS Marketplace") || !strings.Contains(err.Error(), "subscribe")) {
+			t.Fatalf("marketplace: %v", err)
 		}
 	}
 	if len(m.instances()) != 2 {
 		t.Fatalf("invalid requests launched instances: %d", len(m.instances()))
+	}
+}
+
+func TestSecurityGroupsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	// An operator narrowed the agent group's source: its rule stays (any
+	// rule for the port counts); a pre-existing edge group without the
+	// port gets it.
+	m.set(func(m *mockAWS) {
+		m.addGroup("us-east-1", vpcUSE, "eridian-nodes-agent", []int{7401})
+		m.addGroup("us-east-1", vpcUSE, "eridian-nodes-edge", nil)
+	})
+	p := m.provider()
+	if _, err := p.Create(ctx, testCred(""), linuxRequest("cprv_sg-1")); err != nil {
+		t.Fatal(err)
+	}
+	if m.count("CreateSecurityGroup") != 0 || m.count("AuthorizeSecurityGroupIngress") != 1 || !slices.Equal(m.group(vpcUSE, "eridian-nodes-edge").Ports, []int{7403}) {
+		t.Fatalf("reuse: creates %d, authorizes %d", m.count("CreateSecurityGroup"), m.count("AuthorizeSecurityGroupIngress"))
+	}
+	// A concurrent launch created the group between describe and create:
+	// InvalidGroup.Duplicate, then the existing group is used.
+	m2 := newMock(t)
+	var lookupID string
+	m2.set(func(m *mockAWS) {
+		lookupID = m.addGroup("us-east-1", vpcUSE, "eridian-nodes-lookup", []int{7402}).ID
+		m.HideSG = 1
+	})
+	r := linuxRequest("cprv_sg-2")
+	r.Bootstrap.Roles = []apiv1.Role{apiv1.RoleLookup}
+	if _, err := m2.provider().Create(ctx, testCred(""), r); err != nil {
+		t.Fatal(err)
+	}
+	if ids := groupIDs(m2.instances()[0].Params); !slices.Equal(ids, []string{lookupID}) || m2.count("CreateSecurityGroup") != 1 {
+		t.Fatalf("duplicate race: %v", ids)
+	}
+	// CreateTags allowed only for RunInstances: the group is created
+	// untagged, the launch with tags is refused naming the actions.
+	m3 := newMock(t)
+	m3.set(func(m *mockAWS) { m.Denied["CreateTags"] = true })
+	_, err := m3.provider().Create(ctx, testCred(""), linuxRequest("cprv_sg-3"))
+	if g := m3.group(vpcUSE, "eridian-nodes-agent"); g == nil || len(g.Tags) != 0 {
+		t.Fatalf("untagged fallback: %+v", g)
+	}
+	if apiv1.CodeOf(err) != apiv1.CodePermissionDenied || !strings.Contains(err.Error(), "ec2:RunInstances") {
+		t.Fatalf("tags denied at launch: %v", err)
+	}
+	// Errors name the denied API action.
+	for action, perm := range map[string]string{"CreateSecurityGroup": "ec2:CreateSecurityGroup", "AuthorizeSecurityGroupIngress": "ec2:AuthorizeSecurityGroupIngress",
+		"DescribeSecurityGroups": "ec2:DescribeSecurityGroups", "RunInstances": "ec2:RunInstances", "DescribeSubnets": "ec2:DescribeSubnets"} {
+		m4 := newMock(t)
+		m4.set(func(m *mockAWS) { m.Denied[action] = true })
+		_, err := m4.provider().Create(ctx, testCred(""), linuxRequest("cprv_deny-1"))
+		var ae *apiv1.Error
+		if !cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodePermissionDenied || !strings.Contains(err.Error(), perm) ||
+			!errors.As(err, &ae) || !strings.HasPrefix(ae.Details["action"], perm) {
+			t.Fatalf("%s denied: %v", action, err)
+		}
 	}
 }
 
@@ -241,8 +340,8 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	// Throttled twice, then the response is lost after launching: the
 	// retries reuse the ClientToken, so exactly one instance exists.
 	m.set(func(m *mockAWS) {
-		m.fail["RunInstances"] = []mockFail{{503, "RequestLimitExceeded"}, {500, "InternalError"}}
-		m.lose["RunInstances"] = 1
+		m.Fail["RunInstances"] = []mockFail{{Status: 503, Code: "RequestLimitExceeded"}, {Status: 500, Code: "InternalError"}}
+		m.Lose["RunInstances"] = 1
 	})
 	inst, err := p.Create(ctx, testCred(""), linuxRequest("cprv_retry-1"))
 	if err != nil {
@@ -265,19 +364,19 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	}
 	// Throttling past the attempt budget is transient for the engine.
 	m.set(func(m *mockAWS) {
-		m.fail["RunInstances"] = []mockFail{{503, "RequestLimitExceeded"}, {503, "RequestLimitExceeded"}, {503, "RequestLimitExceeded"}, {503, "RequestLimitExceeded"}}
+		m.Fail["RunInstances"] = []mockFail{{Status: 503, Code: "RequestLimitExceeded"}, {Status: 503, Code: "RequestLimitExceeded"}, {Status: 503, Code: "RequestLimitExceeded"}, {Status: 503, Code: "RequestLimitExceeded"}}
 	})
 	if _, err = p.Create(ctx, testCred(""), linuxRequest("cprv_retry-2")); err == nil || cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodeUnavailable {
 		t.Fatalf("throttled: %v", err)
 	}
 	// Quota errors are permanent and not retried.
 	calls := m.count("RunInstances")
-	m.set(func(m *mockAWS) { m.fail["RunInstances"] = []mockFail{{400, "VcpuLimitExceeded"}} })
+	m.set(func(m *mockAWS) { m.Fail["RunInstances"] = []mockFail{{Status: 400, Code: "VcpuLimitExceeded"}} })
 	if _, err = p.Create(ctx, testCred(""), linuxRequest("cprv_retry-3")); !cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodeResourceExhausted || m.count("RunInstances") != calls+1 {
 		t.Fatalf("quota: %v (%d calls)", err, m.count("RunInstances")-calls)
 	}
-	if len(m.instances()) != 1 {
-		t.Fatalf("failed creates launched instances: %d", len(m.instances()))
+	if len(m.instances()) != 1 || m.count("CreateSecurityGroup") != 2 {
+		t.Fatalf("failed creates launched instances: %d (groups created %d)", len(m.instances()), m.count("CreateSecurityGroup"))
 	}
 }
 
@@ -303,7 +402,7 @@ func TestFindGetDelete(t *testing.T) {
 	}
 	// EC2 is eventually consistent: a just-launched instance missing
 	// from DescribeInstances is still pending, not gone.
-	m.set(func(m *mockAWS) { m.hide = 1 })
+	m.set(func(m *mockAWS) { m.Hide = 1 })
 	if got, err := p.Get(ctx, cred, "us-east-1", inst.ID); err != nil || got == nil || got.State != cloud.InstancePending {
 		t.Fatalf("get while invisible: %+v %v", got, err)
 	}
@@ -312,20 +411,25 @@ func TestFindGetDelete(t *testing.T) {
 		t.Fatalf("get running: %+v %v", got, err)
 	}
 	m.set(func(m *mockAWS) {
-		m.insts[inst.ID].State, m.insts[inst.ID].Reason = "terminated", "Server.InsufficientInstanceCapacity"
+		m.Insts[inst.ID].State, m.Insts[inst.ID].Reason = "terminated", "Server.InsufficientInstanceCapacity"
 	})
 	if got, _ := p.Get(ctx, cred, "us-east-1", inst.ID); got.State != cloud.InstanceFailed {
 		t.Fatalf("capacity failure: %+v", got)
 	}
-	m.set(func(m *mockAWS) { m.insts[inst.ID].State, m.insts[inst.ID].Reason = "running", "" })
+	m.set(func(m *mockAWS) { m.Insts[inst.ID].State, m.Insts[inst.ID].Reason = "running", "" })
 	// Cleanup: throttled once, retried, terminated; deleting again or an
-	// unknown instance succeeds.
-	m.set(func(m *mockAWS) { m.fail["TerminateInstances"] = []mockFail{{503, "RequestLimitExceeded"}} })
+	// unknown instance succeeds. The shared security groups stay.
+	m.set(func(m *mockAWS) {
+		m.Fail["TerminateInstances"] = []mockFail{{Status: 503, Code: "RequestLimitExceeded"}}
+	})
 	if err := p.Delete(ctx, cred, "us-east-1", inst.ID); err != nil {
 		t.Fatal(err)
 	}
 	if m.instances()[0].State != "terminated" || m.count("TerminateInstances") != 2 {
 		t.Fatalf("delete: state %s, calls %d", m.instances()[0].State, m.count("TerminateInstances"))
+	}
+	if m.group(vpcUSE, "eridian-nodes-agent") == nil || m.group(vpcUSE, "default") == nil {
+		t.Fatal("delete removed a security group")
 	}
 	if err := p.Delete(ctx, cred, "us-east-1", inst.ID); err != nil {
 		t.Fatal(err)
@@ -346,6 +450,10 @@ func TestFindGetDelete(t *testing.T) {
 	}
 	if err := p.Delete(ctx, cred, "us-east-1", "not-an-id"); !cloud.IsPermanent(err) {
 		t.Fatalf("bad id: %v", err)
+	}
+	m.set(func(m *mockAWS) { m.Denied["TerminateInstances"] = true })
+	if err := p.Delete(ctx, cred, "us-east-1", inst.ID); apiv1.CodeOf(err) != apiv1.CodePermissionDenied || !strings.Contains(err.Error(), "ec2:TerminateInstances") {
+		t.Fatalf("terminate denied: %v", err)
 	}
 }
 
@@ -368,6 +476,11 @@ func TestErrorClassification(t *testing.T) {
 		if apiv1.CodeOf(err) != c.code || cloud.IsPermanent(err) != c.permanent || strings.Contains(err.Error(), "string to sign") {
 			t.Fatalf("%v: got %v (permanent %v)", c.err, err, cloud.IsPermanent(err))
 		}
+	}
+	err := inRegion("eu-south-2", "ec2:DescribeImages", &apiError{Service: "ec2", Status: 403, Code: "UnauthorizedOperation", Message: "Encoded authorization failure message: xyz"})
+	if !cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodePermissionDenied || !strings.HasPrefix(err.Error(), "permission_denied: eu-south-2: ") ||
+		!strings.Contains(err.Error(), "ec2:DescribeImages") || strings.Contains(err.Error(), "xyz") {
+		t.Fatalf("inRegion: %v", err)
 	}
 	if v, ok := usdMicros("0.0416000000", 730); !ok || v != 30_368_000 {
 		t.Fatalf("usdMicros: %d", v)

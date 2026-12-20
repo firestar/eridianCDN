@@ -71,6 +71,7 @@ export const sections: Section[] = [
       { id: "zones", title: "Zone routing", keywords: ["lookup", "routing", "fallback", "zones"] },
       { id: "placement", title: "File placement", keywords: ["replicas", "copies", "placement"] },
       { id: "test", title: "Test a URL", keywords: ["trace", "redirect", "route test", "debug"] },
+      { id: "resilience", title: "Zone resilience", keywords: ["outage", "failover", "site down", "fallback", "503", "failure matrix"] },
     ],
   },
   {
@@ -184,6 +185,21 @@ export const sections: Section[] = [
       { id: "alerts", title: "Alerts", keywords: ["open", "acknowledge", "resolved", "heartbeat"] },
       { id: "preferences", title: "Alert preferences", keywords: ["email", "severity", "opt in"] },
     ],
+  },
+  {
+    id: "settings",
+    title: "Settings",
+    path: "/settings",
+    summary: "Runtime settings for the whole cluster and per server: validated, versioned, delivered and rolled back here instead of in configuration files.",
+    icon: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
+    group: "operate",
+    areas: [
+      { id: "origins", title: "Origin networks", keywords: ["private", "cidr", "allow", "proxy", "allow_origin_networks"] },
+      { id: "agents", title: "Agent settings", keywords: ["group defaults", "transfer cap", "scan interval", "report interval"] },
+      { id: "delivery", title: "Settings delivery", keywords: ["applied", "pending", "servers"] },
+      { id: "history", title: "Settings history", keywords: ["rollback", "revision", "import", "file seed"] },
+    ],
+    keywords: ["configuration", "config", "preferences", "runtime"],
   },
   {
     id: "me",

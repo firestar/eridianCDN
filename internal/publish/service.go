@@ -37,11 +37,18 @@ type Options struct {
 	// URLs may name by IP literal (controller.allow_origin_networks; card
 	// 26). Host names are checked by each edge when it connects.
 	AllowOriginNetworks []netip.Prefix
+	// OriginNetworks, when set, replaces AllowOriginNetworks with the live
+	// cluster setting origins.allow_networks (card ST1, read on every
+	// write so console changes apply without a restart).
+	OriginNetworks func() []netip.Prefix
 	// OriginCredentials binds object-storage credential_ref names to the
 	// customer IDs whose services may use them (controller.origin_credentials;
 	// card 26b). Names absent or bound to no customer are operator
 	// credentials, usable only by unowned services.
 	OriginCredentials map[string][]string
+	// CredentialRegistry returns the live registry (runtime setting
+	// origins.credentials, card ST2); it replaces OriginCredentials.
+	CredentialRegistry func() map[string][]string
 	// Acks reports per-node apply acknowledgments for staged rollouts and
 	// re-sends drifted snapshots (card 28; control.Service). nil: rollouts
 	// never see nodes apply and stay at their first stage.
@@ -65,10 +72,20 @@ type Tenancy interface {
 // checkOwner applies the origin restriction, certificate (card 27) and
 // tenancy checks to sv.
 func (s *Service) checkOwner(r *store.ReadTx, sv *apiv1.Service) error {
-	if err := checkOriginAddrs(sv, s.opts.AllowOriginNetworks); err != nil {
+	nets := s.opts.AllowOriginNetworks
+	if s.opts.OriginNetworks != nil {
+		nets = s.opts.OriginNetworks()
+	}
+	if err := checkOriginAddrs(sv, nets); err != nil {
 		return err
 	}
-	if err := checkCredentials(sv, s.opts.OriginCredentials); err != nil {
+	// Card ST3: credential_ref may name a stored origin.s3 credential by
+	// ID (it must exist), bound to customers like its name.
+	reg, err := checkStoredCredentials(r, sv, s.registry())
+	if err != nil {
+		return err
+	}
+	if err := checkCredentials(sv, reg); err != nil {
 		return err
 	}
 	if err := certs.CheckService(r, sv); err != nil {

@@ -404,6 +404,26 @@ func (ix *Index) Files(ctx context.Context, shareID, after string, limit int) ([
 	return out, rows.Err()
 }
 
+// Recent returns up to limit regular files of shareID, live or deleted,
+// most recently changed first (PG3: the versions members report).
+func (ix *Index) Recent(ctx context.Context, shareID string, limit int) ([]Row, error) {
+	rows, err := ix.db.QueryContext(ctx, `SELECT `+rowCols+` FROM entries WHERE share_id = ? AND kind = 'file'
+		ORDER BY gen DESC, seq DESC LIMIT ?`, shareID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		r, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // Totals counts the live regular files of shareID and their bytes.
 func (ix *Index) Totals(ctx context.Context, shareID string) (files, bytes int64, err error) {
 	err = ix.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(size), 0) FROM entries WHERE share_id = ? AND deleted = 0 AND kind = 'file'`,

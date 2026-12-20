@@ -20,30 +20,69 @@ test seam.
 | `eridian_delivery_drafts` | service.read | `GET /api/v1/drafts` (paged, `service_id`) | — |
 | `eridian_delivery_draft_preview` | service.read | `GET /drafts/{id}`, `/preview` | — |
 | `eridian_delivery_draft_save` | service.edit | `GET /services/{id}` or `/drafts/{id}`, `POST /drafts` or `PUT /drafts/{id}` (If-Match), `/preview` | no (drafts serve nothing) |
-| `eridian_delivery_draft_delete` | service.edit | `DELETE /drafts/{id}` (If-Match) | no |
-| `eridian_delivery_publish` | service.edit | `/drafts/{id}`, `/preview`, `POST /drafts/{id}/rollout` (If-Match draft rev) | yes |
+| `eridian_delivery_rollout_preview` | service.read | `POST /drafts/{id}/rollout/preview` (eridian.rollout_request/v1 → eridian.rollout_plan/v1, nothing stored) | — |
+| `eridian_delivery_publish` | service.edit | `/drafts/{id}`, `/preview`, `POST /drafts/{id}/rollout/preview` (stage cuts in the impact), `POST /drafts/{id}/rollout` (If-Match draft rev) | yes |
 | `eridian_delivery_rollout_action` | service.edit | `GET/POST /services/{id}/rollout/{advance,pause,resume,rollback}` (If-Match) | all but pause |
 | `eridian_delivery_unpublish` | service.edit | `/services/{id}`, `/targets`, zones, `DELETE /services/{id}` (If-Match) | yes |
-| `eridian_delivery_purge` | service.edit | `POST /services/{id}/purges` | yes |
+| `eridian_delivery_purge` | service.edit | `POST /services/{id}/purges?dry_run=1` (preview), `POST /services/{id}/purges` | yes |
 | `eridian_zones`, `eridian_zone` | cluster.read | `GET /api/v1/zones[/{id}]` | — |
 | `eridian_zone_save` | cluster.edit | `POST /zones` (create) / `PUT /zones/{id}` (If-Match) | update only |
 | `eridian_zone_delete` | cluster.edit | `DELETE /zones/{id}` (If-Match) | yes |
-| `eridian_zone_test` | cluster.read | `POST /zones/{id}/test` (real lookup + edge requests, optional simulation) | — |
+| `eridian_zone_test` | cluster.read | `POST /zones/{id}/test` (real lookup + edge requests, optional simulation incl. `combined`) | — |
+| `eridian_zone_route_preview` | cluster.read | `POST /zones/{id}/route-preview` (eridian.route_preview_request/v1 → eridian.route_preview/v1; lookup computes on a private copy, no edge request) | — |
 | `eridian_customers`, `eridian_customer` | customer.read | `GET /customers[/{id}]`, `/usage?period=` | — |
 | `eridian_customer_create` | customer.manage | `POST /customers` (infrastructure scope) | no |
 | `eridian_customer_update` | customer.edit | `PUT /customers/{id}` (If-Match) | when removing claims/links, tightening quota or switching to suspend |
 | `eridian_customer_suspension` | customer.edit | `POST /customers/{id}/suspension` (If-Match) | yes |
 | `eridian_customer_delete` | customer.manage | `DELETE /customers/{id}` (If-Match; refused while it owns services) | yes |
-| `eridian_cloud_accounts`, `eridian_cloud_account` | cluster.read | `GET /cloud-providers`, `/cloud-accounts[/{id}]`, `/catalog`, `/dependents` | — |
+| `eridian_cloud_accounts`, `eridian_cloud_account` | cluster.read | `GET /cloud-providers` (with `readiness`, v28), `/cloud-accounts[/{id}]`, `/catalog` (v1, every region), `/catalog/regions` (`regions=true`), `/dependents` | — |
+| `eridian_cloud_catalog` | cluster.read | catalog v2: `GET /cloud-accounts/{id}/catalog/regions`, `/catalog/regions/{region}` (filters `q`, `arch`, `os`, `family`, `source`, `gpu`, `vcpu_*`, `memory_*_gib`, `price_max_usd`; `cursor`, `limit`), `/catalog/regions/{region}/image?ref=` (`image_ref`) | — |
 | `eridian_cloud_account_action` | cluster.edit | `POST /cloud-accounts/{id}/{check,reconnect,disconnect}`, `DELETE` | disconnect, delete |
-| `eridian_cloud_provision` | cluster.edit | `POST /cloud-provisions/estimate`, `POST /cloud-provisions` | yes (billable) |
-| `eridian_cloud_provisions`, `eridian_cloud_provision_status` | cluster.read | `GET /cloud-provisions[/{id}]` | — |
+| `eridian_cloud_account_settings` | cluster.edit | `PUT /cloud-accounts/{id}/settings` (If-Match; `allowed_regions`, `allowed_sizes`) | yes |
+| `eridian_cloud_account_options` | cluster.edit | `GET /credentials/{ref}/options`; with fields `PATCH /credentials/{ref}/options` (v32, If-Match; Azure `vm_sizes`, `disk_sku`, `public_ip`, `locations`, `ssh_public_key`; the client secret never passes and is kept) | yes (when changing) |
+| `eridian_cloud_settings` | cluster.edit | `GET /cloud-settings`; with fields `PUT /cloud-settings` (If-Match; high-cost threshold, catalog/price TTLs) | yes (when changing) |
+| `eridian_cloud_provision` | cluster.edit | `POST /cloud-provisions/estimate`, `POST /cloud-provisions` (`confirm_high_cost=true` needed above the high-cost threshold). The preview lists the inbound firewall (v34 `estimate.firewall`; `impact.summary` lines `inbound firewall: <create\|reuse\|unknown> <security_group\|nsg\|firewall_rule> <name>: tcp <port> from <sources> (open to the internet)`; a planning note becomes a warning) | yes (billable) |
+| `eridian_cloud_provisions`, `eridian_cloud_provision_status` | cluster.read | `GET /cloud-provisions[/{id}]`; `firewall` is the plan reviewed at creation (v34) | — |
 | `eridian_cloud_provision_action` | cluster.edit | `POST /cloud-provisions/{id}/{cancel,retry}`, `/servers/{n}/remove` (If-Match) | yes |
 
-Enums are schema enums: listeners (`http`, `https`), routing strategy,
-route-test method and simulation scenario, rollout action and `disconnected`
-policy, quota action, cloud roles (`agent`, `edge`, `lookup`; never
-`controller`) and share roles.
+Enums are schema enums: listeners (`http`, `https`), routing strategy (also
+the items of route preview `strategies`), route-test method and simulation
+scenario, rollout action and `disconnected` policy, quota action, cloud roles
+(`agent`, `edge`, `lookup`; never `controller`) and share roles.
+
+## Playground tools (card MCP-PG-D)
+
+- **Route preview (PG1)** `eridian_zone_route_preview`: `paths` (1-100,
+  replayed in order), `count` (burst length: paths repeat cyclically, at most
+  100), `strategy` (instead of the zone's) or `strategies` (side by side) or
+  `compare_all` (every strategy; at most one of the three, none = the zone's
+  own), `drained_node_ids` (edges drained for the preview only; the controller
+  refuses non-edges), `lookup_node_id` (default: first lookup with a listener).
+  Returns `eridian.route_preview/v1`: per strategy each step's status and
+  selected edge plus per-edge totals and unrouted count. Step `candidates` are
+  emptied unless `include_candidates=true` (metrics, rejection reasons).
+  `unavailable` when no lookup reported a listener; `failed_precondition`
+  from an older lookup.
+- **Combined outages (PG2)** `eridian_zone_test`: `down_site_ids`,
+  `offline_edge_ids`, `stale_edge_ids`, `offline_lookup_ids` apply at once
+  with `simulate=combined` (implied when any list is set and `simulate` is
+  omitted). API rules: lists need `combined`, `combined` needs at least one
+  list and no `simulate_node_ids`, prefixes and duplicates checked, at most
+  64 entries each. The result's `simulation` echoes the sets; every lookup
+  offline answers `lookup_unreachable` without asking.
+- **Rollout stage preview (PG5)** `eridian_delivery_rollout_preview`: the
+  publish strategy fields (`stages` with `percent` and canary `node_ids`,
+  `manual`, `bake_seconds`, `stage_timeout_seconds`, `max_failed_nodes`,
+  `disconnected`), validated locally like publish. Returns
+  `eridian.rollout_plan/v1` (normalized strategy, per-stage `nodes` and
+  `cumulative`, each node's stage with `named` canaries, `valid`/`blocked`).
+  `eridian_delivery_publish` already takes the same strategy; its preview now
+  carries the same plan (`preview.plan`, impact line `stages: 50% releases N
+  nodes (N of M) -> ...`, `blocked` as a warning) and binds the per-stage
+  counts into the confirmation code (a fleet change between preview and
+  confirm gives `impact_changed`).
+- Proxy purge preview (PG4) is `eridian_delivery_purge` without confirm;
+  X-Cache/Age reach clients through `eridian_zone_test` edge headers.
 
 ## Impact preview and confirmation
 
@@ -111,6 +150,15 @@ lookup, edge and share in a temp store:
 - confirmation expiry (clock seam);
 - zones: create, schema enum refusal, no-op refusal, update preview with a
   concurrent change refused, route test with simulation, delete;
+- `playground_test.go`: route preview against an in-process fake lookup
+  (listener seeded in the store) checking the forwarded burst (count
+  repetition, compare_all, single strategy, two strategies, zone default,
+  drains, zone host name), candidate trimming, `unavailable` before a
+  listener, and 11 argument refusals that never reach the lookup; combined
+  route tests (explicit and implied scenario, every lookup offline) and 8
+  combined refusals; rollout preview (strategy echo with defaults, stage
+  counts, invalid strategies, not found, nothing stored) and publish showing
+  and binding the stage plan;
 - customers: create, safe rename (direct), claim removal naming the affected
   service, quota tightening (confirmed), usage period validation, suspend and
   resume, delete refused while owning services; a customer-scoped operator's

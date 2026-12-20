@@ -47,6 +47,9 @@ type Options struct {
 	// NodeListen is controller.node_listen ("" when unset: no node can
 	// enroll). PublicURL is controller.public_url.
 	NodeListen, PublicURL string
+	// Live, when set, returns them as in effect now (card ST5 listen
+	// settings); it replaces NodeListen and PublicURL.
+	Live func() (nodeListen, publicURL string)
 }
 
 // Service implements the wizard on the controller.
@@ -463,7 +466,8 @@ func (s *Service) Complete(ctx context.Context, actor apiv1.Actor, expected uint
 // Wizard derives the wizard's state. host is the request's Host header,
 // used to suggest the controller URL nodes should use.
 func (s *Service) Wizard(ctx context.Context, host string) (apiv1.SetupWizard, error) {
-	w := apiv1.SetupWizard{Schema: apiv1.SchemaSetupWizard, NodeListener: s.opts.NodeListen != "", Steps: []apiv1.SetupStep{}}
+	nl, _ := s.listen()
+	w := apiv1.SetupWizard{Schema: apiv1.SchemaSetupWizard, NodeListener: nl != "", Steps: []apiv1.SetupStep{}}
 	c, ok, err := s.Cluster(ctx)
 	if err != nil {
 		return w, err
@@ -584,7 +588,7 @@ func (s *Service) localNode() apiv1.SetupLocalNode {
 	switch {
 	case s.opts.Local == nil:
 		return apiv1.SetupLocalNode{Reason: "this controller runs no agent role; add \"agent\" to roles in its configuration and restart it, or invite a server"}
-	case s.opts.NodeListen == "":
+	case func() bool { nl, _ := s.listen(); return nl == "" }():
 		return apiv1.SetupLocalNode{Reason: "controller.node_listen is not configured"}
 	}
 	out := apiv1.SetupLocalNode{Available: true}

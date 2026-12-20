@@ -1,18 +1,24 @@
-// Package gcp is the Google Compute Engine provisioning adapter (card 33).
-// It speaks the Compute Engine, Cloud Resource Manager and Cloud Billing
-// Catalog REST APIs directly over HTTPS with a service-account key (signed
-// JWT exchanged for an OAuth access token; no SDK): zones, Ubuntu/Windows/
-// own images, machine types with on-demand list prices, subnetworks,
-// pd-balanced boot disks, labels and a startup script that enrolls the
-// agent.
+// Package gcp is the Google Compute Engine provisioning adapter (cards 33,
+// CS4). It speaks the Compute Engine, Cloud Resource Manager and Cloud
+// Billing Catalog REST APIs directly over HTTPS with a service-account key
+// (signed JWT exchanged for an OAuth access token; no SDK): every zone,
+// every machine type (GPU and large families included), the latest image of
+// every public family of the supported OS projects, the project's own
+// images, typed image references, on-demand list prices from the Billing
+// Catalog SKUs, subnetworks, pd-balanced boot disks, labels, network tags
+// with Eridian-managed inbound firewall rules for the role ports, and a
+// startup script that enrolls the agent.
 //
 // Every call may be retried: the instance name derives from the engine's
 // token, so a lost insert response or a retry answers alreadyExists and the
-// existing instance is returned, and Find locates it by name. Tests run
-// against a mocked API; this package never creates anything by itself.
+// existing instance is returned, and Find locates it by name. Firewall
+// rules have fixed names per network and role and are only ever created,
+// never changed or deleted. Tests run against a mocked API; this package
+// never creates anything by itself.
 package gcp
 
 import (
+	"cmp"
 	"context"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -48,19 +54,25 @@ type Credential struct {
 	ClientEmail  string `json:"client_email"`
 	// Project is where instances are created (default project_id).
 	Project string `json:"project,omitempty"`
-	// Zones limits the catalog (default: every zone that is UP). Listing
-	// only the zones in use keeps the catalog small.
+	// Zones limits the catalog (default: every zone of the project).
+	// Listing only the zones in use keeps the region list small. Each
+	// entry must be a zone (us-central1-a), not a region.
 	Zones []string `json:"zones,omitempty"`
-	// MachineTypes offered (default DefaultMachineTypes).
+	// MachineTypes is an optional allow-list of machine types. Catalog v2
+	// (region catalogs) offers every machine type of a zone when it is
+	// empty; the v1 catalog then falls back to DefaultMachineTypes.
+	// Deprecated (ST2 gap): the engine strips it before calling the adapter
+	// and moves it to the account's allowed_sizes.
 	MachineTypes []string `json:"machine_types,omitempty"`
-	// NoExternalIP creates instances without an ephemeral public address
-	// (the subnetwork then needs Cloud NAT or a route to the controller).
+	// NoExternalIP creates instances without an ephemeral public address.
+	// The subnetwork then needs Cloud NAT (or another route to the
+	// controller and the package URLs) or the node cannot enroll.
 	NoExternalIP bool `json:"no_external_ip,omitempty"`
 }
 
-// DefaultMachineTypes are the sizes offered when the credential file names
-// none: general-purpose families that boot from pd-balanced, x86 and Arm
-// (T2A).
+// DefaultMachineTypes are the sizes the v1 catalog offers when the
+// credential file names none: general-purpose families that boot from
+// pd-balanced, x86 and Arm (T2A). Catalog v2 is not limited by them.
 var DefaultMachineTypes = []string{
 	"e2-small", "e2-medium", "e2-standard-2", "e2-standard-4", "e2-standard-8",
 	"n2-standard-2", "n2-standard-4", "n2-standard-8",
@@ -105,6 +117,14 @@ type Provider struct {
 	accounts map[string]*account      // by credential hash (parsed key)
 	catalog  map[string]cachedCatalog // by credential hash
 	prices   map[string]cachedPrices  // by credential hash
+	// images caches the public images (global, shared by every zone's
+	// catalog) per credential for CatalogTTL.
+	images map[string]cachedImages
+	// firewalls remembers rules checked or created (account|rule -> until).
+	firewalls map[string]time.Time
+	// priceLoads serializes SKU downloads per credential, so concurrent
+	// region price loads share one download.
+	priceLoads map[string]*sync.Mutex
 }
 
 var _ cloud.Provider = (*Provider)(nil)
@@ -144,7 +164,8 @@ func New(opts Options) *Provider {
 	return &Provider{opts: opts, log: opts.Logger,
 		c: &client{http: opts.HTTPClient, endpoint: opts.Endpoint, now: opts.Now, attempts: opts.Attempts,
 			backoff: opts.Backoff, tokens: map[string]cachedToken{}},
-		accounts: map[string]*account{}, catalog: map[string]cachedCatalog{}, prices: map[string]cachedPrices{}}
+		accounts: map[string]*account{}, catalog: map[string]cachedCatalog{}, prices: map[string]cachedPrices{},
+		firewalls: map[string]time.Time{}, priceLoads: map[string]*sync.Mutex{}, images: map[string]cachedImages{}}
 }
 
 func (p *Provider) Name() apiv1.CloudProvider { return apiv1.CloudGCP }
@@ -164,6 +185,9 @@ type account struct {
 	project string
 	key     *rsa.PrivateKey
 	ck      string
+	// allowTypes is the configured machine type allow-list (empty: all).
+	allowTypes map[string]bool
+	ref        string // credential_ref, for errors
 }
 
 func credKey(cred cloud.Credential) string {
@@ -192,9 +216,11 @@ func (p *Provider) account(cred cloud.Credential) (*account, error) {
 
 func parseCredential(cred cloud.Credential) (*account, error) {
 	var c Credential
-	bad := func(why string) (*account, error) {
-		return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "gcp credential %s: %s", cred.Ref, why))
+	badField := func(field, why string) (*account, error) {
+		return nil, cloud.CredentialError(apiv1.CloudGCP, cred.Ref, field, why)
 	}
+	// Everything but the place lists comes from the pasted key file.
+	bad := func(why string) (*account, error) { return badField("service_account_key", why) }
 	if err := json.Unmarshal(cred.Data, &c); err != nil {
 		return bad("not a service account key file (JSON)")
 	}
@@ -228,19 +254,22 @@ func parseCredential(cred cloud.Credential) (*account, error) {
 	}
 	for _, z := range c.Zones {
 		if !zoneRe.MatchString(z) {
-			return bad(fmt.Sprintf("zones: %q is not a zone name", z))
+			return badField("zones", fmt.Sprintf("zones: %q is not a zone name (for example us-central1-a)", z))
 		}
 	}
 	for _, t := range c.MachineTypes {
 		if !machineTypeRe.MatchString(t) {
-			return bad(fmt.Sprintf("machine_types: %q is not a machine type", t))
+			return badField("machine_types", fmt.Sprintf("machine_types: %q is not a machine type", t))
 		}
 	}
-	if len(c.MachineTypes) == 0 {
+	var allow map[string]bool
+	if len(c.MachineTypes) > 0 {
+		allow = set(c.MachineTypes...)
+	} else {
 		c.MachineTypes = DefaultMachineTypes
 	}
 	c.PrivateKey = "" // keep only the parsed key
-	return &account{Credential: c, project: project, key: rk}, nil
+	return &account{Credential: c, project: project, key: rk, allowTypes: allow, ref: cred.Ref}, nil
 }
 
 // zoneRegion is the region of zone ("us-central1-a" -> "us-central1").
@@ -260,19 +289,45 @@ func lastSegment(s string) string {
 }
 
 // requiredPermissions are the IAM permissions provisioning needs on the
-// project (checked with testIamPermissions).
+// project (checked with testIamPermissions). Firewall rules: the rule is
+// looked up by its fixed name (firewalls.get) and created when missing
+// (firewalls.create plus networks.updatePolicy on the network); the
+// network is read from the subnetwork (subnetworks.get). Network tags on
+// the instance need instances.setTags.
 var requiredPermissions = []string{
 	"compute.projects.get", "compute.zones.list", "compute.machineTypes.list", "compute.images.list",
-	"compute.images.get", "compute.images.useReadOnly", "compute.subnetworks.list", "compute.subnetworks.use",
-	"compute.subnetworks.useExternalIp", "compute.instances.create", "compute.instances.get",
-	"compute.instances.delete", "compute.instances.setMetadata", "compute.instances.setLabels",
-	"compute.disks.create", "compute.disks.setLabels", "compute.zoneOperations.get",
+	"compute.images.get", "compute.images.getFromFamily", "compute.images.useReadOnly", "compute.subnetworks.list",
+	"compute.subnetworks.get", "compute.subnetworks.use", "compute.subnetworks.useExternalIp",
+	"compute.firewalls.get", "compute.firewalls.create", "compute.networks.updatePolicy",
+	"compute.instances.create", "compute.instances.get", "compute.instances.delete", "compute.instances.setMetadata",
+	"compute.instances.setLabels", "compute.instances.setTags", "compute.disks.create", "compute.disks.setLabels",
+	"compute.zoneOperations.get",
 }
+
+// requiredServices are the APIs that must be enabled on the project.
+var requiredServices = []string{"compute.googleapis.com", "cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com"}
+
+// RequiredPermissions lists the IAM permissions the adapter needs on the
+// project. The console guide's list and role YAML are checked against it
+// (web/src/cloud/guides/permissions.json).
+func RequiredPermissions() []string { return append([]string(nil), requiredPermissions...) }
+
+// RequiredServices lists the APIs the guide tells operators to enable.
+func RequiredServices() []string { return append([]string(nil), requiredServices...) }
+
+// Missing entries other than permissions (Access.Missing).
+const (
+	missingService = "service:" // + API name: the API is disabled
+	missingBilling = "billing:" // + project: no billing account linked
+)
 
 // Validate mints an access token from the key, asks Cloud Resource Manager
 // which required permissions the service account holds on the project,
-// and checks that the Compute Engine and Cloud Billing APIs answer.
-// Nothing is created.
+// and checks that the Compute Engine and Cloud Billing APIs answer. The
+// three probes always all run, so every disabled API and missing
+// permission is reported in one pass. With nothing missing, the zones the
+// credential lists are checked against zones.list (an unknown or
+// unavailable zone fails bound to data.zones). Nothing is created.
 func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.Access, error) {
 	a, err := p.account(cred)
 	if err != nil {
@@ -287,12 +342,14 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 	}
 	err = p.c.do(ctx, a, "crm", http.MethodPost, "projects/"+a.project+":testIamPermissions", nil,
 		map[string]any{"permissions": requiredPermissions}, &perms)
+	permsKnown := false
 	switch {
 	case serviceDisabled(err):
-		acc.Missing = append(acc.Missing, "service:cloudresourcemanager.googleapis.com")
+		acc.Missing = append(acc.Missing, missingService+"cloudresourcemanager.googleapis.com")
 	case err != nil:
 		return cloud.Access{}, classify(err)
 	default:
+		permsKnown = true
 		granted := set(perms.Permissions...)
 		for _, perm := range requiredPermissions {
 			if !granted[perm] {
@@ -304,11 +361,18 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 		Name string `json:"name"`
 	}
 	err = p.c.do(ctx, a, "compute", http.MethodGet, "projects/"+a.project, nil, nil, &proj)
+	computeOK := err == nil
 	switch {
 	case serviceDisabled(err):
-		acc.Missing = append(acc.Missing, "service:compute.googleapis.com")
+		acc.Missing = append(acc.Missing, missingService+"compute.googleapis.com")
+	case reasonOf(err) == "BILLING_DISABLED":
+		acc.Missing = append(acc.Missing, missingBilling+a.project)
 	case statusOf(err) == 403:
-		// compute.projects.get is reported by testIamPermissions.
+		// testIamPermissions reports compute.projects.get; without it
+		// (Resource Manager disabled) say so here.
+		if !permsKnown {
+			acc.Missing = append(acc.Missing, "compute.projects.get")
+		}
 	case err != nil:
 		return cloud.Access{}, classify(err)
 	}
@@ -316,13 +380,81 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 		url.Values{"pageSize": {"1"}, "currencyCode": {"USD"}}, nil, &skuPage{})
 	switch {
 	case serviceDisabled(err):
-		acc.Missing = append(acc.Missing, "service:cloudbilling.googleapis.com")
+		acc.Missing = append(acc.Missing, missingService+"cloudbilling.googleapis.com")
 	case statusOf(err) == 403:
 		acc.Missing = append(acc.Missing, "cloudbilling.googleapis.com catalog read")
 	case err != nil:
 		return cloud.Access{}, classify(err)
 	}
+	if len(acc.Missing) == 0 && computeOK && len(a.Zones) > 0 {
+		if err := p.checkZones(ctx, a); err != nil {
+			return cloud.Access{}, err
+		}
+	}
+	acc.Help = missingHelp(a, acc.Missing)
 	return acc, nil
+}
+
+// checkZones fails, bound to data.zones, when a listed zone is not one of
+// the project's zones or is not UP.
+func (p *Provider) checkZones(ctx context.Context, a *account) error {
+	all, err := p.listZones(ctx, a)
+	if statusOf(err) == 403 {
+		return nil // compute.zones.list is reported by testIamPermissions
+	}
+	if err != nil {
+		return classify(err)
+	}
+	for _, z := range a.Zones {
+		info, ok := all[z]
+		switch {
+		case !ok:
+			return cloud.CredentialError(apiv1.CloudGCP, a.ref, "zones", fmt.Sprintf("zones: %s is not a zone of project %s", z, a.project))
+		case !info.up():
+			return cloud.CredentialError(apiv1.CloudGCP, a.ref, "zones", fmt.Sprintf("zones: %s is %s for project %s", z, info.state(), a.project))
+		}
+	}
+	return nil
+}
+
+// missingHelp tells how to fix each disabled API (console link and gcloud
+// command, for the key's own project too when a project override is set),
+// an unlinked billing account, and the permission entries (IAM page).
+func missingHelp(a *account, missing []string) []apiv1.CloudAccessHelp {
+	var out []apiv1.CloudAccessHelp
+	q := url.Values{"project": {a.project}}.Encode()
+	projects := []string{a.project}
+	if a.ProjectID != "" && a.ProjectID != a.project {
+		projects = append(projects, a.ProjectID)
+	}
+	iam := false
+	for _, m := range missing {
+		switch {
+		case strings.HasPrefix(m, missingService):
+			svc := strings.TrimPrefix(m, missingService)
+			var cmds []string
+			for _, pr := range projects {
+				cmds = append(cmds, "gcloud services enable "+svc+" --project "+pr)
+			}
+			where := "project " + a.project
+			if len(projects) > 1 {
+				where = "project " + a.project + " and the service account's project " + a.ProjectID
+			}
+			out = append(out, apiv1.CloudAccessHelp{Item: m,
+				Text: "Enable the " + svc + " API for " + where + " (" + strings.Join(cmds, "; ") + "), then test again (it can take a few minutes).",
+				URL:  "https://console.cloud.google.com/apis/library/" + svc + "?" + q})
+		case strings.HasPrefix(m, missingBilling):
+			out = append(out, apiv1.CloudAccessHelp{Item: m,
+				Text: "Link a billing account to project " + a.project + " (gcloud billing projects link " + a.project + " --billing-account BILLING_ACCOUNT_ID), then test again.",
+				URL:  "https://console.cloud.google.com/billing/linkedaccount?" + q})
+		case strings.HasPrefix(m, "compute.") && !iam:
+			iam = true
+			out = append(out, apiv1.CloudAccessHelp{Item: m, Text: "Grant the service account the Eridian provisioner custom role from the setup guide on project " + a.project +
+				" (gcloud iam roles update eridianProvisioner --project " + a.project + " --file eridian-provisioner-role.yaml when the role exists but lacks permissions).",
+				URL: "https://console.cloud.google.com/iam-admin/iam?" + q})
+		}
+	}
+	return out
 }
 
 // sizeRef is a catalog size ID: "<machine type>@<zone>" for Linux prices,
@@ -358,9 +490,56 @@ func parseSize(id string) (sizeRef, bool) {
 // are "<image project>:<image name>", networks "<region>:<subnetwork>".
 func imageID(project, name string) string { return project + ":" + name }
 
-func parseImageID(id string) (project, name string, ok bool) {
-	project, name, ok = strings.Cut(id, ":")
-	return project, name, ok && projectRe.MatchString(project) && nameRe.MatchString(name)
+// imageRef is a parsed image reference: one image, or the latest image of
+// a family.
+type imageRef struct {
+	project, name, family string
+}
+
+// path is the reference relative to the Compute API root.
+func (r imageRef) path() string {
+	if r.family != "" {
+		return "projects/" + r.project + "/global/images/family/" + r.family
+	}
+	return "projects/" + r.project + "/global/images/" + r.name
+}
+
+// selfLinkPrefixes are the Compute API roots self-links start with.
+var selfLinkPrefixes = []string{"https://www.googleapis.com/compute/v1/", "https://compute.googleapis.com/compute/v1/",
+	"https://www.googleapis.com/compute/beta/", "https://compute.googleapis.com/compute/beta/"}
+
+// parseImageRef reads a catalog image ID ("<project>:<image>") or a typed
+// reference: an image or family self-link or path
+// (https://www.googleapis.com/compute/v1/projects/P/global/images/N,
+// projects/P/global/images/family/F), or global/images/[family/]X in the
+// account's own project.
+func parseImageRef(ref, ownProject string) (imageRef, bool) {
+	if p, n, ok := strings.Cut(ref, ":"); ok && !strings.Contains(ref, "/") {
+		return imageRef{project: p, name: n}, projectRe.MatchString(p) && nameRe.MatchString(n)
+	}
+	s := ref
+	for _, pre := range selfLinkPrefixes {
+		if r, ok := strings.CutPrefix(s, pre); ok {
+			s = r
+			break
+		}
+	}
+	project := ownProject
+	if r, ok := strings.CutPrefix(s, "projects/"); ok {
+		p, rest, ok := strings.Cut(r, "/")
+		if !ok {
+			return imageRef{}, false
+		}
+		project, s = p, rest
+	}
+	rest, ok := strings.CutPrefix(s, "global/images/")
+	if !ok || !projectRe.MatchString(project) {
+		return imageRef{}, false
+	}
+	if f, ok := strings.CutPrefix(rest, "family/"); ok {
+		return imageRef{project: project, family: f}, nameRe.MatchString(f)
+	}
+	return imageRef{project: project, name: rest}, nameRe.MatchString(rest)
 }
 
 func networkID(region, subnet string) string { return region + ":" + subnet }
@@ -433,9 +612,15 @@ type insertBody struct {
 	Name              string            `json:"name"`
 	MachineType       string            `json:"machineType"`
 	Labels            map[string]string `json:"labels"`
+	Tags              *instanceTags     `json:"tags,omitempty"`
 	Disks             []attachedDisk    `json:"disks"`
 	NetworkInterfaces []networkIface    `json:"networkInterfaces"`
 	Metadata          metadata          `json:"metadata"`
+}
+
+// instanceTags are the instance's network tags (firewall targets).
+type instanceTags struct {
+	Items []string `json:"items"`
 }
 
 type attachedDisk struct {
@@ -472,15 +657,17 @@ type metadataItem struct {
 
 // Create inserts one instance: pd-balanced boot disk deleted with the
 // instance, the subnetwork (ephemeral public IP unless no_external_ip),
-// labels, no service account, and the startup script. It waits for the
-// zone operation so quota and capacity errors surface here.
+// labels, network tags (eridian-node plus one per role) with the managed
+// firewall rules for the role ports ensured first, no service account, and
+// the startup script. It waits for the zone operation so quota and
+// capacity errors surface here.
 func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.CreateRequest) (cloud.Instance, error) {
 	a, err := p.account(cred)
 	if err != nil {
 		return cloud.Instance{}, err
 	}
 	size, sizeOK := parseSize(req.Size)
-	imgProject, imgName, imgOK := parseImageID(req.Image)
+	ref, imgOK := parseImageRef(req.Image, a.project)
 	netRegion, subnet, netOK := parseNetworkID(req.Network)
 	name := instanceName(req.Token)
 	switch {
@@ -489,13 +676,13 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	case !sizeOK || size.Zone != req.Region:
 		return cloud.Instance{}, invalid("size", "gcp: size %q is not offered in %s", req.Size, req.Region)
 	case !imgOK:
-		return cloud.Instance{}, invalid("image", "gcp: %q is not an image (<project>:<name>)", req.Image)
+		return cloud.Instance{}, invalid("image", "gcp: %q is not an image (<project>:<name>, an image or family self-link)", req.Image)
 	case !netOK || netRegion != zoneRegion(req.Region):
 		return cloud.Instance{}, invalid("network", "gcp: %q is not a subnetwork in %s", req.Network, zoneRegion(req.Region))
 	case req.Token == "" || name == "":
 		return cloud.Instance{}, cloud.Permanent(apiv1.NewError(apiv1.CodeInternal, "gcp: idempotency token required"))
 	}
-	img, err := p.image(ctx, a, imgProject, imgName)
+	img, err := p.resolve(ctx, a, ref)
 	if err != nil {
 		return cloud.Instance{}, err
 	}
@@ -526,14 +713,18 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	if req.Name != "" {
 		labels["eridian-name"] = labelValue(req.Name)
 	}
+	if err := p.ensureFirewall(ctx, a, netRegion, subnet, req.Bootstrap.Roles); err != nil {
+		return cloud.Instance{}, err
+	}
 	nic := networkIface{Subnetwork: "regions/" + netRegion + "/subnetworks/" + subnet}
 	if !a.NoExternalIP {
 		nic.AccessConfigs = []accessConfig{{Type: "ONE_TO_ONE_NAT", Name: "External NAT"}}
 	}
 	body := insertBody{
 		Name: name, MachineType: "zones/" + req.Region + "/machineTypes/" + size.Type, Labels: labels,
+		Tags: &instanceTags{Items: networkTags(req.Bootstrap.Roles)},
 		Disks: []attachedDisk{{Boot: true, AutoDelete: true, InitializeParams: diskParams{
-			SourceImage: "projects/" + imgProject + "/global/images/" + imgName, DiskSizeGb: strconv.Itoa(req.DiskGiB),
+			SourceImage: "projects/" + img.project + "/global/images/" + img.Name, DiskSizeGb: strconv.Itoa(req.DiskGiB),
 			DiskType: "zones/" + req.Region + "/diskTypes/" + diskType, Labels: labels}}},
 		NetworkInterfaces: []networkIface{nic},
 		Metadata:          metadata{Items: []metadataItem{{Key: key, Value: script}}},
@@ -725,19 +916,27 @@ func (p *Provider) Delete(ctx context.Context, cred cloud.Credential, region, id
 	}
 }
 
-// image reads one image (OS, architecture, minimum disk size).
-func (p *Provider) image(ctx context.Context, a *account, project, name string) (gceImage, error) {
+// resolve reads one image, or the latest of a family (images.get,
+// images.getFromFamily): OS, architecture, minimum disk size. Unknown or
+// unreadable images fail bound to the image field.
+func (p *Provider) resolve(ctx context.Context, a *account, ref imageRef) (gceImage, error) {
 	var im gceImage
-	err := p.c.do(ctx, a, "compute", http.MethodGet, "projects/"+project+"/global/images/"+name, nil, nil, &im)
-	if statusOf(err) == 404 {
-		return im, invalid("image", "gcp: image %s:%s does not exist", project, name)
+	shown := ref.project + ":" + ref.name
+	if ref.family != "" {
+		shown = ref.project + " family " + ref.family
 	}
-	if err != nil {
+	err := p.c.do(ctx, a, "compute", http.MethodGet, ref.path(), nil, nil, &im)
+	switch {
+	case statusOf(err) == 404:
+		return im, invalid("image", "gcp: image %s does not exist", shown)
+	case statusOf(err) == 403 && ref.project != a.project && !serviceDisabled(err):
+		return im, invalid("image", "gcp: image %s is not readable by this service account (another project's image must be shared with it)", shown)
+	case err != nil:
 		return im, classify(err)
+	case !im.usable() || !nameRe.MatchString(im.Name):
+		return im, invalid("image", "gcp: image %s is not available (%s)", shown, cmp.Or(im.deprecation(), im.Status))
 	}
-	if !im.usable() {
-		return im, invalid("image", "gcp: image %s:%s is not available (%s)", project, name, im.Status)
-	}
+	im.project = ref.project
 	return im, nil
 }
 

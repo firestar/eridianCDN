@@ -108,7 +108,7 @@ func (ix *Index) export(ctx context.Context, nodeID, shareID string, base uint64
 	h := &apiv1.Inventory{
 		Schema: apiv1.SchemaInventory, NodeID: nodeID, ShareID: shareID,
 		Generation: st.Generation, Full: base == 0, BaseGeneration: base,
-		ScannedAt: scanned.Truncate(time.Millisecond), Tombstones: base == 0 && tombstones,
+		ScannedAt: scanned.Truncate(time.Millisecond), Tombstones: base == 0 && tombstones, Seq: st.Seq,
 	}
 	if err := head(h); err != nil {
 		return err

@@ -51,16 +51,25 @@ func (s *Service) checkPassword(ctx context.Context, p *Principal, password stri
 	return nil
 }
 
+// FactorSecretWriteGrant is the re-authentication factor reported when an
+// API credential (or remote MCP grant) holding credentials.secret_write
+// writes secret material: the owner confirmed with password (+MFA) when
+// issuing it with that grant.
+const FactorSecretWriteGrant = "grant:" + string(PermCredentialSecretWrite)
+
 // Reauthenticate confirms the signed-in browser user before a sensitive
 // write (stored credentials, v25): the current password under the sign-in
 // throttle and, when MFA is on, a fresh TOTP or recovery code (consumed).
-// API-credential (bearer) callers are refused. It returns the factor used.
+// API-credential (bearer) callers cannot type a password: they pass when
+// the credential holds credentials.secret_write (and the owner may hold
+// it now), with no password or code in the request; otherwise they are
+// refused. It returns the factor used.
 func (s *Service) Reauthenticate(ctx context.Context, p *Principal, password, code string, c ClientInfo) (string, error) {
 	if p == nil {
 		return "", apiv1.NewError(apiv1.CodeUnauthenticated, "sign in first")
 	}
-	if err := browserOnly(p); err != nil {
-		return "", err
+	if p.Bearer() {
+		return reauthBearer(p, password, code)
 	}
 	if password == "" {
 		return "", apiv1.NewError(apiv1.CodeInvalidArgument, "enter your current password to confirm").WithField("password")
@@ -82,6 +91,25 @@ func (s *Service) Reauthenticate(ctx context.Context, p *Principal, password, co
 		return err
 	})
 	return factor, err
+}
+
+// errSecretWriteGrant refuses a bearer caller without the grant.
+var errSecretWriteGrant = apiv1.NewError(apiv1.CodePermissionDenied,
+	"writing secret material needs a fresh password in the console, or an API credential granted "+
+		string(PermCredentialSecretWrite)).WithDetail("permission", string(PermCredentialSecretWrite)).
+	WithDetail("reason", "reauth_required")
+
+// reauthBearer is Reauthenticate for API credentials and MCP grants.
+func reauthBearer(p *Principal, password, code string) (string, error) {
+	if password != "" || code != "" {
+		return "", apiv1.NewError(apiv1.CodeInvalidArgument,
+			"API credentials never send a password or MFA code; grant the credential "+string(PermCredentialSecretWrite)+" instead").
+			WithField("password")
+	}
+	if !p.Can(PermCredentialSecretWrite) {
+		return "", errSecretWriteGrant
+	}
+	return FactorSecretWriteGrant, nil
 }
 
 // secondFactor consumes code for p inside tx, throttling failures.

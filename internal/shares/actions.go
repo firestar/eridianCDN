@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	apiv1 "eridian/api/v1"
@@ -300,6 +301,83 @@ func (s *Service) Versions(ctx context.Context, shareID, nodeID, path string) (a
 	return out, nil
 }
 
+// Files lists the paths the share's members reported their current
+// versions of (PG3), most recently changed first, each with its state
+// across members; with path, only that path and every member's copy with
+// its relation to the newest version.
+func (s *Service) Files(ctx context.Context, shareID, path string) (apiv1.ShareFiles, error) {
+	out := apiv1.ShareFiles{Schema: apiv1.SchemaShareFiles, ShareID: shareID, Items: []apiv1.ShareFile{}}
+	ms, reps, err := s.reportsOf(ctx, shareID)
+	if err != nil {
+		return out, err
+	}
+	byPath := map[string][]apiv1.NodeFileVersion{}
+	for _, m := range ms {
+		rep, ok := reps[m.NodeID]
+		if !ok || len(rep.FileVersions) == 0 {
+			out.Silent = append(out.Silent, m.NodeID)
+			continue
+		}
+		out.Reporting++
+		for _, fv := range rep.FileVersions {
+			if path == "" || fv.Path == path {
+				byPath[fv.Path] = append(byPath[fv.Path], apiv1.NodeFileVersion{NodeID: m.NodeID, FileVersion: fv})
+			}
+		}
+	}
+	for p, copies := range byPath {
+		out.Items = append(out.Items, shareFile(p, copies, path != ""))
+	}
+	slices.SortFunc(out.Items, func(a, b apiv1.ShareFile) int {
+		switch {
+		case a.LatestModTime == nil && b.LatestModTime != nil:
+			return 1
+		case a.LatestModTime != nil && b.LatestModTime == nil:
+			return -1
+		case a.LatestModTime != nil && !a.LatestModTime.Equal(*b.LatestModTime):
+			return b.LatestModTime.Compare(*a.LatestModTime)
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	out.Total = len(out.Items)
+	if len(out.Items) > apiv1.MaxListedShareFiles {
+		out.Items = out.Items[:apiv1.MaxListedShareFiles]
+	}
+	return out, nil
+}
+
+// shareFile summarizes one path's reported copies.
+func shareFile(p string, copies []apiv1.NodeFileVersion, withCopies bool) apiv1.ShareFile {
+	state, latest := apiv1.RelateVersions(copies)
+	f := apiv1.ShareFile{Path: p, State: state, Members: len(copies), Latest: latest, Deleted: true}
+	distinct := map[string]bool{}
+	for _, c := range copies {
+		distinct[c.Version.String()+"|"+c.Hash+"|"+strconv.FormatBool(c.Deleted)] = true
+		if c.Relation == apiv1.RelationAncestor {
+			continue
+		}
+		if !c.Deleted {
+			f.Deleted = false
+		}
+		if c.ModTime != nil && (f.LatestModTime == nil || c.ModTime.After(*f.LatestModTime)) {
+			t := *c.ModTime
+			f.LatestModTime = &t
+		}
+	}
+	f.Versions = len(distinct)
+	if withCopies {
+		rank := map[apiv1.FileRelation]int{apiv1.RelationConcurrent: 0, apiv1.RelationLatest: 1, apiv1.RelationAncestor: 2}
+		slices.SortStableFunc(copies, func(a, b apiv1.NodeFileVersion) int {
+			if d := rank[a.Relation] - rank[b.Relation]; d != 0 {
+				return d
+			}
+			return strings.Compare(a.NodeID, b.NodeID)
+		})
+		f.Copies = copies
+	}
+	return f
+}
+
 // conflictRoutes registers the card 24 endpoints (see Routes):
 //
 //	GET  /api/v1/shares/{id}/conflicts             eridian.share_conflicts/v1
@@ -307,6 +385,7 @@ func (s *Service) Versions(ctx context.Context, shareID, nodeID, path string) (a
 //	GET  /api/v1/shares/{id}/actions               eridian.share_action_list/v1
 //	POST /api/v1/shares/{id}/actions               eridian.share_action_request/v1 -> 201 eridian.share_action/v1
 //	GET  /api/v1/shares/{id}/actions/{action}      eridian.share_action/v1
+//	GET  /api/v1/shares/{id}/files                 eridian.share_files/v1 (path; PG3)
 func (s *Service) conflictRoutes(mux *http.ServeMux, a *auth.Service) {
 	read := func(f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
 		return a.Require(auth.PermClusterRead, handler(f))
@@ -338,6 +417,20 @@ func (s *Service) conflictRoutes(mux *http.ServeMux, a *auth.Service) {
 	}))
 	mux.Handle("GET /api/v1/shares/{id}/actions", read(func(w http.ResponseWriter, r *http.Request) error {
 		out, err := s.ListActions(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		httpapi.WriteJSON(w, http.StatusOK, out)
+		return nil
+	}))
+	mux.Handle("GET /api/v1/shares/{id}/files", read(func(w http.ResponseWriter, r *http.Request) error {
+		p := r.URL.Query().Get("path")
+		if p != "" {
+			if err := apiv1.ValidatePath(p); err != nil {
+				return err.(*apiv1.Error).WithField("path")
+			}
+		}
+		out, err := s.Files(r.Context(), r.PathValue("id"), p)
 		if err != nil {
 			return err
 		}

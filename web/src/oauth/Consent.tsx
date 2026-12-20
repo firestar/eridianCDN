@@ -5,7 +5,8 @@
 // redirect URI the controller verified for the client.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ApiError } from "../api/client";
+import { api, type ApiError } from "../api/client";
+import { linkHandler } from "../router";
 import type { Session } from "../api/types";
 import { permissionLabel } from "../accounts/model";
 import { Badge } from "../accounts/ui";
@@ -13,6 +14,57 @@ import { Loading } from "../components/States";
 import { useApi } from "../hooks";
 import { AuthScreen, InlineError, toApiError } from "../setup";
 import { approvedScopes, checkAuthorization, decideAuthorization, requestFromQuery } from "./api";
+interface McpStatus {
+  enabled: boolean;
+  dynamic_registration: boolean;
+  clients: number;
+  allowed_origins: string[];
+  access_token_ttl_seconds: number;
+  refresh_token_ttl_seconds: number;
+  can_edit: boolean;
+}
+
+const hours = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : `${Math.round(s / 60)} min`);
+
+/** The live remote MCP settings (card ST2) with a link to change them for
+ * users who may; turning MCP on needs no restart. */
+function McpState({ off }: { off?: boolean }) {
+  const [st, setSt] = useState<McpStatus | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    api
+      .get<McpStatus>("/api/v1/oauth/mcp-status", { signal: ctl.signal })
+      .then((v) => !ctl.signal.aborted && setSt(v))
+      .catch(() => undefined);
+    return () => ctl.abort();
+  }, []);
+  if (!st) return null;
+  const link = st.can_edit ? (
+    <a href="/settings#mcp" onClick={linkHandler("/settings#mcp")}>
+      {off ? "Turn it on in Settings › Remote MCP" : "Change in Settings › Remote MCP"}
+    </a>
+  ) : null;
+  if (off || !st.enabled) {
+    return <p className="small">{st.can_edit ? <>As an administrator you can {link} (applies at once, no restart).</> : "Ask an administrator to turn on remote MCP in Settings."}</p>;
+  }
+  return (
+    <details className="consent-mcp-state small">
+      <summary>Remote MCP settings on this controller</summary>
+      <dl className="consent-facts">
+        <dt>Client registration</dt>
+        <dd>{st.dynamic_registration ? "Any client may register itself" : "Only pre-registered clients"} ({st.clients} pre-registered)</dd>
+        <dt>Access token lifetime</dt>
+        <dd>{hours(st.access_token_ttl_seconds)}</dd>
+        <dt>Idle authorization lifetime</dt>
+        <dd>{hours(st.refresh_token_ttl_seconds)}</dd>
+        <dt>Extra browser origins</dt>
+        <dd>{st.allowed_origins.length ? st.allowed_origins.join(", ") : "none"}</dd>
+      </dl>
+      {link ? <p>{link}</p> : null}
+    </details>
+  );
+}
+
 
 export function Consent({ session, search }: { session: Session; search: string }) {
   const req = useMemo(() => requestFromQuery(search), [search]);
@@ -68,8 +120,9 @@ export function Consent({ session, search }: { session: Session; search: string 
     return (
       <AuthScreen title="Cannot authorize this client" headingRef={heading}>
         <p className="notice notice-bad" role="alert">
-          {disabled ? "Remote MCP is not enabled on this controller (controller.mcp.enabled)." : load.error.message}
+          {disabled ? "Remote MCP is turned off on this controller." : load.error.message}
         </p>
+        {disabled ? <McpState off /> : null}
         <p className="muted small">Nothing was sent to the client. Start the connection again from the client, or ask the operator.</p>
         <div className="actions">
           <button type="button" onClick={reload}>
@@ -171,6 +224,7 @@ export function Consent({ session, search }: { session: Session; search: string 
         </button>
       </div>
       <p className="muted small">You can disconnect the client at any time under My account → Connected MCP clients.</p>
+      <McpState />
     </AuthScreen>
   );
 }

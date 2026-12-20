@@ -141,6 +141,20 @@
   font-size: var(--fs-small);
   font-weight: var(--fw-normal);
 }
+/* Phone-only stacked line carrying the hidden optional columns. */
+.sh-table .sh-mobile {
+  display: none;
+}
+@media (max-width: 760px) {
+  .sh-table .sh-mobile {
+    display: block;
+    margin-top: 4px;
+    font-family: var(--font);
+  }
+  .sh-table td.sh-path {
+    min-width: 0;
+  }
+}
 
 /* Repair & eviction headline */
 .sh-repair-state {
@@ -238,5 +252,300 @@
 @media (max-width: 680px) {
   .sh-filters {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* PG3: version vectors, rule explanations, versions across servers */
+.sh-lines + .sh-filters {
+  margin-top: 12px;
+}
+.sh-vec {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sh-vec li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+.sh-vec li .mono {
+  color: var(--muted);
+}
+.sh-explain {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.sh-explain p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sh-explain-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sh-explain-vectors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+.sh-explain-vectors dt {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  margin-bottom: 2px;
+}
+.sh-explain-vectors dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.sh-conflicts > li.sh-conflict {
+  align-items: flex-start;
+}
+.sh-conflict-why {
+  flex-basis: 100%;
+  padding: 10px 12px;
+  border-left: 3px solid var(--line);
+  background: var(--panel-2, transparent);
+}
+.sh-row-actions.sh-wrap {
+  flex-wrap: wrap;
+}
+button.sh-why {
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+button.sh-why:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.sh-why-row td {
+  background: var(--panel-2, transparent);
+}
+.sh-across {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.sh-across h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sh-across h4 {
+  margin: 0 0 6px;
+}
+.sh-across .sh-filters {
+  grid-template-columns: minmax(0, 320px);
+  margin-bottom: 0;
+}
+@media (max-width: 680px) {
+  .sh-row-actions.sh-wrap {
+    justify-content: flex-start;
+  }
+  .sh-across .sh-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* PG6: placement what-if and site distribution map */
+.sh-wi {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.sh-wi > * {
+  min-width: 0;
+  margin: 0;
+}
+.sh-wi-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.3fr);
+  gap: 12px 16px;
+  align-items: start;
+}
+.sh-wi-controls .field {
+  max-width: none;
+  margin: 0;
+}
+.sh-wi-add {
+  align-items: end;
+}
+.sh-wi-add .field:nth-child(2) {
+  flex: 0 0 90px;
+}
+.sh-wi-add input[type="number"] {
+  width: 100%;
+}
+.sh-wi-each,
+.sh-wi-result {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sh-wi-each .sh-k {
+  color: var(--muted);
+}
+.sh-wi-result {
+  color: var(--text-soft);
+}
+.sh-wi-caption {
+  caption-side: top;
+  text-align: left;
+  padding: 0 0 6px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+tr.sh-wi-cur > * {
+  background: var(--row-selected);
+}
+.sh-wi-h {
+  margin: 0;
+  font-size: var(--fs-body);
+}
+.sh-wi-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.sh-wi-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sh-wi-map {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sh-wi-tile {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--panel-inset);
+}
+.sh-wi-tile.short {
+  border-color: var(--bad-line);
+  box-shadow: inset 0 0 0 1px var(--bad-line);
+}
+.sh-wi-tile.off {
+  opacity: 0.75;
+}
+.sh-wi-tile-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: var(--fs-control);
+}
+.sh-wi-tile-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sh-wi-tile-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+.sh-wi-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  align-items: flex-end;
+  min-height: 14px;
+}
+.sh-wi-cell {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+.sh-wi-cell > b {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--bar);
+}
+.sh-wi-cell.hypothetical {
+  background: transparent;
+  outline: 1px dashed var(--warn);
+  outline-offset: -1px;
+}
+.sh-wi-cell.hypothetical > b {
+  background: var(--warn);
+  opacity: 0.75;
+}
+.sh-wi-cell.lost {
+  background: var(--bad-bg);
+  outline: 1px solid var(--bad);
+  outline-offset: -1px;
+}
+.sh-wi-cell.ineligible {
+  background: transparent;
+  outline: 1px solid var(--control-line);
+  outline-offset: -1px;
+}
+.sh-wi-more {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.sh-wi-tile-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.sh-wi-tile-actions button {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 2px 8px;
+}
+@media (max-width: 1100px) {
+  .sh-wi-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sh-wi-controls > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 680px) {
+  .sh-wi-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sh-wi-map {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 }

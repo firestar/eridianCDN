@@ -29,9 +29,10 @@ import (
 // DefaultTestTimeout bounds each hop of a route test.
 const DefaultTestTimeout = 10 * time.Second
 
-// probeHeaders are the response headers a route test reports.
+// probeHeaders are the response headers a route test reports (X-Cache
+// and Age: the edge cache state of proxy services, card PG4).
 var probeHeaders = []string{"Location", "Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag",
-	"Last-Modified", "Cache-Control", "Retry-After", "Server"}
+	"Last-Modified", "Cache-Control", "Retry-After", "Server", "X-Cache", "Age"}
 
 func (s *Service) testClient() *http.Client {
 	tr := s.opts.Transport
@@ -72,9 +73,16 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 	var claims *simClaims
 	hc := s.testClient()
 	if sim != nil {
-		res := &apiv1.RouteSimulation{Scenario: sim.Scenario, NodeIDs: append([]string(nil), sim.NodeIDs...)}
+		res := cloneSim(sim)
 		out.Simulation = res
 		switch sim.Scenario {
+		case apiv1.SimCombined:
+			var done bool
+			if lookupID, claims, done, err = combinedSim(z, nodes, lookupID, res, &out); err != nil {
+				return apiv1.RouteTest{}, err
+			} else if done {
+				return out, nil
+			}
 		case apiv1.SimLookupOffline:
 			for _, n := range res.NodeIDs {
 				if !contains(z.LookupNodeIDs, n) {
@@ -140,10 +148,10 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 	} else {
 		out.Lookup.Preview = res.preview
 	}
-	if claims != nil && (trace == nil || !trace.Simulated) {
+	if !simHonored(claims, trace) {
 		// Never present a real decision as a simulated one.
 		return apiv1.RouteTest{}, apiv1.Errorf(apiv1.CodeFailedPrecondition,
-			"lookup %s does not support failure simulations; upgrade it or test without a simulation", ln.Name).WithField("simulate")
+			"lookup %s does not support %s; upgrade it or test without a simulation", ln.Name, simKind(claims)).WithField("simulate")
 	}
 	if res.status != http.StatusTemporaryRedirect {
 		out.Outcome = apiv1.RouteTestRejected
@@ -339,6 +347,8 @@ func (s *Service) ListFiles(ctx context.Context, id, dir, lookupID string) (apiv
 	// A lookup without listing support answers the directory normally.
 	return apiv1.RouteFiles{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "lookup %s does not support file listings; upgrade it or type a path", ln.Name)
 }
+
+// hop sends one method request for u to addr (Host stays u.Host) with hdr
 // and reads at most max body bytes.
 func (s *Service) hop(ctx context.Context, hc *http.Client, method, addr string, u *url.URL, hdr map[string]string, max int) (*http.Response, []byte, int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, DefaultTestTimeout)

@@ -423,6 +423,9 @@ func status(m apiv1.ShareMember, reps map[string]apiv1.ShareReport, at time.Time
 	default:
 		st.State, st.Message, st.ReportedRevision = r.State, r.Message, r.MemberRevision
 	}
+	if ok {
+		st.Writable, st.WritableRoot = r.Writable, r.WritableRoot
+	}
 	return st
 }
 

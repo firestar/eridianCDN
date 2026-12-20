@@ -85,6 +85,11 @@ type Service struct {
 	ipLim   *limiter
 	acctLim *limiter
 	dummy   string // hash verified for unknown emails, to equalize timing
+	// live is the public URL changed at run time (card ST5).
+	live atomic.Pointer[liveOrigin]
+	// trial is a public URL being tried (not yet confirmed): accepted next
+	// to the current origin so the operator can sign in on it and keep it.
+	trial atomic.Pointer[liveOrigin]
 }
 
 // New returns a Service over src.
@@ -760,6 +765,16 @@ func (p *Principal) CredentialID() string {
 func (p *Principal) allowed(perm Permission) bool {
 	return Allowed(p.User, perm) && (p.cred == nil || p.cred.grants[perm])
 }
+
+// Can reports whether the principal may perform perm now: the owner's
+// role, status and scope and, for an API credential or MCP grant, its
+// grants. Use it instead of Allowed(p.User, ...) in handlers so a
+// credential never exceeds what it was granted.
+func (p *Principal) Can(perm Permission) bool { return p != nil && p.allowed(perm) }
+
+// Bearer reports whether the principal is an API credential or remote MCP
+// grant rather than a browser session.
+func (p *Principal) Bearer() bool { return p != nil && p.cred != nil }
 
 var errNoSession = apiv1.NewError(apiv1.CodeUnauthenticated, "sign in required")
 

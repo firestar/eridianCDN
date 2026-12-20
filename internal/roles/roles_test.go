@@ -27,9 +27,11 @@ func TestBuildOrderAndPrepare(t *testing.T) {
 	for _, s := range svcs {
 		names = append(names, s.Name())
 	}
-	want := []string{"controller.store", "controller.auth", "controller.enroll", "controller.telemetry", "controller.link_policy", "controller.control", "controller.tenancy", "controller.remote_enroll",
-		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.api", "controller.nodes",
-		"node.enroll", "node.control", "agent.inventory", "agent.shares", "agent.transfer", "agent.actions", "agent.settings", "agent.peer", "lookup.routing", "lookup.http", "edge.origins", "edge.http"}
+	want := []string{"controller.store", "controller.auth", "controller.enroll", "controller.telemetry", "controller.link_policy", "controller.control", "controller.settings",
+		"controller.listen", "controller.tenancy", "controller.remote_enroll", // card ST5: listen settings load before the listeners bind
+		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.mcp", "controller.api", "controller.nodes",
+		"node.enroll", "node.control", "agent.inventory", "agent.shares", "agent.transfer", "agent.actions", "agent.settings", "agent.peer", "lookup.routing", "lookup.http", "edge.origins", "edge.http",
+		"node.settings"} // card ST3: the node settings applier starts last
 	if len(names) != len(want) {
 		t.Fatalf("services %v, want %v", names, want)
 	}

@@ -1,0 +1,84 @@
+package cloud
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"eridian/internal/config"
+)
+
+// TestReleaseFeed: packages of this version are offered only after the
+// signed SHA256SUMS verifies against a configured key; custom packages
+// take precedence per platform and format.
+func TestReleaseFeed(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	other, _, _ := ed25519.GenerateKey(rand.Reader)
+	sums := []byte(strings.Repeat("a", 64) + "  eridian_1.2.3_amd64.deb\n" + strings.Repeat("b", 64) + "  Eridian-Node-1.2.3-x64.msi\n" +
+		strings.Repeat("c", 64) + "  eridian-1.2.3-linux-amd64.tar.gz\n")
+	sig := ed25519.Sign(priv, sums)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/download/1.2.3/SHA256SUMS":
+			_, _ = w.Write(sums)
+		case "/download/1.2.3/SHA256SUMS.ed25519.sig":
+			_, _ = w.Write(sig)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	key := func(k ed25519.PublicKey) string { return "ed25519:" + base64.StdEncoding.EncodeToString(k) }
+	keys := []string{key(other)}
+	f := &ReleaseFeed{Version: "1.2.3", Base: func() string { return srv.URL + "/download" }, Keys: func() []string { return keys }}
+	ctx := context.Background()
+	if err := f.Refresh(ctx); err == nil || !strings.Contains(f.Status(), "does not verify") {
+		t.Fatalf("wrong key accepted: %v %s", err, f.Status())
+	}
+	keys = []string{key(other), key(pub)}
+	if err := f.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pk := f.Packages()
+	if len(pk) != 2 || pk[0].SHA256 == "" || !strings.HasPrefix(pk[0].URL, srv.URL+"/download/1.2.3/") {
+		t.Fatalf("packages %+v", pk)
+	}
+	// Dev builds and missing keys turn the feed off.
+	if (&ReleaseFeed{Version: "0.0.0-dev", Base: f.Base, Keys: f.Keys}).Packages() != nil {
+		t.Fatal("dev build offered feed packages")
+	}
+	var nilFeed *ReleaseFeed
+	if nilFeed.Packages() != nil || nilFeed.Status() != "" {
+		t.Fatal("nil feed")
+	}
+	// Custom packages win for their platform and format.
+	s := &Service{opts: Options{Feed: f, Live: func() *config.Cloud {
+		return &config.Cloud{Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: "https://pkg.example/custom_amd64.deb", SHA256: strings.Repeat("d", 64)}}}
+	}}}
+	got := s.packages()
+	if len(got) != 2 || got[0].URL != "https://pkg.example/custom_amd64.deb" || got[1].Format != "msi" {
+		t.Fatalf("merged %+v", got)
+	}
+}
+
+// TestConcurrencyLive: the worker gate follows the live setting.
+func TestConcurrencyLive(t *testing.T) {
+	n := 3
+	s := &Service{opts: Options{Live: func() *config.Cloud { return &config.Cloud{Concurrency: n} }}}
+	if s.concurrency() != 3 {
+		t.Fatal(s.concurrency())
+	}
+	n = 40
+	if s.concurrency() != 40 {
+		t.Fatal(s.concurrency())
+	}
+	n = 0
+	if s.concurrency() != config.DefaultCloudConcurrency {
+		t.Fatal(s.concurrency())
+	}
+}

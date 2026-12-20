@@ -1,0 +1,193 @@
+/* Traffic replay (card PG1, RoutePreview.tsx). Tokens from styles.css. */
+
+.rp-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2) var(--sp-3);
+  align-items: start;
+}
+.rp-controls .field {
+  margin: 0;
+  min-width: 0;
+}
+.rp-result textarea {
+  font-family: var(--mono);
+}
+
+/* ---- player ---- */
+.rp-player {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--sp-3);
+}
+.rp-scrub {
+  flex: 1 1 160px;
+  display: flex;
+}
+.rp-scrub input {
+  width: 100%;
+}
+.rp-pos {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: var(--fs-control);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.rp-pos code {
+  color: var(--text-strong);
+}
+
+/* ---- drains ---- */
+.rp-drain h3,
+.rp-why h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-body);
+}
+.rp-drain {
+  margin-bottom: var(--sp-3);
+}
+.rp-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-toggles button {
+  font-size: var(--fs-control);
+}
+.rp-toggles button[aria-pressed="true"] {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+
+/* ---- strategy columns ---- */
+.rp-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-3);
+}
+.rp-run {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.rp-run.focused {
+  border-color: var(--accent);
+}
+.rp-run header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rp-run h4 {
+  margin: 0;
+  font-size: var(--fs-body);
+}
+.rp-now {
+  margin: 0;
+  min-height: 1.5em;
+  overflow-wrap: anywhere;
+}
+.rp-bars {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp-bars li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "host count" "bar bar";
+  gap: 2px 8px;
+  font-size: var(--fs-small);
+}
+.rp-bars li.current .rp-host {
+  font-weight: var(--fw-semi);
+  color: var(--text-strong);
+}
+.rp-host {
+  grid-area: host;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rp-count {
+  grid-area: count;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.rp-bars .rp-bar {
+  grid-area: bar;
+}
+.rp-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+.rp-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+.rp-bars li.current .rp-bar > span {
+  background: var(--good);
+}
+.rp-bars li.unrouted .rp-bar > span {
+  background: var(--bad);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-bar > span {
+    transition: none;
+  }
+}
+
+/* ---- why ---- */
+.rp-why-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.rp-why-head .field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.rp-why-head .field label {
+  margin: 0;
+}
+.rp-metric {
+  display: grid;
+  gap: 3px;
+  min-width: 140px;
+}
+.rp-table tr.selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (max-width: 1100px) {
+  .rp-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .rp-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

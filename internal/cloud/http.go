@@ -47,7 +47,7 @@ func writeRev(w http.ResponseWriter, status int, rev uint64, doc any) {
 // Routes registers the operator API (session + CSRF, behind
 // auth.Service.Protect; cluster.read / cluster.edit):
 //
-//	GET    /api/v1/cloud-providers                         Page[eridian.cloud_provider/v1]
+//	GET    /api/v1/cloud-providers                         Page[eridian.cloud_provider/v1] + readiness (eridian.cloud_readiness/v1, v28)
 //	GET    /api/v1/cloud-accounts                          Page[eridian.cloud_account/v1]
 //	POST   /api/v1/cloud-accounts                          eridian.cloud_account_request/v1 -> 201 (access checked first;
 //	                                                       credential_ref: config name or stored credential scred_ ID)
@@ -60,7 +60,13 @@ func writeRev(w http.ResponseWriter, status int, rev uint64, doc any) {
 //	POST   /api/v1/cloud-accounts/{id}/check               If-Match optional
 //	POST   /api/v1/cloud-accounts/{id}/disconnect          If-Match
 //	POST   /api/v1/cloud-accounts/{id}/reconnect           If-Match (access checked first)
-//	GET    /api/v1/cloud-accounts/{id}/catalog             eridian.cloud_catalog/v1
+//	GET    /api/v1/cloud-accounts/{id}/catalog             eridian.cloud_catalog/v1 (every region at once; kept for old clients)
+//	GET    /api/v1/cloud-accounts/{id}/catalog/regions     eridian.cloud_region_list/v1 (v29, catalog v2)
+//	GET    /api/v1/cloud-accounts/{id}/catalog/regions/{region}        eridian.cloud_region_catalog/v1 (filters, cursor)
+//	GET    /api/v1/cloud-accounts/{id}/catalog/regions/{region}/image  ?ref= -> eridian.cloud_image/v1
+//	PUT    /api/v1/cloud-accounts/{id}/settings            eridian.cloud_account_settings/v1, If-Match -> account
+//	GET    /api/v1/cloud-settings                          eridian.cloud_settings/v1 + ETag
+//	PUT    /api/v1/cloud-settings                          eridian.cloud_settings/v1, If-Match (optional while never saved)
 //	GET    /api/v1/cloud-accounts/{id}/dependents          Page[eridian.cloud_server/v1]
 //	POST   /api/v1/cloud-provisions/estimate               eridian.cloud_provision_request/v1 -> eridian.cloud_estimate/v1
 //	POST   /api/v1/cloud-provisions                        eridian.cloud_provision_request/v1 -> 201 (200 on idempotent replay)
@@ -77,7 +83,8 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	edit := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.Require(auth.PermClusterEdit, h)) }
 
 	read("GET /api/v1/cloud-providers", func(w http.ResponseWriter, r *http.Request) {
-		httpapi.WriteJSON(w, http.StatusOK, apiv1.Page[apiv1.CloudProviderInfo]{Items: s.Providers()})
+		ready := s.Readiness()
+		httpapi.WriteJSON(w, http.StatusOK, apiv1.CloudProviderPage{Items: s.Providers(), Readiness: &ready})
 	})
 	read("GET /api/v1/cloud-accounts", func(w http.ResponseWriter, r *http.Request) {
 		list, err := s.ListAccounts(r.Context())
@@ -155,6 +162,79 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return
 		}
 		httpapi.WriteJSON(w, http.StatusOK, c)
+	})
+	read("GET /api/v1/cloud-accounts/{id}/catalog/regions", func(w http.ResponseWriter, r *http.Request) {
+		l, err := s.RegionList(r.Context(), r.PathValue("id"))
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, l)
+	})
+	read("GET /api/v1/cloud-accounts/{id}/catalog/regions/{region}", func(w http.ResponseWriter, r *http.Request) {
+		q, err := apiv1.ParseCloudCatalogQuery(r.URL.Query())
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		c, err := s.RegionCatalog(r.Context(), r.PathValue("id"), r.PathValue("region"), q)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, c)
+	})
+	read("GET /api/v1/cloud-accounts/{id}/catalog/regions/{region}/image", func(w http.ResponseWriter, r *http.Request) {
+		res, err := s.ResolveImage(r.Context(), r.PathValue("id"), r.PathValue("region"), r.URL.Query().Get("ref"))
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusOK, res)
+	})
+	edit("PUT /api/v1/cloud-accounts/{id}/settings", func(w http.ResponseWriter, r *http.Request) {
+		rev, err := ifMatch(r, true)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		var set apiv1.CloudAccountSettings
+		if err := readJSON(w, r, apiv1.SchemaCloudAccountSettings, &set); err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		acc, err := s.PutAccountSettings(r.Context(), actorOf(r), r.PathValue("id"), rev, set)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		writeRev(w, http.StatusOK, acc.Revision, acc)
+	})
+	read("GET /api/v1/cloud-settings", func(w http.ResponseWriter, r *http.Request) {
+		set, err := s.CloudSettings(r.Context())
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		writeRev(w, http.StatusOK, set.Revision, set)
+	})
+	edit("PUT /api/v1/cloud-settings", func(w http.ResponseWriter, r *http.Request) {
+		rev, err := ifMatch(r, false)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		var set apiv1.CloudSettings
+		if err := readJSON(w, r, apiv1.SchemaCloudSettings, &set); err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		out, err := s.PutCloudSettings(r.Context(), actorOf(r), rev, set)
+		if err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+		writeRev(w, http.StatusOK, out.Revision, out)
 	})
 	read("GET /api/v1/cloud-accounts/{id}/dependents", func(w http.ResponseWriter, r *http.Request) {
 		list, err := s.Dependents(r.Context(), r.PathValue("id"))

@@ -367,7 +367,11 @@ function ConnectIncoming({ setup, onNode }: { setup: SetupWizard | null; onNode:
       <div className="sv-form">
         {setup && !setup.node_listener ? (
           <p className="notice notice-bad" role="alert">
-            Servers cannot check in yet: the controller has no node listener. Set <code>controller.node_listen</code> and restart the controller.
+            Servers cannot check in yet: the controller has no node listener. Set the node listener in{" "}
+            <a href="/settings#listen" onClick={linkHandler("/settings#listen")}>
+              Settings › Listen addresses
+            </a>{" "}
+            (applies without a restart).
           </p>
         ) : null}
         {!issued ? (
@@ -543,8 +547,11 @@ function ConnectOutgoing({ resumeJob, onNode }: { resumeJob: string; onNode: (id
         {!targets && !error ? <Loading label="Loading targets" /> : null}
         {targets && targets.length === 0 && !jobId ? (
           <p className="notice">
-            No targets are configured. Outgoing enrollment uses targets and credential references from the controller configuration (
-            <code>controller.remote_enroll</code>); hostnames and credentials are not accepted from the console.
+            No targets yet. Add hosts with their pinned host key and a stored credential in{" "}
+            <a href="/settings#remote" onClick={linkHandler("/settings#remote")}>
+              Settings &rsaquo; Remote enrollment
+            </a>
+            ; they appear here at once. Only listed targets can be enrolled, so a typo or a spoofed host cannot receive credentials.
           </p>
         ) : null}
         {!jobId && targets && targets.length > 0 ? (

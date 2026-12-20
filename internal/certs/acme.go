@@ -214,8 +214,8 @@ func (s *Service) fail(ctx context.Context, id string, cause error) {
 // the resulting chain is validated like an import and must cover every
 // domain.
 func (s *Service) issue(ctx context.Context, c *apiv1.Certificate) (*material, error) {
-	if s.opts.ACME == nil || s.opts.ACME.DirectoryURL == "" {
-		return nil, errors.New("ACME is not configured: set controller.acme (directory_url, email, accept_terms) or import a certificate")
+	if a := s.acmeConfig(); a == nil || a.DirectoryURL == "" {
+		return nil, errors.New("ACME is not configured: set the directory URL and accept the terms in Settings > Managed certificates (ACME), or import a certificate")
 	}
 	client, err := s.client(ctx)
 	if err != nil {
@@ -386,7 +386,10 @@ func (s *Service) client(ctx context.Context) (*acme.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := s.opts.ACME
+	cfg := s.acmeConfig()
+	if cfg == nil {
+		return nil, errors.New("ACME is not configured")
+	}
 	var rec accountRecord
 	have := false
 	if err := st.View(ctx, func(r *store.ReadTx) error {
@@ -464,4 +467,12 @@ func (s *Service) client(ctx context.Context) (*acme.Client, error) {
 	}
 	client.KID = acme.KeyID(rec.KID)
 	return client, nil
+}
+
+// acmeConfig is the live ACME configuration (nil: off).
+func (s *Service) acmeConfig() *ACME {
+	if s.opts.LiveACME != nil {
+		return s.opts.LiveACME()
+	}
+	return s.opts.ACME
 }

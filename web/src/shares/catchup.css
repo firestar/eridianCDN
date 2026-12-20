@@ -1,0 +1,154 @@
+/* Catch-up view (PG7): progress bars, server rows and the detail panel. */
+
+/* Card headings use overflow-wrap: anywhere, which would still split the
+   non-breaking hyphen ("Catch / -up") beside a long summary on phones. */
+#area-catchup {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.cu-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+.cu-track {
+  flex: 1;
+  height: 6px;
+  min-width: 60px;
+  border-radius: 4px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+.cu-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bar);
+  transition: width 0.65s ease;
+}
+.cu-good {
+  background: var(--good);
+}
+.cu-warn {
+  background: var(--warn);
+}
+.cu-bad {
+  background: var(--bad);
+}
+.cu-muted {
+  background: var(--faint);
+}
+.cu-pct {
+  min-width: 3.5ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-small, 12px);
+  color: var(--text-soft);
+}
+.cu-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-small, 12px);
+  font-weight: normal;
+  color: var(--text-soft);
+  overflow-wrap: anywhere;
+}
+.cu-table th[scope="row"] a {
+  font-weight: var(--fw-semi, 600);
+  overflow-wrap: anywhere;
+}
+.cu-table td.cu-progress {
+  min-width: 140px;
+}
+.cu-table button.link {
+  text-align: left;
+}
+.cu-path {
+  overflow-wrap: anywhere;
+}
+.cu-reconnect {
+  padding: 8px 10px;
+  border-left: 3px solid var(--warn);
+  background: var(--bar-track);
+  border-radius: 4px;
+}
+.cu-detail {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.cu-detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.cu-detail-head h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cu-detail-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+.cu-detail-body p,
+.cu-detail-body h4 {
+  margin: 0;
+}
+.cu-detail-body h4 {
+  margin-top: 8px;
+}
+.cu-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cu-xfers,
+.cu-paths {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.cu-xfer {
+  display: grid;
+  gap: 4px;
+}
+.cu-xfer p {
+  margin: 0;
+}
+.cu-xfer-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cu-fill {
+    transition: none;
+  }
+}
+.cu-mobile {
+  display: none;
+}
+@media (max-width: 760px) {
+  .cu-bar {
+    min-width: 0;
+    gap: 6px;
+  }
+  .cu-table td.cu-progress {
+    min-width: 0;
+    width: 45%;
+  }
+  .cu-table th[scope="row"] a {
+    white-space: nowrap;
+  }
+  /* "Still to fetch" moves under the bar at phone width. */
+  .cu-mobile {
+    display: block;
+    margin-top: 6px;
+  }
+}

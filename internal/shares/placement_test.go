@@ -145,4 +145,45 @@ func TestPlacementPolicyAndStatus(t *testing.T) {
 	if err != nil || full.Mode != apiv1.PlacementFull || full.FullBytes != 9000*4 {
 		t.Fatalf("full plan %v %+v", err, full)
 	}
+
+	// PG6 what-if: two hypothetical NYC servers join a filter that
+	// includes NYC; nothing changes.
+	req := apiv1.PlacementWhatIfRequest{Placement: &apiv1.SharePlacement{Copies: 2, SiteIDs: []string{sfo.ID, nyc.ID}},
+		ExtraServers: []apiv1.PlacementExtraServers{{SiteID: nyc.ID, Count: 2}}, CompareCopies: []int{0, 1, 2, 3}}
+	w, err := f.svc.PlacementWhatIf(f.ctx, sh.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Validate(); err != nil || w.HypotheticalServers != 2 || len(w.Scenarios) != 4 {
+		t.Fatalf("what-if %v %+v", err, w)
+	}
+	var wn apiv1.PlacementZone
+	for _, x := range w.Plan.Zones {
+		if x.SiteID == nyc.ID {
+			wn = x
+		}
+	}
+	// nyc-a plus two hypothetical: 3 available, 2 copies.
+	if wn.Members != 3 || wn.Available != 3 || wn.EffectiveCopies != 2 || wn.Insufficient || w.Plan.FullBytes != 9000*6 {
+		t.Fatalf("nyc what-if %+v full %d", wn, w.Plan.FullBytes)
+	}
+	// Same plan as the plan endpoint when no servers are added.
+	req.ExtraServers = nil
+	w, _ = f.svc.PlacementWhatIf(f.ctx, sh.ID, req)
+	plan, _ = f.svc.Placement(f.ctx, sh.ID, req.Placement, true)
+	if w.Plan.PlannedBytes != plan.PlannedBytes || w.Plan.FullBytes != plan.FullBytes || w.Plan.InsufficientZones != plan.InsufficientZones {
+		t.Fatalf("what-if %+v vs plan %+v", w.Plan, plan)
+	}
+	_, err = f.svc.PlacementWhatIf(f.ctx, sh.ID, apiv1.PlacementWhatIfRequest{ExtraServers: []apiv1.PlacementExtraServers{{SiteID: apiv1.NewID(apiv1.PrefixSite), Count: 1}}})
+	wantCode(t, err, apiv1.CodeFailedPrecondition)
+	if e := err.(*apiv1.Error); e.Field != "extra_servers[0].site_id" {
+		t.Fatalf("field %q", e.Field)
+	}
+	_, err = f.svc.PlacementWhatIf(f.ctx, sh.ID, apiv1.PlacementWhatIfRequest{ExtraServers: []apiv1.PlacementExtraServers{{SiteID: sfo.ID, Count: 1, GroupIDs: []string{apiv1.NewID(apiv1.PrefixGroup)}}}})
+	wantCode(t, err, apiv1.CodeFailedPrecondition)
+	_, err = f.svc.PlacementWhatIf(f.ctx, sh.ID, apiv1.PlacementWhatIfRequest{CompareCopies: []int{99}})
+	wantCode(t, err, apiv1.CodeInvalidArgument)
+	if got, _ := f.svc.GetShare(f.ctx, sh.ID); got.Policy.Placement.Copies != 2 || got.Revision != sh.Revision {
+		t.Fatalf("what-if changed the share: %+v", got)
+	}
 }

@@ -219,6 +219,41 @@ func TestSelectiveAndFullReplicationWithoutPublishing(t *testing.T) {
 	}
 	notPublished("hashed")
 
+	// PG6 what-if on the live cluster: real reported bytes, two
+	// hypothetical servers in a new site, copies 0..3 compared. The plan
+	// with no servers added equals the plan endpoint; nothing changes.
+	var lon apiv1.Site
+	call("POST", "/api/v1/sites", apiv1.SiteRequest{Schema: apiv1.SchemaSiteRequest, Name: "LON"}, nil, &lon)
+	var w, w0 apiv1.PlacementWhatIf
+	var plan apiv1.SharePlacementStatus
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		call("POST", "/api/v1/shares/"+sh.ID+"/placement/whatif", apiv1.PlacementWhatIfRequest{Schema: apiv1.SchemaPlacementWhatIfRequest,
+			Placement: &apiv1.SharePlacement{Copies: 1}, ExtraServers: []apiv1.PlacementExtraServers{{SiteID: lon.ID, Count: 2}},
+			CompareCopies: []int{0, 1, 2, 3}}, nil, &w)
+		if w.Plan.LogicalBytes > 0 || time.Now().After(deadline) {
+			break
+		}
+	}
+	call("POST", "/api/v1/shares/"+sh.ID+"/placement/whatif", apiv1.PlacementWhatIfRequest{Schema: apiv1.SchemaPlacementWhatIfRequest,
+		Placement: &apiv1.SharePlacement{Copies: 1}}, nil, &w0)
+	call("POST", "/api/v1/shares/"+sh.ID+"/placement/plan", apiv1.PlacementPlanRequest{Schema: apiv1.SchemaPlacementPlanRequest,
+		Placement: &apiv1.SharePlacement{Copies: 1}}, nil, &plan)
+	if w.Schema != apiv1.SchemaPlacementWhatIf || w.HypotheticalServers != 2 || len(w.Scenarios) != 4 || len(w.Plan.Zones) != 2 || w.Plan.LogicalBytes == 0 {
+		t.Fatalf("what-if %+v", w)
+	}
+	if lb := w.Plan.LogicalBytes; w.Plan.FullBytes != lb*4 || w.Plan.PlannedBytes != lb*2 || w.Scenarios[2].PlannedBytes != lb*4 || w.Scenarios[2].Holders != 4 {
+		t.Errorf("what-if bytes: logical %d full %d planned %d two copies %+v", lb, w.Plan.FullBytes, w.Plan.PlannedBytes, w.Scenarios[2])
+	}
+	if w.Scenarios[3].InsufficientZones != 2 {
+		t.Errorf("3 copies over 2+2 servers: %d insufficient zones", w.Scenarios[3].InsufficientZones)
+	}
+	if w0.Plan.PlannedBytes != plan.PlannedBytes || w0.Plan.FullBytes != plan.FullBytes || len(w0.Plan.Zones) != len(plan.Zones) {
+		t.Errorf("what-if without servers %+v differs from plan %+v", w0.Plan, plan)
+	}
+	if st := placementOf(); st.Placement.Copies != 1 || st.Mode != apiv1.PlacementHashed {
+		t.Errorf("what-if changed the policy: %+v", st.Placement)
+	}
+
 	// Full: switch the share's policy; both receivers get every file.
 	var cur apiv1.Share
 	_, hdr := call("GET", "/api/v1/shares/"+sh.ID, nil, nil, &cur)

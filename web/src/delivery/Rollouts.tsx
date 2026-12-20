@@ -18,6 +18,7 @@ import {
   targetStateText,
   type DisconnectedPolicy,
   type RolloutAction,
+  type RolloutPlan,
   type RolloutStage,
   type RolloutStrategy,
   type ServiceDraft,
@@ -29,6 +30,8 @@ import type { DeliveryData } from "./DeliveryPage";
 import { ServiceForm, useEdges } from "./ServiceForm";
 import { fromRequest, rolloutsHref, toRequest } from "./serviceModel";
 import { MultiPick } from "./MultiPick";
+import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, toleranceUsed, type PlanPreset } from "./rolloutPlan";
+import { StageLine } from "./StageLine";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
 const stateText: Record<ServiceRollout["state"], string> = {
@@ -124,7 +127,7 @@ export function RolloutsView({ session, labels, data, draftId, serviceId }: { se
           }}
         />
       ) : null}
-      <ServiceRollouts labels={labels} data={data} edit={!!edit} focus={serviceId} />
+      <ServiceRollouts labels={labels} data={data} edit={!!edit} focus={serviceId} nonce={nonce} />
     </div>
   );
 }
@@ -226,6 +229,7 @@ function DraftPanel({
       ) : null}
       {edit && pv ? (
         <StrategyForm
+          draft={d}
           disabled={busy || !pv.valid || !!pv.stale}
           labels={labels}
           targets={pv.targets.map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
@@ -332,33 +336,65 @@ export function strategyOf(stages: { percent: string; nodes: string[] }[], o: { 
 }
 
 function StrategyForm({
+  draft,
   disabled,
   targets,
   onStart,
 }: {
+  draft: ServiceDraft;
   disabled: boolean;
   labels: Labels;
   targets: { value: string; label: string; hint: string }[];
   onStart: (s: RolloutStrategy) => void;
 }) {
-  const [stages, setStages] = useState<StageRow[]>([
-    { key: ++stageKey, percent: "10", nodes: [] },
-    { key: ++stageKey, percent: "50", nodes: [] },
-    { key: ++stageKey, percent: "100", nodes: [] },
-  ]);
+  const [preset, setPreset] = useState<PlanPreset>("canary");
+  const [stages, setStages] = useState<StageRow[]>(() => planPresets.canary.map((p) => ({ key: ++stageKey, percent: String(p), nodes: [] })));
   const [manual, setManual] = useState(false);
   const [bake, setBake] = useState("60");
   const [timeout, setTimeoutS] = useState("");
   const [maxFailed, setMaxFailed] = useState("0");
   const [disconnected, setDisconnected] = useState<DisconnectedPolicy>("skip");
   const setStage = (k: number, p: Partial<StageRow>) => setStages((s) => s.map((x) => (x.key === k ? { ...x, ...p } : x)));
+  const choosePreset = (p: PlanPreset) => {
+    setPreset(p);
+    if (p === "custom") return;
+    // Keep canary servers by stage position; percentages come from the preset.
+    setStages((cur) => planPresets[p].map((pc, i) => ({ key: cur[i]?.key ?? ++stageKey, percent: String(pc), nodes: cur[i]?.nodes ?? [] })));
+  };
+  const strategy = strategyOf(stages, { manual, bake: manual ? "" : bake, timeout, maxFailed, disconnected });
+  const key = JSON.stringify(strategy);
+  const [plan, setPlan] = useState<RolloutPlan | null>(null);
+  const [planError, setPlanError] = useState<ApiError | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    const t = window.setTimeout(() => {
+      delivery.rolloutPlan(draft, JSON.parse(key) as RolloutStrategy, ctl.signal).then(
+        (p) => {
+          if (ctl.signal.aborted) return;
+          setPlan(p);
+          setPlanError(null);
+        },
+        (e: unknown) => {
+          if (ctl.signal.aborted) return;
+          setPlan(null);
+          setPlanError(toApiError(e));
+        },
+      );
+    }, 250);
+    return () => {
+      ctl.abort();
+      window.clearTimeout(t);
+    };
+  }, [draft.id, draft.revision, key]);
+  const cuts = plan ? stageCuts(plan.nodes.map((n) => ({ id: n.node_id, name: n.name || n.node_id, stage: n.stage, named: n.named })), plan.stages.length) : [];
+  const max = Math.max(0, Math.trunc(Number(maxFailed) || 0));
   return (
     <form
       className="stack"
       aria-labelledby="strategy-h"
       onSubmit={(e) => {
         e.preventDefault();
-        onStart(strategyOf(stages, { manual, bake, timeout, maxFailed, disconnected }));
+        onStart(strategy);
       }}
     >
       <h4 id="strategy-h">Staged rollout</h4>
@@ -366,67 +402,111 @@ function StrategyForm({
         Stages release cumulatively: the first percent of servers (rounded up) plus servers named for the stage, which go first (canaries). The
         last stage must be 100%.
       </p>
-      <ol className="service-list">
+      <div className="form-grid">
+        <Field label="Plan">
+          {(p) => (
+            <select {...p} value={preset} onChange={(e) => choosePreset(e.target.value as PlanPreset)}>
+              {(["canary", "two", "all", "custom"] as PlanPreset[]).map((k) => (
+                <option key={k} value={k}>
+                  {planPresetText[k]}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        <Field label="Release" hint={manual ? "Each stage waits for you to advance it." : "A complete stage advances by itself after the bake time."}>
+          {(p) => (
+            <select {...p} value={manual ? "manual" : "auto"} onChange={(e) => setManual(e.target.value === "manual")}>
+              <option value="auto">Automatic, after bake</option>
+              <option value="manual">Manual: advance each stage</option>
+            </select>
+          )}
+        </Field>
+        {!manual ? (
+          <Field label="Bake time (s)" hint="Wait after a stage completes before the next.">
+            {(p) => <input {...p} inputMode="numeric" value={bake} onChange={(e) => setBake(e.target.value)} />}
+          </Field>
+        ) : null}
+        <Field label="Tolerated failed servers" hint="More failures pause the rollout.">
+          {(p) => <input {...p} inputMode="numeric" value={maxFailed} onChange={(e) => setMaxFailed(e.target.value)} />}
+        </Field>
+      </div>
+      <ol className="service-list" aria-label="Stages">
         {stages.map((s, i) => (
           <li key={s.key} className="service-row">
             <div className="form-grid">
-              <Field label={`Stage ${i + 1} percent`}>
-                {(p) => <input {...p} inputMode="numeric" value={s.percent} onChange={(e) => setStage(s.key, { percent: e.target.value })} />}
-              </Field>
+              {preset === "custom" ? (
+                <Field label={`Stage ${i + 1} percent`}>
+                  {(p) => <input {...p} inputMode="numeric" value={s.percent} onChange={(e) => setStage(s.key, { percent: e.target.value })} />}
+                </Field>
+              ) : (
+                <div className="field">
+                  <span className="rl-label">Stage {i + 1}</span>
+                  <strong>{s.percent}% of servers</strong>
+                </div>
+              )}
               <Field label={`Stage ${i + 1} canary servers`} hint="Optional; released first.">
                 {(p) => <MultiPick id={p.id} label={`stage ${i + 1} servers`} values={s.nodes} onChange={(v) => setStage(s.key, { nodes: v })} options={targets} />}
               </Field>
-              <div className="form-actions">
-                <button type="button" disabled={stages.length <= 1} onClick={() => setStages(stages.filter((x) => x.key !== s.key))} aria-label={`Remove stage ${i + 1}`}>
-                  Remove stage
-                </button>
-              </div>
+              {preset === "custom" ? (
+                <div className="form-actions">
+                  <button type="button" disabled={stages.length <= 1} onClick={() => setStages(stages.filter((x) => x.key !== s.key))} aria-label={`Remove stage ${i + 1}`}>
+                    Remove stage
+                  </button>
+                </div>
+              ) : null}
             </div>
           </li>
         ))}
       </ol>
-      <div>
-        <button type="button" disabled={stages.length >= 10} onClick={() => setStages([...stages, { key: ++stageKey, percent: "100", nodes: [] }])}>
-          Add stage
-        </button>
-      </div>
-      <div className="form-grid">
-        <Field label="Bake time (s)" hint="Wait after a stage completes before the next.">
-          {(p) => <input {...p} inputMode="numeric" value={bake} onChange={(e) => setBake(e.target.value)} />}
-        </Field>
-        <Field label="Stage timeout (s)" hint="Late servers count as failed. Empty: 900.">
-          {(p) => <input {...p} inputMode="numeric" value={timeout} placeholder="900" onChange={(e) => setTimeoutS(e.target.value)} />}
-        </Field>
-        <Field label="Tolerated failed servers" hint="More failures pause the rollout.">
-          {(p) => <input {...p} inputMode="numeric" value={maxFailed} onChange={(e) => setMaxFailed(e.target.value)} />}
-        </Field>
-        <Field label="Disconnected servers">
-          {(p) => (
-            <select {...p} value={disconnected} onChange={(e) => setDisconnected(e.target.value as DisconnectedPolicy)}>
-              <option value="skip">Skip (apply on reconnect)</option>
-              <option value="wait">Wait (hold the stage)</option>
-            </select>
-          )}
-        </Field>
-        <fieldset className="field">
-          <legend>Advance</legend>
-          <label className="check">
-            <input type="checkbox" checked={manual} onChange={(e) => setManual(e.target.checked)} />
-            Manual: advance each stage by hand
-          </label>
-        </fieldset>
-        <div className="form-actions">
-          <button type="submit" className="primary" disabled={disabled}>
-            Start rollout
+      {preset === "custom" ? (
+        <div>
+          <button type="button" disabled={stages.length >= 10} onClick={() => setStages([...stages, { key: ++stageKey, percent: "100", nodes: [] }])}>
+            Add stage
           </button>
-          {disabled ? <span className="muted small">Fix the problems above (or rebase) first.</span> : null}
         </div>
+      ) : null}
+      <details className="dl-more-options">
+        <summary>Timeout and disconnected servers</summary>
+        <div className="form-grid">
+          <Field label="Stage timeout (s)" hint="Late servers count as failed. Empty: 900.">
+            {(p) => <input {...p} inputMode="numeric" value={timeout} placeholder="900" onChange={(e) => setTimeoutS(e.target.value)} />}
+          </Field>
+          <Field label="Disconnected servers">
+            {(p) => (
+              <select {...p} value={disconnected} onChange={(e) => setDisconnected(e.target.value as DisconnectedPolicy)}>
+                <option value="skip">Skip (apply on reconnect)</option>
+                <option value="wait">Wait (hold the stage)</option>
+              </select>
+            )}
+          </Field>
+        </div>
+      </details>
+      <section className="stack" aria-labelledby="plan-h" aria-live="polite">
+        <h4 id="plan-h">Which servers land in each stage</h4>
+        <InlineError error={planError} />
+        {!plan && !planError ? <Loading label="Planning stages" /> : null}
+        {plan ? (
+          <>
+            <p className="small">{planSummary(plan)}</p>
+            <StageLine title="Planned stages" cuts={cuts} percents={plan.stages.map((s) => s.percent)} />
+            <p className="rl-note">{failureStatement(max, plan.from_revision, plan.to_revision)}</p>
+            {plan.blocked ? <p className="rl-note tone-bad">Cannot start yet: {plan.blocked}</p> : null}
+            <p className="muted small">Computed by the controller from the current fleet; the rollout freezes this plan when it starts.</p>
+          </>
+        ) : null}
+      </section>
+      <div className="form-actions">
+        <button type="submit" className="primary" disabled={disabled || !!planError}>
+          Start rollout
+        </button>
+        {disabled ? <span className="muted small">Fix the problems above (or rebase) first.</span> : planError ? <span className="muted small">Fix the stages first.</span> : null}
       </div>
     </form>
   );
 }
 
-function ServiceRollouts({ labels, data, edit, focus }: { labels: Labels; data: DeliveryData; edit: boolean; focus: string }) {
+function ServiceRollouts({ labels, data, edit, focus, nonce }: { labels: Labels; data: DeliveryData; edit: boolean; focus: string; nonce: number }) {
   const [svc, setSvc] = useState(focus);
   useEffect(() => {
     if (focus) setSvc(focus);
@@ -445,7 +525,8 @@ function ServiceRollouts({ labels, data, edit, focus }: { labels: Labels; data: 
           />
         )}
       </Field>
-      {svc ? <RolloutCard key={svc} serviceId={svc} data={data} edit={edit} /> : <p className="muted small">Choose a service to see its latest rollout.</p>}
+      {/* Remount on reload (e.g. a rollout just started) so the card reads the new rollout. */}
+      {svc ? <RolloutCard key={`${svc}:${nonce}`} serviceId={svc} data={data} edit={edit} /> : <p className="muted small">Choose a service to see its latest rollout.</p>}
     </section>
   );
 }
@@ -539,43 +620,47 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
               </div>
             ) : null}
           </div>
+          <LiveStages ro={ro} nodeName={nodeName} />
           {nodes.length ? (
-            <div className="table-wrap">
-              <table className="table">
-                <caption className="muted small">
-                  Servers in the rollout ({nodes.length}){nodes.length > 200 ? ", first 200 shown" : ""}
-                </caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Server</th>
-                    <th scope="col">Stage</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Expected</th>
-                    <th scope="col">Applied</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {nodes.slice(0, 200).map((n) => (
-                    <tr key={n.node_id}>
-                      <td>
-                        <a href={nodePath(n.node_id)} onClick={linkHandler(nodePath(n.node_id))} className="mono small">
-                          {nodeName(n.node_id)}
-                        </a>
-                      </td>
-                      <td>{n.stage + 1}</td>
-                      <td>
-                        <span className={`badge badge-${n.status === "applied" ? "good" : n.status === "failed" ? "bad" : n.status === "pending" || n.status === "skipped" ? "muted" : "warn"}`}>
-                          {n.status ?? "—"}
-                        </span>
-                        {n.error ? <span className="muted small"> {n.error}</span> : null}
-                      </td>
-                      <td>{n.expected_revision || "withdrawn"}</td>
-                      <td>{n.applied_revision || "—"}</td>
+            <details className="dl-more-options">
+              <summary>Revisions per server</summary>
+              <div className="table-wrap">
+                <table className="table">
+                  <caption className="muted small">
+                    Servers in the rollout ({nodes.length}){nodes.length > 200 ? ", first 200 shown" : ""}
+                  </caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Server</th>
+                      <th scope="col">Stage</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Expected</th>
+                      <th scope="col">Applied</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {nodes.slice(0, 200).map((n) => (
+                      <tr key={n.node_id}>
+                        <td>
+                          <a href={nodePath(n.node_id)} onClick={linkHandler(nodePath(n.node_id))} className="mono small">
+                            {nodeName(n.node_id)}
+                          </a>
+                        </td>
+                        <td>{n.stage + 1}</td>
+                        <td>
+                          <span className={`badge badge-${n.status === "applied" ? "good" : n.status === "failed" ? "bad" : n.status === "pending" || n.status === "skipped" ? "muted" : "warn"}`}>
+                            {n.status ?? "—"}
+                          </span>
+                          {n.error ? <span className="muted small"> {n.error}</span> : null}
+                        </td>
+                        <td>{n.expected_revision || "withdrawn"}</td>
+                        <td>{n.applied_revision || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           ) : null}
         </>
       ) : null}
@@ -627,5 +712,46 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Live rollout (card PG5): current stage, tolerance used, next action and
+ * the edge line with stage cuts and each server's state. */
+function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: string) => string }) {
+  const total = ro.strategy.stages?.length ?? 1;
+  const tol = toleranceUsed(ro);
+  const cuts = stageCuts(
+    ro.nodes.map((n) => ({ id: n.node_id, name: nodeName(n.node_id), stage: n.stage, ...(n.status ? { state: n.status } : {}), ...(n.error ? { error: n.error } : {}) })),
+    total,
+  );
+  const tone = ro.state === "paused" || tol.exceeded ? " tone-warn" : "";
+  return (
+    <section className="stack" aria-label="Rollout stages">
+      <ul className="rl-facts">
+        <li>
+          Current stage <strong>{rolloutActive(ro) ? `${ro.stage + 1} of ${total}` : `${total} of ${total} (all released)`}</strong>
+        </li>
+        <li>
+          Failures <strong>{tol.text}</strong>
+        </li>
+        <li>
+          Release <strong>{ro.strategy.manual ? "manual" : `automatic, bake ${ro.strategy.bake_seconds ?? 0}s`}</strong>
+        </li>
+      </ul>
+      <p className={`rl-note${tone}`} role="status">
+        <strong>Next: </strong>
+        {nextAction(ro)}
+      </p>
+      {ro.nodes.length ? (
+        <StageLine
+          title="Rollout stages and server states"
+          cuts={cuts}
+          percents={(ro.strategy.stages ?? [{ percent: 100 }]).map((s) => s.percent)}
+          current={rolloutActive(ro) ? ro.stage : total - 1}
+          active={rolloutActive(ro)}
+          live
+        />
+      ) : null}
+    </section>
   );
 }

@@ -1,7 +1,9 @@
 // Package mcpfleet is Eridian's MCP fleet tool module (card MCP6):
 // typed tools for the server inventory and enrollment, shares and
 // memberships, replication transfers, replica placement, telemetry,
-// alerts and jobs, each backed by the controller's own API routes.
+// alerts and jobs, each backed by the controller's own API routes; and
+// read tools for the playground APIs (card MCP-PG-F: file versions and
+// decisions, conflicts, placement what-if, catch-up).
 //
 // Reads need cluster.read. Writes need cluster.read and cluster.edit and
 // run in two steps (see ChangeResult): a preview that changes nothing and
@@ -63,9 +65,13 @@ func Module(o Options) mcpserver.Module {
 		r.AddInstructions(instructions)
 		m.inventory(r)
 		m.shares(r)
+		m.playground(r)
 		m.transfers(r)
 		m.operations(r)
 		m.fleetAction(r)
+		m.settings(r)
+		m.resources(r) // card ST4
+		m.listen(r)    // card ST5
 	}
 }
 
@@ -74,15 +80,18 @@ type module struct {
 }
 
 // ToolNames lists the tools this module registers, in order.
-var ToolNames = []string{
+var ToolNames = append([]string{
 	"eridian_fleet_list", "eridian_node_get", "eridian_enrollment_status",
 	"eridian_share_list", "eridian_share_get", "eridian_share_placement",
 	"eridian_share_update", "eridian_share_pause", "eridian_share_member",
+	"eridian_share_files", "eridian_share_conflicts", "eridian_share_placement_whatif",
+	"eridian_share_catchup", "eridian_node_catchup",
 	"eridian_transfer_list", "eridian_telemetry",
 	"eridian_alert_list", "eridian_alert_get", "eridian_alert_acknowledge",
 	"eridian_job_list", "eridian_job_get", "eridian_job_control",
 	"eridian_fleet_action",
-}
+	"eridian_settings_get", "eridian_settings_validate", "eridian_settings_set", "eridian_settings_history", "eridian_settings_rollback",
+}, append(ResourceToolNames(), "eridian_listen", "eridian_listen_change")...)
 
 // ---- shared helpers ----
 

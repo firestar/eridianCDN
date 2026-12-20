@@ -19,6 +19,8 @@ import (
 	"eridian/internal/control"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
+	"eridian/internal/listenslot"
+	"eridian/internal/nodesettings"
 	"eridian/internal/publish"
 	"eridian/internal/routing"
 )
@@ -30,7 +32,7 @@ import (
 // process has no agent role: nothing is served). lookups, when set, is the
 // agent peer listener's lookup endpoint (card 13); it reports this edge's
 // load and serving state.
-func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, log *slog.Logger) []lifecycle.Service {
+func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
 		LastContact: func() time.Time { return ctl.Status().LastContact }}
 	ctl.InFlight = e.InFlight
@@ -55,6 +57,15 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 	proxy := &publish.Proxy{Dir: filepath.Join(cfg.DataDir, "edge", "cache"), MaxBytes: cfg.Edge.CacheMaxBytes,
 		Allow: allow, Credentials: creds, Snapshots: ctl, Log: log.With("component", "proxy")}
 	e.Proxy = proxy
+	if ap != nil {
+		// Card ST3: delivered node settings resize the cache and rebuild the
+		// origin transport live; stored origin credentials arrive over the
+		// control connection and stay in memory.
+		ap.Proxy, ap.Credentials = proxy, ctl
+		if lookups != nil {
+			ap.Capacity = lookups.SetCapacity
+		}
+	}
 	if shares == nil {
 		log.Warn("edge runs without the agent role: no local share replicas, only proxy services will be served")
 	}
@@ -65,10 +76,12 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		return m
 	}
 	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.origins", F: proxy.Run}}
+	// Card ST5: listeners run in slots so their address can move as a
+	// trial (nodesettings.Listeners).
 	if cfg.Edge.Listen != "" {
 		health := httpapi.NewHealth(apiv1.RoleEdge)
-		svcs = append(svcs, &httpapi.Server{Label: "edge.http", Addr: cfg.Edge.Listen, Handler: mux(health, apiv1.ListenerHTTP),
-			Health: health, Logger: log})
+		svcs = append(svcs, listenslot.NewHTTP(&httpapi.Server{Label: "edge.http", Addr: cfg.Edge.Listen, Handler: mux(health, apiv1.ListenerHTTP),
+			Health: health, Logger: log}, apiv1.NodeKeyListenEdge))
 	}
 	if cfg.Edge.TLSListen != "" {
 		health := httpapi.NewHealth(apiv1.RoleEdge)
@@ -93,27 +106,37 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		if e.HTTPSPort == 0 {
 			e.HTTPSPort = portOf(cfg.Edge.TLSListen)
 		}
-		svcs = append(svcs, lifecycle.Func{N: srv.Name(), F: func(ctx context.Context) error {
+		if ap != nil {
+			ap.HTTPSPort = e.SetPublicHTTPSPort
+		}
+		ls := listenslot.NewHTTP(srv, apiv1.NodeKeyListenEdgeTLS)
+		ls.Before = func(ctx context.Context) error {
 			if err := load(); err != nil {
 				return err
 			}
 			// ALPN per name: h2 only for services with tls.http2.
 			srv.TLSConfig = et.ServerConfig()
-			return srv.Run(ctx)
-		}})
+			return nil
+		}
+		if cfg.Edge.PublicHTTPSPort == 0 {
+			// Redirects follow the listener when no public port is set.
+			ls.OnMove = func(addr string) { e.SetPublicHTTPSPort(portOf(addr)) }
+		}
+		svcs = append(svcs, ls)
 		if cfg.Edge.QUICListen != "" {
 			port := cfg.Edge.PublicHTTPSPort
 			if port == 0 {
 				port = portOf(cfg.Edge.QUICListen)
 			}
 			e.AltSvc = fmt.Sprintf(`h3=":%d"; ma=86400`, port)
-			h3 := &publish.H3{Addr: cfg.Edge.QUICListen, TLS: et, Handler: mux(httpapi.NewHealth(apiv1.RoleEdge), apiv1.ListenerHTTPS), Log: log}
-			svcs = append(svcs, lifecycle.Func{N: "edge.http3", F: func(ctx context.Context) error {
-				if err := load(); err != nil {
-					return err
-				}
-				return h3.Run(ctx)
-			}})
+			h3mux := mux(httpapi.NewHealth(apiv1.RoleEdge), apiv1.ListenerHTTPS)
+			slot := &listenslot.Slot{Label: "edge.http3", Log: log, New: func(addr string, bound func(net.Addr), seen func()) func(ctx context.Context) error {
+				h3 := &publish.H3{Addr: addr, TLS: et, Log: log, Bound: bound,
+					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen(); h3mux.ServeHTTP(w, r) })}
+				return h3.Run
+			}}
+			svcs = append(svcs, &listenslot.Service{Slot: slot, Key: apiv1.NodeKeyListenEdgeQUIC, File: cfg.Edge.QUICListen, UDP: true,
+				Before: func(context.Context) error { return load() }})
 		}
 	}
 	return svcs

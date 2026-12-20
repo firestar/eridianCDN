@@ -397,7 +397,8 @@ export const ops = {
   // settings
   settings: (signal?: AbortSignal) => api.get<OpsSettings>("/api/v1/ops/settings", { schema: OpsSchemas.settings, ...sig(signal) }),
   async putSettings(next: OpsSettings): Promise<OpsSettings> {
-    const { email_configured: _e, updated_at: _u, updated_by: _b, ...body } = next;
+    // note belongs to the stored version (history), never re-sent
+    const { email_configured: _e, updated_at: _u, updated_by: _b, note: _n, ...body } = next as OpsSettings & { note?: string };
     return (
       await api.request<OpsSettings>("PUT", "/api/v1/ops/settings", {
         body: { ...body, schema: OpsSchemas.settings },

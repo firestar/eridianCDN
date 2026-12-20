@@ -92,6 +92,21 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return f(w, r)
 		}))
 	}
+	// Origin credential names a service of customer_id may use (card ST2:
+	// the service form offers them in a dropdown).
+	mux.Handle("GET /api/v1/origin-credentials", a.Require(auth.PermServiceRead, handler(func(w http.ResponseWriter, r *http.Request) error {
+		cust := r.URL.Query().Get("customer_id")
+		if cust != "" && !auth.ScopeFrom(r.Context()).Has(cust) && !auth.ScopeFrom(r.Context()).All() {
+			return apiv1.NewError(apiv1.CodePermissionDenied, "customer_id is outside your access").WithField("customer_id")
+		}
+		names := s.CredentialNames(cust)
+		if names == nil {
+			names = []string{}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, apiv1.OriginCredentialNames{Schema: apiv1.SchemaOriginCredentialNames, CustomerID: cust, Names: names})
+		return nil
+	})))
 	read := func(f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
 		return owned(auth.PermServiceRead, f)
 	}

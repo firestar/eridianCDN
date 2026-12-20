@@ -57,6 +57,7 @@ func writeDoc(w http.ResponseWriter, status int, rev uint64, v any) {
 //	PUT    /api/v1/zones/{id}       If-Match + eridian.zone_route_request/v1 -> eridian.zone_route/v1
 //	DELETE /api/v1/zones/{id}       If-Match -> 204
 //	POST   /api/v1/zones/{id}/test  eridian.route_test_request/v1 -> eridian.route_test/v1 (card 17)
+//	POST   /api/v1/zones/{id}/route-preview  eridian.route_preview_request/v1 -> eridian.route_preview/v1 (card PG1)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -172,4 +173,6 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		httpapi.WriteJSON(w, http.StatusOK, res)
 		return nil
 	}))
+	// Route previews (card PG1) replay a burst dry on a lookup.
+	mux.Handle("POST /api/v1/zones/{id}/route-preview", read(s.previewHandler(a)))
 }

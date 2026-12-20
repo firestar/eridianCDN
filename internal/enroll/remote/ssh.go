@@ -33,29 +33,29 @@ func sshAuth(c *config.RemoteCredential) ([]ssh.AuthMethod, error) {
 	}
 	switch c.Kind {
 	case config.CredSSHKey:
-		key, err := readSecret(c.KeyFile)
+		key, err := secretOr([]byte(c.KeyPEM), c.KeyFile)
 		if err != nil {
 			return nil, err
 		}
 		var signer ssh.Signer
-		if c.PassphraseFile != "" {
-			pass, err := readPassword(c.PassphraseFile)
+		if c.Passphrase != "" || c.PassphraseFile != "" {
+			pass, err := passwordOr(c.Passphrase, c.PassphraseFile)
 			if err != nil {
 				return nil, err
 			}
 			signer, err = ssh.ParsePrivateKeyWithPassphrase(key, []byte(pass))
 			if err != nil {
-				return nil, permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "credential %s: cannot decrypt key_file", c.Name))
+				return nil, permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "credential %s: cannot decrypt the private key", c.Name))
 			}
 		} else {
 			signer, err = ssh.ParsePrivateKey(key)
 			if err != nil {
-				return nil, permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "credential %s: key_file is not a usable private key (encrypted keys need passphrase_file)", c.Name))
+				return nil, permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "credential %s: not a usable private key (encrypted keys need a passphrase)", c.Name))
 			}
 		}
 		return []ssh.AuthMethod{ssh.PublicKeys(signer)}, nil
 	case config.CredSSHPassword:
-		pw, err := readPassword(c.PasswordFile)
+		pw, err := passwordOr(c.Password, c.PasswordFile)
 		if err != nil {
 			return nil, err
 		}

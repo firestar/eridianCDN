@@ -1,7 +1,8 @@
 // One share on one page: header with state and actions, headline figures,
-// published paths, sync policy and versions summary, members, placement,
-// conflicts and retained versions. Sections are hash-addressed
-// (#members, #placement, #conflicts, #versions, #settings) so older deep
+// published paths, sync policy and versions summary, members, catch-up
+// per server (PG7), placement, files across servers (PG3), conflicts and
+// retained versions. Sections are hash-addressed (#members, #catchup,
+// #placement, #files, #conflicts, #versions, #settings) so older deep
 // links keep working.
 
 import { useCallback, useEffect, useId, useMemo, useState, type FormEvent, type Ref } from "react";
@@ -18,7 +19,9 @@ import { linkHandler, navigate } from "../router";
 import { canEdit, usePoll, type Labels } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { Card, Dialog, Kpi, KpiBand, PageHeader, ReviewDialog, StatusBadge, useToast, type ReviewChange } from "../ui";
+import { ShareCatchup } from "./Catchup";
 import { Conflicts, useShareHistory, VersionsSummary } from "./Conflicts";
+import { Files } from "./Files";
 import { Members } from "./Members";
 import {
   bandwidthSummary,
@@ -62,7 +65,9 @@ export interface ShareCtx {
 
 const sections = [
   { id: "members", title: "Members" },
+  { id: "catchup", title: "Catch-up" },
   { id: "placement", title: "Placement" },
+  { id: "files", title: "Files" },
   { id: "conflicts", title: "Conflicts" },
   { id: "versions", title: "Versions" },
 ] as const;
@@ -280,7 +285,9 @@ function Loaded({
           <VersionsSummary ctx={ctx} h={history} />
         </div>
         <Members ctx={ctx} />
+        <ShareCatchup ctx={ctx} />
         <Placement ctx={ctx} />
+        <Files ctx={ctx} h={history} />
         <Conflicts ctx={ctx} h={history} />
       </div>
       {dialog === "pause" ? <PauseDialog ctx={ctx} onClose={() => setDialog(null)} /> : null}

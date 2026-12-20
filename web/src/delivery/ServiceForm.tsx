@@ -4,7 +4,7 @@
 // edit drafts of existing ones (changes then go out as a staged rollout).
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import type { ApiError } from "../api/client";
+import { api, type ApiError } from "../api/client";
 import type { FleetNode } from "../api/types";
 import { Combobox } from "../components/Combobox";
 import type { Labels } from "../servers/common";
@@ -360,8 +360,12 @@ function ProxyOrigin({ f, up, error }: { f: ServiceFormState; up: (p: Partial<Se
                     <Field label="Key prefix" error={fe(`${pre}.key_prefix`)}>
                       {(p) => <input {...p} value={r.keyPrefix} spellCheck={false} onChange={(e) => setRow(r.key, { keyPrefix: e.target.value })} />}
                     </Field>
-                    <Field label="Credential reference" hint="Name in edge.origin_credentials; empty: public bucket." error={fe(`${pre}.credential_ref`)}>
-                      {(p) => <input {...p} value={r.credentialRef} spellCheck={false} onChange={(e) => setRow(r.key, { credentialRef: e.target.value })} />}
+                    <Field
+                      label="Credential"
+                      hint="A name registered in Settings › Origins (origin credential owners) for this service's customer, or a stored origin credential; None: public bucket."
+                      error={fe(`${pre}.credential_ref`)}
+                    >
+                      {(p) => <CredentialRefPicker id={p.id} customerId={f.customerId} value={r.credentialRef} onChange={(v) => setRow(r.key, { credentialRef: v })} />}
                     </Field>
                   </>
                 )}
@@ -450,4 +454,27 @@ function ProxyOrigin({ f, up, error }: { f: ServiceFormState; up: (p: Partial<Se
       ) : null}
     </div>
   );
+}
+
+/** Origin credential names usable by the service's customer (setting
+ * origins.credentials, card ST2) plus stored origin.s3 credentials. A
+ * value no longer offered (e.g. a deprecated name) stays selectable. */
+function CredentialRefPicker({ id, customerId, value, onChange }: { id: string; customerId: string; value: string; onChange: (v: string) => void }) {
+  const [opts, setOpts] = useState<{ value: string; label: string; hint?: string }[]>([]);
+  useEffect(() => {
+    const ctl = new AbortController();
+    const names = api
+      .get<{ names: string[] }>("/api/v1/origin-credentials", { query: customerId ? { customer_id: customerId } : {}, signal: ctl.signal })
+      .then((p) => (p.names ?? []).map((n) => ({ value: n, label: n, hint: customerId ? "registered for this customer" : "operator credential" })))
+      .catch(() => []);
+    const stored = api
+      .get<{ items: { id: string; name: string }[] }>("/api/v1/credentials", { query: { kind: "origin.s3" }, signal: ctl.signal })
+      .then((p) => (p.items ?? []).map((c) => ({ value: c.id, label: `${c.name} (stored)`, hint: c.id })))
+      .catch(() => []);
+    Promise.all([names, stored]).then(([a, b]) => !ctl.signal.aborted && setOpts([...a, ...b]));
+    return () => ctl.abort();
+  }, [customerId]);
+  const all = [{ value: "", label: "None (public bucket)" }, ...opts];
+  if (value && !all.some((o) => o.value === value)) all.push({ value, label: `${value} (not registered for this customer)` });
+  return <Combobox id={id} value={value} options={all} onChange={onChange} placeholder="Search credentials…" />;
 }

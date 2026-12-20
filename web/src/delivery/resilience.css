@@ -1,0 +1,216 @@
+/* Zone resilience panel (card PG2, Resilience.tsx). Tokens from styles.css. */
+
+.rs-url {
+  margin: 4px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.rs-rule {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--warn-line);
+  background: var(--panel-inset);
+  border-radius: var(--r-sm);
+}
+.rs-sites {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.rs-site {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.rs-site.is-down {
+  border-color: var(--bad-line);
+  background: var(--bad-bg);
+}
+.rs-site-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rs-edges {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.rs-edges li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rs-edges label {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rs-edges select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.rs-others {
+  margin-top: 12px;
+}
+.rs-others summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+.rs-lookups {
+  margin: 12px 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.rs-lookups legend {
+  padding: 0 4px;
+  color: var(--muted);
+}
+
+/* switch: role="switch" button with its state in words */
+.rs-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  max-width: 100%;
+  text-align: left;
+}
+.rs-knob {
+  flex: none;
+  width: 30px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--bad-line);
+  position: relative;
+}
+.rs-knob::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: left 0.12s;
+}
+.rs-switch.is-on .rs-knob {
+  background: var(--good-line);
+}
+.rs-switch.is-on .rs-knob::after {
+  left: 16px;
+}
+.rs-switch-label {
+  font-weight: var(--fw-semi);
+  overflow-wrap: anywhere;
+}
+.rs-switch-state {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.rs-switch.is-off .rs-switch-state {
+  color: var(--bad);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rs-knob::after {
+    transition: none;
+  }
+}
+
+.rs-verdict {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+}
+.rs-wire {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  background: var(--panel-inset);
+  border-radius: var(--r-sm);
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.rs-why {
+  margin: 0;
+}
+.rs-matrix th[scope="row"] {
+  font-weight: var(--fw-normal);
+  overflow-wrap: anywhere;
+}
+.rs-matrix tr[data-kind="pair"] th[scope="row"] {
+  font-weight: var(--fw-semi);
+}
+
+/* Phone: each matrix row becomes a labelled block (like .cand-table). */
+@media (max-width: 760px) {
+  .rs-matrix thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .rs-matrix,
+  .rs-matrix tbody,
+  .rs-matrix tr,
+  .rs-matrix th,
+  .rs-matrix td {
+    display: block;
+    width: 100%;
+  }
+  .rs-matrix tr {
+    position: relative;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .rs-matrix th[scope="row"],
+  .rs-matrix td {
+    border: 0;
+    padding: 3px 10px;
+    overflow-wrap: anywhere;
+  }
+  .rs-matrix th[scope="row"] {
+    padding-right: 72px;
+  }
+  .rs-matrix td[data-label] {
+    display: grid;
+    grid-template-columns: 76px minmax(0, 1fr);
+    gap: 8px;
+  }
+  .rs-matrix td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .rs-matrix td.rs-apply {
+    position: absolute;
+    top: 6px;
+    right: 0;
+    width: auto;
+  }
+}
+@media (max-width: 760px) {
+  .rs-matrix td[data-label] > * {
+    justify-self: start;
+  }
+}

@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -56,9 +57,15 @@ type Credential struct {
 	// the subscription). Listing only the locations in use keeps catalog
 	// reads fast.
 	Locations []string `json:"locations,omitempty"`
-	// VMSizes offered (default DefaultVMSizes).
+	// VMSizes is an optional allow-list of VM sizes (exact names). Empty:
+	// the catalog lists every size of the location (catalog v2); the
+	// legacy single-response catalog then offers DefaultVMSizes. Deprecated
+	// (ST2 gap): the engine strips it before calling the adapter and moves
+	// it to the account's allowed_sizes.
 	VMSizes []string `json:"vm_sizes,omitempty"`
-	// DiskSKU is the OS disk type: Premium_LRS (default) or StandardSSD_LRS.
+	// DiskSKU is the OS disk type: Premium_LRS (default), StandardSSD_LRS
+	// or Standard_LRS (Standard HDD). Set in the console credential form
+	// (Cloud > Accounts), like VMSizes and PublicIP.
 	DiskSKU string `json:"disk_sku,omitempty"`
 	// PublicIP gives each server a Standard static public IPv4 address
 	// (default true; its list price is included in size prices). Without
@@ -71,8 +78,38 @@ type Credential struct {
 
 func (c Credential) publicIP() bool { return c.PublicIP == nil || *c.PublicIP }
 
-// DefaultVMSizes are the sizes offered when the credential file names
-// none: burstable, general-purpose and compute families, x64 and Arm64.
+// legacySizes are the sizes the v1 Catalog offers: the allow-list, else
+// DefaultVMSizes.
+func (c Credential) legacySizes() []string {
+	if len(c.VMSizes) > 0 {
+		return c.VMSizes
+	}
+	return DefaultVMSizes
+}
+
+// allowsSize reports whether the vm_sizes allow-list (empty: all) holds
+// size.
+func (c Credential) allowsSize(size string) bool {
+	if len(c.VMSizes) == 0 {
+		return true
+	}
+	for _, s := range c.VMSizes {
+		if strings.EqualFold(s, size) {
+			return true
+		}
+	}
+	return false
+}
+
+// allowsLocation reports whether the locations limit (empty: all) holds
+// location.
+func (c Credential) allowsLocation(location string) bool {
+	return len(c.Locations) == 0 || slices.Contains(c.Locations, location)
+}
+
+// DefaultVMSizes are the sizes the legacy single-response catalog (v1
+// Catalog) offers when the credential file names none. Catalog v2 lists
+// every size and does not use them.
 var DefaultVMSizes = []string{
 	"Standard_B2s", "Standard_B2ms", "Standard_B4ms",
 	"Standard_D2s_v5", "Standard_D4s_v5", "Standard_D8s_v5",
@@ -89,6 +126,7 @@ const AdminUsername = "eridianadmin"
 const (
 	DiskPremium     = "Premium_LRS"
 	DiskStandardSSD = "StandardSSD_LRS"
+	DiskStandardHDD = "Standard_LRS"
 )
 
 // Options configures the adapter. Zero values are production defaults.
@@ -115,8 +153,11 @@ type Options struct {
 	// RollbackTimeout bounds deleting the resources of a failed create
 	// (default 3m).
 	RollbackTimeout time.Duration
-	// Concurrency bounds locations read at once (default 4).
-	Concurrency int
+	// Concurrency bounds locations read at once by the v1 catalog
+	// (default 4); ImageConcurrency the image listing requests of one
+	// location (default 8).
+	Concurrency      int
+	ImageConcurrency int
 	// GenerateKey makes the throwaway SSH key (tests use a fixed one).
 	GenerateKey func() (ssh.PublicKey, error)
 }
@@ -179,6 +220,9 @@ func New(opts Options) *Provider {
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 4
 	}
+	if opts.ImageConcurrency <= 0 {
+		opts.ImageConcurrency = 8
+	}
 	if opts.GenerateKey == nil {
 		opts.GenerateKey = throwawayKey
 	}
@@ -205,47 +249,46 @@ var (
 
 func parseCredential(cred cloud.Credential) (Credential, error) {
 	var c Credential
-	bad := func(why string) (Credential, error) {
-		return c, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure credential %s: %s", cred.Ref, why))
+	bad := func(field, why string) (Credential, error) {
+		return c, cloud.CredentialError(apiv1.CloudAzure, cred.Ref, field, why)
 	}
 	if err := json.Unmarshal(cred.Data, &c); err != nil {
-		return bad("not a JSON object with tenant_id, client_id, client_secret and resource_group")
+		return bad("", "not a JSON object with tenant_id, client_id, client_secret and resource_group")
 	}
+	// Domains are case-insensitive (Contoso.onmicrosoft.com); GUIDs too.
+	c.TenantID = strings.ToLower(strings.TrimSpace(c.TenantID))
 	switch {
 	case !tenantRe.MatchString(c.TenantID):
-		return bad("tenant_id missing or malformed (directory GUID or domain)")
+		return bad("tenant_id", "tenant_id missing or malformed (directory GUID or domain)")
 	case !guidRe.MatchString(c.ClientID):
-		return bad("client_id missing or malformed (application GUID)")
+		return bad("client_id", "client_id missing or malformed (application GUID)")
 	case len(c.ClientSecret) < 8 || strings.ContainsAny(c.ClientSecret, "\r\n"):
-		return bad("client_secret missing or malformed")
+		return bad("client_secret", "client_secret missing or malformed")
 	case c.SubscriptionID != "" && !guidRe.MatchString(c.SubscriptionID):
-		return bad("subscription_id is not a GUID")
+		return bad("subscription_id", "subscription_id is not a GUID")
 	case !rgRe.MatchString(c.ResourceGroup):
-		return bad("resource_group missing or not a resource group name")
+		return bad("resource_group", "resource_group missing or not a resource group name")
 	}
 	for _, l := range c.Locations {
 		if !locationRe.MatchString(l) {
-			return bad(fmt.Sprintf("locations: %q is not a location name (for example westeurope)", l))
+			return bad("locations", fmt.Sprintf("locations: %q is not an Azure location name (lowercase letters and digits, no spaces or hyphens, for example westeurope)", l))
 		}
 	}
 	for _, s := range c.VMSizes {
 		if !vmSizeRe.MatchString(s) {
-			return bad(fmt.Sprintf("vm_sizes: %q is not a VM size (for example Standard_D2s_v5)", s))
+			return bad("vm_sizes", fmt.Sprintf("vm_sizes: %q is not a VM size (for example Standard_D2s_v5)", s))
 		}
-	}
-	if len(c.VMSizes) == 0 {
-		c.VMSizes = DefaultVMSizes
 	}
 	switch c.DiskSKU {
 	case "":
 		c.DiskSKU = DiskPremium
-	case DiskPremium, DiskStandardSSD:
+	case DiskPremium, DiskStandardSSD, DiskStandardHDD:
 	default:
-		return bad("disk_sku must be Premium_LRS or StandardSSD_LRS")
+		return bad("disk_sku", "disk_sku must be Premium_LRS, StandardSSD_LRS or Standard_LRS")
 	}
 	if c.SSHPublicKey != "" {
 		if _, _, _, _, err := ssh.ParseAuthorizedKey([]byte(c.SSHPublicKey)); err != nil {
-			return bad("ssh_public_key is not an OpenSSH public key")
+			return bad("ssh_public_key", "ssh_public_key is not an OpenSSH public key")
 		}
 	}
 	c.SubscriptionID = strings.ToLower(c.SubscriptionID)
@@ -279,13 +322,13 @@ func (p *Provider) session(ctx context.Context, cred cloud.Credential) (*session
 		}
 		_, err := s.do(ctx, http.MethodGet, "/subscriptions/"+c.SubscriptionID, url.Values{"api-version": {subscriptionsVersion}}, nil, &out)
 		if statusOf(err) == http.StatusNotFound || codeOf(err) == "SubscriptionNotFound" {
-			return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure: subscription %s not found or not visible to this service principal", c.SubscriptionID))
+			return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure: subscription %s not found or not visible to this service principal", c.SubscriptionID).WithField("data.subscription_id"))
 		}
 		if err != nil {
 			return nil, classify(err)
 		}
 		if !strings.EqualFold(out.State, "Enabled") {
-			return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure: subscription %s is %s, not Enabled", c.SubscriptionID, out.State))
+			return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition, "azure: subscription %s is %s, not Enabled", c.SubscriptionID, out.State).WithField("data.subscription_id"))
 		}
 		s.sub = c.SubscriptionID
 	} else {
@@ -308,11 +351,11 @@ func (p *Provider) session(ctx context.Context, cred cloud.Credential) (*session
 		case 1:
 			s.sub = enabled[0]
 		case 0:
-			return nil, cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "azure: the service principal sees no enabled subscription; grant it a role on one"))
+			return nil, cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "azure: the service principal sees no enabled subscription; grant it a role on one").WithField("data.subscription_id"))
 		default:
 			shown := enabled[:min(len(enabled), 5)]
 			return nil, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition,
-				"azure: the service principal sees %d enabled subscriptions (%s); set subscription_id in the credential file", len(enabled), strings.Join(shown, ", ")))
+				"azure: the service principal sees %d enabled subscriptions (%s); enter the subscription ID to use", len(enabled), strings.Join(shown, ", ")).WithField("data.subscription_id"))
 		}
 	}
 	p.mu.Lock()
@@ -336,20 +379,66 @@ const (
 	vmType   = "/providers/Microsoft.Compute/virtualMachines/"
 	nicType  = "/providers/Microsoft.Network/networkInterfaces/"
 	pipType  = "/providers/Microsoft.Network/publicIPAddresses/"
+	nsgType  = "/providers/Microsoft.Network/networkSecurityGroups/"
 	diskType = "/providers/Microsoft.Compute/disks/"
 	depType  = "/providers/Microsoft.Resources/deployments/"
 	extName  = "eridian-bootstrap"
 )
 
 // instanceName maps the engine token ("<cprv_…>-<index>[-g<gen>]") to the
-// server's resource name: deployment and VM share it; the NIC, public IP
-// and OS disk add -nic, -ip and -osdisk.
+// server's resource name: deployment and VM share it; the NIC, public IP,
+// network security group and OS disk add -nic, -ip, -nsg and -osdisk.
 func instanceName(token string) (string, bool) {
 	if !tokenRe.MatchString(token) {
 		return "", false
 	}
 	n := "mrd-" + strings.ToLower(strings.ReplaceAll(token, "_", "-"))
 	return n, instanceRe.MatchString(n)
+}
+
+// rolePorts are the inbound TCP ports each node role listens on by default
+// (docs/operator-guide.md "Ports"): peer transfers, lookup, edge.
+var rolePorts = []struct {
+	role apiv1.Role
+	port int
+	name string
+}{{apiv1.RoleAgent, 7401, "eridian-peer"}, {apiv1.RoleLookup, 7402, "eridian-lookup"}, {apiv1.RoleEdge, 7403, "eridian-edge"}}
+
+// RolePorts returns the inbound ports a server with roles needs (agent
+// when roles is empty).
+func RolePorts(roles []apiv1.Role) []int {
+	if len(roles) == 0 {
+		roles = []apiv1.Role{apiv1.RoleAgent}
+	}
+	var out []int
+	for _, rp := range rolePorts {
+		if slices.Contains(roles, rp.role) {
+			out = append(out, rp.port)
+		}
+	}
+	return out
+}
+
+// securityRules allow the roles' ports from anywhere (peers and clients
+// may be anywhere); everything else inbound from the internet stays
+// denied by Azure's default rules.
+func securityRules(roles []apiv1.Role) []any {
+	if len(roles) == 0 {
+		roles = []apiv1.Role{apiv1.RoleAgent}
+	}
+	out := []any{}
+	for i, rp := range rolePorts {
+		if !slices.Contains(roles, rp.role) {
+			continue
+		}
+		out = append(out, map[string]any{"name": rp.name, "properties": map[string]any{
+			"description": fmt.Sprintf("Eridian %s (TCP %d)", rp.role, rp.port),
+			"priority":    1000 + 10*i, "direction": "Inbound", "access": "Allow", "protocol": "Tcp",
+			"sourceAddressPrefix": "*", "sourcePortRange": "*", "destinationAddressPrefix": "*",
+			"destinationPortRange": fmt.Sprint(rp.port),
+		}})
+	}
+	return out
 }
 
 // ---- Validate ----
@@ -364,18 +453,48 @@ var (
 		"Microsoft.Compute/disks/read", "Microsoft.Compute/disks/write", "Microsoft.Compute/disks/delete",
 		"Microsoft.Network/networkInterfaces/read", "Microsoft.Network/networkInterfaces/write",
 		"Microsoft.Network/networkInterfaces/delete", "Microsoft.Network/networkInterfaces/join/action",
+		// The per-server inbound firewall (network security group on the NIC).
+		"Microsoft.Network/networkSecurityGroups/read", "Microsoft.Network/networkSecurityGroups/write",
+		"Microsoft.Network/networkSecurityGroups/delete", "Microsoft.Network/networkSecurityGroups/join/action",
 	}
 	publicIPActions = []string{
 		"Microsoft.Network/publicIPAddresses/read", "Microsoft.Network/publicIPAddresses/write",
 		"Microsoft.Network/publicIPAddresses/delete", "Microsoft.Network/publicIPAddresses/join/action",
 	}
 	subscriptionActions = []string{
+		"Microsoft.Resources/subscriptions/locations/read",
 		"Microsoft.Compute/skus/read", "Microsoft.Compute/images/read",
+		"Microsoft.Compute/galleries/read", "Microsoft.Compute/galleries/images/read", "Microsoft.Compute/galleries/images/versions/read",
+		"Microsoft.Compute/locations/publishers/artifacttypes/offers/read",
+		"Microsoft.Compute/locations/publishers/artifacttypes/offers/skus/read",
 		"Microsoft.Compute/locations/publishers/artifacttypes/offers/skus/versions/read",
+		// Polling the asynchronous deletes (VM/NIC/IP/NSG, disk, deployment).
+		"Microsoft.Compute/locations/operations/read", "Microsoft.Compute/locations/diskOperations/read",
+		"Microsoft.Network/locations/operations/read", "Microsoft.Resources/subscriptions/operationresults/read",
+		// Reading whether marketplace plan terms are accepted (Rocky, Alma).
+		"Microsoft.MarketplaceOrdering/offerTypes/publishers/offers/plans/agreements/read",
 		"Microsoft.Network/virtualNetworks/read",
 	}
 	joinSubnet = "Microsoft.Network/virtualNetworks/subnets/join/action"
+	// readGroup and listSubscriptions are needed before Validate can read
+	// effective permissions (it fails without them, so they are never
+	// reported as missing).
+	readGroup         = "Microsoft.Resources/subscriptions/resourceGroups/read"
+	listSubscriptions = "Microsoft.Resources/subscriptions/read"
 )
+
+// RequiredPermissions lists every Azure action the adapter needs: the
+// resource group role's actions (including public IP addresses), then the
+// subscription reader's actions and joining subnets. The console guide's
+// list and role JSON are checked against it
+// (web/src/cloud/guides/permissions.json).
+func RequiredPermissions() []string {
+	out := append([]string{readGroup}, groupActions...)
+	out = append(out, publicIPActions...)
+	out = append(out, listSubscriptions)
+	out = append(out, subscriptionActions...)
+	return append(out, joinSubnet)
+}
 
 type permission struct {
 	Actions    []string `json:"actions"`
@@ -455,7 +574,7 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 	_, err = s.do(ctx, http.MethodGet, s.rgPath(), url.Values{"api-version": {resourcesVersion}}, nil, &rg)
 	if statusOf(err) == http.StatusNotFound {
 		return cloud.Access{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition,
-			"azure: resource group %s not found in subscription %s; create it or fix resource_group", s.cred.ResourceGroup, s.sub))
+			"azure: resource group %s not found in subscription %s; create it or fix resource_group", s.cred.ResourceGroup, s.sub).WithField("data.resource_group"))
 	}
 	if err != nil {
 		return cloud.Access{}, classify(err)
@@ -483,7 +602,15 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 			acc.Missing = append(acc.Missing, a+" on subscription")
 		}
 	}
-	// Joining a subnet is checked where the virtual networks live.
+	// Listed locations must exist (bound to the locations field).
+	if len(s.cred.Locations) > 0 {
+		if _, _, err := s.locations(ctx); err != nil {
+			return cloud.Access{}, classify(err)
+		}
+	}
+	// Servers join an existing subnet: at least one must be usable, and
+	// joining is checked where the virtual networks live (any resource
+	// group of the subscription, not only the servers' group).
 	if allowed(subPerms, "Microsoft.Network/virtualNetworks/read") {
 		vnets, err := s.vnets(ctx)
 		if err != nil {
@@ -491,7 +618,14 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 		}
 		groups := map[string]bool{}
 		for _, v := range vnets {
-			groups[strings.ToLower(v.group)] = true
+			if len(v.subnets) > 0 && s.cred.allowsLocation(strings.ToLower(v.location)) {
+				groups[strings.ToLower(v.group)] = true
+			}
+		}
+		if len(groups) == 0 {
+			acc.Missing = append(acc.Missing, noSubnetItem)
+			acc.Help = append(acc.Help, apiv1.CloudAccessHelp{Item: noSubnetItem, Text: VNetHowTo, URL: vnetDocsURL})
+			return acc, nil
 		}
 		join := allowed(subPerms, joinSubnet)
 		names := make([]string, 0, len(groups))
@@ -509,12 +643,26 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 			}
 			join = allowed(gp, joinSubnet)
 		}
-		if len(names) > 0 && !join {
-			acc.Missing = append(acc.Missing, joinSubnet+" on any virtual network")
+		if !join {
+			item := joinSubnet + " on any virtual network"
+			acc.Missing = append(acc.Missing, item)
+			acc.Help = append(acc.Help, apiv1.CloudAccessHelp{Item: item, Text: "Assign the subscription role (or Network Contributor) on the resource group of the virtual network servers join: " +
+				strings.Join(names[:min(len(names), 5)], ", ") + "."})
 		}
 	}
 	return acc, nil
 }
+
+// The check's entry and hint when no virtual network has a usable subnet.
+const (
+	noSubnetItem = "a usable subnet: no virtual network in this subscription has a subnet servers can join"
+	// VNetHowTo is the how-to-create-a-virtual-network hint (also shown by
+	// the console for locations without a subnet).
+	VNetHowTo = "Create a virtual network with a subnet in each location servers will run in (Azure-reserved and delegated subnets do not count), " +
+		"for example: az network vnet create -g <group> -n eridian-vnet -l <location> --address-prefixes 10.42.0.0/16 " +
+		"--subnet-name servers --subnet-prefixes 10.42.0.0/24. It may live in another resource group; grant the subscription role there."
+	vnetDocsURL = "https://learn.microsoft.com/azure/virtual-network/quick-create-cli"
+)
 
 // ---- catalog references ----
 
@@ -547,34 +695,6 @@ func parseSize(id string) (sizeRef, bool) {
 	return sizeRef{Size: sz, Location: rest, OS: os}, true
 }
 
-// imageRef is a catalog image ID: a marketplace URN
-// "<publisher>:<offer>:<sku>:<version>" or "image:<resource group>:<name>"
-// for a managed image tagged eridian-image.
-type imageRef struct {
-	Publisher, Offer, SKU, Version string
-	Group, Name                    string // managed image
-}
-
-var urnPartRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-
-func parseImage(id string) (imageRef, bool) {
-	parts := strings.Split(id, ":")
-	switch {
-	case len(parts) == 3 && parts[0] == "image" && rgRe.MatchString(parts[1]) && nameRe.MatchString(parts[2]):
-		return imageRef{Group: parts[1], Name: parts[2]}, true
-	case len(parts) == 4:
-		for _, x := range parts {
-			if !urnPartRe.MatchString(x) {
-				return imageRef{}, false
-			}
-		}
-		return imageRef{Publisher: parts[0], Offer: parts[1], SKU: parts[2], Version: parts[3]}, true
-	}
-	return imageRef{}, false
-}
-
-func (r imageRef) managed() bool { return r.Name != "" }
-
 // networkRef is a catalog network ID: "<resource group>:<vnet>:<subnet>".
 type networkRef struct {
 	Group, VNet, Subnet string
@@ -599,94 +719,6 @@ func invalid(field, format string, a ...any) error {
 }
 
 // ---- Create ----
-
-// imageInfo is what Create needs to know about an image.
-type imageInfo struct {
-	os, arch string
-	minGiB   int
-	ref      map[string]any // ARM imageReference
-}
-
-// image resolves a catalog image in location: the marketplace version
-// ("latest" = newest) or the managed image.
-func (s *session) image(ctx context.Context, location string, r imageRef) (imageInfo, error) {
-	if r.managed() {
-		var im struct {
-			ID         string `json:"id"`
-			Location   string `json:"location"`
-			Tags       map[string]string
-			Properties struct {
-				StorageProfile struct {
-					OSDisk struct {
-						OSType     string `json:"osType"`
-						DiskSizeGB int    `json:"diskSizeGB"`
-					} `json:"osDisk"`
-				} `json:"storageProfile"`
-			} `json:"properties"`
-		}
-		_, err := s.do(ctx, http.MethodGet, "/subscriptions/"+s.sub+"/resourceGroups/"+url.PathEscape(r.Group)+"/providers/Microsoft.Compute/images/"+url.PathEscape(r.Name),
-			url.Values{"api-version": {computeVersion}}, nil, &im)
-		if statusOf(err) == http.StatusNotFound {
-			return imageInfo{}, invalid("image", "azure: image %s not found in resource group %s", r.Name, r.Group)
-		}
-		if err != nil {
-			return imageInfo{}, classify(err)
-		}
-		if !strings.EqualFold(im.Location, location) {
-			return imageInfo{}, invalid("image", "azure: image %s is in %s, not %s", r.Name, im.Location, location)
-		}
-		return imageInfo{os: strings.ToLower(im.Properties.StorageProfile.OSDisk.OSType), arch: managedArch(im.Tags),
-			minGiB: max(im.Properties.StorageProfile.OSDisk.DiskSizeGB, diskMinGiB), ref: map[string]any{"id": im.ID}}, nil
-	}
-	base := "/subscriptions/" + s.sub + "/providers/Microsoft.Compute/locations/" + location + "/publishers/" + url.PathEscape(r.Publisher) +
-		"/artifacttypes/vmimage/offers/" + url.PathEscape(r.Offer) + "/skus/" + url.PathEscape(r.SKU) + "/versions"
-	version := r.Version
-	if strings.EqualFold(version, "latest") {
-		v, err := s.latestVersion(ctx, base)
-		if err != nil {
-			return imageInfo{}, classify(err)
-		}
-		if v == "" {
-			return imageInfo{}, invalid("image", "azure: image %s:%s:%s is not offered in %s", r.Publisher, r.Offer, r.SKU, location)
-		}
-		version = v
-	}
-	var v struct {
-		Properties struct {
-			OSDiskImage struct {
-				OS     string `json:"operatingSystem"`
-				SizeGB int    `json:"sizeInGb"`
-			} `json:"osDiskImage"`
-			Architecture string `json:"architecture"`
-		} `json:"properties"`
-	}
-	_, err := s.do(ctx, http.MethodGet, base+"/"+url.PathEscape(version), url.Values{"api-version": {computeVersion}}, nil, &v)
-	if statusOf(err) == http.StatusNotFound {
-		return imageInfo{}, invalid("image", "azure: image %s:%s:%s:%s is not offered in %s", r.Publisher, r.Offer, r.SKU, r.Version, location)
-	}
-	if err != nil {
-		return imageInfo{}, classify(err)
-	}
-	return imageInfo{os: strings.ToLower(v.Properties.OSDiskImage.OS), arch: armArch(v.Properties.Architecture),
-		minGiB: max(v.Properties.OSDiskImage.SizeGB, diskMinGiB),
-		ref:    map[string]any{"publisher": r.Publisher, "offer": r.Offer, "sku": r.SKU, "version": r.Version}}, nil
-}
-
-// latestVersion returns the newest version name under a marketplace SKU
-// ("" when the SKU is not offered there).
-func (s *session) latestVersion(ctx context.Context, base string) (string, error) {
-	var vs []struct {
-		Name string `json:"name"`
-	}
-	_, err := s.do(ctx, http.MethodGet, base, url.Values{"api-version": {computeVersion}, "$top": {"1"}, "$orderby": {"name desc"}}, nil, &vs)
-	if statusOf(err) == http.StatusNotFound {
-		return "", nil
-	}
-	if err != nil || len(vs) == 0 {
-		return "", err
-	}
-	return vs[0].Name, nil
-}
 
 func armArch(a string) string {
 	if strings.EqualFold(a, "Arm64") {
@@ -791,6 +823,14 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	if req.DiskGiB < im.minGiB {
 		return cloud.Instance{}, invalid("disk_gib", "azure: image %s needs an OS disk of at least %d GiB", req.Image, im.minGiB)
 	}
+	if im.plan != nil {
+		// Marketplace plan images (Rocky, Alma ...) deploy only once the
+		// subscription accepted their terms; an unreadable answer is left to
+		// Resource Manager's own check.
+		if ok, err := s.termsAccepted(ctx, *im.plan); err == nil && !ok {
+			return cloud.Instance{}, invalid("image", "azure: image %s needs its marketplace terms accepted first: %s", req.Image, TermsCommand(*im.plan))
+		}
+	}
 	if err := s.checkSubnet(ctx, nw, req.Region); err != nil {
 		return cloud.Instance{}, err
 	}
@@ -838,8 +878,8 @@ func (s *session) checkSubnet(ctx context.Context, n networkRef, location string
 			} `json:"subnets"`
 		} `json:"properties"`
 	}
-	_, err := s.do(ctx, http.MethodGet, "/subscriptions/"+s.sub+"/resourceGroups/"+url.PathEscape(n.Group)+"/providers/Microsoft.Network/virtualNetworks/"+url.PathEscape(n.VNet),
-		url.Values{"api-version": {networkVersion}}, nil, &v)
+	vnetPath := "/subscriptions/" + s.sub + "/resourceGroups/" + url.PathEscape(n.Group) + "/providers/Microsoft.Network/virtualNetworks/" + url.PathEscape(n.VNet)
+	_, err := s.do(ctx, http.MethodGet, vnetPath, url.Values{"api-version": {networkVersion}}, nil, &v)
 	if statusOf(err) == http.StatusNotFound {
 		return invalid("network", "azure: virtual network %s not found in resource group %s", n.VNet, n.Group)
 	}
@@ -849,12 +889,25 @@ func (s *session) checkSubnet(ctx context.Context, n networkRef, location string
 	if !strings.EqualFold(v.Location, location) {
 		return invalid("network", "azure: virtual network %s is in %s, not %s", n.VNet, v.Location, location)
 	}
+	found := false
 	for _, sn := range v.Properties.Subnets {
-		if strings.EqualFold(sn.Name, n.Subnet) {
-			return nil
-		}
+		found = found || strings.EqualFold(sn.Name, n.Subnet)
 	}
-	return invalid("network", "azure: subnet %s not found in virtual network %s", n.Subnet, n.VNet)
+	if !found {
+		return invalid("network", "azure: subnet %s not found in virtual network %s", n.Subnet, n.VNet)
+	}
+	// The chosen network may live in another resource group: joining it
+	// needs subnets/join/action there (effective permissions on the vnet).
+	perms, err := s.permissions(ctx, vnetPath)
+	if err != nil {
+		return classify(err)
+	}
+	if !allowed(perms, joinSubnet) {
+		return cloud.Permanent(apiv1.Errorf(apiv1.CodePermissionDenied,
+			"azure: the service principal may not join subnets of virtual network %s in resource group %s (%s); assign the subscription role, or Network Contributor, on that resource group",
+			n.VNet, n.Group, joinSubnet).WithField("network"))
+	}
+	return nil
 }
 
 // windowsCommand runs the custom data script once (Azure writes custom
@@ -891,8 +944,15 @@ func (p *Provider) deploymentBody(s *session, name string, req cloud.CreateReque
 	nicID := s.rgID() + nicType + name + "-nic"
 	pipID := s.rgID() + pipType + name + "-ip"
 	ipConfig := map[string]any{"subnet": map[string]any{"id": s.subnetID(nw)}, "privateIPAllocationMethod": "Dynamic"}
-	var resources []any
-	nicDeps := []string{}
+	nsgID := s.rgID() + nsgType + name + "-nsg"
+	// The managed inbound firewall: a network security group per server on
+	// its NIC allowing the ports of its roles (deleted with the server).
+	resources := []any{map[string]any{
+		"type": "Microsoft.Network/networkSecurityGroups", "apiVersion": networkVersion, "name": name + "-nsg",
+		"location": req.Region, "tags": tags,
+		"properties": map[string]any{"securityRules": securityRules(req.Bootstrap.Roles)},
+	}}
+	nicDeps := []string{nsgID}
 	if s.cred.publicIP() {
 		resources = append(resources, map[string]any{
 			"type": "Microsoft.Network/publicIPAddresses", "apiVersion": networkVersion, "name": name + "-ip",
@@ -905,7 +965,8 @@ func (p *Provider) deploymentBody(s *session, name string, req cloud.CreateReque
 	resources = append(resources, map[string]any{
 		"type": "Microsoft.Network/networkInterfaces", "apiVersion": networkVersion, "name": name + "-nic",
 		"location": req.Region, "tags": tags, "dependsOn": nicDeps,
-		"properties": map[string]any{"ipConfigurations": []any{map[string]any{"name": "ipconfig1", "properties": ipConfig}}},
+		"properties": map[string]any{"networkSecurityGroup": map[string]any{"id": nsgID},
+			"ipConfigurations": []any{map[string]any{"name": "ipconfig1", "properties": ipConfig}}},
 	})
 	osProfile := map[string]any{
 		"computerName": computerName(name, req.Name, size.OS), "adminUsername": AdminUsername,
@@ -934,7 +995,7 @@ func (p *Provider) deploymentBody(s *session, name string, req cloud.CreateReque
 		osProfile["linuxConfiguration"] = map[string]any{"disablePasswordAuthentication": true,
 			"ssh": map[string]any{"publicKeys": []any{map[string]any{"path": "/home/" + AdminUsername + "/.ssh/authorized_keys", "keyData": key}}}}
 	}
-	resources = append(resources, map[string]any{
+	vm := map[string]any{
 		"type": "Microsoft.Compute/virtualMachines", "apiVersion": computeVersion, "name": name,
 		"location": req.Region, "tags": tags, "dependsOn": []string{nicID},
 		"properties": map[string]any{
@@ -948,7 +1009,12 @@ func (p *Provider) deploymentBody(s *session, name string, req cloud.CreateReque
 			"networkProfile": map[string]any{"networkInterfaces": []any{map[string]any{"id": nicID,
 				"properties": map[string]any{"primary": true, "deleteOption": "Delete"}}}},
 		},
-	})
+	}
+	if im.plan != nil {
+		// Marketplace plan images need the plan on the VM.
+		vm["plan"] = map[string]any{"name": im.plan.Name, "product": im.plan.Product, "publisher": im.plan.Publisher}
+	}
+	resources = append(resources, vm)
 	if size.OS == "windows" {
 		resources = append(resources, map[string]any{
 			"type": "Microsoft.Compute/virtualMachines/extensions", "apiVersion": computeVersion, "name": name + "/" + extName,
@@ -1209,6 +1275,8 @@ func (p *Provider) remove(ctx context.Context, s *session, name string) error {
 		{s.rgPath() + vmType + name, computeVersion},
 		{s.rgPath() + nicType + name + "-nic", networkVersion},
 		{s.rgPath() + pipType + name + "-ip", networkVersion},
+		// After the NIC: a security group still attached cannot be deleted.
+		{s.rgPath() + nsgType + name + "-nsg", networkVersion},
 		{s.rgPath() + diskType + name + "-osdisk", computeVersion},
 		{s.rgPath() + depType + name, resourcesVersion},
 	}

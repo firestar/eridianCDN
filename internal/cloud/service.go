@@ -1,12 +1,15 @@
 package cloud
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,6 +46,12 @@ var systemActor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "cloud"}
 // Options configure the Service.
 type Options struct {
 	Logger *slog.Logger
+	// Live returns the current controller.cloud from the runtime settings
+	// (card ST2; clustersettings.Service.Cloud). nil: the cfg given to New.
+	Live func() *config.Cloud
+	// Feed offers packages from the signed release feed (card ST2; nil:
+	// custom packages only).
+	Feed *ReleaseFeed
 	// Providers are the compiled-in adapters (cards 31-33; fakes in
 	// tests and fixtures).
 	Providers []Provider
@@ -67,6 +76,13 @@ type Options struct {
 	// Secrets stores credentials entered in the console (kinds
 	// cloud.aws|azure|gcp are registered by New; nil: only config refs).
 	Secrets *secrets.Service
+	// Now is the clock for catalog and price caches (tests; nil: time.Now).
+	Now func() time.Time
+	// PriceTimeout bounds one background price fetch (default 5 minutes).
+	PriceTimeout time.Duration
+	// EstimatePriceWait is how long an estimate waits for prices that are
+	// still loading before it reports price_loading (default 20 seconds).
+	EstimatePriceWait time.Duration
 }
 
 // NodeSetup applies placement and share assignments to a newly enrolled
@@ -87,6 +103,7 @@ type Service struct {
 	log       *slog.Logger
 	providers map[apiv1.CloudProvider]Provider
 	wake      chan struct{}
+	cat       *catalogCache // catalog v2 regions, offers, prices
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // provision ID -> attempt cancel
@@ -110,7 +127,7 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 	if opts.CallTimeout <= 0 {
 		opts.CallTimeout = DefaultCallTimeout
 	}
-	s := &Service{src: src, en: en, opts: opts, log: opts.Logger, wake: make(chan struct{}, 1),
+	s := &Service{src: src, en: en, opts: opts, log: opts.Logger, wake: make(chan struct{}, 1), cat: newCatalogCache(),
 		providers: map[apiv1.CloudProvider]Provider{}, running: map[string]context.CancelFunc{}}
 	s.idle = sync.NewCond(&s.mu)
 	if cfg != nil {
@@ -128,9 +145,19 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 // Name implements lifecycle.Service.
 func (s *Service) Name() string { return "controller.cloud" }
 
+// conf is the live controller.cloud.
+func (s *Service) conf() *config.Cloud {
+	if s.opts.Live != nil {
+		if c := s.opts.Live(); c != nil {
+			return c
+		}
+	}
+	return &s.cfg
+}
+
 func (s *Service) concurrency() int {
-	if s.cfg.Concurrency > 0 {
-		return s.cfg.Concurrency
+	if c := s.conf().Concurrency; c > 0 {
+		return min(c, config.MaxCloudConcurrency)
 	}
 	return config.DefaultCloudConcurrency
 }
@@ -139,8 +166,8 @@ func (s *Service) enrollTimeout() time.Duration {
 	switch {
 	case s.opts.EnrollTimeout > 0:
 		return s.opts.EnrollTimeout
-	case s.cfg.EnrollTimeout > 0:
-		return time.Duration(s.cfg.EnrollTimeout)
+	case s.conf().EnrollTimeout > 0:
+		return time.Duration(s.conf().EnrollTimeout)
 	}
 	return config.DefaultCloudEnrollTimeout
 }
@@ -154,13 +181,26 @@ func (s *Service) Run(ctx context.Context) error {
 	case <-ctx.Done():
 		return nil
 	}
+	// One-time move of credential allow-lists into account settings.
+	if n, err := s.MigrateLegacyAllowLists(ctx); err != nil {
+		s.log.Warn("move cloud allow-lists out of credentials failed", "err", err)
+	} else if n > 0 {
+		s.log.Info("moved cloud allow-lists out of credentials", "accounts", n)
+	}
 	select {
 	case <-s.en.Ready():
 	case <-ctx.Done():
 		return nil
 	}
+	// The pool is sized for the maximum; workers above the live
+	// concurrency idle, so a settings change resizes it at once (running
+	// attempts finish).
 	var wg sync.WaitGroup
-	for i := range s.concurrency() {
+	n := config.MaxCloudConcurrency
+	if s.opts.Live == nil {
+		n = s.concurrency()
+	}
+	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -204,12 +244,24 @@ func precondition(reason, format string, a ...any) *apiv1.Error {
 
 // ---- credentials and providers ----
 
-// readCredential reads the account's credential file: the config-declared
+// readCredential reads the account's credential for the adapter, without
+// the legacy size allow-list (instance_types, vm_sizes, machine_types):
+// the account's allowed_sizes is the allow-list (ST2 gap; moved by
+// MigrateLegacyAllowLists).
+func (s *Service) readCredential(a apiv1.CloudAccount) (Credential, error) {
+	c, err := s.readRawCredential(a)
+	if err == nil {
+		c.Data = withoutLegacySizes(a.Provider, c.Data)
+	}
+	return c, err
+}
+
+// readRawCredential reads the account's credential file: the config-declared
 // one when controller.cloud.credentials has the ref, else the one stored
 // from the console. On Unix it must not be accessible by group or others.
-func (s *Service) readCredential(a apiv1.CloudAccount) (Credential, error) {
+func (s *Service) readRawCredential(a apiv1.CloudAccount) (Credential, error) {
 	name, provider, file := a.CredentialRef, apiv1.CloudProvider(""), ""
-	if c, ok := s.cfg.Credential(a.CredentialRef); ok {
+	if c, ok := s.conf().Credential(a.CredentialRef); ok {
 		provider, file = c.Provider, c.File
 	} else if s.opts.Secrets != nil && apiv1.ValidateID(name, apiv1.PrefixStoredCredential) == nil {
 		// Stored credential (internal/secrets): decrypted per call.
@@ -271,7 +323,7 @@ func (s *Service) Providers() []apiv1.CloudProviderInfo {
 	for p := range s.providers {
 		get(p).Available = true
 	}
-	for _, c := range s.cfg.Credentials {
+	for _, c := range s.conf().Credentials {
 		info := get(c.Provider)
 		info.CredentialRefs = append(info.CredentialRefs, c.Name)
 	}
@@ -298,7 +350,7 @@ func (s *Service) check(ctx context.Context, a apiv1.CloudAccount) apiv1.CloudAc
 
 func failedCheck(err error) apiv1.CloudAccessCheck {
 	res := apiv1.CloudAccessCheck{CheckedAt: time.Now().UTC()}
-	res.ErrorCode, res.Error = apiv1.CodeOf(err), errorMessage(err)
+	res.ErrorCode, res.Error, res.Field = apiv1.CodeOf(err), errorMessage(err), errorField(err)
 	if res.ErrorCode == apiv1.CodeInternal {
 		res.ErrorCode = apiv1.CodeUnavailable
 	}
@@ -318,19 +370,31 @@ func (s *Service) checkWith(ctx context.Context, provider apiv1.CloudProvider, c
 		return failedCheck(err)
 	}
 	res := apiv1.CloudAccessCheck{CheckedAt: time.Now().UTC()}
-	res.ProviderAccount, res.Missing = acc.ProviderAccount, acc.Missing
+	res.ProviderAccount, res.Missing, res.Help, res.Unverified = acc.ProviderAccount, acc.Missing, acc.Help, acc.Unverified
 	if len(acc.Missing) > 0 {
+		// Authentication worked; the list itself is in Missing (shown
+		// once by clients, not repeated in the message).
 		res.ErrorCode = apiv1.CodePermissionDenied
-		res.Error = "credentials lack required permissions: " + strings.Join(acc.Missing, ", ")
+		res.Error = fmt.Sprintf("the credentials reach %s but lack %d required permission(s)", cmp.Or(acc.ProviderAccount, "the provider"), len(acc.Missing))
 		return res
 	}
 	res.OK = true
 	return res
 }
 
+// checkError is the API error for a failed check (connect, reconnect).
+// It names the missing permissions so API and MCP callers see them.
 func checkError(c apiv1.CloudAccessCheck) error {
-	return apiv1.Errorf(apiv1.CodeFailedPrecondition, "access check failed: %s", c.Error).
+	msg := c.Error
+	if len(c.Missing) > 0 {
+		msg += ": " + strings.Join(c.Missing, ", ")
+	}
+	e := apiv1.Errorf(apiv1.CodeFailedPrecondition, "access check failed: %s", msg).
 		WithDetail("reason", "access_denied").WithDetail("check_code", string(c.ErrorCode))
+	if c.Field != "" {
+		e = e.WithField(c.Field)
+	}
+	return e
 }
 
 // ---- accounts ----
@@ -474,6 +538,12 @@ func (s *Service) CreateAccount(ctx context.Context, actor apiv1.Actor, req apiv
 	})
 	if err != nil {
 		return apiv1.CloudAccount{}, err
+	}
+	// A credential file still holding allow-lists: move them now.
+	if s.migrateAccount(ctx, a) {
+		if m, err := s.GetAccount(ctx, a.ID); err == nil {
+			return m, nil
+		}
 	}
 	a.CredentialSource = source
 	return a, nil
@@ -774,6 +844,7 @@ func (s *Service) catalog(ctx context.Context, a apiv1.CloudAccount) (apiv1.Clou
 	if err != nil {
 		return apiv1.CloudCatalog{}, err
 	}
+	cred.Data = withAccountSizes(a, cred.Data)
 	cctx, cancel := s.call(ctx)
 	defer cancel()
 	c, err := pr.Catalog(cctx, cred)
@@ -798,6 +869,11 @@ func (s *Service) catalog(ctx context.Context, a apiv1.CloudAccount) (apiv1.Clou
 	}
 	if c.Sizes == nil {
 		c.Sizes = []apiv1.CloudSize{}
+	}
+	// The account's allowed_sizes limits the v1 catalog too (size lists in
+	// credentials are no longer read).
+	if a.Settings != nil && len(a.Settings.AllowedSizes) > 0 {
+		c.Sizes = slices.DeleteFunc(c.Sizes, func(z apiv1.CloudSize) bool { return !a.Settings.AllowsSize(z) })
 	}
 	return c, nil
 }

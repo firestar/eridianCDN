@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,7 +20,10 @@ import (
 // StateFile is the replication state database inside <data_dir>/node.
 const StateFile = "transfer.db"
 
-const stateVersion = 3
+const stateVersion = 6
+
+// StateVersion is the replication state schema this build reads and writes.
+const StateVersion = stateVersion
 
 // stateSQL holds each schema version's statements; a database at version
 // v runs stateSQL[v:] (append only).
@@ -77,7 +82,16 @@ var stateSQL = [][]string{{
 		at_ns    INTEGER NOT NULL,
 		PRIMARY KEY (share_id, path)
 	) WITHOUT ROWID`,
-}, conflictStateSQL} // version 3: card 24 (state_conflicts.go)
+}, conflictStateSQL, // version 3: card 24 (state_conflicts.go)
+	decisionStateSQL, // version 4: PG3 decisions (state_conflicts.go)
+	catchupStateSQL,  // version 5: PG7 catch-up (catchup.go)
+	{
+		// version 6: pending.mark counts re-marks, so finishing an
+		// evaluation or transfer does not drop a path a peer inventory
+		// marked again meanwhile (done/retry match the mark read).
+		`ALTER TABLE pending ADD COLUMN mark INTEGER NOT NULL DEFAULT 0`,
+	},
+}
 
 // state is the node-local replication database: what each peer holds and
 // which paths still need work. Content never goes here.
@@ -105,6 +119,15 @@ func openState(path string) (*state, error) {
 	case v > stateVersion:
 		db.Close()
 		return nil, fmt.Errorf("transfer: state schema %d is newer than supported %d", v, stateVersion)
+	case v > 0:
+		// Upgrading existing state: keep a copy at the old schema first,
+		// so the older release can be reinstalled (node rollback in
+		// docs/backup-upgrade-recovery.md). A failed copy aborts with the
+		// schema untouched.
+		if err := preUpgradeCopy(db, path, v); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	tx, err := db.Begin()
 	if err != nil {
@@ -132,6 +155,51 @@ func openState(path string) (*state, error) {
 }
 
 func (s *state) close() error { return s.db.Close() }
+
+// PreUpgradeName is the copy of the state database at schema v written
+// before migrating it: <data_dir>/node/transfer.db.pre-upgrade-v<v>.
+func PreUpgradeName(path string, v int) string {
+	return fmt.Sprintf("%s.pre-upgrade-v%d", path, v)
+}
+
+// preUpgradeCopy writes a consistent copy of db (schema v) next to path
+// with VACUUM INTO (one read snapshot, no WAL), replacing an earlier copy
+// of the same schema only once the new one is complete and synced.
+func preUpgradeCopy(db *sql.DB, path string, v int) (err error) {
+	dst := PreUpgradeName(path, v)
+	tmp := dst + ".tmp"
+	os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("transfer: pre-upgrade copy of state schema %d: %w", v, err)
+	}
+	f.Close()
+	defer func() {
+		if err != nil {
+			os.Remove(tmp)
+			err = fmt.Errorf("transfer: pre-upgrade copy of state schema %d failed; state left at schema %d: %w", v, v, err)
+		}
+	}()
+	if _, err := db.Exec(`VACUUM INTO ?`, tmp); err != nil {
+		return err
+	}
+	if f, err = os.OpenFile(tmp, os.O_RDWR, 0); err != nil {
+		return err
+	}
+	serr := f.Sync()
+	f.Close()
+	if serr != nil {
+		return serr
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	if d, err := os.Open(filepath.Dir(dst)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return nil
+}
 
 func (s *state) generation(ctx context.Context, share, peer string) (uint64, error) {
 	var g int64
@@ -166,7 +234,7 @@ func (s *state) dropShare(ctx context.Context, share string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, t := range []string{"remote", "remote_deleted", "peers", "pending", "surplus", "evicted"} {
+	for _, t := range []string{"remote", "remote_deleted", "peers", "pending", "surplus", "evicted", "decisions"} {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE share_id = ?`, share); err != nil {
 			return err
 		}
@@ -216,6 +284,13 @@ func (s *state) applyInventory(ctx context.Context, r io.Reader, share, peer str
 		return 0, 0, err
 	}
 	defer tx.Rollback()
+	// PG7: the peer's index sequence applied so far, to count the
+	// intermediate versions this inventory skips.
+	var oldSeq, maxSeq uint64
+	var above int64
+	if err := tx.QueryRowContext(ctx, `SELECT seq FROM peers WHERE share_id = ? AND node_id = ?`, share, peer).Scan(&oldSeq); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, err
+	}
 	sawEntries, count := false, 0
 	headerChecked := false
 	checkHeader := func() error {
@@ -270,6 +345,8 @@ func (s *state) applyInventory(ctx context.Context, r io.Reader, share, peer str
 			dst = &head.ScannedAt
 		case "tombstones":
 			dst = &head.Tombstones
+		case "seq":
+			dst = &head.Seq
 		case "entries":
 			if err := checkHeader(); err != nil {
 				return 0, 0, err
@@ -294,6 +371,10 @@ func (s *state) applyInventory(ctx context.Context, r io.Reader, share, peer str
 				if err := applyEntry(ctx, tx, share, peer, e); err != nil {
 					return 0, 0, err
 				}
+				maxSeq = max(maxSeq, e.Seq)
+				if e.Seq > oldSeq {
+					above++
+				}
 				if err := ctx.Err(); err != nil {
 					return 0, 0, err
 				}
@@ -317,9 +398,21 @@ func (s *state) applyInventory(ctx context.Context, r io.Reader, share, peer str
 	if !sawEntries {
 		return 0, 0, invalidInventory("entries missing")
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO peers (share_id, node_id, generation, synced_ns) VALUES (?, ?, ?, ?)
-		ON CONFLICT (share_id, node_id) DO UPDATE SET generation = excluded.generation, synced_ns = excluded.synced_ns`,
-		share, peer, int64(head.Generation), now.UnixNano()); err != nil {
+	newSeq := max(head.Seq, maxSeq)
+	if !head.Full {
+		newSeq = max(newSeq, oldSeq)
+	}
+	var skipped int64
+	if oldSeq > 0 && newSeq > oldSeq && (!head.Full || head.Tombstones) {
+		// Every change the peer recorded after oldSeq is one version; the
+		// paths listed above oldSeq are the latest of them. The rest were
+		// replaced on the peer before this node saw them.
+		skipped = max(int64(newSeq-oldSeq)-above, 0)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO peers (share_id, node_id, generation, synced_ns, seq, skipped) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (share_id, node_id) DO UPDATE SET generation = excluded.generation, synced_ns = excluded.synced_ns,
+		seq = excluded.seq, skipped = peers.skipped + excluded.skipped`,
+		share, peer, int64(head.Generation), now.UnixNano(), int64(newSeq), skipped); err != nil {
 		return 0, 0, err
 	}
 	return head.Generation, count, tx.Commit()
@@ -330,7 +423,7 @@ func invalidInventory(msg string) error {
 }
 
 const markPending = `INSERT INTO pending (share_id, path) VALUES (?, ?)
-	ON CONFLICT (share_id, path) DO UPDATE SET attempts = 0, next_ns = 0, error = ''`
+	ON CONFLICT (share_id, path) DO UPDATE SET attempts = 0, next_ns = 0, error = '', mark = pending.mark + 1`
 
 // markPaths makes the paths of share that some peer holds due now (card
 // 40: files lost locally).
@@ -345,7 +438,7 @@ func (s *state) markPaths(ctx context.Context, share string, paths []string) err
 	defer tx.Rollback()
 	for _, p := range paths {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO pending (share_id, path) SELECT DISTINCT share_id, path FROM remote
-			WHERE share_id = ? AND path = ? ON CONFLICT (share_id, path) DO UPDATE SET attempts = 0, next_ns = 0, error = ''`, share, p); err != nil {
+			WHERE share_id = ? AND path = ? ON CONFLICT (share_id, path) DO UPDATE SET attempts = 0, next_ns = 0, error = '', mark = pending.mark + 1`, share, p); err != nil {
 			return err
 		}
 	}
@@ -390,11 +483,14 @@ func (s *state) replan(ctx context.Context, share string) error {
 type pendingRow struct {
 	share, path string
 	attempts    int
+	// mark is the row's re-mark count when read: done and retry leave a
+	// row marked again since (new peer versions) due for another pass.
+	mark int64
 }
 
 // due returns up to limit pending paths of share whose retry time passed.
 func (s *state) due(ctx context.Context, share string, now time.Time, limit int) ([]pendingRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT path, attempts FROM pending WHERE share_id = ? AND next_ns <= ?
+	rows, err := s.db.QueryContext(ctx, `SELECT path, attempts, mark FROM pending WHERE share_id = ? AND next_ns <= ?
 		ORDER BY next_ns, path LIMIT ?`, share, now.UnixNano(), limit)
 	if err != nil {
 		return nil, err
@@ -403,7 +499,7 @@ func (s *state) due(ctx context.Context, share string, now time.Time, limit int)
 	var out []pendingRow
 	for rows.Next() {
 		r := pendingRow{share: share}
-		if err := rows.Scan(&r.path, &r.attempts); err != nil {
+		if err := rows.Scan(&r.path, &r.attempts, &r.mark); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -411,14 +507,17 @@ func (s *state) due(ctx context.Context, share string, now time.Time, limit int)
 	return out, rows.Err()
 }
 
-func (s *state) done(ctx context.Context, share, path string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM pending WHERE share_id = ? AND path = ?`, share, path)
+// done drops row's path unless a peer inventory marked it again after
+// row was read (then it stays due: the new versions are evaluated next).
+func (s *state) done(ctx context.Context, row pendingRow) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM pending WHERE share_id = ? AND path = ? AND mark = ?`, row.share, row.path, row.mark)
 	return err
 }
 
-func (s *state) retry(ctx context.Context, share, path string, attempts int, next time.Time, msg string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE pending SET attempts = ?, next_ns = ?, error = ? WHERE share_id = ? AND path = ?`,
-		attempts, next.UnixNano(), msg, share, path)
+// retry delays row's path, unless it was marked again since row was read.
+func (s *state) retry(ctx context.Context, row pendingRow, attempts int, next time.Time, msg string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE pending SET attempts = ?, next_ns = ?, error = ? WHERE share_id = ? AND path = ? AND mark = ?`,
+		attempts, next.UnixNano(), msg, row.share, row.path, row.mark)
 	return err
 }
 

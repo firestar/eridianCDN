@@ -16,6 +16,11 @@ export const CloudSchemas = {
   estimate: "eridian.cloud_estimate/v1",
   provision: "eridian.cloud_provision/v1",
   server: "eridian.cloud_server/v1",
+  regionList: "eridian.cloud_region_list/v1",
+  regionCatalog: "eridian.cloud_region_catalog/v1",
+  image: "eridian.cloud_image/v1",
+  settings: "eridian.cloud_settings/v1",
+  accountSettings: "eridian.cloud_account_settings/v1",
 } as const;
 
 export interface CloudProviderInfo {
@@ -23,6 +28,43 @@ export interface CloudProviderInfo {
   provider: string;
   available: boolean;
   credential_refs: string[];
+}
+
+export type ReadinessStatus = "ok" | "warning" | "blocking";
+
+export interface ReadinessCheck {
+  id: string;
+  status: ReadinessStatus;
+  title: string;
+  detail?: string;
+  fix?: string;
+  config_key?: string;
+  doc?: string;
+}
+
+/** Controller readiness for provisioning (eridian.cloud_readiness/v1, v28; GET /cloud-providers "readiness"). */
+export interface CloudReadiness {
+  schema: string;
+  ready: boolean;
+  callback_url?: string;
+  callback_set: boolean;
+  callback_reachability: "unset" | "public" | "private";
+  callback_reason?: string;
+  node_port: number;
+  packages: { os: string; arch: string; format: string; available: boolean }[];
+  checks: ReadinessCheck[];
+}
+
+export interface CloudProviderPage {
+  items: CloudProviderInfo[];
+  readiness?: CloudReadiness;
+}
+
+/** Per-item help for a missing permission (v28). */
+export interface AccessHelp {
+  item: string;
+  text: string;
+  url?: string;
 }
 
 export type CredentialSource = "config" | "console";
@@ -41,6 +83,14 @@ export interface AzureSecretData {
   subscription_id?: string;
   resource_group: string;
   locations?: string[];
+  /** Optional OpenSSH public key for the Linux administrator (card CS3). */
+  ssh_public_key?: string;
+  /** Legacy VM size list of older credentials; ignored and refused on save (use account settings allowed_sizes). */
+  vm_sizes?: string[];
+  /** OS disk type; omitted: Premium_LRS. */
+  disk_sku?: "Premium_LRS" | "StandardSSD_LRS" | "Standard_LRS";
+  /** false: servers get no public IPv4 (omitted: true). */
+  public_ip?: boolean;
 }
 export interface GcpSecretData {
   service_account_key: string;
@@ -58,8 +108,13 @@ export interface AccessCheck {
   ok: boolean;
   provider_account?: string;
   missing?: string[];
+  /** Permissions the provider check could not confirm either way (v30); they do not fail the check. */
+  unverified?: string[];
   error_code?: string;
   error?: string;
+  /** Credential data field the failure is about, e.g. "data.regions" (v28). */
+  field?: string;
+  help?: AccessHelp[];
 }
 
 export interface CloudAccount {
@@ -76,10 +131,18 @@ export interface CloudAccount {
   dependent_servers: number;
   active_provisions: number;
   disconnected_at?: string;
+  /** Optional allow-lists (v29; PUT /cloud-accounts/{id}/settings). */
+  settings?: CloudAccountSettings;
+  /** Allow-lists moved out of the credential (read-only; absent when none were found). */
+  legacy_allow_lists?: CloudLegacyAllowLists;
   created_by: string;
   created_at: string;
   updated_at: string;
 }
+
+/** Image sources and disabled reasons (catalog v2). */
+export type ImageSource = "official" | "account" | "shared" | "specific";
+export type PriceState = "known" | "loading" | "unavailable";
 
 export interface CloudOption {
   id: string;
@@ -87,6 +150,18 @@ export interface CloudOption {
   regions?: string[];
   os?: string;
   arch?: string;
+  /** Image with Eridian preinstalled (needs no first-boot package; v28). */
+  eridian?: boolean;
+  /** v29 image metadata. */
+  family?: string;
+  source?: ImageSource;
+  package_format?: "deb" | "rpm" | "msi" | string;
+  publisher?: string;
+  version?: string;
+  /** Listed but not selectable; reason/detail say why (e.g. no_package). */
+  disabled?: boolean;
+  reason?: string;
+  detail?: string;
 }
 
 export interface CloudRegion {
@@ -103,6 +178,16 @@ export interface CloudSize {
   os?: string;
   monthly_usd_micros: number;
   regions?: string[];
+  /** v29: provider instance type, family/series, GPUs, accelerator, price state. */
+  type?: string;
+  family?: string;
+  gpus?: number;
+  gpu_model?: string;
+  accelerated?: boolean;
+  price_state?: PriceState;
+  disabled?: boolean;
+  reason?: string;
+  detail?: string;
 }
 
 export interface CloudDiskTier {
@@ -131,6 +216,120 @@ export interface CloudCatalog {
   disk: CloudDisk;
 }
 
+// ---- catalog v2 (card CS6; api/v1/cloud_catalog.go) ----
+
+export interface CloudRegionInfo {
+  id: string;
+  name: string;
+  geography?: string;
+  available: boolean;
+  /** opt_in_required, not_allowed, restricted; no_network on an available region without a usable subnet (v30, Azure). */
+  reason?: string;
+  detail?: string;
+}
+
+export interface CloudRegionList {
+  schema: string;
+  account_id: string;
+  provider: string;
+  regions: CloudRegionInfo[];
+  fetched_at: string;
+}
+
+export interface CatalogPage<T> {
+  items: T[];
+  total: number;
+  next_cursor?: string;
+}
+
+export interface CatalogFacets {
+  size_families: string[];
+  image_families: string[];
+  archs: string[];
+  os: string[];
+  max_vcpu: number;
+  max_memory_mib: number;
+  gpu: boolean;
+  sizes: number;
+  images: number;
+  networks: number;
+}
+
+export interface CloudRegionCatalog {
+  schema: string;
+  account_id: string;
+  provider: string;
+  region: string;
+  currency: string;
+  disk: CloudDisk;
+  prices: PriceState;
+  prices_error?: string;
+  sizes?: CatalogPage<CloudSize>;
+  images?: CatalogPage<CloudOption>;
+  networks?: CatalogPage<CloudOption>;
+  facets: CatalogFacets;
+  fetched_at: string;
+}
+
+export type CatalogList = "sizes" | "images" | "networks";
+
+/** Server-side filters of GET …/catalog/regions/{region} (all optional). */
+export interface CatalogQuery {
+  list?: CatalogList;
+  q?: string;
+  arch?: string;
+  os?: string;
+  family?: string;
+  source?: string;
+  gpu?: boolean;
+  vcpu_min?: number;
+  vcpu_max?: number;
+  memory_min_gib?: number;
+  memory_max_gib?: number;
+  price_max_usd?: number;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface CloudImageResult {
+  schema: string;
+  region: string;
+  image: CloudOption;
+}
+
+/** Controller-wide cloud settings (eridian.cloud_settings/v1). */
+export interface CloudSettings {
+  schema: string;
+  revision: number;
+  high_cost_threshold_usd_micros: number;
+  catalog_ttl_seconds: number;
+  price_ttl_seconds: number;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+/** Per-account allow-lists (eridian.cloud_account_settings/v1). */
+export interface CloudAccountSettings {
+  schema?: string;
+  allowed_regions?: string[];
+  allowed_sizes?: string[];
+}
+
+/**
+ * Allow-lists once kept in the account's credential (AWS regions/instance_types,
+ * Azure locations/vm_sizes, GCP zones/machine_types), moved once into the
+ * account settings (ST2 gap). Size lists in credentials are no longer read.
+ */
+export interface CloudLegacyAllowLists {
+  migrated_at: string;
+  regions?: string[];
+  sizes?: string[];
+  /** Settings filled from them. */
+  copied?: ("allowed_regions" | "allowed_sizes")[];
+  /** Settings left alone because the account already had its own list. */
+  kept?: ("allowed_regions" | "allowed_sizes")[];
+}
+
 export interface CloudPlacement {
   site_id?: string;
   group_ids?: string[];
@@ -153,6 +352,8 @@ export interface ProvisionRequest {
   name_prefix?: string;
   roles?: Role[];
   confirm_monthly_usd_micros?: number;
+  /** Explicit confirmation of an estimate above the high-cost threshold (v29). */
+  confirm_high_cost?: boolean;
   idempotency_key?: string;
   max_attempts?: number;
   placement?: CloudPlacement;
@@ -170,6 +371,39 @@ export interface CloudEstimate {
   per_server_usd_micros: number;
   monthly_usd_micros: number;
   note?: string;
+  /** Non-blocking problems, e.g. a callback URL clouds cannot reach (v28). */
+  warnings?: { code: string; message: string; field?: string }[];
+  /** Above the controller's high-cost threshold: creating needs confirm_high_cost (v29). */
+  high_cost?: boolean;
+  high_cost_threshold_usd_micros?: number;
+  /** Inbound firewall the servers get (v34, card CS7); absent when the adapter cannot plan it. */
+  firewall?: CloudFirewallPlan;
+}
+
+export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule";
+export type CloudFirewallAction = "create" | "reuse" | "unknown";
+
+/** One inbound rule provisioning creates or reuses (api/v1/cloud_firewall.go). */
+export interface CloudFirewallEntry {
+  name: string;
+  kind: CloudFirewallKind;
+  rule?: string;
+  action: CloudFirewallAction;
+  protocol: string;
+  ports: number[];
+  sources: string[];
+  /** Sources include the whole internet (0.0.0.0/0, ::/0 or *). */
+  public?: boolean;
+  roles?: Role[];
+  scope?: string;
+  targets?: string[];
+  note?: string;
+}
+
+export interface CloudFirewallPlan {
+  entries: CloudFirewallEntry[];
+  note?: string;
+  lifetime?: "kept" | "deleted_with_server";
 }
 
 export type ProvisionState = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "canceled";
@@ -222,6 +456,8 @@ export interface CloudProvision {
   placement?: CloudPlacement;
   shares?: CloudShareAssignment[];
   estimate: CloudEstimate;
+  /** Inbound firewall plan reviewed at creation (v34). */
+  firewall?: CloudFirewallPlan;
   state: ProvisionState;
   step?: string;
   attempts: number;
@@ -252,8 +488,10 @@ async function provisionOp(path: string, revision: number): Promise<CloudProvisi
 
 export const cloud = {
   async providers(signal?: AbortSignal): Promise<CloudProviderInfo[]> {
-    return (await api.get<Page<CloudProviderInfo>>("/api/v1/cloud-providers", sig(signal))).items;
+    return (await cloud.providersPage(signal)).items;
   },
+  /** Providers plus the controller's provisioning readiness. */
+  providersPage: (signal?: AbortSignal) => api.get<CloudProviderPage>("/api/v1/cloud-providers", sig(signal)),
   async accounts(signal?: AbortSignal): Promise<CloudAccount[]> {
     return (await api.get<Page<CloudAccount>>("/api/v1/cloud-accounts", sig(signal))).items;
   },
@@ -274,6 +512,51 @@ export const cloud = {
   },
   catalog: (id: string, signal?: AbortSignal) =>
     api.get<CloudCatalog>(`/api/v1/cloud-accounts/${enc(id)}/catalog`, { schema: CloudSchemas.catalog, timeoutMs: 90_000, ...sig(signal) }),
+  /** Catalog v2: every region the account sees (opt-in ones unavailable with a reason). */
+  regions: (id: string, signal?: AbortSignal) =>
+    api.get<CloudRegionList>(`/api/v1/cloud-accounts/${enc(id)}/catalog/regions`, { schema: CloudSchemas.regionList, timeoutMs: 90_000, ...sig(signal) }),
+  /** Catalog v2: one region's sizes, images and networks, filtered and paged on the controller. */
+  regionCatalog: (id: string, region: string, query: CatalogQuery = {}, signal?: AbortSignal) =>
+    api.get<CloudRegionCatalog>(`/api/v1/cloud-accounts/${enc(id)}/catalog/regions/${enc(region)}`, {
+      schema: CloudSchemas.regionCatalog,
+      query: { ...query },
+      timeoutMs: 90_000,
+      ...sig(signal),
+    }),
+  /** Validates a specific image reference (AMI ID, URN, self-link) in region. */
+  resolveImage: (id: string, region: string, ref: string, signal?: AbortSignal) =>
+    api.get<CloudImageResult>(`/api/v1/cloud-accounts/${enc(id)}/catalog/regions/${enc(region)}/image`, {
+      schema: CloudSchemas.image,
+      query: { ref },
+      timeoutMs: 90_000,
+      ...sig(signal),
+    }),
+  settings: (signal?: AbortSignal) => api.get<CloudSettings>("/api/v1/cloud-settings", { schema: CloudSchemas.settings, ...sig(signal) }),
+  async saveSettings(s: CloudSettings): Promise<CloudSettings> {
+    const body = {
+      schema: CloudSchemas.settings,
+      revision: s.revision,
+      high_cost_threshold_usd_micros: s.high_cost_threshold_usd_micros,
+      catalog_ttl_seconds: s.catalog_ttl_seconds,
+      price_ttl_seconds: s.price_ttl_seconds,
+    };
+    return (
+      await api.request<CloudSettings>("PUT", "/api/v1/cloud-settings", {
+        body,
+        ...(s.revision ? { ifMatch: s.revision } : {}),
+        schema: CloudSchemas.settings,
+      })
+    ).data;
+  },
+  async saveAccountSettings(a: CloudAccount, s: CloudAccountSettings): Promise<CloudAccount> {
+    return (
+      await api.request<CloudAccount>("PUT", `/api/v1/cloud-accounts/${enc(a.id)}/settings`, {
+        body: { schema: CloudSchemas.accountSettings, allowed_regions: s.allowed_regions ?? [], allowed_sizes: s.allowed_sizes ?? [] },
+        ifMatch: a.revision,
+        schema: CloudSchemas.account,
+      })
+    ).data;
+  },
   async dependents(id: string, signal?: AbortSignal): Promise<CloudServer[]> {
     return (await api.get<Page<CloudServer>>(`/api/v1/cloud-accounts/${enc(id)}/dependents`, sig(signal))).items;
   },

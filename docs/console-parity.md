@@ -18,6 +18,10 @@ Where each workflow lives in the console (`web/`, embedded from
 | File placement | `/zones#placement` shows one share's placement inline (`?share=…`), "Open share" → `/shares/{id}#placement` |
 | Failure simulation (edge_offline, site_unavailable, lookup_offline) | Route test scenarios, labelled test-only |
 | Cloud provisioning, cloud accounts | `/provisioning`, `/accounts#cloud` |
+| Cloud account setup guide (CS1–CS4): required permissions, copyable IAM policy / Azure role JSON / GCP role YAML and CLI scripts, controller readiness | `/accounts#cloud` "Add cloud account" → Prepare access (lists equal the adapters' `RequiredPermissions`, drift-checked by `internal/cloud` `TestGuidePermissionsFixture` + `web/src/cloud/guides/*.test.ts`); MCP: none (credentials never pass through MCP) |
+| Credential test: missing permissions (with fix links), unverified permissions (v30), connect-failure recovery | Add cloud account → Name, test and save; account row "Check access"; MCP `eridian_cloud_account_action` `check` (result carries `missing`, `unverified`, `help`) |
+| Provisioning readiness (callback URL unset/private, node port, first-boot packages) | `/provisioning` banner, Add cloud account → Prepare access "This controller"; `GET /api/v1/cloud-providers` `readiness`; MCP `eridian_cloud_accounts` `readiness` |
+| Catalog v2 (regions, filtered sizes/images, background prices), allow-lists, cloud settings (CS6) | `/provisioning` request form pickers; account row "Settings"; `/accounts#cloud` "Cloud settings"; MCP `eridian_cloud_catalog`, `eridian_cloud_account_settings`, `eridian_cloud_settings` |
 | Servers inventory, filters, pagination, bulk actions, revoke, enrollment both directions | `/servers#inventory`, `#enrollment`, `#sites` |
 | Server peer links | Server detail "Peer links" → `/network?node=…#links` |
 | Server and group settings (per-transfer cap, report interval, scan interval) | Server detail "Agent settings" panel; Sites and groups → "Agent defaults"; `/api/v1/{groups,nodes}/{id}/agent-settings`. The defaults group is selectable because servers can be in several groups |
@@ -31,7 +35,63 @@ Where each workflow lives in the console (`web/`, embedded from
 | Rollout retry/rollback, audit | `/operations#jobs`, `#audit` |
 | Automation rules, pause, approvals | `/automation` |
 | Customers, team, my account | `/accounts`, `/me` |
+| Traffic replay: compare strategies, burst replay, drain edges (PG1) | `/zones#test` "Traffic replay" below the URL tester; `POST /api/v1/zones/{id}/route-preview` (dry, no balancing state moves) |
+| Combined outages and failure matrix (PG2) | `/zones#resilience` (site/edge/lookup toggles, "Send request", failure matrix of dry traces); route test scenario `combined` |
+| File versions across servers, rule explanations, in-place conflict resolution (PG3) | `/shares/{id}#files` (vectors per server, compare), `#conflicts` "Why?" + Keep winner/copy/both, `#versions` "Why … was retained"; `GET /api/v1/shares/{id}/files` |
+| Edge cache state in route tests, purge dry run (PG4) | `/zones#test` final-response X-Cache badge + "Edge cache · this session" tally (Send again); `/delivery#origins` "Preview purge" (`POST /api/v1/services/{id}/purges?dry_run=1`) |
+| Rollout stage preview before start, live stage cuts (PG5) | Edit service dialog → "Staged rollout" → "Which servers land in each stage" (`POST /api/v1/drafts/{id}/rollout/preview`); `/delivery#rollouts` "Rollout stages and server states" |
+| Placement what-if and site distribution (PG6) | `/shares/{id}#placement` "What-if: storage" (copies per zone, zones, hypothetical servers, "Review & apply…"), "Site distribution" map; `POST /api/v1/shares/{id}/placement/whatif` |
+| Per-server catch-up after reconnects (PG7) | `/shares/{id}#catchup` table + details, server detail "Catch‑up" card; `GET /api/v1/shares/{id}/catchup`, `GET /api/v1/nodes/{id}/catchup` |
 | Heartbeat alerts | `/alerts`, `/automation#settings` |
+
+## Settings: console, API and MCP (card ST4)
+
+Every setting is changeable through the API and MCP, not only the console.
+`internal/mcpmodules/parity_test.go` is the contract: it scans every
+settings route registered under `internal/` and fails when one has no MCP
+tool (or a console-only reason), when a settings catalog key has no
+document the settings tools edit, or when a configuration-file key is
+file-only (not a settings seed, not API-managed, not bootstrap).
+
+| Settings | Console | API | MCP |
+| --- | --- | --- | --- |
+| Cluster runtime settings (origins, cloud, remote enrollment, ACME, SMTP, MCP: ST1/ST2) | `/settings` | `/api/v1/settings/{catalog,cluster,cluster/validate,cluster/rollback}` | `eridian_settings_get`/`_validate`/`_set`/`_history`/`_rollback` (document `cluster`) |
+| Node defaults (ST3) | `/settings` node defaults | `/api/v1/settings/node[/validate,/history,/rollback]` | `eridian_settings_*` document `node_defaults`, rollback supported (API + MCP; no console history view yet) |
+| Group and server node settings (42b, ST3) | Sites and groups → "Agent defaults"; server detail "Agent settings" | `/api/v1/{groups,nodes}/{id}/agent-settings[/validate,/history,/rollback]`, `/api/v1/agent-settings` | document `group` (`group_id`) / `server` (`node_id`); rollback supported (API + MCP; no console history view yet) |
+| Transport | `/protocols` | `/api/v1/transport[/validate,/rollback]` | document `transport`, rollback supported |
+| Alert and automation limits | `/automation#settings` | `/api/v1/ops/settings[/history,/rollback]` | document `ops` (dotted keys, e.g. `heartbeat.overdue_seconds`), rollback supported (API + MCP; no console history view yet) |
+| Link policies | `/network#policies` | `/api/v1/link-policies` | `eridian_link_policies`, `eridian_link_policy_change` |
+| Certificates, ACME status | Domains | `/api/v1/certificates[/acme]`, `/{id}/renew`, `/{id}/rollback` | `eridian_certificates`, `eridian_certificate_change` |
+| Remote targets and enrollments | `/servers#enrollment` | `/api/v1/remote-targets`, `/api/v1/remote-enrollments` | `eridian_remote_enrollments`, `eridian_remote_enrollment_change`; targets themselves: setting `remote.targets` |
+| Stored credentials, file credentials, origin credentials | Settings → Credentials; Delivery → Origins | `/api/v1/credentials[/test,/{id}/rotate]`, `/api/v1/settings/file-credentials[/import]`, `/api/v1/origin-credentials[/stored,/import]` | `eridian_credentials` (read), `eridian_credential_change` (create, rotate, test with write-only `secret_data`; delete; `import_file`, `import_origin`), `eridian_origin_credentials` |
+| Controller listen addresses (ST5): API listener, node listener, public URL, node URL; trial with automatic revert | Settings → Listen addresses (`/settings?section=listen`) | `/api/v1/settings/listen[/validate,/confirm,/revert]` | `eridian_listen`, `eridian_listen_change` (an API listener change is confirmed from the new address, normally the console; a new public URL only from the console opened and signed in on it) |
+| Node listeners (ST5): `listen.agent`, `listen.lookup[_tls]`, `listen.edge[_tls,_quic]`, `listen.trial_seconds` | server detail "Node settings" → Listeners; Settings → node defaults | node settings documents | `eridian_settings_set` (document `server`, `group`, `node_defaults`) |
+| Cloud settings and account allow-lists/options | `/accounts#cloud` | `/api/v1/cloud-settings`, `/api/v1/cloud-accounts/{id}/settings`, `/api/v1/credentials/{id}/options` | `eridian_cloud_settings`, `eridian_cloud_account_settings`, `eridian_cloud_account_options` |
+
+Secret writes (card "ST4 gap: MCP create/rotate"): creating, rotating,
+testing and importing credentials (`POST /api/v1/credentials[/test]`,
+`/{id}/rotate`, `/api/v1/settings/file-credentials/import`,
+`/api/v1/origin-credentials/import`) and settings keys marked re-auth (trust
+anchors, `smtp.password`, `mcp.*` switches, `remote.targets`,
+`remote.package_dir`, `*.ca_pem`) need a fresh password (+MFA) in the
+console. API credentials and MCP clients send no password: they need the
+grant `credentials.secret_write` (never a default; issuing it already took
+the owner's password and MFA code), recorded as factor
+`grant:credentials.secret_write` in the audit events. Over MCP the secret is
+the write-only `secret_data` input (`mcpserver.ToolSpec.SecretInputs`):
+never logged, shown in previews as field names only, and any result or
+error that would repeat it is withheld. No settings route is console-only
+now.
+
+Integration audit (card ST6): `web/src` has no remaining "edit the
+configuration file and restart" instruction for a setting; the node-listener
+notices on Add server and the setup wizard now link to Settings › Listen
+addresses. What still names a file is intentional: the listen break-glass
+override (`listen_override` + restart, documented as the recovery path), the
+systemd `ReadWritePaths` hint for share folders outside `/srv/eridian` (unit
+sandbox, not an Eridian setting) and the file seed / imported / shadowed
+notes. Settings › File credentials shows an empty state instead of a dead
+link when no secret is read from files.
 
 Keyboard: Ctrl+K opens search (for example "create share" + Enter focuses the
 Create share heading). Deep links focus their target (`#activity`,

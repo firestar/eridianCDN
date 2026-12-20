@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"eridian/internal/enroll"
 	"eridian/internal/inventory"
 	"eridian/internal/store"
+	"eridian/internal/transfer"
 )
 
 const pass = "correct horse battery staple"
@@ -390,5 +393,39 @@ func TestUpgradeCheck(t *testing.T) {
 	chk := CheckUpgrade(ctx, node, []apiv1.Role{apiv1.RoleAgent})
 	if chk.Compatible || chk.Node == nil || chk.Node.IndexVersion != 99 || !strings.Contains(chk.Problems[0], "delete") {
 		t.Fatalf("node index: %+v", chk)
+	}
+}
+
+// TestUpgradeCheckTransferState: the agent's replication state is
+// reported against this build; an older schema notes the pre-upgrade
+// copy, a newer one is a problem naming the copy to restore.
+func TestUpgradeCheckTransferState(t *testing.T) {
+	ctx := context.Background()
+	node := t.TempDir()
+	os.MkdirAll(filepath.Join(node, "node"), 0o700)
+	st := filepath.Join(node, "node", transfer.StateFile)
+	setVersion := func(p string, v int) {
+		db, _ := sql.Open("sqlite", p)
+		db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, v))
+		db.Close()
+	}
+	setVersion(st, 3)
+	chk := CheckUpgrade(ctx, node, []apiv1.Role{apiv1.RoleAgent})
+	if !chk.Node.TransferStatePresent || chk.Node.TransferStateVersion != 3 || chk.Node.SupportedTransferStateVersion != transfer.StateVersion ||
+		!slices.ContainsFunc(chk.Notes, func(n string) bool { return strings.Contains(n, "transfer.db.pre-upgrade-v3") }) {
+		t.Fatalf("older state: %+v %v", chk.Node, chk.Notes)
+	}
+
+	setVersion(st, transfer.StateVersion+1)
+	chk = CheckUpgrade(ctx, node, []apiv1.Role{apiv1.RoleAgent})
+	if chk.Compatible || !slices.ContainsFunc(chk.Problems, func(p string) bool { return strings.Contains(p, "no pre-upgrade copy") }) {
+		t.Fatalf("newer state without copy: %+v", chk)
+	}
+	cp := transfer.PreUpgradeName(st, transfer.StateVersion)
+	setVersion(cp, transfer.StateVersion)
+	chk = CheckUpgrade(ctx, node, []apiv1.Role{apiv1.RoleAgent})
+	if chk.Compatible || len(chk.Node.TransferStateCopies) != 1 ||
+		!slices.ContainsFunc(chk.Problems, func(p string) bool { return strings.Contains(p, "copy "+cp+" to "+st) }) {
+		t.Fatalf("newer state with copy: %+v", chk)
 	}
 }

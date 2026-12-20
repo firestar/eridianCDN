@@ -358,6 +358,12 @@ function CreateForm({
         {fieldError(error, "permissions") ? <p className="field-error">{fieldError(error, "permissions")}</p> : null}
       </fieldset>
       {writes(perms) ? <p className="notice small">This credential can change Eridian. Keep it out of shared machines and logs.</p> : null}
+      {perms.includes("credentials.secret_write") ? (
+        <p className="notice small" role="note">
+          Secret write: this credential can store and replace stored credentials (SMTP, origin, remote-enrollment and cloud
+          secrets) and change trust settings without your password. Grant it only where an MCP client or script must do that.
+        </p>
+      ) : null}
       <ExpirySelect value={days} onChange={setDays} />
       <Reauth password={password} code={code} needCode={needCode} error={error} setPassword={setPassword} setCode={setCode} />
       <InlineError error={error && !["name", "permissions", "password", "current_password", "code"].includes(error.field ?? "") ? error : null} />

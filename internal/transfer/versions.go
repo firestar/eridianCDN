@@ -46,12 +46,15 @@ const (
 
 type decision struct {
 	act  actKind
-	want version // the version to take (fetch, mkdir, delete)
+	want version // the version to take (fetch, mkdir, delete); for a merge the first same-content peer version
 	// vec is the vector to adopt (local key form, see inventory.SelfKey).
 	vec apiv1.VersionVector
 	// conflict: the live local version loses to want; keep it as a copy
 	// first.
 	conflict bool
+	// rule and winnerBy explain the decision (PG3).
+	rule     apiv1.VersionRule
+	winnerBy apiv1.WinnerBy
 }
 
 // localVersion is what the index holds at the path.
@@ -94,6 +97,17 @@ func beats(aDel bool, aMtime int64, aKey string, bDel bool, bMtime int64, bKey s
 		return aMtime > bMtime
 	}
 	return aKey > bKey
+}
+
+// tieBreak names the step of beats that orders two concurrent versions.
+func tieBreak(aDel bool, aMtime int64, bDel bool, bMtime int64) apiv1.WinnerBy {
+	switch {
+	case aDel != bDel:
+		return apiv1.WinnerContent
+	case aMtime != bMtime:
+		return apiv1.WinnerMtime
+	}
+	return apiv1.WinnerHash
 }
 
 func (v version) beats(o version) bool {
@@ -144,6 +158,7 @@ func decide(l localVersion, peers []version, receiveOnly bool) decision {
 		delete(l.vec, inventory.SelfKey)
 	}
 	var merged apiv1.VersionVector // same-content concurrent histories
+	var mergedFrom version
 	var newer, concurrent []version
 	for _, v := range frontier(peers) {
 		ord := l.vec.Compare(v.vec)
@@ -161,6 +176,9 @@ func decide(l localVersion, peers []version, receiveOnly bool) decision {
 		case same:
 			// Same content, other history (two members made the same
 			// change, or a copy arrived out of band): merge.
+			if merged == nil {
+				mergedFrom = v
+			}
 			merged = merged.Merge(v.vec)
 		case ord == apiv1.VersionBefore:
 			newer = append(newer, v)
@@ -172,9 +190,12 @@ func decide(l localVersion, peers []version, receiveOnly bool) decision {
 		newer, concurrent = append(newer, concurrent...), nil
 	}
 	cands := append(newer, concurrent...)
+	mergeOnly := func() decision {
+		return decision{act: actMerge, want: mergedFrom, vec: l.vec.Merge(merged), rule: apiv1.RuleMerged}
+	}
 	if len(cands) == 0 {
 		if merged != nil && l.has {
-			return decision{act: actMerge, vec: l.vec.Merge(merged)}
+			return mergeOnly()
 		}
 		return decision{}
 	}
@@ -184,7 +205,17 @@ func decide(l localVersion, peers []version, receiveOnly bool) decision {
 			best = v
 		}
 	}
-	d := decision{want: best, vec: best.vec}
+	d := decision{want: best, vec: best.vec, rule: apiv1.RuleFollows}
+	for _, v := range cands {
+		// Other candidates with best's content (two members made the same
+		// change, then merged without a new generation): taking the
+		// content takes their histories too, so a member that was behind
+		// both (a receive-only replica) ends on the merged vector the
+		// others hold, not on best's alone (PG3 follow-up).
+		if sameContent(v.deleted, v.kind, v.hash, best.deleted, best.kind, best.hash) {
+			d.vec = d.vec.Merge(v.vec)
+		}
+	}
 	if len(concurrent) > 0 {
 		// The local version conflicts with at least one peer version.
 		liveLocal := l.has && !l.deleted
@@ -192,17 +223,31 @@ func decide(l localVersion, peers []version, receiveOnly bool) decision {
 			// The local version wins: keep it (and its history) here;
 			// the members holding the losers keep them as copies.
 			if merged != nil {
-				return decision{act: actMerge, vec: l.vec.Merge(merged)}
+				return mergeOnly()
 			}
 			return decision{}
 		}
 		d.conflict = liveLocal && l.kind == apiv1.KindFile && best.kind == apiv1.KindFile && !best.deleted
 	}
+	if l.has && l.vec.Compare(best.vec) != apiv1.VersionBefore {
+		// best does not descend from the local version.
+		switch {
+		case receiveOnly:
+			d.rule = apiv1.RuleMirror // taken whatever the tie-break
+		case l.deleted && !best.deleted:
+			d.rule = apiv1.RuleEditBeatsDelete
+		default:
+			d.rule = apiv1.RuleConflict
+		}
+		if !receiveOnly {
+			d.winnerBy = tieBreak(best.deleted, best.mtimeNs, l.deleted, l.mtimeNs)
+		}
+	}
 	switch {
 	case best.deleted:
 		if !l.has || l.deleted {
 			if l.has {
-				return decision{act: actMerge, vec: l.vec.Merge(best.vec)}
+				return decision{act: actMerge, want: best, vec: l.vec.Merge(d.vec), rule: apiv1.RuleMerged}
 			}
 			return decision{}
 		}
@@ -213,6 +258,45 @@ func decide(l localVersion, peers []version, receiveOnly bool) decision {
 		d.act = actFetch
 	}
 	return d
+}
+
+// record turns d, taken against local version l, into the decision
+// members report (wire vectors).
+func (d decision) record(l localVersion, self string, at time.Time) *apiv1.VersionDecision {
+	out := &apiv1.VersionDecision{Rule: d.rule, WinnerBy: d.winnerBy, Peer: inventory.ToWire(d.want.vec, self), PeerNodeID: d.want.node,
+		PeerDeleted: d.want.deleted, Result: inventory.ToWire(d.vec, self), At: at.UTC()}
+	if l.has {
+		out.Local, out.LocalDeleted = inventory.ToWire(l.vec, self), l.deleted
+		if !l.deleted && l.mtimeNs != 0 {
+			t := time.Unix(0, l.mtimeNs).UTC()
+			out.LocalModTime = &t
+		}
+	}
+	if !d.want.deleted && d.want.mtimeNs != 0 {
+		t := time.Unix(0, d.want.mtimeNs).UTC()
+		out.PeerModTime = &t
+	}
+	return out
+}
+
+// restoredDecision is the decision behind retaining row because an
+// operator restore or resolution replaces it (a new local edit).
+func restoredDecision(row inventory.Row, self string, at time.Time) *apiv1.VersionDecision {
+	d := &apiv1.VersionDecision{Rule: apiv1.RuleRestored, Local: inventory.ToWire(row.Version, self), At: at.UTC()}
+	if row.MtimeNs != 0 {
+		t := time.Unix(0, row.MtimeNs).UTC()
+		d.LocalModTime = &t
+	}
+	return d
+}
+
+// selfID is this node's ID ("" before it has credentials).
+func (r *Replicator) selfID() string {
+	if r.Creds == nil {
+		return ""
+	}
+	_, _, id, _ := r.Creds.PeerCredentials()
+	return id
 }
 
 // conflictName is the deterministic name of the conflict copy of a file

@@ -94,18 +94,48 @@ export function Field({
   );
 }
 
+/**
+ * Writes text to the clipboard. navigator.clipboard needs a secure
+ * context (https or localhost); consoles opened over plain http on a LAN
+ * fall back to a hidden textarea and execCommand. Focus returns to
+ * restoreFocus.
+ */
+export async function copyText(text: string, restoreFocus?: HTMLElement | null): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall back below */
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.setAttribute("aria-hidden", "true");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  restoreFocus?.focus();
+  return ok;
+}
+
 /** Copies text; announces the result through a polite live region. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
   const [done, setDone] = useState<"" | "ok" | "fail">("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setDone("ok");
-    } catch {
-      setDone("fail");
-    }
+  const copy = async (e: { currentTarget: HTMLButtonElement }) => {
+    const button = e.currentTarget;
+    setDone((await copyText(text, button)) ? "ok" : "fail");
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setDone(""), 2500);
   };
@@ -624,8 +654,11 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
     <div className="stack">
       {!w.node_listener ? (
         <p className="notice notice-bad" role="alert">
-          <strong>No node listener.</strong> Set <code>controller.node_listen</code> (for example <code>0.0.0.0:7404</code>) in the
-          controller configuration and restart it; until then no server can enroll. You can still finish setup without servers.
+          <strong>No node listener.</strong> Set the node listener (for example <code>0.0.0.0:7404</code>) in{" "}
+          <a href="/settings#listen" onClick={linkHandler("/settings#listen")}>
+            Settings › Listen addresses
+          </a>{" "}
+          (applies without a restart); until then no server can enroll. You can still finish setup without servers.
         </p>
       ) : null}
       {revoked ? (

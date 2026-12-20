@@ -69,8 +69,7 @@ func (s *Service) RetryReachable(ctx context.Context, actor apiv1.Actor, nodeIDs
 			out.Skipped = append(out.Skipped, apiv1.ConfigRetrySkip{NodeID: id, Reason: reason})
 			continue
 		}
-		close(ns.wake)
-		ns.wake = make(chan struct{})
+		s.wakeLocked(ns)
 		out.Retried = append(out.Retried, id)
 	}
 	s.mu.Unlock()
@@ -82,6 +81,25 @@ func (s *Service) RetryReachable(ctx context.Context, actor apiv1.Actor, nodeIDs
 		return out, err
 	}
 	return out, nil
+}
+
+// wakeLocked answers ns's parked control poll at once. Callers hold s.mu.
+func (s *Service) wakeLocked(ns *nodeState) {
+	close(ns.wake)
+	ns.wake = make(chan struct{})
+}
+
+// WakeNodes answers the parked control polls of ids at once, on the
+// "retry reachable" wake path but without a rebuild or audit: listener
+// probe requests (ST5 follow-up) ride the next response.
+func (s *Service) WakeNodes(ids []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range ids {
+		if ns := s.nodes[id]; ns != nil && ns.wake != nil {
+			s.wakeLocked(ns)
+		}
+	}
 }
 
 // RetryRoutes registers POST /api/v1/config/retry-reachable (cluster.edit;

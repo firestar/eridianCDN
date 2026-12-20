@@ -77,7 +77,7 @@ func (s *Service) notifyLocked(tx *store.Tx, n note, settings apiv1.OpsSettings,
 	}
 	email := apiv1.EmailNone
 	var rcpts []recipient
-	if n.delivery == apiv1.DeliveryEmail && s.mailer != nil {
+	if n.delivery == apiv1.DeliveryEmail && s.mail() != nil {
 		var err error
 		if rcpts, err = emailRecipients(&tx.ReadTx, n.severity); err != nil {
 			return "", err
@@ -276,8 +276,8 @@ func (s *Service) SetPreferences(ctx context.Context, userID string, p apiv1.Ale
 
 // TestEmail queues a test message to userID's own address.
 func (s *Service) TestEmail(ctx context.Context, actor apiv1.Actor) (apiv1.Job, error) {
-	if s.mailer == nil {
-		return apiv1.Job{}, apiv1.NewError(apiv1.CodeFailedPrecondition, "email is not configured (controller.smtp)")
+	if s.mail() == nil {
+		return apiv1.Job{}, apiv1.NewError(apiv1.CodeFailedPrecondition, "email is not configured: set the SMTP host and from address in Settings > Email")
 	}
 	st, err := s.store()
 	if err != nil {

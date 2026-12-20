@@ -7,6 +7,7 @@ import type {
   AccountStatus,
   CloudAccount,
   CloudCatalog,
+  CloudDisk,
   CloudOption,
   CloudProvision,
   CloudServer,
@@ -25,7 +26,7 @@ export const providerLabel = (p: string) => providerNames[p] ?? p.toUpperCase();
 export const providerTerms: Record<string, { account: string; region: string; network: string; image: string; size: string }> = {
   aws: { account: "AWS account", region: "Region", network: "Subnet", image: "AMI", size: "Instance type" },
   azure: { account: "Subscription", region: "Location", network: "Virtual network / subnet", image: "Image", size: "VM size" },
-  gcp: { account: "Project", region: "Zone", network: "VPC network", image: "Image family", size: "Machine type" },
+  gcp: { account: "Project", region: "Zone", network: "Subnetwork", image: "Image", size: "Machine type" },
 };
 export const terms = (p: string) =>
   providerTerms[p] ?? { account: "Provider account", region: "Region", network: "Network", image: "Image", size: "Size" };
@@ -63,9 +64,13 @@ export function networksFor(c: CloudCatalog, region: string): CloudOption[] {
 export function keep(value: string, options: { id: string }[]): string {
   return options.some((o) => o.id === value) ? value : (options[0]?.id ?? "");
 }
+/** What disk checks need: a v1 catalog or a v2 region catalog both have it. */
+export interface DiskShape {
+  disk: CloudDisk;
+}
 
 /** Error text for a disk size, or "" when the catalog accepts it. */
-export function diskProblem(c: CloudCatalog, gib: number): string {
+export function diskProblem(c: DiskShape, gib: number): string {
   if (!Number.isInteger(gib) || gib < 1) return "Enter a whole number of GiB.";
   if (gib < c.disk.min_gib || (c.disk.max_gib > 0 && gib > c.disk.max_gib)) return `${c.disk.type} disks are ${c.disk.min_gib}–${c.disk.max_gib} GiB.`;
   if (c.disk.tiers?.length && !c.disk.tiers.some((t) => gib <= t.max_gib)) return `No ${c.disk.type} tier holds ${gib} GiB.`;
@@ -73,7 +78,7 @@ export function diskProblem(c: CloudCatalog, gib: number): string {
 }
 
 /** The billing tier a disk size falls in ("" when priced per GiB). */
-export function diskTier(c: CloudCatalog, gib: number): string {
+export function diskTier(c: DiskShape, gib: number): string {
   const t = c.disk.tiers?.find((t) => gib <= t.max_gib);
   return t ? `${t.name} (up to ${t.max_gib} GiB)` : "";
 }
@@ -210,7 +215,7 @@ export interface ProvisionForm {
 export const PREFIX_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 /** Problems that keep the form from being estimated, by field. */
-export function formProblems(f: ProvisionForm, c: CloudCatalog | null): Record<string, string> {
+export function formProblems(f: ProvisionForm, c: (DiskShape & { images: CloudOption[] }) | null): Record<string, string> {
   const out: Record<string, string> = {};
   if (!f.accountId) out.account = "Choose a connected account.";
   if (!c) return out;

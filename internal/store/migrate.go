@@ -38,7 +38,30 @@ var migrations = []migration{
 	{9, "control_peer_sets", schemaV9PeerSets},
 	{10, "api_credentials", schemaV10APICredentials},
 	{11, "mcp_oauth", schemaV11MCPOAuth},
+	{12, "control_origin_imports", schemaV12OriginImports},
 }
+
+// schemaV12OriginImports persists internal/control's origin credential
+// import requests (card ST3 follow-up) so a pending import survives a
+// controller restart: the edge is asked again with its next snapshot.
+// Rows hold metadata only (never key material): the requester (actor is
+// the JSON apiv1.Actor, factor the re-authentication factor) for the
+// stored credential's audit, and the outcome.
+const schemaV12OriginImports = `
+CREATE TABLE control_origin_imports (
+	node_id       TEXT    NOT NULL,
+	name          TEXT    NOT NULL,
+	state         TEXT    NOT NULL,
+	error         TEXT    NOT NULL DEFAULT '',
+	credential_id TEXT    NOT NULL DEFAULT '',
+	requested_by  TEXT    NOT NULL DEFAULT '',
+	requested_at  INTEGER NOT NULL,
+	actor         TEXT    NOT NULL DEFAULT '{}',
+	factor        TEXT    NOT NULL DEFAULT '',
+	updated_at    INTEGER NOT NULL,
+	PRIMARY KEY (node_id, name)
+) WITHOUT ROWID;
+`
 
 // schemaV11MCPOAuth holds the remote MCP endpoint's OAuth state
 // (internal/mcpremote, card MCP5):

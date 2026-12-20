@@ -154,6 +154,16 @@ type Heartbeat struct {
 	// the applied snapshot; sent with CapabilityNodeActions until each
 	// action leaves the snapshot.
 	ActionResults []NodeActionResult `json:"action_results,omitempty"`
+	// Config reports the node's configuration-file settings (card ST3):
+	// seeds the controller imports once, legacy roots, local certificate
+	// files in use and origin credential names held in files.
+	Config *NodeConfigReport `json:"config,omitempty"`
+	// ListenTrials report node listener changes (card ST5): trials in
+	// progress and recent outcomes.
+	ListenTrials []NodeListenTrialReport `json:"listen_trials,omitempty"`
+	// ListenProbeResults answer ControlResponse.listen_probes (ST5
+	// follow-up); sent with CapabilityListenProbe.
+	ListenProbeResults []ListenProbeResult `json:"listen_probe_results,omitempty"`
 }
 
 // Validate checks Heartbeat invariants.
@@ -232,7 +242,15 @@ func (h *Heartbeat) Validate() error {
 	if err := validatePeerSetAcks(h.PeerSets); err != nil {
 		return err
 	}
-	return nil
+	if h.Config != nil {
+		if err := h.Config.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateListenProbeResults(h.ListenProbeResults); err != nil {
+		return err
+	}
+	return validateListenTrials(h.ListenTrials)
 }
 
 // ControlResponse answers a Heartbeat (eridian.control/v1).
@@ -259,6 +277,10 @@ type ControlResponse struct {
 	// NodeShare.PeerSet whose acknowledged revision is not current. The
 	// agent applies them after Snapshot, if any.
 	PeerSets []PeerSetUpdate `json:"peer_sets,omitempty"`
+	// ListenProbes ask the node to dial other servers' new listener
+	// addresses (ST5 follow-up); only to agents advertising
+	// CapabilityListenProbe.
+	ListenProbes []ListenProbeRequest `json:"listen_probes,omitempty"`
 }
 
 // Validate checks ControlResponse invariants.
@@ -285,10 +307,13 @@ func (c *ControlResponse) Validate() error {
 		if err := s.Validate(); err != nil {
 			e := err.(*Error)
 			return e.WithField("snapshot." + e.Field)
-		}
 	}
 	if err := validatePeerSetUpdates(c.PeerSets); err != nil {
 		return err
+	}
+	if err := validateListenProbes(c.ListenProbes); err != nil {
+		return err
+	}
 	}
 	return nil
 }
@@ -333,6 +358,23 @@ type ClusterSnapshot struct {
 	// LinkPolicies are the link policies (card 42c) joining this node to a
 	// peer, seen from this node; delivered to approved nodes only.
 	LinkPolicies []NodeLinkPolicy `json:"link_policies,omitempty"`
+	// Settings are the cluster settings document's revision and node
+	// values (card ST1); absent until the document exists.
+	Settings *NodeClusterSettings `json:"settings,omitempty"`
+	// NodeSettings are this node's resolved node settings (card ST3)
+	// other than Agent's knobs; absent while no record sets one.
+	NodeSettings *NodeSettingsDelivery `json:"node_settings,omitempty"`
+	// OriginCredentials name the stored origin credentials (card ST3,
+	// kind origin.s3) this edge's services use, without secrets: the edge
+	// fetches the material over the control connection and keeps it in
+	// memory only. CredentialUploads ask the edge to upload file-based
+	// edge.origin_credentials by name (console "import from edge").
+	OriginCredentials []NodeOriginCredential `json:"origin_credentials,omitempty"`
+	CredentialUploads []string               `json:"credential_uploads,omitempty"`
+	// Controller tells the node how to reach the controller's node
+	// listener (card ST5); absent while the listen settings were never
+	// changed from the file's.
+	Controller *ControllerEndpoint `json:"controller,omitempty"`
 }
 
 // Validate checks ClusterSnapshot invariants.
@@ -385,6 +427,20 @@ func (s *ClusterSnapshot) Validate() error {
 			e := err.(*Error)
 			return e.WithField("agent." + e.Field)
 		}
+	}
+	if s.NodeSettings != nil {
+		if err := s.NodeSettings.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("node_settings." + e.Field)
+		}
+	}
+	if s.Controller != nil {
+		if err := s.Controller.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateNodeOriginCredentials(s.OriginCredentials, s.CredentialUploads); err != nil {
+		return err
 	}
 	if err := validateNodeLinkPolicies(s.LinkPolicies, s.NodeID); err != nil {
 		return err

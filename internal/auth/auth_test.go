@@ -440,6 +440,81 @@ func TestCookieAttributes(t *testing.T) {
 		t.Fatal("insecure cookie accepted")
 	}
 }
+// TestTrialPublicURL (ST5 gap): while a public URL is tried its origin is
+// accepted next to the current one and requests via it get its cookie
+// mode; other requests keep theirs; confirming (SetPublicURL) or
+// reverting ends the trial.
+func TestTrialPublicURL(t *testing.T) {
+	s, _, _ := newTest(t, Options{TrustedOrigins: []string{"http://ctl.example.com:7480"}})
+	post := func(origin, host string) *http.Request {
+		r := httptest.NewRequest("POST", "/api/v1/session", nil)
+		r.Host = host
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		return r
+	}
+	newO := "https://console.example.com"
+	if s.sameOrigin(post(newO, "127.0.0.1:7480")) {
+		t.Fatal("new origin accepted before the trial")
+	}
+	s.SetTrialPublicURL(newO + "/")
+	if !s.sameOrigin(post(newO, "127.0.0.1:7480")) || !s.sameOrigin(post("http://ctl.example.com:7480", "127.0.0.1:7480")) {
+		t.Fatal("trial and current origin must both pass")
+	}
+	if !s.secure(post(newO, "127.0.0.1:7480")) || s.secure(post("http://ctl.example.com:7480", "127.0.0.1:7480")) {
+		t.Fatal("cookie mode: trial URL Secure, current plain")
+	}
+	get := httptest.NewRequest("GET", "/api/v1/settings/listen", nil)
+	get.Host = "console.example.com"
+	if !s.secure(get) {
+		t.Fatal("GET via the trial host must use its cookie mode")
+	}
+	// Proxy rewrote Host: the Secure cookie set via the trial URL still counts.
+	get = httptest.NewRequest("GET", "/api/v1/settings/listen", nil)
+	get.AddCookie(&http.Cookie{Name: SecureCookieName, Value: "tok"})
+	if s.sessionToken(get) != "tok" {
+		t.Fatal("secure cookie via rewritten host ignored during the trial")
+	}
+	s.SetTrialPublicURL("") // revert
+	if s.sameOrigin(post(newO, "127.0.0.1:7480")) || s.sessionToken(get) != "" {
+		t.Fatal("trial origin still accepted after revert")
+	}
+	s.SetTrialPublicURL(newO)
+	s.SetPublicURL(newO) // confirm
+	if s.sameOrigin(post("http://ctl.example.com:7480", "127.0.0.1:7480")) || !s.sameOrigin(post(newO, "x")) || s.trial.Load() != nil {
+		t.Fatal("after confirm only the new origin is trusted")
+	}
+}
+// TestOriginOfDefaultPort: an explicit default port matches the Origin a
+// browser sends (ST5 review: https://h:443 could never be kept).
+func TestOriginOfDefaultPort(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://Console.Example.com:443/": "https://console.example.com",
+		"http://h:80":                      "http://h",
+		"http://h:443":                     "http://h:443",
+		"https://[::1]:443":                "https://[::1]",
+		"https://h:8443":                   "https://h:8443",
+		"h:80":                             "",
+	} {
+		if got := OriginOf(in); got != want {
+			t.Errorf("OriginOf(%q) = %q, want %q", in, got, want)
+		}
+	}
+	s, _, _ := newTest(t, Options{})
+	s.SetTrialPublicURL("https://console.example.com:443")
+	r := httptest.NewRequest("POST", "/api/v1/session", nil)
+	r.Header.Set("Origin", "https://console.example.com")
+	if !s.sameOrigin(r) || !s.secure(r) {
+		t.Fatal("browser Origin without :443 must match the trial URL")
+	}
+	g := httptest.NewRequest("GET", "/", nil)
+	g.Host = "console.example.com"
+	if !s.secure(g) {
+		t.Fatal("Host without :443 must match the trial URL")
+	}
+}
+
 
 func TestSameOrigin(t *testing.T) {
 	s, _, _ := newTest(t, Options{TrustedOrigins: []string{"https://eridian.example.com"}})

@@ -52,16 +52,21 @@ func Build(in Inputs) *Plan {
 	slices.SortFunc(routes, func(a, b apiv1.ZoneRoute) int { return strings.Compare(a.ID, b.ID) })
 	for _, z := range routes {
 		sv, ok := in.Services[z.ServiceID]
-		if !ok || sv.Origin.ShareID == "" || sv.Origin.IsProxy() {
-			// Missing service, or one without a share origin: lookups route
-			// only to replicas of a share.
+		proxy := ok && sv.Origin.IsProxy()
+		if !ok || (!proxy && sv.Origin.ShareID == "") {
+			// Missing service, or one without an origin. Share routes go to
+			// replicas of the share; proxy routes (card PG4) to any serving
+			// edge of the service.
 			continue
 		}
 		nr := apiv1.NodeRoute{RouteID: z.ID, Revision: z.Revision, Hostname: z.Hostname, SiteID: z.SiteID,
 			FallbackSiteID: z.FallbackSiteID, Strategy: z.Strategy, ServiceID: sv.ID, ServiceRevision: sv.Revision,
 			PathPrefix: sv.PathPrefix, Listeners: slices.Clone(sv.Listeners), ShareID: sv.Origin.ShareID,
 			OriginPath: sv.Origin.Path, IndexDocument: sv.IndexDocument, PolicyTTLSeconds: sv.PolicyTTLSeconds,
-			Edges: []apiv1.RouteEdge{}}
+			Edges: []apiv1.RouteEdge{}, Proxy: proxy}
+		if proxy {
+			nr.ShareID, nr.OriginPath = "", ""
+		}
 		if sv.TLS != nil && slices.Contains(sv.Listeners, apiv1.ListenerHTTPS) {
 			nr.CertificateID = sv.TLS.CertificateID
 		}
@@ -93,7 +98,9 @@ func Build(in Inputs) *Plan {
 			if in.Effective != nil {
 				esv, ok = in.Effective(sv, n.ID)
 			}
-			if !ok || esv.Origin.IsProxy() || !publish.Delivers(esv, n, in.Member != nil && in.Member(n.ID, esv.Origin.ShareID)) {
+			// An edge whose effective spec (mid-rollout) has the other origin
+			// kind is left out: the route's answer model would not fit it.
+			if !ok || esv.Origin.IsProxy() != proxy || !publish.Delivers(esv, n, in.Member != nil && in.Member(n.ID, esv.Origin.ShareID)) {
 				continue
 			}
 			host := apiv1.EdgeHost(n, z.EdgeDomain)

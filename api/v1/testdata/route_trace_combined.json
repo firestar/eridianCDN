@@ -1,0 +1,58 @@
+{
+  "schema": "eridian.route_trace/v1",
+  "lookup_node_id": "node_18000000000000000000000018",
+  "time": "2026-12-18T10:30:00Z",
+  "host": "sfo.cdn.mysite.com",
+  "path": "/share/test/logo.png",
+  "snapshot_revision": 41,
+  "route_id": "zone_14000000000000000000000014",
+  "route_revision": 2,
+  "service_id": "svc_10000000000000000000000010",
+  "share_id": "share_0g00000000000000000000000g",
+  "strategy": "least_utilization",
+  "key": "test/logo.png",
+  "status": 307,
+  "location": "http://sfo-edge-01.cdn.mysite.com/share/test/logo.png",
+  "selected_node_id": "node_04000000000000000000000004",
+  "candidates": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "site_id": "site_08000000000000000000000008",
+      "host": "sfo-edge-01.cdn.mysite.com",
+      "state": "serving",
+      "holds_file": true,
+      "index_age_ms": 1200,
+      "health_age_ms": 800,
+      "eligible": true,
+      "selected": true,
+      "in_flight": 2,
+      "bytes_per_second": 1048576,
+      "capacity_bytes_per_second": 125000000
+    },
+    {
+      "node_id": "node_0c00000000000000000000000c",
+      "site_id": "site_08000000000000000000000008",
+      "host": "sfo-edge-02.cdn.mysite.com",
+      "state": "held",
+      "holds_file": true,
+      "index_age_ms": 900,
+      "health_age_ms": 700,
+      "eligible": false,
+      "reason": "held"
+    },
+    {
+      "node_id": "node_0m00000000000000000000000m",
+      "site_id": "site_1g00000000000000000000001g",
+      "host": "lax-edge-01.cdn.mysite.com",
+      "fallback": true,
+      "state": "serving",
+      "holds_file": false,
+      "index_age_ms": -1,
+      "health_age_ms": -1,
+      "eligible": false,
+      "reason": "fallback_not_needed"
+    }
+  ],
+  "simulated": true,
+  "sim_version": 2
+}
