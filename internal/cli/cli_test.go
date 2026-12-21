@@ -195,7 +195,17 @@ func TestRunAllRolesGracefulShutdown(t *testing.T) {
 			t.Errorf("data dir %s not prepared: %v", sub, err)
 		}
 	}
-	if fi, err := os.Stat(filepath.Join(dataDir, "controller", "bootstrap-token")); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
+	// The controller writes the token just after its API starts listening:
+	// wait for it rather than racing the first request.
+	tokenPath := filepath.Join(dataDir, "controller", "bootstrap-token")
+	var fi os.FileInfo
+	var err error
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if fi, err = os.Stat(tokenPath); err == nil {
+			break
+		}
+	}
+	if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Errorf("bootstrap token file: %v %v", fi, err)
 	}
 
