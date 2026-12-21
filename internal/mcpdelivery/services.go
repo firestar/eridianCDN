@@ -19,6 +19,8 @@ type ServiceIn struct {
 	ServiceID string `json:"service_id" jsonschema:"service ID (svc_...)"`
 	// Drift adds per-node drift (expected vs applied revision).
 	Drift bool `json:"drift,omitempty" jsonschema:"also report per-node drift between the expected and applied revision"`
+	// Purges adds the edge cache state and purge history (card W4).
+	Purges bool `json:"purges,omitempty" jsonschema:"proxy services: also report the cache policy, purge sequence and retained purge history"`
 }
 
 // ServiceDetail is a service with where and how it is delivered.
@@ -27,8 +29,15 @@ type ServiceDetail struct {
 	Targets apiv1.ServiceResolution `json:"targets"`
 	Rollout *apiv1.ServiceRollout   `json:"rollout,omitempty"`
 	Drift   *apiv1.ServiceDrift     `json:"drift,omitempty"`
+	Cache   *apiv1.ServiceCache     `json:"cache,omitempty" jsonschema:"with purges: the cache policy, purge sequence and purge history"`
 	Zones   []apiv1.ZoneRoute       `json:"zones,omitempty" jsonschema:"zone routes of the service (needs cluster.read)"`
 	Notes   []string                `json:"notes,omitempty"`
+}
+
+// DriftReconcileIn redelivers a service to its drifted nodes.
+type DriftReconcileIn struct {
+	ServiceID string `json:"service_id" jsonschema:"service ID (svc_...)"`
+	Confirm   string `json:"confirm,omitempty"`
 }
 
 // DraftsIn lists drafts.
@@ -57,7 +66,7 @@ type DraftView struct {
 }
 
 // Clearable draft fields.
-var draftClearable = []string{"description", "origin_path", "index_document", "customer_id"}
+var draftClearable = []string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "tls"}
 
 // DraftSaveIn creates or edits a draft. Unset fields keep the base spec:
 // the draft's (draft_id), the service's (service_id) or empty (new
@@ -72,16 +81,22 @@ type DraftSaveIn struct {
 	Domains          []string `json:"domains,omitempty" jsonschema:"host names served (lowercase, no port, no wildcard)"`
 	PathPrefix       string   `json:"path_prefix,omitempty" jsonschema:"\"/\" or \"/a/b/\""`
 	Listeners        []string `json:"listeners,omitempty"`
-	ShareID          string   `json:"share_id,omitempty" jsonschema:"serve this share (share_...); switches a proxy service to a share origin"`
-	OriginPath       string   `json:"origin_path,omitempty" jsonschema:"share subfolder to serve (no leading slash)"`
-	SiteIDs          []string `json:"site_ids,omitempty" jsonschema:"target sites (site_...)"`
-	GroupIDs         []string `json:"group_ids,omitempty" jsonschema:"target groups (grp_...)"`
-	NodeIDs          []string `json:"node_ids,omitempty" jsonschema:"target nodes (node_...)"`
-	ExcludeNodeIDs   []string `json:"exclude_node_ids,omitempty" jsonschema:"nodes excluded from the targets"`
-	IndexDocument    string   `json:"index_document,omitempty" jsonschema:"file served for directory requests, e.g. index.html"`
-	PolicyTTLSeconds int      `json:"policy_ttl_seconds,omitempty" jsonschema:"how long edges keep serving without controller contact"`
-	CustomerID       string   `json:"customer_id,omitempty" jsonschema:"owning customer (cust_...)"`
-	Clear            []string `json:"clear,omitempty" jsonschema:"fields to reset to empty"`
+	// OriginKind switches the origin explicitly (card W4).
+	OriginKind       string           `json:"origin_kind,omitempty" jsonschema:"share or proxy; needed to switch a service between a share and proxy endpoints (default: the base's kind; share for a new service)"`
+	ShareID          string           `json:"share_id,omitempty" jsonschema:"share origin: serve this share (share_...)"`
+	OriginPath       string           `json:"origin_path,omitempty" jsonschema:"share origin: subfolder to serve (no leading slash)"`
+	Endpoints        []EndpointIn     `json:"endpoints,omitempty" jsonschema:"proxy origin: upstream servers or object-storage buckets in preference order (replaces the list); auth_ref names a stored origin credential, never a secret"`
+	HealthCheck      *HealthCheckEdit `json:"health_check,omitempty" jsonschema:"proxy origin: active endpoint probes; only the fields given change"`
+	Cache            *CacheEdit       `json:"cache,omitempty" jsonschema:"proxy origin: edge cache policy; only the fields given change (a new policy starts from the defaults)"`
+	TLS              *TLSEdit         `json:"tls,omitempty" jsonschema:"HTTPS options; only the fields given change"`
+	SiteIDs          []string         `json:"site_ids,omitempty" jsonschema:"target sites (site_...)"`
+	GroupIDs         []string         `json:"group_ids,omitempty" jsonschema:"target groups (grp_...)"`
+	NodeIDs          []string         `json:"node_ids,omitempty" jsonschema:"target nodes (node_...)"`
+	ExcludeNodeIDs   []string         `json:"exclude_node_ids,omitempty" jsonschema:"nodes excluded from the targets"`
+	IndexDocument    string           `json:"index_document,omitempty" jsonschema:"file served for directory requests, e.g. index.html"`
+	PolicyTTLSeconds int              `json:"policy_ttl_seconds,omitempty" jsonschema:"how long edges keep serving without controller contact"`
+	CustomerID       string           `json:"customer_id,omitempty" jsonschema:"owning customer (cust_...)"`
+	Clear            []string         `json:"clear,omitempty" jsonschema:"fields to reset to empty (health_check, cache and tls remove the whole setting)"`
 }
 
 // PublishIn rolls a draft out.
@@ -171,7 +186,8 @@ func (m *module) services(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_service", Title: "Service detail", Group: g,
 		Permissions: []string{permServiceRead}, ReadOnly: true,
 		Description: "Show one service with its placement (each target node's state and whether it serves), its latest rollout, " +
-			"optionally per-node drift, and its zone routes when the credential holds cluster.read."}, m.serviceDetail)
+			"optionally per-node drift (drift; redeliver with eridian_delivery_drift_reconcile) and the edge cache purge sequence and " +
+			"history (purges), and its zone routes when the credential holds cluster.read."}, m.serviceDetail)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_drafts", Title: "List drafts", Group: g,
 		Permissions: []string{permServiceRead}, ReadOnly: true, Schema: mcpserver.PageSchema,
 		Description: "List service drafts (proposed specs not yet published), optionally of one service. Paginated."},
@@ -203,9 +219,11 @@ func (m *module) services(r *mcpserver.Registry) {
 		Permissions: []string{permServiceEdit}, Idempotent: false,
 		Description: "Create or edit a service draft and return its preview. Drafts change nothing that is served; publish them with " +
 			"eridian_delivery_publish. Start from a service (service_id: its current spec), an existing draft (draft_id) or nothing " +
-			"(new service); fields you set replace the base, lists replace whole lists, clear resets fields. Proxy endpoints, cache and TLS " +
-			"settings are kept from the base (edit them in the console).",
-		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...))}, m.draftSave)
+			"(new service); fields you set replace the base, lists replace whole lists, clear resets fields. Origins: a share " +
+			"(share_id, origin_path) or proxy endpoints (origin_kind proxy with endpoints: upstream url/host_header or object " +
+			"bucket/region/key_prefix with auth_ref naming a stored origin credential; optional health_check and cache). Switching " +
+			"between share and proxy needs origin_kind explicitly; health_check, cache and tls change only the fields given.",
+		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...), draftOriginSchema)}, m.draftSave)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_draft_delete", Title: "Delete a draft", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Delete a draft. The published service (if any) is not affected."},
@@ -266,6 +284,46 @@ func (m *module) services(r *mcpserver.Registry) {
 		Description: "Invalidate cached entries of a proxy service on every edge (exact paths, path prefixes, or all); edges refetch from " +
 			"the origin, which raises origin load. Returns the impact and a confirmation code; call again with confirm=<code>.",
 		Schema: confirmSchema}, m.purge)
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_drift_reconcile", Title: "Redeliver to drifted nodes", Group: g,
+		Permissions: []string{permServiceEdit},
+		Description: "Re-send a service's current configuration to the nodes that drifted (connected, no error, still not on the " +
+			"expected revision after the grace period). Nothing about the service changes; nodes already in sync are untouched. " +
+			"Returns the drift and a confirmation code first; call again with confirm=<code>. The result lists the nodes redelivered.",
+		Schema: confirmSchema}, m.driftReconcile)
+}
+
+func (m *module) driftReconcile(ctx context.Context, c *mcpserver.Call, in DriftReconcileIn) (Change[apiv1.ServiceDrift, apiv1.ServiceDrift], error) {
+	type out = Change[apiv1.ServiceDrift, apiv1.ServiceDrift]
+	if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
+		return out{}, err
+	}
+	p := "/api/v1/services/" + esc(in.ServiceID) + "/drift"
+	var d apiv1.ServiceDrift
+	if err := get(ctx, c, p, nil, &d); err != nil {
+		return out{}, err
+	}
+	d.Nodes = orEmpty(d.Nodes)
+	var drifted []string
+	for _, n := range d.Nodes {
+		if n.State == apiv1.DriftDrifted {
+			drifted = append(drifted, n.NodeID)
+		}
+	}
+	imp := Impact{Action: "redeliver service " + d.ServiceID + " to its drifted nodes",
+		Summary: []string{fmt.Sprintf("%d node(s) in sync, %d drifted at revision %d", d.InSync, d.Drifted, d.Revision)}}
+	if len(drifted) == 0 {
+		imp.Summary = append(imp.Summary, "no node is drifted now: nothing would be redelivered")
+	} else {
+		imp.Summary = append(imp.Summary, "redelivers to "+strings.Join(drifted, ", "))
+	}
+	return run(ctx, m, c, in.Confirm, plan[apiv1.ServiceDrift, apiv1.ServiceDrift]{
+		impact: imp, preview: d,
+		bind: []any{d.ServiceID, d.Revision, drifted},
+		apply: func(ctx context.Context, _ string) (apiv1.ServiceDrift, error) {
+			var res apiv1.ServiceDrift
+			err := post(ctx, c, p+"/reconcile", 0, nil, &res)
+			return res, err
+		}})
 }
 
 // ---- handlers ----
@@ -294,6 +352,13 @@ func (m *module) serviceDetail(ctx context.Context, c *mcpserver.Call, in Servic
 			return ServiceDetail{}, err
 		}
 		out.Drift = &d
+	}
+	if in.Purges {
+		var sc apiv1.ServiceCache
+		if err := get(ctx, c, p+"/purges", nil, &sc); err != nil {
+			return ServiceDetail{}, err
+		}
+		out.Cache = &sc
 	}
 	zones, note, err := serviceZones(ctx, c, in.ServiceID)
 	if err != nil {
@@ -349,7 +414,7 @@ func specOf(s apiv1.Service) apiv1.ServiceRequest {
 }
 
 // patch applies the set fields of in to spec.
-func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) {
+func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) error {
 	spec.Schema = apiv1.SchemaServiceRequest
 	if in.Name != "" {
 		spec.Name = in.Name
@@ -369,14 +434,8 @@ func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) {
 			spec.Listeners[i] = apiv1.ListenerKind(l)
 		}
 	}
-	if in.ShareID != "" {
-		if spec.Origin.IsProxy() {
-			spec.Origin, spec.Cache = apiv1.ServiceOrigin{Kind: apiv1.OriginShare}, nil
-		}
-		spec.Origin.ShareID = in.ShareID
-	}
-	if in.OriginPath != "" {
-		spec.Origin.Path = strings.Trim(in.OriginPath, "/")
+	if err := in.patchOrigin(spec); err != nil {
+		return err
 	}
 	for _, f := range []struct {
 		in  []string
@@ -406,8 +465,15 @@ func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) {
 			spec.IndexDocument = ""
 		case "customer_id":
 			spec.CustomerID = ""
+		case "health_check":
+			spec.Origin.HealthCheck = nil
+		case "cache":
+			spec.Cache = nil
+		case "tls":
+			spec.TLS = nil
 		}
 	}
+	return nil
 }
 
 func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveIn) (DraftView, error) {
@@ -450,7 +516,9 @@ func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveI
 		spec = apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest}
 	}
 	in.patch(&spec)
-	// Customer-scoped owners may only write drafts their customers own.
+	if err := in.patch(&spec); err != nil {
+		return DraftView{}, err
+	}
 	if spec.CustomerID != owner || (in.DraftID == "" && in.ServiceID == "") {
 		if err := checkCustomerScope(c, spec.CustomerID, "customer_id"); err != nil {
 			return DraftView{}, err
