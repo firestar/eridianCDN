@@ -525,8 +525,8 @@ func (c *CacheSync) storable(svc *apiv1.NodeService, ann *apiv1.CacheAnnounce, n
 		return "larger than sync.max_object_bytes"
 	case ann.ExpiresAt.Sub(now) < time.Duration(pol.Sync.MinTTLSeconds)*time.Second:
 		return "less freshness left than sync.min_ttl_seconds"
-	case !strings.HasPrefix(ann.Path, svc.PathPrefix):
-		return "path outside the service"
+	case !syncPathOK(svc, ann.Path, ann.ObjectPath):
+		return "path outside the service or not the object's request path"
 	case cacheKey(svc, ann.ObjectPath, ann.Query, ann.KeyHeaders) != ann.Key:
 		return "cache key differs (service changed)"
 	}
@@ -652,4 +652,18 @@ func (c *CacheSync) handleObject(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", fmt.Sprint(m.Size))
 	w.WriteHeader(http.StatusOK)
 	io.Copy(w, f)
+}
+
+// syncPathOK reports whether path is the request path that fetches obj
+// under svc (as Proxy.serve maps them), so purges match a synced entry
+// exactly like a local fill.
+func syncPathOK(svc *apiv1.NodeService, path, obj string) bool {
+	rel, ok := strings.CutPrefix(path, svc.PathPrefix)
+	if !ok {
+		return false
+	}
+	if rel == obj {
+		return true
+	}
+	return svc.IndexDocument != "" && (rel == "" || strings.HasSuffix(rel, "/")) && rel+svc.IndexDocument == obj
 }

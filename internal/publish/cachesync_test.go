@@ -405,13 +405,14 @@ func TestCacheSyncFilters(t *testing.T) {
 		t.Fatalf("storable: %s", cs.storable(&svc, &a, now))
 	}
 	for name, mod := range map[string]func(*apiv1.CacheAnnounce){
-		"floor":   func(a *apiv1.CacheAnnounce) { a.PurgeMark = 1 },
-		"ahead":   func(a *apiv1.CacheAnnounce) { a.PurgeMark = 6 },
-		"key":     func(a *apiv1.CacheAnnounce) { a.ObjectPath = "b.txt" },
-		"expiry":  func(a *apiv1.CacheAnnounce) { a.ExpiresAt = now.Add(time.Second) },
-		"size":    func(a *apiv1.CacheAnnounce) { a.Size = 2 << 20 },
-		"private": func(a *apiv1.CacheAnnounce) { a.Header.Set("Cache-Control", "private") },
-		"outside": func(a *apiv1.CacheAnnounce) { a.Path = "/w/a.txt" },
+		"floor":    func(a *apiv1.CacheAnnounce) { a.PurgeMark = 1 },
+		"ahead":    func(a *apiv1.CacheAnnounce) { a.PurgeMark = 6 },
+		"key":      func(a *apiv1.CacheAnnounce) { a.Query = "x=1" },
+		"mismatch": func(a *apiv1.CacheAnnounce) { a.Path = "/v/b.txt" },
+		"expiry":   func(a *apiv1.CacheAnnounce) { a.ExpiresAt = now.Add(time.Second) },
+		"size":     func(a *apiv1.CacheAnnounce) { a.Size = 2 << 20 },
+		"private":  func(a *apiv1.CacheAnnounce) { a.Header.Set("Cache-Control", "private") },
+		"outside":  func(a *apiv1.CacheAnnounce) { a.Path = "/w/a.txt" },
 	} {
 		a := ann()
 		mod(&a)
