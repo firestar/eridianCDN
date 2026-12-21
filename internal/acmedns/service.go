@@ -286,8 +286,35 @@ func load(r *store.ReadTx, id string) (apiv1.DNSProvider, error) {
 		return p, err
 	}
 	users, err := certificatesUsing(r, id)
-	p.UsedBy = len(users)
+	if err != nil {
+		return p, err
+	}
+	zones, err := zonesUsing(r, id)
+	p.UsedBy, p.UsedByZones = len(users)+len(zones), len(zones)
 	return p, err
+}
+
+// zonesUsing lists the zone routes whose managed DNS (v41) names
+// provider id.
+func zonesUsing(r *store.ReadTx, id string) ([]string, error) {
+	var out []string
+	after := ""
+	for {
+		page, err := r.List(apiv1.ResourceZone, after, 1000)
+		if err != nil {
+			return nil, err
+		}
+		for _, res := range page {
+			var z apiv1.ZoneRoute
+			if json.Unmarshal(res.Data, &z) == nil && z.DNS != nil && z.DNS.ProviderID == id {
+				out = append(out, res.ID)
+			}
+		}
+		if len(page) < 1000 {
+			return out, nil
+		}
+		after = page[len(page)-1].ID
+	}
 }
 
 // checkRefs validates what p references inside the write transaction:
@@ -349,7 +376,7 @@ func (s *Service) Create(ctx context.Context, actor apiv1.Actor, req apiv1.DNSPr
 
 // stored drops derived fields.
 func stored(p apiv1.DNSProvider) apiv1.DNSProvider {
-	p.UsedBy, p.Revision = 0, 0
+	p.UsedBy, p.UsedByZones, p.Revision = 0, 0, 0
 	return p
 }
 
@@ -439,7 +466,8 @@ func (s *Service) Update(ctx context.Context, actor apiv1.Actor, id string, expe
 	return p, nil
 }
 
-// Delete removes provider id; refused while a certificate uses it.
+// Delete removes provider id; refused while a certificate or a zone
+// route's managed DNS (v41) uses it.
 func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {
 	st, err := s.store()
 	if err != nil {
@@ -460,6 +488,14 @@ func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expe
 		if len(users) > 0 {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "certificate %s uses DNS provider %s for dns-01; change its challenges first", users[0], id).
 				WithDetail("certificate_id", users[0])
+		}
+		zones, err := zonesUsing(&tx.ReadTx, id)
+		if err != nil {
+			return err
+		}
+		if len(zones) > 0 {
+			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "zone route %s manages its DNS records through DNS provider %s; change its dns first", zones[0], id).
+				WithDetail("zone_id", zones[0])
 		}
 		_, err = tx.Delete(apiv1.ResourceDNSProvider, id, cur.Revision, store.Change{Actor: actor, Summary: "DNS provider deleted", EventData: eventData(cur)})
 		return err

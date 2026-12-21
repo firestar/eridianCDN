@@ -39,7 +39,34 @@ var migrations = []migration{
 	{10, "api_credentials", schemaV10APICredentials},
 	{11, "mcp_oauth", schemaV11MCPOAuth},
 	{12, "control_origin_imports", schemaV12OriginImports},
+	{13, "dns_managed_records", schemaV13DNSManagedRecords},
 }
+
+// schemaV13DNSManagedRecords holds internal/dnsrecords' managed zone DNS
+// records (v41): one row per zone, name and type the controller created
+// or adopted (managed = 1) or that an operator marked for adoption
+// (adopt = 1), with the last reconcile state so GET
+// /api/v1/zones/{id}/dns answers after a restart. wanted and found are
+// JSON string arrays.
+const schemaV13DNSManagedRecords = `
+CREATE TABLE dns_managed_records (
+	zone_id     TEXT    NOT NULL,
+	name        TEXT    NOT NULL,
+	type        TEXT    NOT NULL,
+	provider_id TEXT    NOT NULL DEFAULT '',
+	role        TEXT    NOT NULL DEFAULT '',
+	wanted      TEXT    NOT NULL DEFAULT '[]',
+	found       TEXT    NOT NULL DEFAULT '[]',
+	managed     INTEGER NOT NULL DEFAULT 0,
+	adopt       INTEGER NOT NULL DEFAULT 0,
+	state       TEXT    NOT NULL DEFAULT '',
+	reason      TEXT    NOT NULL DEFAULT '',
+	created_at  INTEGER NOT NULL,
+	changed_at  INTEGER NOT NULL DEFAULT 0,
+	checked_at  INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (zone_id, name, type)
+) WITHOUT ROWID;
+`
 
 // schemaV12OriginImports persists internal/control's origin credential
 // import requests (card ST3 follow-up) so a pending import survives a

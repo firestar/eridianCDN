@@ -44,8 +44,8 @@ const ResourceDNSProvider ResourceKind = "dns_provider"
 // PrefixDNSProvider identifies DNS providers.
 const PrefixDNSProvider = "dnsp"
 
-
 func init() { idPrefixes[PrefixDNSProvider] = true }
+
 // DNS provider limits and defaults.
 const (
 	MaxDNSProviderZones       = 50
@@ -151,9 +151,12 @@ type DNSProvider struct {
 	LastTest  *DNSProviderTest `json:"last_test,omitempty"`
 	CreatedBy string           `json:"created_by,omitempty"`
 	CreatedAt time.Time        `json:"created_at"`
-	// UsedBy counts managed certificates using the provider (derived).
-	UsedBy   int    `json:"used_by"`
-	Revision uint64 `json:"revision"`
+	// UsedBy counts managed certificates and zone routes (managed DNS,
+	// v41) using the provider (derived).
+	UsedBy int `json:"used_by"`
+	// UsedByZones counts the zone routes among UsedBy (derived, v41).
+	UsedByZones int    `json:"used_by_zones"`
+	Revision    uint64 `json:"revision"`
 }
 
 // DNSProviderRequest creates or replaces a provider
