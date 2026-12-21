@@ -36,6 +36,17 @@ describe("ApiClient", () => {
     expect(calls[0]?.url).toBe("/api/v1/version");
     expect(calls[0]?.init.credentials).toBe("same-origin");
   });
+  it("sends the console origin on every call (card PD4: per-request cookie mode)", async () => {
+    const prev = (globalThis as { location?: unknown }).location;
+    (globalThis as { location?: unknown }).location = { origin: "http://10.0.0.5:7400" };
+    try {
+      const { f, calls } = fakeFetch(() => json(200, version));
+      await new ApiClient({ fetch: f }).version();
+      expect((calls[0]?.init.headers as Record<string, string>)["X-Eridian-Origin"]).toBe("http://10.0.0.5:7400");
+    } finally {
+      (globalThis as { location?: unknown }).location = prev;
+    }
+  });
 
   it("returns health body on 503 (starting/stopping)", async () => {
     const { f } = fakeFetch(() =>

@@ -281,3 +281,10 @@ func (s *Session) Validate() error {
 
 // CSRFHeader carries Session.CSRFToken on state-changing requests.
 const CSRFHeader = "X-CSRF-Token"
+
+// ConsoleOriginHeader carries the console's own origin (location.origin)
+// on every API call the browser console makes (card PD4). With Origin it
+// tells the controller which console address a request comes from, so
+// the session cookie mode (Secure __Host- for https, plain for http) is
+// chosen per request: LAN http and public https consoles both work.
+const ConsoleOriginHeader = "X-Eridian-Origin"

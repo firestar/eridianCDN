@@ -17,8 +17,9 @@ func cloudConfig(t *testing.T) *Config {
 	c.DataDir = filepath.Join(dir, "data")
 	c.Controller.NodeListen = "0.0.0.0:7404"
 	c.Controller.Cloud = &Cloud{
-		CallbackURL:   "https://ctl.example.internal:7404",
-		EnrollTimeout: Duration(20 * time.Minute),
+		// A retired callback_url still parses and is ignored (card PD2).
+		LegacyCallbackURL: "http://not-even-https.example:7404",
+		EnrollTimeout:     Duration(20 * time.Minute),
 		Credentials: []CloudCredential{
 			{Name: "aws-prod", Provider: apiv1.CloudAWS, File: filepath.Join(dir, "aws-prod.json")},
 			{Name: "gcp-dev", Provider: apiv1.CloudGCP, File: filepath.Join(dir, "gcp-dev.json")},
@@ -60,7 +61,6 @@ func TestCloudConfigProblems(t *testing.T) {
 		mut   func(c *Cloud)
 		field string
 	}{
-		"http callback":  {func(c *Cloud) { c.CallbackURL = "http://ctl.example:7404" }, "controller.cloud.callback_url"},
 		"concurrency":    {func(c *Cloud) { c.Concurrency = 1000 }, "controller.cloud.concurrency"},
 		"enroll timeout": {func(c *Cloud) { c.EnrollTimeout = Duration(time.Minute) }, "controller.cloud.enroll_timeout"},
 		"bad name":       {func(c *Cloud) { c.Credentials[0].Name = "AWS Prod" }, "controller.cloud.credentials[0].name"},

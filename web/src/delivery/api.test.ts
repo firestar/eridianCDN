@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rejectText, splitList, STRATEGIES } from "./api";
+import { CLIENT_NETWORKS, rejectText, splitList, STRATEGIES } from "./api";
 
 describe("delivery helpers", () => {
   it("splits domain lists on commas and whitespace", () => {
@@ -21,9 +21,15 @@ describe("delivery helpers", () => {
       "not_serving",
       "loop",
       "fallback_not_needed",
+      "no_path",
+      "internal_only",
     ] as const) {
       expect(rejectText[r]).toBeTruthy();
     }
     expect(STRATEGIES.map((s) => s.value)).toEqual(["least_utilization", "least_connections", "weighted_round_robin", "consistent_hash"]);
+  });
+
+  it("offers both client networks of api/v1 plus the controller default", () => {
+    expect(CLIENT_NETWORKS.map((c) => c.value)).toEqual(["", "internal", "public"]);
   });
 });

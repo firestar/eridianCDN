@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"net/netip"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -105,7 +102,8 @@ func (s *Service) project(doc *stored) *config.Controller {
 		c.OriginCredentials = append(c.OriginCredentials, config.CredentialOwners{Name: o.Name, Customers: o.Customers})
 	}
 
-	cl := config.Cloud{CallbackURL: str("cloud.callback_url"), Concurrency: num("cloud.concurrency"), EnrollTimeout: dur("cloud.enroll_timeout")}
+	cl := config.Cloud{Concurrency: num("cloud.concurrency"), EnrollTimeout: dur("cloud.enroll_timeout"),
+		EgressAddresses: list("cloud.egress_addresses"), EgressProbeURL: str("cloud.egress_probe_url"), ReachTimeout: dur("cloud.reach_timeout")}
 	if base.Cloud != nil {
 		cl.Credentials = slices.Clone(base.Cloud.Credentials)
 	}
@@ -116,7 +114,7 @@ func (s *Service) project(doc *stored) *config.Controller {
 	}
 	c.Cloud = &cl
 
-	re := config.RemoteEnroll{CallbackURL: str("remote.callback_url"), Concurrency: num("remote.concurrency"),
+	re := config.RemoteEnroll{Concurrency: num("remote.concurrency"),
 		PackageDir: str("remote.package_dir"), TrustedKeys: list("remote.trusted_keys")}
 	if base.RemoteEnroll != nil {
 		re.Credentials = slices.Clone(base.RemoteEnroll.Credentials)
@@ -125,7 +123,8 @@ func (s *Service) project(doc *stored) *config.Controller {
 	get("remote.targets", &targets)
 	for _, t := range targets {
 		rt := config.RemoteTarget{Name: t.Name, Transport: apiv1.RemoteTransport(t.Transport), Address: t.Address, HostKey: t.HostKey,
-			Credential: t.Credential, User: t.User, OS: t.OS, Arch: t.Arch, Package: t.Package, Become: t.Become}
+			Credential: t.Credential, User: t.User, OS: t.OS, Arch: t.Arch, Package: t.Package, Become: t.Become,
+			Network: apiv1.RemoteNetwork(t.Network), ControlListen: t.Control}
 		for _, r := range t.Roles {
 			rt.Roles = append(rt.Roles, apiv1.Role(r))
 		}
@@ -196,8 +195,8 @@ func SettingField(path string) string {
 }
 
 // crossCheck runs the controller validators on the values next would
-// make effective, plus warnings (private callback URLs when changed, MCP
-// that no client can reach).
+// make effective, plus warnings (private egress addresses, MCP that no
+// client can reach).
 func (s *Service) crossCheck(next apiv1.SettingsDocument) (errs, warns []apiv1.SettingsProblem) {
 	s.mu.RLock()
 	var imported []string
@@ -231,17 +230,30 @@ func (s *Service) crossCheck(next apiv1.SettingsDocument) (errs, warns []apiv1.S
 				_, err = config.ParseTrustedKey(it)
 			case apiv1.SettingFormatOrigin:
 				err = config.CheckOrigin(it)
+			case apiv1.SettingFormatConsoleOrigin:
+				err = config.CheckConsoleOrigin(it)
 			}
 			if err != nil {
 				errs = append(errs, apiv1.SettingsProblem{Field: fmt.Sprintf("values.%s[%d]", k.Key, i), Message: err.Error()})
 			}
 		}
 	}
-	for _, key := range []string{"cloud.callback_url", "remote.callback_url"} {
-		if u := s.effectiveString(doc, key); u != "" && u != s.effectiveString(live, key) {
-			if why := privateHost(u); why != "" {
-				warns = append(warns, apiv1.SettingsProblem{Field: "values." + key,
-					Message: fmt.Sprintf("%s is %s: only servers on that network can enroll", hostOnly(u), why)})
+	// Controller egress addresses (card PD2): IP or CIDR; a private one
+	// is allowed (a controller and servers on one routed network) but
+	// warned about.
+	if k, ok := s.idx["cloud.egress_addresses"]; ok {
+		raw, _ := s.effective(k, doc)
+		var addrs []string
+		_ = json.Unmarshal(raw, &addrs)
+		for i, a := range addrs {
+			f := fmt.Sprintf("values.cloud.egress_addresses[%d]", i)
+			p, err := apiv1.ParseEgressAddress(a)
+			switch {
+			case err != nil:
+				errs = append(errs, apiv1.SettingsProblem{Field: f, Message: err.Error()})
+			case !apiv1.PublicPrefix(p):
+				warns = append(warns, apiv1.SettingsProblem{Field: f,
+					Message: fmt.Sprintf("%s is not a public address: cloud servers see the controller's public (NAT) address unless they share its network", a)})
 			}
 		}
 	}
@@ -259,53 +271,11 @@ func (s *Service) effectiveString(doc *stored, key string) string {
 	return v
 }
 
-func hostOnly(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	return u.Hostname()
-}
-
-// privateHost says why a URL's host is not publicly reachable ("" when
-// it looks public): RFC 1918 / unique-local, loopback, link-local or a
-// local-only name.
-func privateHost(raw string) string {
-	h := hostOnly(raw)
-	if ip, err := netip.ParseAddr(h); err == nil {
-		switch {
-		case ip.IsLoopback():
-			return "a loopback address"
-		case ip.IsPrivate():
-			return "a private (RFC 1918) address"
-		case ip.IsLinkLocalUnicast():
-			return "a link-local address"
-		}
-		return ""
-	}
-	l := strings.ToLower(h)
-	if l == "localhost" || strings.HasSuffix(l, ".local") || strings.HasSuffix(l, ".internal") || strings.HasSuffix(l, ".lan") || !strings.Contains(l, ".") {
-		return "a local-only name"
-	}
-	return ""
-}
-
-// Suggested are values the console offers for unset keys: the callback
-// URLs from the public URL's host and the node listener port.
+// Suggested are values the console offers for unset keys. Since card PD2
+// there is nothing to suggest (the cloud callback URL is gone; the egress
+// address is detected).
 func (s *Service) Suggested() map[string]json.RawMessage {
-	b := s.base()
-	out := map[string]json.RawMessage{}
-	if b.PublicURL == "" || b.NodeListen == "" {
-		return out
-	}
-	u, err := url.Parse(b.PublicURL)
-	_, port, perr := net.SplitHostPort(b.NodeListen)
-	if err != nil || perr != nil || u.Hostname() == "" {
-		return out
-	}
-	cb, _ := json.Marshal("https://" + net.JoinHostPort(u.Hostname(), port))
-	out["cloud.callback_url"], out["remote.callback_url"] = cb, cb
-	return out
+	return map[string]json.RawMessage{}
 }
 
 // ---- stored credential references inside lists ----

@@ -202,7 +202,7 @@ type world struct {
 	stop    func()
 }
 
-func newWorld(t *testing.T, fallback bool, edges func(ca *testCA, lookupID string) []*testEdge) *world {
+func newWorld(t *testing.T, fallback bool, edges func(ca *testCA, lookupID string) []*testEdge, opts ...func(*Lookup)) *world {
 	t.Helper()
 	w := &world{t: t, ca: newCA(t), snap: &fakeSnap{}}
 	lid := apiv1.NewID(apiv1.PrefixNode)
@@ -222,6 +222,9 @@ func newWorld(t *testing.T, fallback bool, edges func(ca *testCA, lookupID strin
 	w.lookup = &Lookup{Snapshots: w.snap, Creds: w.ca.creds(t, lid), IndexPath: filepath.Join(t.TempDir(), IndexFile),
 		LastContact: func() time.Time { return time.Unix(0, w.contact.Load()) },
 		ProbeEvery:  50 * time.Millisecond, HealthTTL: 500 * time.Millisecond, SyncEvery: 50 * time.Millisecond, IndexTTL: 3 * time.Second}
+	for _, o := range opts {
+		o(w.lookup)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- w.lookup.Run(ctx) }()

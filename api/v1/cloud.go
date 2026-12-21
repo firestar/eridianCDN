@@ -130,12 +130,16 @@ type CloudProviderPage struct {
 	Readiness  *CloudReadiness     `json:"readiness,omitempty"`
 }
 
-// Callback reachability classes (CloudReadiness.CallbackReachability).
+// Egress sources (CloudEgress.Source).
 const (
-	CallbackUnset   = "unset"   // controller.cloud.callback_url not configured
-	CallbackPublic  = "public"  // a public address or DNS name (not resolved)
-	CallbackPrivate = "private" // loopback, RFC 1918, link-local, .local or another LAN-only name
+	EgressSetting  = "setting"  // cloud.egress_addresses
+	EgressDetected = "detected" // the outbound probe (cloud.egress_probe_url)
+	EgressNone     = "none"     // neither: provisioning is refused
 )
+
+// DefaultNodeControlPort is the control listener new cloud servers open
+// (node control_listener.listen) for the controller to dial (card PD2).
+const DefaultNodeControlPort = 7405
 
 // Readiness check states, worst last.
 const (
@@ -144,43 +148,72 @@ const (
 	ReadyBlocking = "blocking" // provisioning is refused until fixed
 )
 
-// CloudReadiness says whether this controller can provision servers that
-// enroll (eridian.cloud_readiness/v1): the callback URL new servers call,
-// whether clouds can reach it, the controller node port that must be open
-// to them and which first-boot packages are configured. Checks lists each
-// item with how to fix it; Ready is false when any check is blocking.
+// CloudReadiness says whether this controller can provision servers
+// (eridian.cloud_readiness/v1). Since v37 (card PD2) the controller never
+// receives a connection: it dials every new server over SSH (Linux) or
+// WinRM (Windows) from its egress address, copies an Eridian package from
+// its own package store, then enrolls the server over its control
+// listener. Readiness reports the egress address the managed firewall
+// opens to, the package for every platform and the ports opened; Checks
+// lists each item with how to fix it; Ready is false when any check is
+// blocking.
 type CloudReadiness struct {
 	Schema string `json:"schema"`
 	Ready  bool   `json:"ready"`
-	// CallbackURL is controller.cloud.callback_url ("" when unset).
-	CallbackURL          string `json:"callback_url,omitempty"`
-	CallbackSet          bool   `json:"callback_set"`
-	CallbackReachability string `json:"callback_reachability"` // unset, public, private
-	// CallbackReason explains a private classification: loopback,
-	// private_network (RFC 1918 / unique local), link_local,
-	// shared_address (100.64/10), local_name (.local, .localhost,
-	// .internal, .lan, .home.arpa ...) or single_label (no dot).
-	CallbackReason string `json:"callback_reason,omitempty"`
-	// NodePort is the TCP port of the callback URL; inbound traffic from
-	// the cloud networks must reach the controller node listener on it.
-	NodePort int `json:"node_port"`
+	// Egress is where the controller's outbound connections come from.
+	Egress CloudEgress `json:"egress"`
+	// ControlPort is the node control listener new servers open, only to
+	// Egress (with SSH 22 or WinRM 5986).
+	ControlPort int `json:"control_port"`
 	// Packages lists every OS/arch/format new servers may need with
-	// whether controller.cloud.packages has it.
+	// whether the controller has a verified package for it.
 	Packages []CloudPackageAvailability `json:"packages"`
 	Checks   []CloudReadinessCheck      `json:"checks"`
 }
 
-// CloudPackageAvailability is one first-boot package platform.
+// CloudEgress is the controller's public egress address (v37).
+type CloudEgress struct {
+	// Addresses are the CIDRs the managed firewall allows (from the
+	// setting, else the detected address as /32 or /128); empty when
+	// unknown.
+	Addresses []string `json:"addresses"`
+	Source    string   `json:"source"` // setting, detected, none
+	// Detected is what the outbound probe last saw (also when the setting
+	// overrides it), with when and from which URL.
+	Detected   string     `json:"detected,omitempty"`
+	DetectedAt *time.Time `json:"detected_at,omitempty"`
+	ProbeURL   string     `json:"probe_url,omitempty"`
+	// Error is the last probe failure ("" after a success).
+	Error string `json:"error,omitempty"`
+}
+
+// Package states (CloudPackageAvailability.State, v37).
+const (
+	PackageVerified    = "verified"    // in the controller's package store, sha256 checked
+	PackageReachable   = "reachable"   // HEAD answered; downloaded and verified on first use
+	PackageUnreachable = "unreachable" // HEAD failed; Detail says why
+	PackageChecking    = "checking"    // not checked yet
+	PackageMissing     = "missing"     // no package for the platform
+)
+
+// CloudPackageAvailability is one package platform.
 type CloudPackageAvailability struct {
 	OS        string `json:"os"`     // linux, windows
 	Arch      string `json:"arch"`   // amd64, arm64
 	Format    string `json:"format"` // deb, rpm, msi
 	Available bool   `json:"available"`
+	// State, Source (feed or custom), URL, SHA256 and Detail describe the
+	// package the controller copies to servers (v37).
+	State  string `json:"state,omitempty"`
+	Source string `json:"source,omitempty"`
+	URL    string `json:"url,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // CloudReadinessCheck is one readiness item.
 type CloudReadinessCheck struct {
-	ID     string `json:"id"` // callback_url, callback_reachable, node_port, packages
+	ID     string `json:"id"` // egress, packages, firewall
 	Status string `json:"status"`
 	Title  string `json:"title"`
 	Detail string `json:"detail,omitempty"`
@@ -866,6 +899,28 @@ type CloudProvisionRequest struct {
 	// must exist when the provision is created.
 	Placement *CloudPlacement        `json:"placement,omitempty"`
 	Shares    []CloudShareAssignment `json:"shares,omitempty"`
+	// Approval is the approval policy (v37): manual (default; the nodes
+	// wait pending for an operator) or auto (the controller approves each
+	// node with the fingerprint it verified over the pinned connection).
+	// Delivery stays held either way.
+	Approval string `json:"approval,omitempty"`
+	// OpenWeb opens TCP 80 and 443 from anywhere to edge servers (v37),
+	// for ACME http-01 and serving; only with the edge role.
+	OpenWeb bool `json:"open_web,omitempty"`
+}
+
+// Approval policies (CloudProvisionRequest.Approval, v37).
+const (
+	CloudApprovalManual = "manual"
+	CloudApprovalAuto   = "auto"
+)
+
+// ApprovalPolicy returns Approval with the default applied.
+func (r *CloudProvisionRequest) ApprovalPolicy() string {
+	if r.Approval == "" {
+		return CloudApprovalManual
+	}
+	return r.Approval
 }
 
 // Validate checks CloudProvisionRequest invariants.
@@ -908,6 +963,12 @@ func (r *CloudProvisionRequest) Validate() error {
 	}
 	if r.MaxAttempts < 0 || r.MaxAttempts > MaxCloudAttempts {
 		return Errorf(CodeInvalidArgument, "max_attempts must be 1-%d", MaxCloudAttempts).WithField("max_attempts")
+	}
+	if r.Approval != "" && r.Approval != CloudApprovalManual && r.Approval != CloudApprovalAuto {
+		return NewError(CodeInvalidArgument, "approval: manual or auto").WithField("approval")
+	}
+	if r.OpenWeb && !slices.Contains(r.Roles, RoleEdge) {
+		return NewError(CodeInvalidArgument, "open_web needs the edge role").WithField("open_web")
 	}
 	return validatePlacement(r.Placement, r.Shares)
 }
@@ -953,8 +1014,8 @@ type CloudEstimate struct {
 	MonthlyUSDMicros int64  `json:"monthly_usd_micros"`
 	Note             string `json:"note,omitempty"`
 	// Warnings are problems that do not block provisioning but may keep
-	// the new servers from enrolling (v28), for example a callback URL
-	// clouds cannot reach.
+	// the new servers from enrolling (v28), for example a network without
+	// public addresses the controller cannot reach.
 	Warnings []CloudWarning `json:"warnings,omitempty"`
 	// HighCost is set when MonthlyUSDMicros is above the controller's
 	// threshold (v29): creating it needs confirm_high_cost=true.
@@ -968,7 +1029,7 @@ type CloudEstimate struct {
 
 // CloudWarning is a non-blocking problem with a request.
 type CloudWarning struct {
-	Code    string `json:"code"` // private_callback_url ...
+	Code    string `json:"code"` // network_no_egress, no_public_address ...
 	Message string `json:"message"`
 	Field   string `json:"field,omitempty"`
 }
@@ -1005,26 +1066,60 @@ type CloudServerState string
 
 const (
 	CloudServerPending  CloudServerState = "pending"  // not created yet
-	CloudServerCreating CloudServerState = "creating" // invitation issued, create call in flight
-	CloudServerBooting  CloudServerState = "booting"  // instance exists, waiting for the agent to enroll
+	CloudServerCreating CloudServerState = "creating" // bootstrap credential made, create call in flight
+	CloudServerBooting  CloudServerState = "booting"  // instance exists, waiting for it to run with an address
+	// Card PD2 (v37): the controller dials every server itself.
+	// CloudServerConnecting: running; the controller dials SSH/WinRM
+	// (bounded by cloud.reach_timeout) and pins the host key.
+	CloudServerConnecting CloudServerState = "connecting"
+	// CloudServerInstalling: connected; the package is copied and
+	// installed with a control listener.
+	CloudServerInstalling CloudServerState = "installing"
+	// CloudServerEnrolling: installed; the controller dials the control
+	// listener and the node enrolls over that connection.
+	CloudServerEnrolling CloudServerState = "enrolling"
 	// CloudServerEnrolled: node_id is set; the node is pending (delivery
 	// held) until approved.
 	CloudServerEnrolled CloudServerState = "enrolled"
 	CloudServerApproved CloudServerState = "approved" // derived: node approved
 	CloudServerRejected CloudServerState = "rejected" // derived: node revoked or decommissioned
-	CloudServerFailed   CloudServerState = "failed"   // this server could not be created or never enrolled
+	CloudServerFailed   CloudServerState = "failed"   // this server could not be created, reached or enrolled
 	CloudServerDeleting CloudServerState = "deleting" // cleanup queued
 	CloudServerDeleted  CloudServerState = "deleted"  // instance deleted (or never created)
 )
 
 func (s CloudServerState) valid() bool {
 	switch s {
-	case CloudServerPending, CloudServerCreating, CloudServerBooting, CloudServerEnrolled, CloudServerApproved,
+	case CloudServerPending, CloudServerCreating, CloudServerBooting, CloudServerConnecting, CloudServerInstalling,
+		CloudServerEnrolling, CloudServerEnrolled, CloudServerApproved,
 		CloudServerRejected, CloudServerFailed, CloudServerDeleting, CloudServerDeleted:
 		return true
 	}
 	return false
 }
+
+// InFlight reports whether the server is still being brought up.
+func (s CloudServerState) InFlight() bool {
+	switch s {
+	case CloudServerBooting, CloudServerConnecting, CloudServerInstalling, CloudServerEnrolling:
+		return true
+	}
+	return false
+}
+
+// Host key sources (CloudServer.HostKeySource, v37).
+const (
+	HostKeyConsole   = "console_output" // published by the server on its serial console, read through the provider API
+	HostKeyGenerated = "generated"      // the controller generated the identity (WinRM certificate) and injected it
+	HostKeyFirstUse  = "first_use"      // trusted on first use: recorded and shown, not verified out of band
+)
+
+// Bootstrap credential states (CloudServer.Bootstrap, v37).
+const (
+	BootstrapActive       = "active"        // the one-time key or password still opens the server
+	BootstrapRevoked      = "revoked"       // removed from the server after install
+	BootstrapRevokeFailed = "revoke_failed" // removal failed; Error says why (the instance metadata keeps no secret)
+)
 
 // MayExist reports whether the server's instance may exist at the
 // provider (it counts as an account dependent and needs cleanup).
@@ -1044,9 +1139,28 @@ type CloudServer struct {
 	// an earlier generation created (and cleanup deleted).
 	Generation int              `json:"generation,omitempty"`
 	State      CloudServerState `json:"state"`
-	InstanceID string           `json:"instance_id,omitempty"`
-	Address    string           `json:"address,omitempty"` // provider-reported address
-	// InvitationID is the single-use invitation in the server's bootstrap.
+	// Step says what the controller is doing with the server now (v37).
+	Step       string `json:"step,omitempty"`
+	InstanceID string `json:"instance_id,omitempty"`
+	Address    string `json:"address,omitempty"` // provider-reported address the controller dials
+	// Transport is how the controller installs: ssh (Linux) or winrm
+	// (Windows) (v37).
+	Transport string `json:"transport,omitempty"`
+	// HostKey is the pinned identity of the server's SSH host key (OpenSSH
+	// SHA256:...) or WinRM certificate (sha256:<hex>), HostKeySource where
+	// it came from (v37). Operators compare first_use keys out of band.
+	HostKey       string `json:"host_key,omitempty"`
+	HostKeySource string `json:"host_key_source,omitempty"`
+	// Bootstrap is the state of the one-time SSH key or WinRM password
+	// (v37): active, revoked or revoke_failed.
+	Bootstrap string `json:"bootstrap,omitempty"`
+	// ControlAddress is the node control listener the controller dials
+	// (public address:7405) and ReachEnrollmentID the enrollment that
+	// dialed it (v37).
+	ControlAddress    string `json:"control_address,omitempty"`
+	ReachEnrollmentID string `json:"reach_enrollment_id,omitempty"`
+	// InvitationID is the invitation of the enrollment (v37: issued by the
+	// reach enrollment, never part of any first-boot data).
 	InvitationID string `json:"invitation_id,omitempty"`
 	// BootStartedAt is when the instance was created; the server fails if
 	// it has not enrolled within controller.cloud.enroll_timeout.
@@ -1086,6 +1200,10 @@ type CloudProvision struct {
 	Placement *CloudPlacement        `json:"placement,omitempty"`
 	Shares    []CloudShareAssignment `json:"shares,omitempty"`
 	Roles     []Role                 `json:"roles"`
+	// Approval and OpenWeb are the request's (v37; "" for provisions
+	// created before: manual).
+	Approval string `json:"approval,omitempty"`
+	OpenWeb  bool   `json:"open_web,omitempty"`
 	// Estimate is the reviewed cost; MonthlyUSDMicros equals the confirmed
 	// amount.
 	Estimate CloudEstimate `json:"estimate"`

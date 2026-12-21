@@ -13,6 +13,13 @@ type FirewallRequest struct {
 	Region  string
 	Network string       // catalog network ID (AWS subnet, Azure subnet, GCP subnetwork)
 	Roles   []apiv1.Role // with the default applied (never empty)
+	// OS is the image's (linux, windows; "" = linux): it decides the
+	// controller's admin port. Control is the controller's access (card
+	// PD2): SSH or WinRM and the node control listener from its egress
+	// addresses only. Web opens TCP 80/443 to everyone on edge servers.
+	OS      string
+	Control ControlAccess
+	Web     bool
 }
 
 // FirewallPlanner is optionally implemented by adapters that open inbound
@@ -32,14 +39,15 @@ const firewallTimeout = 15 * time.Second
 // planFirewall asks p for the request's firewall plan. It returns nil when
 // p has no planner; failures become a plan with a note and no entries so
 // the estimate still answers.
-func planFirewall(ctx context.Context, p Provider, cred Credential, req apiv1.CloudProvisionRequest) *apiv1.CloudFirewallPlan {
+func planFirewall(ctx context.Context, p Provider, cred Credential, req apiv1.CloudProvisionRequest, os string, control ControlAccess) *apiv1.CloudFirewallPlan {
 	fp, ok := p.(FirewallPlanner)
 	if !ok {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, firewallTimeout)
 	defer cancel()
-	plan, err := fp.FirewallPlan(ctx, cred, FirewallRequest{Region: req.Region, Network: req.Network, Roles: req.ServerRoles()})
+	plan, err := fp.FirewallPlan(ctx, cred, FirewallRequest{Region: req.Region, Network: req.Network, Roles: req.ServerRoles(),
+		OS: os, Control: control, Web: req.OpenWeb})
 	if err != nil {
 		return &apiv1.CloudFirewallPlan{Entries: []apiv1.CloudFirewallEntry{},
 			Note: "could not plan the inbound firewall: " + errorMessage(err)}
@@ -47,8 +55,18 @@ func planFirewall(ctx context.Context, p Provider, cred Credential, req apiv1.Cl
 	if plan.Entries == nil {
 		plan.Entries = []apiv1.CloudFirewallEntry{}
 	}
+	if len(control.Sources) == 0 {
+		plan.Note = joinNote(plan.Note, "the controller's egress address is unknown: SSH/WinRM and the control listener open to nobody until it is detected or set")
+	}
 	plan.MarkPublic()
 	return &plan
+}
+
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 // ErrorMessage returns err's message without its code (API errors) for

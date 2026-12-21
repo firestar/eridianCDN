@@ -12,9 +12,13 @@ import (
 	apiv1 "eridian/api/v1"
 )
 
+const testPin = "sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+
 // runInstallScript executes linuxInstallScript with the real POSIX shell
 // against stub dpkg/rpm/systemctl/eridian binaries in a temp directory.
-func runInstallScript(t *testing.T, pkg, name string, dpkgExit, enrollExit string) (dir, log string, code int, stderr string) {
+// identityErr is what the stub `eridian identity` prints on stderr
+// (`Enrolled as ...` for an enrolled host).
+func runInstallScript(t *testing.T, pkg, dpkgExit, identityExit, identityErr string) (dir, log string, code int, stdout, stderr string) {
 	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil || runtime.GOOS == "windows" {
@@ -35,23 +39,17 @@ func runInstallScript(t *testing.T, pkg, name string, dpkgExit, enrollExit strin
 			t.Fatal(err)
 		}
 	}
-	stub("dpkg", `echo "dpkg $* roles=$ERIDIAN_ROLES url=$ERIDIAN_CONTROLLER_URL nostart=$ERIDIAN_NO_START" >>`+shQuote(log)+`; exit `+dpkgExit)
+	stub("dpkg", `echo "dpkg $* roles=$ERIDIAN_ROLES url=${ERIDIAN_CONTROLLER_URL:-none} control=$ERIDIAN_CONTROL_LISTEN ca=$ERIDIAN_CONTROLLER_CA nostart=$ERIDIAN_NO_START" >>`+shQuote(log)+`; exit `+dpkgExit)
 	stub("rpm", `echo "rpm $*" >>`+shQuote(log)+`; exit 0`)
 	stub("systemctl", `echo "systemctl $*" >>`+shQuote(log))
 	stub("eridian", `echo "eridian $*" >>`+shQuote(log)+`
-for a in "$@"; do last=$a; done
-tok=""; prev=""
-for a in "$@"; do [ "$prev" = "--token-file" ] && tok=$a; prev=$a; done
-[ -f "$tok" ] && echo "token-readable" >>`+shQuote(log)+`
-echo "Node key fingerprint: sha256:`+strings.Repeat("ab", 32)+`"
-exit `+enrollExit)
+echo `+shQuote(identityErr)+` >&2
+echo "sha256:`+strings.Repeat("ab", 32)+`"
+exit `+identityExit)
 	if err := os.WriteFile(filepath.Join(dir, pkg), []byte("pkg"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, tokenFile), []byte("erdn1.secret"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(sh, "-s", "--", dir, pkg, "https://ctl.example:7404", "agent,edge", name,
+	cmd := exec.Command(sh, "-s", "--", dir, pkg, ":7405", testPin, "agent,edge",
 		filepath.Join(stubs, "eridian"), filepath.Join(root, "eridian.json"), systemd)
 	cmd.Env = append(os.Environ(), "PATH="+stubs+":"+os.Getenv("PATH"))
 	cmd.Stdin = strings.NewReader(linuxInstallScript)
@@ -66,53 +64,56 @@ exit `+enrollExit)
 	default:
 		t.Fatal(err)
 	}
-	if code == 0 && reportedFingerprint(string(out)) == "" {
-		t.Fatalf("no fingerprint in output %q", out)
-	}
 	b, _ := os.ReadFile(log)
-	return dir, string(b), code, se.String()
+	return dir, string(b), code, string(out), se.String()
 }
 
-func TestLinuxInstallScriptInstallsEnrollsAndRemovesToken(t *testing.T) {
-	dir, log, code, stderr := runInstallScript(t, "eridian_1.0.0_amd64.deb", "SFO 07 'east'", "0", "0")
+// TestLinuxInstallScriptConfiguresControlListener (card PD4): the package
+// is installed with a control listener pinned to the cluster CA and no
+// controller URL, the node key is printed and the service started.
+// Nothing enrolls from the host and no token is involved.
+func TestLinuxInstallScriptConfiguresControlListener(t *testing.T) {
+	dir, log, code, out, stderr := runInstallScript(t, "eridian_1.0.0_amd64.deb", "0", "0", "")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	for _, want := range []string{
-		"dpkg -i " + dir + "/eridian_1.0.0_amd64.deb roles=agent,edge url=https://ctl.example:7404 nostart=1",
-		"eridian enroll --config ",
-		"--token-file " + dir + "/token --name SFO 07 'east'",
-		"token-readable",
+		"dpkg -i " + dir + "/eridian_1.0.0_amd64.deb roles=agent,edge url=none control=:7405 ca=" + testPin + " nostart=1",
+		"eridian identity --config ",
 		"systemctl restart eridian.service",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("missing %q in calls:\n%s", want, log)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, tokenFile)); !os.IsNotExist(err) {
-		t.Fatal("token file left behind")
+	if strings.Contains(log, "eridian enroll") {
+		t.Fatalf("the host must not enroll by dialing the controller:\n%s", log)
+	}
+	if reportedFingerprint(out) != "sha256:"+strings.Repeat("ab", 32) {
+		t.Fatalf("no fingerprint in output %q", out)
 	}
 }
 
 func TestLinuxInstallScriptFailures(t *testing.T) {
-	dir, _, code, _ := runInstallScript(t, "eridian_1.0.0_amd64.deb", "", "1", "0")
-	if code != exitInstallFailed {
+	if _, _, code, _, _ := runInstallScript(t, "eridian_1.0.0_amd64.deb", "1", "0", ""); code != exitInstallFailed {
 		t.Fatalf("dpkg failure: exit %d", code)
 	}
-	if _, err := os.Stat(filepath.Join(dir, tokenFile)); !os.IsNotExist(err) {
-		t.Fatal("token kept after failed install")
-	}
-	dir, log, code, _ := runInstallScript(t, "eridian_1.0.0_amd64.deb", "", "0", "1")
+	_, log, code, _, _ := runInstallScript(t, "eridian_1.0.0_amd64.deb", "0", "1", "no key")
 	if code != exitEnrollFailed || strings.Contains(log, "systemctl restart") {
-		t.Fatalf("enroll failure: exit %d\n%s", code, log)
+		t.Fatalf("identity failure: exit %d\n%s", code, log)
 	}
-	if _, err := os.Stat(filepath.Join(dir, tokenFile)); !os.IsNotExist(err) {
-		t.Fatal("token kept after failed enroll")
+	// An enrolled host is refused (permanent), a revoked one may enroll again.
+	_, log, code, _, stderr := runInstallScript(t, "eridian_1.0.0_amd64.deb", "0", "0", "Enrolled as node_x (membership approved).")
+	if code != exitEnrollFailed || strings.Contains(log, "systemctl restart") || !isPermanent(installError(code, stderr)) {
+		t.Fatalf("enrolled host: exit %d %q\n%s", code, stderr, log)
 	}
-	if _, log, code, _ := runInstallScript(t, "eridian.rpm", "", "0", "0"); code != 0 || !strings.Contains(log, "rpm -U --replacepkgs") {
+	if _, _, code, _, _ := runInstallScript(t, "eridian_1.0.0_amd64.deb", "0", "0", "Enrolled as node_x (membership revoked)."); code != 0 {
+		t.Fatalf("revoked host must reinstall: exit %d", code)
+	}
+	if _, log, code, _, _ := runInstallScript(t, "eridian.rpm", "0", "0", ""); code != 0 || !strings.Contains(log, "rpm -U --replacepkgs") {
 		t.Fatalf("rpm: exit %d\n%s", code, log)
 	}
-	if _, _, code, _ := runInstallScript(t, "eridian.tar", "", "0", "0"); code != exitUnsupported {
+	if _, _, code, _, _ := runInstallScript(t, "eridian.tar", "0", "0", ""); code != exitUnsupported {
 		t.Fatalf("unsupported: exit %d", code)
 	}
 }
@@ -128,11 +129,15 @@ func TestShellQuotingRoundTrips(t *testing.T) {
 			t.Errorf("%q -> %q (%v)", s, out, err)
 		}
 	}
-	cmd := sshInstall("sudo", "/tmp/eridian-enroll.abcdefgh", "p.deb", "https://c:1", []apiv1.Role{apiv1.RoleAgent}, "x'; reboot; '")
+	cmd := sshInstall("sudo", "/tmp/eridian-enroll.abcdefgh", "p.deb", ":7405", "x'; reboot; '", []apiv1.Role{apiv1.RoleAgent})
 	if !strings.HasPrefix(cmd, "sudo -n sh -s -- ") || strings.Count(cmd, "reboot") != 1 || !strings.Contains(cmd, `'x'\''; reboot; '\'''`) {
 		t.Fatalf("install command: %s", cmd)
 	}
 	if psQuote("it's") != "'it''s'" {
 		t.Fatal("psQuote")
+	}
+	ps := winInstall(`C:\t\eridian-enroll-x`, "E.msi", ":7405", testPin, []apiv1.Role{apiv1.RoleAgent})
+	if strings.Contains(ps, "CONTROLLER_URL") || strings.Contains(ps, "token") || !strings.Contains(ps, "'CONTROL_LISTEN=:7405'") || !strings.Contains(ps, "'CONTROLLER_CA="+testPin+"'") {
+		t.Fatalf("windows install: %s", ps)
 	}
 }

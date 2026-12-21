@@ -119,12 +119,16 @@ type Certificate struct {
 	ID     string            `json:"id"` // crt_...
 	Name   string            `json:"name"`
 	Source CertificateSource `json:"source"`
-	// Domains: managed — the names ordered (exact host names); imported —
-	// the active version's DNS names (may include one-label wildcards).
+	// Domains: managed — the names ordered (host names; one-label
+	// wildcards with dns-01); imported — the active version's DNS names
+	// (may include one-label wildcards).
 	Domains    []string            `json:"domains"`
 	CustomerID string              `json:"customer_id,omitempty"`
 	State      CertificateState    `json:"state"`
-	Current    *CertificateVersion `json:"current,omitempty"`
+	// Challenges (managed, card PD5 v40) choose each domain's ACME
+	// challenge; domains not listed use http-01. Wildcards need dns-01.
+	Challenges []CertificateChallenge `json:"challenges,omitempty"`
+	Current    *CertificateVersion    `json:"current,omitempty"`
 	// Previous is the version Current replaced (rollback target).
 	Previous *CertificateVersion `json:"previous,omitempty"`
 	// Renewal is set for managed certificates.
@@ -146,6 +150,9 @@ type CertificateRequest struct {
 	CustomerID     string            `json:"customer_id,omitempty"`
 	CertificatePEM string            `json:"certificate_pem,omitempty"`
 	PrivateKeyPEM  string            `json:"private_key_pem,omitempty"`
+	// Challenges (managed, v40): per-domain challenge; omitted domains
+	// use http-01.
+	Challenges []CertificateChallenge `json:"challenges,omitempty"`
 }
 
 // Validate checks a CertificateRequest (domains normalized first).
@@ -167,8 +174,11 @@ func (r *CertificateRequest) Validate() error {
 			return NewError(CodeInvalidArgument, "managed certificates are issued by the controller; omit certificate_pem and private_key_pem").
 				WithField("certificate_pem")
 		}
-		return validateCertDomains(r.Domains, false)
+		return validateChallenges(r.Challenges, r.Domains)
 	case CertificateImported:
+		if len(r.Challenges) > 0 {
+			return NewError(CodeInvalidArgument, "imported certificates are not validated by ACME; omit challenges").WithField("challenges")
+		}
 		if len(r.Domains) > 0 {
 			return NewError(CodeInvalidArgument, "imported certificates take their domains from the certificate; omit domains").WithField("domains")
 		}
@@ -194,6 +204,12 @@ func (r *CertificateRequest) NormalizeDomains() {
 	for i, d := range r.Domains {
 		r.Domains[i] = NormalizeDomain(d)
 	}
+}
+
+// NormalizeChallenges drops http-01 entries and orders the rest like the
+// domains (call after Validate).
+func (r *CertificateRequest) NormalizeChallenges() {
+	r.Challenges = NormalizeChallenges(r.Challenges, r.Domains)
 }
 
 // ValidateCertName checks a certificate DNS name: a host name, or with
@@ -243,7 +259,14 @@ func (c *Certificate) Validate() error {
 	if !c.Source.Valid() {
 		return Errorf(CodeInvalidArgument, "unknown source %q", c.Source).WithField("source")
 	}
-	if err := validateCertDomains(c.Domains, c.Source == CertificateImported); err != nil {
+	if c.Source == CertificateImported {
+		if err := validateCertDomains(c.Domains, true); err != nil {
+			return err
+		}
+		if len(c.Challenges) > 0 {
+			return NewError(CodeInvalidArgument, "challenges apply to managed certificates").WithField("challenges")
+		}
+	} else if err := validateChallenges(c.Challenges, c.Domains); err != nil {
 		return err
 	}
 	switch c.State {

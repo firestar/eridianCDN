@@ -8,20 +8,20 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 )
 
 const sizesExtra = `,"vm_sizes":["Standard_B2s","Standard_D2s_v5","Standard_D2ps_v5","Standard_D4s_v5","Standard_F2s_v2","Standard_D2_v5"]`
 
 func bootstrap() cloud.Bootstrap {
-	return cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: "erdn1.mock-invitation-token-0001",
-		NodeName: "we-cloud-1", Roles: []apiv1.Role{apiv1.RoleAgent}}
+	return cloudtest.Bootstrap("we-cloud-1", apiv1.RoleAgent)
 }
 
 func createReq(token string) cloud.CreateRequest {
 	return cloud.CreateRequest{Token: token, Name: "we-cloud-1", Region: "westeurope", Image: ubuntuURN,
 		Size: "Standard_D2s_v5@westeurope", Network: netWE, DiskGiB: 40,
 		Tags:      map[string]string{"eridian-provision": "cprv_test", "eridian-server": "we-cloud-1", "eridian-account": "cacct_test"},
-		Bootstrap: bootstrap()}
+		Bootstrap: bootstrap(), Control: cloudtest.Control}
 }
 
 const token1 = "cprv_0000000000000000000000000g-1"
@@ -241,7 +241,7 @@ func TestCreateFollowDelete(t *testing.T) {
 	}
 	// The token sits only in the secure custom data parameter.
 	b, _ := json.Marshal(d.Body["properties"].(map[string]any)["template"])
-	if !strings.HasPrefix(d.CustomData, "#!/bin/sh") || !strings.Contains(d.CustomData, "erdn1.mock-invitation-token-0001") || strings.Contains(string(b), "erdn1.") {
+	if !strings.HasPrefix(d.CustomData, "#!/bin/sh") || !strings.Contains(d.CustomData, `from="`+cloudtest.Egress+`"`) || strings.Contains(string(b), cloudtest.Password) {
 		t.Fatalf("custom data placement")
 	}
 	// Asynchronous: pending while the deployment runs, then running.
@@ -265,7 +265,7 @@ func TestCreateFollowDelete(t *testing.T) {
 		t.Fatalf("find other: %+v %v", f, err)
 	}
 	retry := createReq(token1)
-	retry.Bootstrap.Token = "erdn1.mock-invitation-token-0002"
+	retry.Bootstrap.NodeName = "we-cloud-1-again"
 	if again, err := p.Create(ctx, cred, retry); err != nil || again.ID != name || m.count("PUT deployment") != 1 {
 		t.Fatalf("idempotent create: %+v %v (%d PUTs)", again, err, m.count("PUT deployment"))
 	}

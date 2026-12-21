@@ -5,6 +5,7 @@
 
 import { api } from "../api/client";
 import type { FleetNode, FleetPage, Page } from "../api/types";
+import type { CertificateChallenge } from "./acmeDns";
 
 export const DeliverySchemas = {
   service: "eridian.service/v1",
@@ -221,7 +222,9 @@ export type RejectReason =
   | "probe_failed"
   | "not_serving"
   | "loop"
-  | "fallback_not_needed";
+  | "fallback_not_needed"
+  | "no_path"
+  | "internal_only";
 
 export const rejectText: Record<RejectReason, string> = {
   held: "Delivery held on this edge",
@@ -236,6 +239,8 @@ export const rejectText: Record<RejectReason, string> = {
   not_serving: "Edge does not serve this service",
   loop: "Edge host is a zone hostname (loop)",
   fallback_not_needed: "Fallback site not needed",
+  no_path: "Lookup cannot reach this edge either way",
+  internal_only: "Internal-only edge",
 };
 
 export interface RouteCandidate {
@@ -280,6 +285,8 @@ export interface RouteTrace {
   simulated?: boolean;
   /** Simulation claim version the lookup applied (card PG2; 2 = combined failure sets). */
   sim_version?: number;
+  /** Network the lookup classified the client as (card PD3 gap). */
+  client_network?: ClientNetwork;
 }
 
 export interface RouteTestHop {
@@ -318,6 +325,13 @@ export interface RouteSimulation {
   stale_edge_ids?: string[];
   offline_lookup_ids?: string[];
 }
+/** Network a route test or preview client is on (card PD3 gap, contract v41): public clients are never sent to internal-only edges. */
+export type ClientNetwork = "public" | "internal";
+export const CLIENT_NETWORKS: { value: ClientNetwork | ""; label: string; hint: string }[] = [
+  { value: "", label: "Automatic", hint: "Classified by the controller's own address, usually internal." },
+  { value: "internal", label: "Internal", hint: "A client on a private network: internal-only edges may serve it." },
+  { value: "public", label: "Public (internet)", hint: "A client on the internet: internal-only edges are refused (internal_only)." },
+];
 
 export interface RouteTest {
   schema: string;
@@ -333,6 +347,8 @@ export interface RouteTest {
   simulation?: RouteSimulation;
   baseline_node_id?: string;
   skipped_lookups?: string[];
+  /** Network the lookup treated the client as (card PD3 gap, contract v41). */
+  client_network?: ClientNetwork;
 }
 
 export interface RouteTestOptions {
@@ -340,6 +356,8 @@ export interface RouteTestOptions {
   lookupNodeId?: string;
   simulate?: RouteSimulation;
   traceOnly?: boolean;
+  /** Test as a client on this network (card PD3 gap); empty: as the controller. */
+  clientNetwork?: ClientNetwork;
   signal?: AbortSignal;
 }
 
@@ -520,7 +538,6 @@ export interface CachePurgePreview {
   warnings?: string[];
 }
 
-
 // ---- certificates (card 27) ----
 
 export type CertificateSource = "managed" | "imported";
@@ -550,6 +567,8 @@ export interface Certificate {
   previous?: CertificateVersion;
   renewal?: { last_attempt_at?: string; last_success_at?: string; next_attempt_at?: string; failures?: number; last_error?: string; requested?: boolean };
   revision: number;
+  /** Per-domain ACME challenge (card PD5); omitted domains use http-01. */
+  challenges?: CertificateChallenge[];
 }
 
 export interface CertificateRequest {
@@ -559,6 +578,7 @@ export interface CertificateRequest {
   customer_id?: string;
   certificate_pem?: string;
   private_key_pem?: string;
+  challenges?: CertificateChallenge[];
 }
 
 /** Mirrors api/v1 CertificateCovers: exact names or one-label wildcards. */
@@ -774,6 +794,7 @@ export const delivery = {
           ...(opts.lookupNodeId ? { lookup_node_id: opts.lookupNodeId } : {}),
           ...(opts.simulate ? { simulate: opts.simulate } : {}),
           ...(opts.traceOnly ? { trace_only: true } : {}),
+          ...(opts.clientNetwork ? { client_network: opts.clientNetwork } : {}),
         },
         schema: DeliverySchemas.routeTest,
         timeoutMs: 30_000,

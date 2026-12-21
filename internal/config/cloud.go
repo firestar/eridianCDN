@@ -1,8 +1,8 @@
 package config
 
 import (
-	"fmt"
 	apiv1 "eridian/api/v1"
+	"fmt"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -16,20 +16,27 @@ import (
 // an account names one by credential_ref, the file is read when the
 // provider is called and its content is never stored or returned.
 type Cloud struct {
-	// CallbackURL is the https URL of controller.node_listen as reachable
-	// from new instances; their agents enroll through it. Required to
-	// provision.
-	CallbackURL string `json:"callback_url,omitempty"`
+	// LegacyCallbackURL is the retired callback_url (card PD2): the
+	// controller is private and dials new servers itself, so nothing
+	// calls back. Still accepted so existing files parse; ignored.
+	LegacyCallbackURL string `json:"callback_url,omitempty"`
 	// Concurrency bounds provisions worked on at once (default 4, max 64).
 	Concurrency int `json:"concurrency,omitempty"`
-	// EnrollTimeout bounds how long a new server may take to boot and
-	// enroll before it counts as failed (default 30m, 5m-24h).
+	// EnrollTimeout bounds how long a new server may take to boot,
+	// install and enroll before it counts as failed (default 30m, 5m-24h).
 	EnrollTimeout Duration          `json:"enroll_timeout,omitempty"`
 	Credentials   []CloudCredential `json:"credentials,omitempty"`
-	// Packages are Eridian packages new instances install on first boot
-	// when their image does not already include Eridian. Each is fetched
-	// over https and verified by sha256 before installing.
+	// Packages are Eridian packages for new servers whose image does not
+	// include Eridian. The controller fetches each over https, verifies
+	// its sha256 and copies it to the server (card PD2).
 	Packages []CloudPackage `json:"packages,omitempty"`
+	// EgressAddresses override the detected controller egress address
+	// the managed firewall opens to (runtime setting
+	// cloud.egress_addresses; IP or CIDR). EgressProbeURL is the detection
+	// service ("" off) and ReachTimeout bounds dialing a new server.
+	EgressAddresses []string `json:"-"`
+	EgressProbeURL  string   `json:"-"`
+	ReachTimeout    Duration `json:"-"`
 }
 
 // CloudCredential is a named provider credential file. The file format is
@@ -90,13 +97,7 @@ func (c *Cloud) Credential(name string) (*CloudCredential, bool) {
 func (c *Config) validateCloud(ve *ValidationError) {
 	cl := c.Controller.Cloud
 	const p = "controller.cloud"
-	if cl.CallbackURL != "" {
-		if err := checkURL(cl.CallbackURL, true); err != nil {
-			ve.add(p+".callback_url", "%v", err)
-		} else if !strings.HasPrefix(cl.CallbackURL, "https://") {
-			ve.add(p+".callback_url", "must use https (the controller node listener always uses TLS)")
-		}
-	}
+	// LegacyCallbackURL is retired (card PD2) and ignored.
 	if cl.Concurrency < 0 || cl.Concurrency > MaxCloudConcurrency {
 		ve.add(p+".concurrency", "must be between 1 and %d (0 = default)", MaxCloudConcurrency)
 	}

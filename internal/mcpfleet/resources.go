@@ -41,7 +41,7 @@ type resource struct {
 	reqSchema         string   // create/update request schema ("" none)
 	actions           []string // create, update, delete and POST {id}/{op} operations
 	ifMatch           map[string]bool
-	filters           []string // list query parameters
+	filters           []string          // list query parameters
 	extras            map[string]string // read output key → GET path (no id)
 	describe          string
 	consoleOnly       string // why some API operations are left to the console
@@ -72,9 +72,20 @@ func resources() []resource {
 			prefix: apiv1.PrefixCertificate, readPerms: svcRead, editPerms: svcWrite, reqSchema: apiv1.SchemaCertificateRequest,
 			actions: []string{ActionCreate, ActionUpdate, ActionDelete, "renew", "rollback"},
 			ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true, "rollback": true},
-			extras:  map[string]string{"acme": "/api/v1/certificates/acme"},
+			extras:  map[string]string{"acme": "/api/v1/certificates/acme", "dns_providers": "/api/v1/dns-providers"},
 			describe: "TLS certificates for published services: managed (ACME) or imported. Imported key material is accepted as input " +
-				"and never returned. The list includes whether ACME ordering is enabled (settings section acme)."},
+				"and never returned. The list includes whether ACME ordering is enabled (settings section acme) and the DNS providers. " +
+				"Managed certificates choose the challenge per domain in challenges ([{domain, type: http-01|dns-01, dns_provider_id}]; " +
+				"omitted domains use http-01, wildcards need dns-01). Check with eridian_certificate_readiness before creating."},
+		{tool: "dns_provider", title: "DNS providers", noun: "DNS provider", base: "/api/v1/dns-providers", idField: "dns_provider_id",
+			prefix: apiv1.PrefixDNSProvider, readPerms: svcRead, editPerms: writePerms, reqSchema: apiv1.SchemaDNSProviderRequest,
+			actions: []string{ActionCreate, ActionUpdate, ActionDelete, "test"},
+			ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
+			extras:  map[string]string{"kinds": "/api/v1/dns-provider-kinds"},
+			describe: "DNS providers for ACME DNS-01 (card PD5): kind (cloudflare, route53, azure_dns, google_dns, rfc2136), zones, " +
+				"non-secret settings and auth_ref, the stored credential of kind dns.<kind> holding the API secret (store it first with " +
+				"eridian_credential_change; the kinds list names each kind's fields). test signs in and finds every zone. Only outbound " +
+				"calls: provider APIs and the zone's nameservers."},
 		{tool: "remote_enrollment", title: "remote enrollments", noun: "remote enrollment", base: "/api/v1/remote-enrollments",
 			idField: "enrollment_id", prefix: apiv1.PrefixRemoteEnroll, readPerms: readPerms, editPerms: writePerms,
 			reqSchema: apiv1.SchemaRemoteEnrollmentRequest, actions: []string{ActionCreate, "cancel", "retry"},

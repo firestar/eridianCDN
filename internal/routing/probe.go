@@ -102,7 +102,7 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 		default:
 			// The edge the lookup chooses without the simulation (baseline)
 			// is the default edge to fail.
-			if base, _, _ := s.askLookup(ctx, hc, signer, nodes[lookupID], z, u, nil); base != nil {
+			if base, _, _ := s.askLookup(ctx, hc, signer, nodes[lookupID], z, u, nil, req.ClientNetwork); base != nil {
 				out.BaselineNodeID = base.SelectedNodeID
 			}
 			if len(res.NodeIDs) == 0 && sim.Scenario != apiv1.SimSiteUnavailable {
@@ -123,13 +123,13 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 
 	ln := nodes[lookupID]
 	out.Lookup.NodeID, out.Lookup.Name = lookupID, ln.Name
-	out.Lookup.Address = apiv1.ListenerAddress(ln.Listeners, apiv1.NodeListenerLookupHTTP)
+	out.Lookup.Address = s.listener(ln, apiv1.NodeListenerLookupHTTP)
 	if out.Lookup.Address == "" {
 		out.Lookup.Error = "the lookup has not reported a lookup listener address (is it running and connected?)"
 		out.Outcome = apiv1.RouteTestLookupUnreachable
 		return out, nil
 	}
-	trace, res, err := s.askLookup(ctx, hc, signer, ln, z, u, claims)
+	trace, res, err := s.askLookup(ctx, hc, signer, ln, z, u, claims, req.ClientNetwork)
 	out.Lookup.ElapsedMS = res.elapsed
 	if err != nil {
 		if ae, ok := err.(*apiv1.Error); ok {
@@ -152,6 +152,16 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 		// Never present a real decision as a simulated one.
 		return apiv1.RouteTest{}, apiv1.Errorf(apiv1.CodeFailedPrecondition,
 			"lookup %s does not support %s; upgrade it or test without a simulation", ln.Name, simKind(claims)).WithField("simulate")
+	}
+	out.ClientNetwork = req.ClientNetwork
+	if trace != nil {
+		if req.ClientNetwork != "" && trace.ClientNetwork != req.ClientNetwork {
+			// Card PD3 gap: never present an address-based decision as the
+			// asked network's.
+			return apiv1.RouteTest{}, apiv1.Errorf(apiv1.CodeFailedPrecondition,
+				"lookup %s does not support a client network; upgrade it or test without one", ln.Name).WithField("client_network")
+		}
+		out.ClientNetwork = trace.ClientNetwork
 	}
 	if res.status != http.StatusTemporaryRedirect {
 		out.Outcome = apiv1.RouteTestRejected
@@ -185,7 +195,7 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 	if loc.Scheme == "https" {
 		kind = apiv1.NodeListenerEdgeHTTPS
 	}
-	edge.NodeID, edge.Name, edge.Address = en.ID, en.Name, apiv1.ListenerAddress(en.Listeners, kind)
+	edge.NodeID, edge.Name, edge.Address = en.ID, en.Name, s.listener(en, kind)
 	if edge.Address == "" {
 		edge.Error = "the edge has not reported an " + string(kind) + " listener address"
 		return out, nil
@@ -276,15 +286,16 @@ type lookupAnswer struct {
 }
 
 // askLookup sends one traced GET for u to lookup ln (claims: an optional
-// simulation). The lookup is always asked with GET: its answer does not
+// simulation; cn: the client's network, empty: by the controller's
+// address). The lookup is always asked with GET: its answer does not
 // depend on the method, and a HEAD answer could not carry the trace.
-func (s *Service) askLookup(ctx context.Context, hc *http.Client, signer crypto.Signer, ln apiv1.NodeIdentity, z apiv1.ZoneRoute, u *url.URL, claims *simClaims) (*apiv1.RouteTrace, lookupAnswer, error) {
+func (s *Service) askLookup(ctx context.Context, hc *http.Client, signer crypto.Signer, ln apiv1.NodeIdentity, z apiv1.ZoneRoute, u *url.URL, claims *simClaims, cn apiv1.ClientNetwork) (*apiv1.RouteTrace, lookupAnswer, error) {
 	var a lookupAnswer
-	addr := apiv1.ListenerAddress(ln.Listeners, apiv1.NodeListenerLookupHTTP)
+	addr := s.listener(ln, apiv1.NodeListenerLookupHTTP)
 	if addr == "" {
 		return nil, a, errors.New("the lookup has not reported a lookup listener address")
 	}
-	tok, err := signClaims(signer, traceClaims{Host: z.Hostname, URI: u.RequestURI(), Sim: claims}, s.now())
+	tok, err := signClaims(signer, traceClaims{Host: z.Hostname, URI: u.RequestURI(), Sim: claims, Client: cn}, s.now())
 	if err != nil {
 		return nil, a, apiv1.Wrap(apiv1.CodeInternal, err, "sign trace token")
 	}
@@ -320,7 +331,7 @@ func (s *Service) ListFiles(ctx context.Context, id, dir, lookupID string) (apiv
 		return apiv1.RouteFiles{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "node %s is not a lookup of this zone", lookupID).WithField("lookup_node_id")
 	}
 	ln := nodes[pickLookup(z, nodes, lookupID, nil)]
-	addr := apiv1.ListenerAddress(ln.Listeners, apiv1.NodeListenerLookupHTTP)
+	addr := s.listener(ln, apiv1.NodeListenerLookupHTTP)
 	if addr == "" {
 		return apiv1.RouteFiles{}, apiv1.NewError(apiv1.CodeUnavailable, "no lookup of this zone has reported its listener address")
 	}

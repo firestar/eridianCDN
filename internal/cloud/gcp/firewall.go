@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,13 +23,26 @@ import (
 //
 // (docs/operator-guide.md "Ports"). Rules have fixed names, so they are
 // created once per network and reused; an existing rule with that name is
-// used as it is. Eridian only ever creates rules: it never changes or
-// deletes a rule, so rules operators add (forwarding 80/443, narrower
-// sources) are left alone. Networks of another project (Shared VPC) are
-// skipped: their firewall belongs to the host project's administrators.
+// used as it is. Eridian only ever creates role rules: it never changes or
+// deletes them, so rules operators add (narrower sources) are left alone.
+//
+// Card PD2 adds two rules:
+//
+//	eridian-control-<network> tcp:22,5986,7405 from the controller's egress addresses -> eridian-control
+//	eridian-web-<network>     tcp:80,443 from anywhere -> eridian-web (edges that asked for it)
+//
+// The control rule follows the egress addresses: when Eridian created it
+// and its sources differ, they are updated (firewalls.update). Networks of
+// another project (Shared VPC) are skipped: their firewall belongs to the
+// host project's administrators.
 
-// NodeTag is the network tag every Eridian instance carries.
-const NodeTag = "eridian-node"
+// NodeTag is the network tag every Eridian instance carries; ControlTag
+// lets the controller in; WebTag opens 80/443.
+const (
+	NodeTag    = "eridian-node"
+	ControlTag = "eridian-control"
+	WebTag     = "eridian-web"
+)
 
 // firewallMarker starts the description of rules Eridian created.
 const firewallMarker = "Managed by Eridian"
@@ -47,8 +61,12 @@ var rolePorts = []rolePort{
 	{apiv1.RoleEdge, "eridian-edge", "edge", 7403},
 }
 
-// portsFor returns the role ports of roles, in rolePorts order.
+// portsFor returns the role ports of roles, in rolePorts order (a lookup
+// without the agent role also gets the peer port, cloud.PortRoles).
 func portsFor(roles []apiv1.Role) []rolePort {
+	if len(roles) > 0 {
+		roles = cloud.PortRoles(roles)
+	}
 	var out []rolePort
 	for _, rp := range rolePorts {
 		for _, r := range roles {
@@ -129,14 +147,75 @@ func networkProject(u string) (project, name string) {
 	return p, lastSegment(rest)
 }
 
-// ensureFirewall makes sure the subnetwork's network has the managed rule
-// of each role port the roles need, creating missing ones. Rules found are
-// reused untouched. Results are remembered for CatalogTTL so a batch of
-// servers checks each rule once.
-func (p *Provider) ensureFirewall(ctx context.Context, a *account, region, subnet string, roles []apiv1.Role) error {
-	ports := portsFor(roles)
-	if len(ports) == 0 {
-		return nil
+// wantRule is one managed rule.
+type wantRule struct {
+	body    firewallBody
+	rule    string // name part (peer, lookup, edge, control, web)
+	sync    bool   // keep sources and ports in step (controller access)
+	purpose string
+	roles   []apiv1.Role
+	ports   []int
+}
+
+// wantRules are the managed rules servers with roles need on network.
+func wantRules(project, network string, roles []apiv1.Role, ctl cloud.ControlAccess, web bool) []wantRule {
+	var out []wantRule
+	for _, rp := range portsFor(roles) {
+		out = append(out, wantRule{body: ruleBody(project, network, firewallName(network, rp.rule), rp), rule: rp.rule, purpose: apiv1.FirewallPurposeRole,
+			roles: cloud.EntryRoles(roles, rp.role), ports: []int{rp.port}})
+	}
+	if len(ctl.Sources) > 0 {
+		ports := []int{cloud.SSHPort, cloud.WinRMPort, ctl.Ports("")[1]}
+		out = append(out, wantRule{body: firewallBody{Name: firewallName(network, "control"), Network: "projects/" + project + "/global/networks/" + network,
+			Description: firewallMarker + ": the Eridian controller's SSH/WinRM and node control listener access, from its egress addresses only",
+			Direction:   "INGRESS", Priority: 1000, SourceRanges: slices.Clone(ctl.Sources), TargetTags: []string{ControlTag},
+			Allowed: []firewallAllowed{{IPProtocol: "tcp", Ports: portStrings(ports)}}}, rule: "control", sync: true, purpose: apiv1.FirewallPurposeController, ports: ports})
+	}
+	if web && slices.Contains(roles, apiv1.RoleEdge) {
+		out = append(out, wantRule{body: firewallBody{Name: firewallName(network, "web"), Network: "projects/" + project + "/global/networks/" + network,
+			Description: firewallMarker + ": HTTP and HTTPS to Eridian edges (ACME http-01 and serving)",
+			Direction:   "INGRESS", Priority: 1000, SourceRanges: []string{"0.0.0.0/0"}, TargetTags: []string{WebTag},
+			Allowed: []firewallAllowed{{IPProtocol: "tcp", Ports: []string{"80", "443"}}}}, rule: "web", purpose: apiv1.FirewallPurposeWeb,
+			roles: []apiv1.Role{apiv1.RoleEdge}, ports: []int{80, 443}})
+	}
+	return out
+}
+
+func portStrings(ports []int) []string {
+	out := make([]string, len(ports))
+	for i, p := range ports {
+		out[i] = strconv.Itoa(p)
+	}
+	return out
+}
+
+// outOfStep reports whether a synced rule's current sources or ports
+// differ from want (only rules Eridian created are changed).
+func outOfStep(cur, want firewallBody) bool {
+	if !strings.HasPrefix(cur.Description, firewallMarker) {
+		return false
+	}
+	a, b := slices.Clone(cur.SourceRanges), slices.Clone(want.SourceRanges)
+	slices.Sort(a)
+	slices.Sort(b)
+	if !slices.Equal(a, b) {
+		return true
+	}
+	var have []string
+	for _, al := range cur.Allowed {
+		have = append(have, al.Ports...)
+	}
+	return !slices.Equal(have, want.Allowed[0].Ports)
+}
+
+// ensureFirewall makes sure the subnetwork's network has the managed rules
+// the roles, the controller's access and web need, creating missing ones
+// and bringing the controller access rule's sources in step. Role rules
+// found are reused untouched. Results are remembered for CatalogTTL so a
+// batch of servers checks each rule once.
+func (p *Provider) ensureFirewall(ctx context.Context, a *account, region, subnet string, roles []apiv1.Role, ctl cloud.ControlAccess, web bool) error {
+	if len(ctl.Sources) == 0 {
+		return cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "gcp: the controller's egress address is required to open SSH/WinRM to it"))
 	}
 	netURL, err := p.subnetNetwork(ctx, a, region, subnet)
 	if err != nil {
@@ -147,9 +226,9 @@ func (p *Provider) ensureFirewall(ctx context.Context, a *account, region, subne
 		p.log.Info("gcp: Shared VPC network; firewall rules are left to the host project", "network", netURL)
 		return nil
 	}
-	for _, rp := range ports {
-		name := firewallName(network, rp.rule)
-		key := a.ck + "|" + name
+	for _, w := range wantRules(a.project, network, roles, ctl, web) {
+		name := w.body.Name
+		key := a.ck + "|" + name + "|" + strings.Join(w.body.SourceRanges, ",")
 		p.mu.Lock()
 		until, ok := p.firewalls[key]
 		p.mu.Unlock()
@@ -159,19 +238,25 @@ func (p *Provider) ensureFirewall(ctx context.Context, a *account, region, subne
 		var cur firewallBody
 		err := p.c.do(ctx, a, "compute", http.MethodGet, "projects/"+a.project+"/global/firewalls/"+name, nil, nil, &cur)
 		switch {
+		case err == nil && w.sync && outOfStep(cur, w.body):
+			var op operation
+			patch := map[string]any{"sourceRanges": w.body.SourceRanges, "allowed": w.body.Allowed}
+			if err := p.c.do(ctx, a, "compute", http.MethodPatch, "projects/"+a.project+"/global/firewalls/"+name, nil, patch, &op); err != nil {
+				return classify(err)
+			}
+			p.log.Info("gcp: controller access rule follows the egress addresses", "rule", name, "sources", w.body.SourceRanges)
 		case err == nil:
 			if cur.Disabled || !strings.HasPrefix(cur.Description, firewallMarker) {
 				p.log.Warn("gcp: firewall rule exists and is used as it is", "rule", name, "disabled", cur.Disabled)
 			}
 		case statusOf(err) == 404:
-			body := ruleBody(a.project, network, name, rp)
 			var op operation
-			err = p.c.do(ctx, a, "compute", http.MethodPost, "projects/"+a.project+"/global/firewalls", nil, body, &op)
+			err = p.c.do(ctx, a, "compute", http.MethodPost, "projects/"+a.project+"/global/firewalls", nil, w.body, &op)
 			if err != nil && reasonOf(err) != "alreadyExists" && reasonOf(err) != "RESOURCE_ALREADY_EXISTS" && statusOf(err) != 409 {
 				return classify(err)
 			}
 			if err == nil {
-				p.log.Info("gcp: created firewall rule", "rule", name, "network", network, "port", rp.port)
+				p.log.Info("gcp: created firewall rule", "rule", name, "network", network, "ports", w.ports)
 			}
 		default:
 			return classify(err)
@@ -195,9 +280,9 @@ func ruleBody(project, network, name string, rp rolePort) firewallBody {
 
 var _ cloud.FirewallPlanner = (*Provider)(nil)
 
-// FirewallPlan lists the rules ensureFirewall creates or reuses for req
-// (GET calls only; nothing changes and nothing is remembered). A Shared
-// VPC network gets no rules: the plan is empty with a note.
+// FirewallPlan lists the rules ensureFirewall creates, updates or reuses
+// for req (GET calls only; nothing changes and nothing is remembered). A
+// Shared VPC network gets no rules: the plan is empty with a note.
 func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req cloud.FirewallRequest) (apiv1.CloudFirewallPlan, error) {
 	a, err := p.account(cred)
 	if err != nil {
@@ -211,37 +296,38 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 		return apiv1.CloudFirewallPlan{}, invalid("network", "gcp: %q is not a subnetwork in %s", req.Network, zoneRegion(req.Region))
 	}
 	plan := apiv1.CloudFirewallPlan{Lifetime: apiv1.FirewallKept, Entries: []apiv1.CloudFirewallEntry{}}
-	ports := portsFor(req.Roles)
-	if len(ports) == 0 {
-		return plan, nil
+	entry := func(w wantRule) apiv1.CloudFirewallEntry {
+		return apiv1.CloudFirewallEntry{Name: w.body.Name, Kind: apiv1.CloudFirewallRule, Action: apiv1.CloudFirewallCreate, Protocol: "tcp",
+			Ports: w.ports, Sources: w.body.SourceRanges, Roles: w.roles, Targets: w.body.TargetTags, Purpose: w.purpose}
 	}
 	netURL, err := p.subnetNetwork(ctx, a, netRegion, subnet)
 	if err != nil {
 		// The rules' names need the network: without it they are listed
 		// by pattern.
-		for _, rp := range ports {
-			plan.Entries = append(plan.Entries, apiv1.CloudFirewallEntry{Name: "eridian-" + rp.rule + "-<network>", Kind: apiv1.CloudFirewallRule,
-				Action: apiv1.CloudFirewallUnknown, Protocol: "tcp", Ports: []int{rp.port}, Sources: []string{apiv1.AnyIPv4},
-				Roles: []apiv1.Role{rp.role}, Targets: []string{rp.tag}})
+		for _, w := range wantRules(a.project, "<network>", req.Roles, req.Control, req.Web) {
+			e := entry(w)
+			e.Name, e.Action = "eridian-"+w.rule+"-<network>", apiv1.CloudFirewallUnknown
+			plan.Entries = append(plan.Entries, e)
 		}
 		plan.Note = "could not look up the subnetwork's network (" + cloud.ErrorMessage(err) + "); missing rules are created when the servers are"
 		plan.MarkPublic()
 		return plan, nil
 	}
 	proj, network := networkProject(netURL)
+	ports := portsFor(req.Roles)
 	if proj != "" && proj != a.project {
-		plan.Note = "Shared VPC network " + network + " of project " + proj + ": Eridian creates no firewall rules there; ask the host project's administrators to allow TCP " + portList(ports) + " to the servers (network tags " + tagList(ports) + ")"
+		plan.Note = "Shared VPC network " + network + " of project " + proj + ": Eridian creates no firewall rules there; ask the host project's administrators to allow TCP " + portList(ports) + " to the servers (network tags " + tagList(ports) + ") and TCP 22/5986 and " + strconv.Itoa(req.Control.Ports("")[1]) + " from the controller (tag " + ControlTag + ")"
 		return plan, nil
 	}
 	var failed error
-	for _, rp := range ports {
-		name := firewallName(network, rp.rule)
-		want := ruleBody(a.project, network, name, rp)
-		e := apiv1.CloudFirewallEntry{Name: name, Kind: apiv1.CloudFirewallRule, Action: apiv1.CloudFirewallCreate, Protocol: "tcp",
-			Ports: []int{rp.port}, Sources: want.SourceRanges, Roles: []apiv1.Role{rp.role}, Scope: "network " + network, Targets: want.TargetTags}
+	for _, w := range wantRules(a.project, network, req.Roles, req.Control, req.Web) {
+		e := entry(w)
+		e.Scope = "network " + network
 		var cur firewallBody
-		err := p.c.do(ctx, a, "compute", http.MethodGet, "projects/"+a.project+"/global/firewalls/"+name, nil, nil, &cur)
+		err := p.c.do(ctx, a, "compute", http.MethodGet, "projects/"+a.project+"/global/firewalls/"+w.body.Name, nil, nil, &cur)
 		switch {
+		case err == nil && w.sync && outOfStep(cur, w.body):
+			e.Note = "updates the existing rule to the controller's egress addresses (was " + strings.Join(cur.SourceRanges, ", ") + ")"
 		case err == nil:
 			e.Action = apiv1.CloudFirewallReuse
 			e.Sources, e.Targets = cur.SourceRanges, cur.TargetTags

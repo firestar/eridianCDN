@@ -173,6 +173,10 @@
   gap: var(--sp-2) var(--sp-3);
   align-items: start;
 }
+/* URL tester: zone, file, scenario and client network (card PD3 gap). */
+.dl-test-row.dl-test-row-4 {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)) auto;
+}
 .dl-test-row .field {
   margin: 0;
   min-width: 0;
@@ -231,7 +235,8 @@
   .dl-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .dl-test-row {
+  .dl-test-row,
+  .dl-test-row.dl-test-row-4 {
     grid-template-columns: minmax(0, 1fr);
   }
   .dl-test-run {
@@ -259,6 +264,80 @@
   }
   .dl-bar .field .combo {
     flex: 1;
+    min-width: 0;
+  }
+}
+
+/* ---- ACME challenges and readiness (card PD5) ---- */
+.challenge-table select {
+  min-width: 12rem;
+}
+.challenge-table .combo {
+  min-width: 12rem;
+}
+.readiness-checks {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-width: 60ch;
+}
+.cert-challenges {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.inline-details {
+  display: inline-block;
+}
+.inline-details > summary {
+  cursor: pointer;
+  list-style: none;
+}
+@media (max-width: 720px) {
+  .challenge-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .challenge-table,
+  .challenge-table tbody,
+  .challenge-table tr,
+  .challenge-table td {
+    display: block;
+    width: 100%;
+  }
+  .challenge-table tr {
+    border-bottom: 1px solid var(--line, #ddd);
+    padding: 8px 0;
+  }
+  .challenge-table td {
+    border: 0;
+    padding: 4px 0;
+  }
+  .challenge-table td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: var(--fs-small);
+    color: var(--muted);
+  }
+  .challenge-table select,
+  .challenge-table .combo {
+    min-width: 0;
+    width: 100%;
+  }
+}
+.challenge-table td.mono {
+  min-width: 10rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+  .challenge-table td.mono {
     min-width: 0;
   }
 }

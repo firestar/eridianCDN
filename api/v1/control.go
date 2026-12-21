@@ -161,6 +161,11 @@ type Heartbeat struct {
 	// ListenTrials report node listener changes (card ST5): trials in
 	// progress and recent outcomes.
 	ListenTrials []NodeListenTrialReport `json:"listen_trials,omitempty"`
+	// ControlListen is the node control listener (card PD1) the
+	// controller dials for controller-dials nodes, as configured
+	// (control_listener.listen; ":port" for an unspecified host). Empty:
+	// none.
+	ControlListen string `json:"control_listen,omitempty"`
 	// ListenProbeResults answer ControlResponse.listen_probes (ST5
 	// follow-up); sent with CapabilityListenProbe.
 	ListenProbeResults []ListenProbeResult `json:"listen_probe_results,omitempty"`
@@ -250,6 +255,11 @@ func (h *Heartbeat) Validate() error {
 	if err := validateListenProbeResults(h.ListenProbeResults); err != nil {
 		return err
 	}
+	if h.ControlListen != "" {
+		if err := ValidatePeerAddress(h.ControlListen, true); err != nil {
+			return err.(*Error).WithField("control_listen")
+		}
+	}
 	return validateListenTrials(h.ListenTrials)
 }
 
@@ -307,13 +317,13 @@ func (c *ControlResponse) Validate() error {
 		if err := s.Validate(); err != nil {
 			e := err.(*Error)
 			return e.WithField("snapshot." + e.Field)
-	}
-	if err := validatePeerSetUpdates(c.PeerSets); err != nil {
-		return err
-	}
-	if err := validateListenProbes(c.ListenProbes); err != nil {
-		return err
-	}
+		}
+		if err := validatePeerSetUpdates(c.PeerSets); err != nil {
+			return err
+		}
+		if err := validateListenProbes(c.ListenProbes); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -375,6 +385,13 @@ type ClusterSnapshot struct {
 	// listener (card ST5); absent while the listen settings were never
 	// changed from the file's.
 	Controller *ControllerEndpoint `json:"controller,omitempty"`
+	// Reach tells the node how its control stream is opened (card PD1);
+	// absent while it is node_dials by default.
+	Reach *NodeReachDelivery `json:"reach,omitempty"`
+	// PeerLinks are this node's peer links that are not the default
+	// direct pull at the delivered address (card PD3): reversed or
+	// impossible directions and per-viewer addresses.
+	PeerLinks []PeerLink `json:"peer_links,omitempty"`
 }
 
 // Validate checks ClusterSnapshot invariants.
@@ -439,6 +456,11 @@ func (s *ClusterSnapshot) Validate() error {
 			return err
 		}
 	}
+	if s.Reach != nil {
+		if err := s.Reach.Validate(); err != nil {
+			return err
+		}
+	}
 	if err := validateNodeOriginCredentials(s.OriginCredentials, s.CredentialUploads); err != nil {
 		return err
 	}
@@ -446,6 +468,9 @@ func (s *ClusterSnapshot) Validate() error {
 		return err
 	}
 	if err := validateNodeActions(s.Actions); err != nil {
+		return err
+	}
+	if err := validatePeerLinks(s.PeerLinks, s.NodeID); err != nil {
 		return err
 	}
 	return validateNodeRoutes(s.Routes)
@@ -465,6 +490,10 @@ type Site struct {
 	Latitude       *float64 `json:"latitude,omitempty"`
 	Longitude      *float64 `json:"longitude,omitempty"`
 	LocationSource string   `json:"location_source,omitempty"` // "override" | "builtin"; responses only
+	// Exposure of the site's edges (card PD3): internal edges only get
+	// clients on private networks. Empty: public. Node and group reach
+	// records override it.
+	Exposure Exposure `json:"exposure,omitempty"`
 	// SharesAffected (responses only) counts distinct shares with a
 	// membership on a stale or offline node of the site.
 	SharesAffected int    `json:"shares_affected,omitempty"`
@@ -537,6 +566,9 @@ func (s *Site) Validate() error {
 	if err := validateLocation(s.City, s.Latitude, s.Longitude); err != nil {
 		return err
 	}
+	if err := validateExposure(s.Exposure, "exposure"); err != nil {
+		return err
+	}
 	return validateNamed(s.Name, s.Description)
 }
 
@@ -560,6 +592,8 @@ type SiteRequest struct {
 	City        string   `json:"city,omitempty"`
 	Latitude    *float64 `json:"latitude,omitempty"`
 	Longitude   *float64 `json:"longitude,omitempty"`
+	// Exposure (card PD3): public (default) or internal.
+	Exposure Exposure `json:"exposure,omitempty"`
 }
 
 // Validate checks SiteRequest invariants.
@@ -568,6 +602,9 @@ func (r *SiteRequest) Validate() error {
 		return err
 	}
 	if err := validateLocation(r.City, r.Latitude, r.Longitude); err != nil {
+		return err
+	}
+	if err := validateExposure(r.Exposure, "exposure"); err != nil {
 		return err
 	}
 	return validateNamed(r.Name, r.Description)
@@ -702,6 +739,14 @@ type NodeHealth struct {
 	// heartbeat that carried them (v25 console); nil: never reported.
 	CPURatio *float64 `json:"cpu_ratio,omitempty"`
 	MemRatio *float64 `json:"mem_ratio,omitempty"`
+	// ReachMode is the node's effective reachability mode (card PD1, v36;
+	// empty before the controller's first rebuild). LastNodeDialedAt and
+	// LastControllerDialedAt are the last heartbeats received over a
+	// connection the node opened, or the controller opened; nil: none
+	// since the controller started.
+	ReachMode              ReachMode  `json:"reach_mode,omitempty"`
+	LastNodeDialedAt       *time.Time `json:"last_node_dialed_at,omitempty"`
+	LastControllerDialedAt *time.Time `json:"last_controller_dialed_at,omitempty"`
 }
 
 // Validate checks NodeHealth invariants.
@@ -719,6 +764,9 @@ func (h *NodeHealth) Validate() error {
 	}
 	if h.Status != "" && !h.Status.Valid() {
 		return Errorf(CodeInvalidArgument, "unknown status %q", h.Status).WithField("status")
+	}
+	if h.ReachMode != "" && !h.ReachMode.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown reach mode %q", h.ReachMode).WithField("reach_mode")
 	}
 	return validateChecks(h.Checks, "checks")
 }

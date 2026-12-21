@@ -373,6 +373,7 @@ func (s *Service) healthLocked(n apiv1.NodeIdentity) apiv1.NodeHealth {
 		Maintenance: n.Maintenance, SiteID: n.SiteID, GroupIDs: n.GroupIDs, Connectivity: apiv1.ConnUnknown,
 	}
 	ns := s.nodes[n.ID]
+	s.reachHealth(&h)
 	if ns == nil {
 		return h
 	}

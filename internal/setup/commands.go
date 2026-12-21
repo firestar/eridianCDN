@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/buildinfo"
@@ -64,6 +65,12 @@ const (
 
 // commands returns the copyable CLI commands for w. token is the
 // invitation token or apiv1.SetupTokenPlaceholder.
+//
+// Card PD4: enroll commands come in two sets. Location lan: the server
+// connects to the controller's node listener with an invitation (the LAN
+// controller URL). Location elsewhere: the server gets a control listener
+// pinned to the cluster CA and the controller dials it; these commands
+// never carry a controller URL or an invitation token.
 func commands(w *apiv1.SetupWizard, token string) []apiv1.SetupCommand {
 	if token != apiv1.SetupTokenPlaceholder && !tokenRe.MatchString(token) {
 		token = apiv1.SetupTokenPlaceholder
@@ -82,43 +89,63 @@ func commands(w *apiv1.SetupWizard, token string) []apiv1.SetupCommand {
 	if cu == "" {
 		cu = "https://<controller>:7404"
 	}
-	var out []apiv1.SetupCommand
-	add := func(id, purpose, platform, title, cmd string) {
-		out = append(out, apiv1.SetupCommand{ID: id, Purpose: purpose, Platform: platform, Title: title, Command: cmd})
+	pin := w.CAPin
+	if !pinRe.MatchString(pin) {
+		pin = "<cluster-ca-fingerprint>"
 	}
+	var out []apiv1.SetupCommand
+	add := func(id, purpose, platform string, loc apiv1.SetupLocation, title, cmd string) {
+		out = append(out, apiv1.SetupCommand{ID: id, Purpose: purpose, Platform: platform, Location: loc, Title: title, Command: cmd})
+	}
+	lan, away := apiv1.SetupOnLAN, apiv1.SetupElsewhere
 	if w.NodeListener {
-		add("linux-install", "enroll", "linux", "Install the package as an agent (Debian/Ubuntu; use dnf for .rpm)",
+		add("linux-install", "enroll", "linux", lan, "Install the package as an agent (Debian/Ubuntu; use dnf for .rpm)",
 			"sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROLLER_URL="+cu+" ERIDIAN_NO_START=1 apt-get install -y ./eridian_"+buildinfo.Version()+"_$(dpkg --print-architecture).deb")
-		add("linux-enroll", "enroll", "linux", "Enroll with the invitation (runs as the service user)",
+		add("linux-enroll", "enroll", "linux", lan, "Enroll with the invitation (runs as the service user)",
 			linuxEnroll(""))
-		add("linux-start", "enroll", "linux", "Start the agent; it collects its certificate after approval",
+		add("linux-start", "enroll", "linux", lan, "Start the agent; it collects its certificate after approval",
 			"sudo systemctl start eridian")
-		add("windows-install", "enroll", "windows", "Install the MSI as an agent (PowerShell as Administrator)",
+		add("windows-install", "enroll", "windows", lan, "Install the MSI as an agent (PowerShell as Administrator)",
 			"msiexec /i Eridian-Node-"+buildinfo.Version()+"-x64.msi /qn /l*v install.log ROLES=agent CONTROLLER_URL="+cu+" START_SERVICE=0")
-		add("windows-enroll", "enroll", "windows", "Enroll with the invitation",
+		add("windows-enroll", "enroll", "windows", lan, "Enroll with the invitation",
 			winEnroll(""))
-		add("windows-start", "enroll", "windows", "Start the agent service",
+		add("windows-start", "enroll", "windows", lan, "Start the agent service",
 			winExe+" service start")
 	}
-	add("linux-identity", "validate", "linux", "Print this server's key fingerprint; it must equal the one you approve",
+	// Elsewhere: no node listener needed, nothing dials the controller.
+	add("linux-install-elsewhere", "enroll", "linux", away, "Install the package as an agent with a control listener the controller dials (Debian/Ubuntu; use dnf for .rpm)",
+		"sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROL_LISTEN=:"+controlPort+" ERIDIAN_CONTROLLER_CA="+pin+" apt-get install -y ./eridian_"+buildinfo.Version()+"_$(dpkg --print-architecture).deb")
+	add("linux-identity-elsewhere", "enroll", "linux", away, "Print the server's key fingerprint; enter it below with the server's address and port "+controlPort,
 		"sudo -u eridian eridian identity")
-	add("linux-status", "validate", "linux", "Show enrollment, certificate and control-stream state",
-		"sudo -u eridian eridian node status")
-	add("linux-logs", "validate", "linux", "Recent agent log",
-		"sudo journalctl -u eridian -n 50 --no-pager")
-	add("windows-identity", "validate", "windows", "Print this server's key fingerprint",
+	add("windows-install-elsewhere", "enroll", "windows", away, "Install the MSI as an agent with a control listener the controller dials (PowerShell as Administrator)",
+		"msiexec /i Eridian-Node-"+buildinfo.Version()+"-x64.msi /qn /l*v install.log ROLES=agent CONTROL_LISTEN=:"+controlPort+" CONTROLLER_CA="+pin)
+	add("windows-identity-elsewhere", "enroll", "windows", away, "Print the server's key fingerprint; enter it below with the server's address and port "+controlPort,
 		winExe+" identity")
-	add("windows-status", "validate", "windows", "Show enrollment, certificate and control-stream state",
+	add("linux-identity", "validate", "linux", "", "Print this server's key fingerprint; it must equal the one you approve",
+		"sudo -u eridian eridian identity")
+	add("linux-status", "validate", "linux", "", "Show enrollment, certificate and control-stream state",
+		"sudo -u eridian eridian node status")
+	add("linux-logs", "validate", "linux", "", "Recent agent log",
+		"sudo journalctl -u eridian -n 50 --no-pager")
+	add("windows-identity", "validate", "windows", "", "Print this server's key fingerprint",
+		winExe+" identity")
+	add("windows-status", "validate", "windows", "", "Show enrollment, certificate and control-stream state",
 		winExe+" node status")
-	add("windows-logs", "validate", "windows", "Recent agent log",
+	add("windows-logs", "validate", "windows", "", "Recent agent log",
 		"Get-Content '"+winLog+"' -Tail 50")
-	add("setup-url", "recovery", "linux", "Print the console address again (on the controller)",
+	add("setup-url", "recovery", "linux", "", "Print the console address again (on the controller)",
 		"sudo eridian setup-url")
-	add("config-validate", "recovery", "linux", "Check a configuration file and list every problem",
+	add("config-validate", "recovery", "linux", "", "Check a configuration file and list every problem",
 		"sudo eridian config validate")
-	add("linux-reenroll", "recovery", "linux", "Discard a revoked, cloned or foreign identity and enroll again (new invitation)",
+	add("linux-reenroll", "recovery", "linux", lan, "Discard a revoked, cloned or foreign identity and enroll again (new invitation; LAN servers)",
 		linuxEnroll(" --force"))
-	add("windows-reenroll", "recovery", "windows", "Discard a stale identity and enroll again (new invitation)",
+	add("windows-reenroll", "recovery", "windows", lan, "Discard a stale identity and enroll again (new invitation; LAN servers)",
 		winEnroll(" --force"))
 	return out
 }
+
+// controlPort is the control listener port the elsewhere commands use.
+var controlPort = strconv.Itoa(apiv1.DefaultControlPort)
+
+// pinRe is a cluster CA fingerprint.
+var pinRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)

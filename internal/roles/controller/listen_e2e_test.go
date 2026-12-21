@@ -59,7 +59,9 @@ func TestListenSettingsEndToEnd(t *testing.T) {
 	var lsvc *listenctl.Service
 	ctl := control.New(auth.Static(st), control.Options{Tick: 20 * time.Millisecond, Heartbeat: 200 * time.Millisecond,
 		Endpoint: func() *apiv1.ControllerEndpoint { return lsvc.Endpoint() },
-		Observed: func(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.Heartbeat, remote string) { lsvc.Observed(ctx, n, hb, remote) }})
+		Observed: func(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.Heartbeat, remote string) {
+			lsvc.Observed(ctx, n, hb, remote)
+		}})
 	cdone := make(chan struct{})
 	go func() { ctl.Run(ctx); close(cdone) }()
 	defer func() { cancel(); <-cdone }()
@@ -72,7 +74,9 @@ func TestListenSettingsEndToEnd(t *testing.T) {
 	nodesSlot := listenslot.HTTP(nodesTmpl)
 	lsvc = listenctl.New(auth.Static(st), listenctl.Options{Dir: dir, File: file, API: apiSlot, Nodes: nodesSlot,
 		Changed: ctl.Notify, Online: ctl.OnlineNodes, Auth: a,
-		Wake: func(ctx context.Context) { _, _ = ctl.RetryReachable(ctx, apiv1.Actor{Kind: apiv1.ActorSystem, ID: "listen_trial"}, nil) },
+		Wake: func(ctx context.Context) {
+			_, _ = ctl.RetryReachable(ctx, apiv1.Actor{Kind: apiv1.ActorSystem, ID: "listen_trial"}, nil)
+		},
 		TrialDuration: func(s int) time.Duration {
 			if s == 15 {
 				return 500 * time.Millisecond // the revert case below
@@ -263,7 +267,7 @@ func TestListenSettingsEndToEnd(t *testing.T) {
 	}
 	typo := "https://typo.example.test"
 	id := applyPublic(typo, 0)
-	confirmRefused(owner, id, nil)                                                     // API client / MCP: no Origin
+	confirmRefused(owner, id, nil)                                                   // API client / MCP: no Origin
 	confirmRefused(owner, id, map[string]string{"Origin": "http://" + next2.Listen}) // browser on the old address
 	if r = owner.do("POST", "/api/v1/settings/listen/revert", apiv1.ListenDecision{Schema: apiv1.SchemaListenDecision, TrialID: id}, nil); r.status != 200 {
 		t.Fatalf("revert: %d %s", r.status, r.body)
@@ -321,7 +325,9 @@ func TestListenSettingsEndToEnd(t *testing.T) {
 	}
 }
 
-func contains(s, sub string) bool { return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0) }
+func contains(s, sub string) bool {
+	return len(s) >= len(sub) && (s == sub || len(sub) == 0 || indexOf(s, sub) >= 0)
+}
 
 func indexOf(s, sub string) int {
 	for i := 0; i+len(sub) <= len(s); i++ {

@@ -48,6 +48,39 @@ func Services(cfg *config.Config, log *slog.Logger) []lifecycle.Service {
 	return svcs
 }
 
+// LookupPeer is the peer listener of a lookup-only node (card PD3 gap:
+// agent.listen without the agent role). It carries /healthz and the
+// accepting endpoint of reversed links (apiv1.PeerReversePath), so a
+// cloud lookup reads the status and index of LAN edges it cannot dial
+// over the connections those edges open to it. The node holds no content:
+// no share endpoints. Every lookup-only node gets the slot (card PD3 gap
+// 2): without agent.listen it starts idle and binds once the console's
+// "Peer listener" setting (listen.agent) gives it an address. Returns
+// nil, nil for nodes with the agent role or without the lookup role.
+func LookupPeer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, log *slog.Logger) (*transfer.Reverse, []lifecycle.Service) {
+	if !LookupPeerSlot(cfg) {
+		return nil, nil
+	}
+	var addr string
+	if cfg.HasPeerListener() {
+		addr = cfg.Agent.Listen
+	}
+	rev := &transfer.Reverse{Creds: ec, Snapshots: ctl, Log: log.With("component", "reverse")}
+	health := httpapi.NewHealth(apiv1.RoleLookup)
+	mux := rev.PeerMux(health)
+	// Plain HTTP stays for /healthz; /peer/v1 refuses requests without TLS.
+	slot := listenslot.NewHTTP(&httpapi.Server{Label: "agent.peer", Addr: addr, Handler: mux, Health: health, Logger: log,
+		TLSConfig: transfer.ServerTLS(ec), AllowPlain: true}, apiv1.NodeKeyListenAgent)
+	slot.Slot.Idle = true
+	return rev, []lifecycle.Service{rev, slot}
+}
+
+// LookupPeerSlot reports whether the node runs the lookup peer listener
+// slot (lookup role without the agent role), bound or idle.
+func LookupPeerSlot(cfg *config.Config) bool {
+	return cfg.Has(apiv1.RoleLookup) && !cfg.Has(apiv1.RoleAgent)
+}
+
 // Inventory returns the node-local inventory service for the configured
 // share roots; its index lives at <data_dir>/node/inventory.db.
 func Inventory(cfg *config.Config, log *slog.Logger) *inventory.Service {
@@ -117,9 +150,10 @@ func Control(cfg *config.Config, ec *enroll.Client, log *slog.Logger) *control.A
 // PeerAddress is the peer listener address the node advertises:
 // agent.advertise, else agent.listen when its host is specific, else
 // ":port" (the controller substitutes the address the node connects from).
-// Empty without a peer listener.
+// Empty without a peer listener (agent nodes, and lookup-only nodes with
+// agent.listen, card PD3 gap).
 func PeerAddress(cfg *config.Config) string {
-	if !cfg.Has(apiv1.RoleAgent) || cfg.Agent == nil || cfg.Agent.Listen == "" {
+	if !cfg.HasPeerListener() {
 		return ""
 	}
 	if cfg.Agent.Advertise != "" {
@@ -169,8 +203,11 @@ func Listeners(cfg *config.Config) []apiv1.NodeListener {
 // stops before shares and inventory) and the peer endpoints, over mutual
 // TLS with the node certificate, on the "agent.peer" listener. extra
 // registers further peer endpoints on that listener (card 13 lookups).
-func Transfer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, inv *inventory.Service, sn *shares.Node, svcs []lifecycle.Service, log *slog.Logger, extra ...func(*http.ServeMux)) []lifecycle.Service {
-	rep := &transfer.Replicator{Creds: ec, Snapshots: ctl, Shares: sn, Inventory: inv,
+// rev (card PD3, optional) carries reversed peer links: its accepting
+// endpoint joins the peer listener, it serves that listener's endpoints
+// over the connections it opens, and the replicator pulls through it.
+func Transfer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, inv *inventory.Service, sn *shares.Node, svcs []lifecycle.Service, rev *transfer.Reverse, log *slog.Logger, extra ...func(*http.ServeMux)) []lifecycle.Service {
+	rep := &transfer.Replicator{Creds: ec, Snapshots: ctl, Shares: sn, Inventory: inv, Reverse: rev,
 		StatePath: filepath.Join(cfg.DataDir, nodeDir, transfer.StateFile), Log: log.With("component", "transfer")}
 	if t := cfg.Agent.Transfer; t != nil {
 		rep.Concurrency, rep.MinFree = t.Concurrency, t.MinFreeBytes
@@ -196,6 +233,10 @@ func Transfer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, inv *in
 			for _, f := range extra {
 				f(mux)
 			}
+			if rev != nil {
+				rev.Routes(mux)
+				rev.Handler = mux
+			}
 			// Plain HTTP stays for /healthz (load balancers, before
 			// enrollment); /peer/v1 refuses requests without TLS.
 			hs.Handler, hs.TLSConfig, hs.AllowPlain = mux, transfer.ServerTLS(ec), true
@@ -204,6 +245,9 @@ func Transfer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, inv *in
 		if s == lifecycle.Service(sn) {
 			// The action runner stops before the replicator it drives; the
 			// settings applier (card 42b) before both.
+			if rev != nil {
+				out = append(out, rev) // stops after the replicator using it
+			}
 			out = append(out, rep, acts, Settings(ctl, inv, log))
 		}
 	}

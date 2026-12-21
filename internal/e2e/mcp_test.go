@@ -311,9 +311,12 @@ func TestMCPEndToEnd(t *testing.T) {
 	if !help.Found || help.Key == nil || help.Key.Key != "controller.mcp.enabled" {
 		t.Fatalf("config key: %+v", help)
 	}
-	for _, uri := range []string{"eridian://guide/topics/mcp-stdio-setup", "eridian://guide/topics/mcp-remote-setup"} {
+	// Card PD4/PD6: the remote-setup topic uses a private console name (the
+	// controller need not be public); the stdio topic a public one.
+	for uri, host := range map[string]string{"eridian://guide/topics/mcp-stdio-setup": "eridian.example.net",
+		"eridian://guide/topics/mcp-remote-setup": "eridian.corp.internal"} {
 		rr, err := ownerStdio.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: uri})
-		if err != nil || len(rr.Contents) == 0 || !strings.Contains(rr.Contents[0].Text, "eridian.example.net") {
+		if err != nil || len(rr.Contents) == 0 || !strings.Contains(rr.Contents[0].Text, host) {
 			t.Fatalf("resource %s: %v", uri, err)
 		}
 	}

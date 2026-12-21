@@ -1,0 +1,123 @@
+{
+  "schema": "eridian.pd6_lab_evidence/v1",
+  "started_at": "2026-12-21T01:58:23.769459541Z",
+  "package": "eridian_1.1.0_amd64.deb",
+  "topology": {
+    "cloud": "pd6-pub 198.51.100.10",
+    "ctl": "pd6-lan 10.66.1.10",
+    "lan1": "pd6-lan 10.66.1.11",
+    "lanclient": "pd6-lan 10.66.1.20",
+    "pubclient": "pd6-pub 198.51.100.40",
+    "remote1": "pd6-pub 198.51.100.30",
+    "router": "pd6-lan 10.66.1.2 + pd6-pub 198.51.100.2 (NAT, drops inbound)",
+    "vm1": "pd6-pub 198.51.100.21"
+  },
+  "steps": [
+    {
+      "name": "lab-up",
+      "at_seconds": 3.9,
+      "detail": "networks pd6-lan (10.66.1.0/24) and pd6-pub (198.51.100.0/24), both --internal; 8 hosts with systemd; router 10.66.1.2/198.51.100.2 masquerades lan→public and drops (counts) every packet from public that is not a reply"
+    },
+    {
+      "name": "mock-cloud",
+      "at_seconds": 5.2,
+      "detail": "AWS EC2 API :4566, metadata :8080, HTTPS package mirror :8443, ACME CA :14000, DNS (RFC 2136) :53 on 198.51.100.10; VM 198.51.100.21 waits for user data (no sshd keys until first boot)"
+    },
+    {
+      "name": "controller-up",
+      "at_seconds": 7.1,
+      "detail": "controller on 10.66.1.10 (lan): console :7400, node listener :7404 for LAN nodes only; ACME directory https://198.51.100.10:14000/directory; package eridian_1.1.0_amd64.deb sha256 b617af4b0f14ad4164a3b5b8833c0d8e0722fb66810e656f40b8a926bc2edc8b from the mirror"
+    },
+    {
+      "name": "owner",
+      "at_seconds": 7.3,
+      "detail": "owner owner@lab.test created with the bootstrap token; setup completed"
+    },
+    {
+      "name": "egress",
+      "at_seconds": 7.3,
+      "detail": "setting cloud.egress_addresses = 198.51.100.2/32 (the router's NAT address)"
+    },
+    {
+      "name": "lan-node",
+      "at_seconds": 14,
+      "detail": "lan-1 (node_vy5barnf14qr1mp2wppm2d3b4w) installed from eridian_1.1.0_amd64.deb with ERIDIAN_CONTROLLER_URL=https://10.66.1.10:7404, enrolled with a one-use invitation, approved by fingerprint sha256:2a3cbc5f0758f0f6956514cf3e8b1760e4175cba4a4e69600367bf98809ea20d; online, in sync, reach mode node_dials; edge exposure internal"
+    },
+    {
+      "name": "remote-node",
+      "at_seconds": 49.9,
+      "detail": "remote-1 (node_q01fd559zemj4s35zwh6ssckg0, public 198.51.100.30) installed with ERIDIAN_CONTROL_LISTEN=:7405 and the CA pin only (no controller URL in its config); controller dialed it, enrolled it pinned to key sha256:a18f379f847fd268617b13846f8694931261c901e8761d050391b9f233892caa, approved; online over controller-opened connections only (mode controller_dials, last node-dialed heartbeat: none)"
+    },
+    {
+      "name": "cloud-provision",
+      "at_seconds": 92.2,
+      "detail": "AWS (mock EC2) instance i-00000000000000001 at 198.51.100.21: user data only adds a one-time key from=\"198.51.100.2/32\" (no URL, no token); controller pinned host key SHA256:ZZYghe3OYUR2ER2kcnemWHQyvpy8XdhqraOuuFH2TJU from the console, SSH-installed eridian_1.1.0_amd64.deb (pushed from its package store), enrolled the node over 198.51.100.21:7405, approved (node_p45v0s1d1t07jg80y3re2cbv08); bootstrap revoked, sudo rule gone; firewall plan {\"entries\":[{\"name\":\"eridian-nodes-agent\",\"kind\":\"security_group\",\"action\":\"create\",\"protocol\":\"tcp\",\"ports\":[7401],\"sources\":[\"0.0.0.0/0\",\"::/0\"],\"public\":true,\"roles\":[\"agent\"],\"scope\":\"vpc vpc-0a100001\",\"purpose\":\"role\"},{\"name\":\"eridian-nodes-edge\",\"kind\":\"security_group\",\"action\":\"create\",\"protocol\":\"tcp\",\"ports\":[7403],\"sources\":[\"0.0.0.0/0\",\"::/0\"],\"public\":true,\"roles\":[\"edge\"],\"scope\":\"vpc vpc-0a100001\",\"purpose\":\"role\"},{\"name\":\"eridian-nodes-control\",\"kind\":\"security_group\",\"action\":\"create\",\"protocol\":\"tcp\",\"ports\":[22,7405],\"sources\":[\"198.51.100.2/32\"],\"scope\":\"vpc vpc-0a100001\",\"purpose\":\"controller\"}],\"lifetime\":\"kept\"}; node online mode controller_dials"
+    },
+    {
+      "name": "control-settings",
+      "at_seconds": 96.5,
+      "detail": "agent settings (scan interval 45m) applied by vm-1 over the controller-dialed stream (snapshot 6→7); listen.edge_tls :7443 set from the console on vm-1, remote-1, lan-1 (map[lan1:applied remote1:applied vm1:applied]) and bound on each (no file value)"
+    },
+    {
+      "name": "control-rollout",
+      "at_seconds": 97.5,
+      "detail": "service svc_a7p01sdpdgw37x0amsmz4kyvh8 rolled out (draft sdr_53ma1whfhdwgccymppq8rnfdar, 100%): applied on vm-1 and remote-1 ({Pending:0 Applying:0 Applied:2 Failed:0 Disconnected:0 Skipped:0})"
+    },
+    {
+      "name": "control-purge",
+      "at_seconds": 98.5,
+      "detail": "purge seq 1 for /assets/app.js delivered: vm-1 acknowledged snapshot 12"
+    },
+    {
+      "name": "control-node-action",
+      "at_seconds": 100.5,
+      "detail": "maintenance on then off for vm-1, each acknowledged (snapshot 14)"
+    },
+    {
+      "name": "replication",
+      "at_seconds": 120.6,
+      "detail": "share share_bs1emjyhgfxcm3xvkshrax16g8: lan-1 read_write, vm-1 read_write, remote-1 receive_only; from-lan.bin (3 MB, 73242ea04c42cab9516e287fe4680785303d304058f2cb7a249761e6d1b73bf1) on vm-1 and remote-1 in 12.7s; from-cloud.bin (2 MB, 2fb654b49830785b8aa4aae471b5ef7a37a20f0b9650a6ac2ab630120383aa30) on lan-1 in 6.8s; vm-1 on_lan=false peer links [{\"peer_id\":\"node_vy5barnf14qr1mp2wppm2d3b4w\",\"pull\":\"reverse\",\"reason\":\"pull: node_vy5barnf14qr1mp2wppm2d3b4w is on the private network, node_p45v0s1d1t07jg80y3re2cbv08 is not; the serving node dials instead\"}]; lan-1 on_lan=true"
+    },
+    {
+      "name": "delivery",
+      "at_seconds": 122.4,
+      "detail": "zone files.example.test (lookups lan-1, remote-1; edges lan-1 internal, remote-1 + vm-1 public): LAN client via lan-1 lookup 12/12 served, edges map[10.66.1.11:7403:4 198.51.100.21:7403:4 198.51.100.30:7403:4]; public client via remote-1 lookup 20/20 served from public edges only map[198.51.100.21:7403:10 198.51.100.30:7403:10]; controller route test as public client selected node_q01fd559zemj4s35zwh6ssckg0"
+    },
+    {
+      "name": "acme-dns01",
+      "at_seconds": 124.1,
+      "detail": "RFC 2136 provider dnsp_zw32k8y6dd8hn4pfvzz5qe69mw (TSIG acme-update.) tested; certificate crt_mja4atgg3yvma93z5s6jc768jg for example.test, *.example.test, *.edge.example.test issued over dns-01 by the mock CA (stats {\"acme_dns01_validated\":3,\"acme_orders\":1,\"rfc2136_updates\":9}); https://www.example.test on remote-1:7443 verified, issuer \"Fake ACME CA\"; public client http://files.example.test -\u003e 307 https -\u003e 8/8 verified from public edges map[198.51.100.21:7443:4 198.51.100.30:7443:4] (cloud edge included)"
+    },
+    {
+      "name": "controller-restart",
+      "at_seconds": 126.8,
+      "detail": "controller restarted; session kept; lan-1 redialed the node listener, remote-1 and vm-1 were redialed by the new controller process (heartbeats after the restart over controller-opened connections)"
+    },
+    {
+      "name": "node-restarts",
+      "at_seconds": 140.8,
+      "detail": "eridian restarted on vm-1, remote-1 and lan-1: each back online and in sync (HTTPS listeners rebound from the committed console address); a new LAN file replicated to vm-1 and remote-1 and was served to the public client over HTTPS from public edges"
+    },
+    {
+      "name": "no-inbound",
+      "at_seconds": 141,
+      "detail": "router drop counters after the whole run: LAN_IN_NEW=0 LAN_IN_STRAY=0 ROUTER_IN=0"
+    },
+    {
+      "name": "negative-control",
+      "at_seconds": 144.3,
+      "detail": "public-client → 10.66.1.10:7404 refused at the router; LAN_IN_NEW counted 3 (the counters work)"
+    }
+  ],
+  "firewall_drops": {
+    "LAN_IN_NEW": 0,
+    "LAN_IN_STRAY": 0,
+    "ROUTER_IN": 0
+  },
+  "firewall_negative_control": {
+    "LAN_IN_NEW": 3,
+    "LAN_IN_STRAY": 0,
+    "ROUTER_IN": 0
+  },
+  "passed": true
+}

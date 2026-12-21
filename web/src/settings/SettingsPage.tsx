@@ -552,7 +552,7 @@ function ValueEditor({ k, text, error, onChange }: { k: SettingKey; text: string
     k.type === "cidr_list"
       ? `One CIDR network per line${k.max_items ? `, at most ${k.max_items}` : ""}.`
       : k.type === "string_list"
-        ? `One per line${k.max_items ? `, at most ${k.max_items}` : ""}.${k.format === "ed25519_key" ? " Format ed25519:<base64>." : k.format === "origin" ? " Format https://host[:port]." : ""}`
+        ? `One per line${k.max_items ? `, at most ${k.max_items}` : ""}.${k.format === "ed25519_key" ? " Format ed25519:<base64>." : k.format === "origin" ? " Format https://host[:port]." : k.format === "console_origin" ? " Format http://host[:port] or https://host[:port]." : ""}`
         : k.type === "duration"
           ? `A duration such as 30m or 2h${k.min !== undefined && k.max !== undefined ? ` (${fmtSeconds(k.min)}–${fmtSeconds(k.max)})` : ""}.`
           : k.type === "text" && k.format === "pem"

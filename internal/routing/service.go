@@ -28,6 +28,20 @@ type Options struct {
 	// Transport carries route test requests (nil: a direct transport).
 	Transport http.RoundTripper
 	Now       func() time.Time
+	// Advertise is the address the controller reaches node n's listener
+	// kind at (card PD3: the explicit address of the role, LAN first,
+	// before the heartbeat's guess). nil or "": the reported listener.
+	Advertise func(n apiv1.NodeIdentity, kind apiv1.NodeListenerKind) string
+}
+
+// listener is where route tests and previews reach node n's listener kind.
+func (s *Service) listener(n apiv1.NodeIdentity, kind apiv1.NodeListenerKind) string {
+	if s.opts.Advertise != nil {
+		if a := s.opts.Advertise(n, kind); a != "" {
+			return a
+		}
+	}
+	return apiv1.ListenerAddress(n.Listeners, kind)
 }
 
 // Service manages zone routes (resource "zone") on the controller. It

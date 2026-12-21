@@ -341,6 +341,8 @@ export interface Cluster {
   setup: {
     mode?: SetupMode;
     invitation_id?: string;
+    /** Card PD4: the controller-dialed join of a server elsewhere. */
+    reach_enrollment_id?: string;
     node_id?: string;
     share_id?: string;
     skipped_servers?: boolean;
@@ -350,12 +352,31 @@ export interface Cluster {
   revision: number;
 }
 
+/** api/v1 SetupLocation (card PD4): where a joining server is. */
+export type SetupLocation = "lan" | "elsewhere";
+
 export interface SetupCommand {
   id: string;
   purpose: "enroll" | "validate" | "recovery";
   platform: "linux" | "windows" | "any";
+  /** Card PD4: lan (invitation, connects to the controller) or elsewhere (control listener the controller dials); absent: any server. */
+  location?: SetupLocation;
   title: string;
   command: string;
+}
+
+/** A controller-dialed enrollment as the wizard shows it (api/v1 ReachEnrollment). */
+export interface SetupReach {
+  id: string;
+  address: string;
+  public?: boolean;
+  host_key?: string;
+  state: "dialing" | "enrolled" | "cancelled" | "expired";
+  node_id?: string;
+  fingerprint?: string;
+  dial: { last_ok?: string; last_attempt?: string; last_error?: string; failures?: number; connections: number; address?: string };
+  created_at: string;
+  expires_at: string;
 }
 
 export interface SetupWizard {
@@ -367,8 +388,11 @@ export interface SetupWizard {
   revision: number;
   node_listener: boolean;
   controller_url?: string;
+  /** Card PD4: cluster CA fingerprint a server elsewhere pins. */
+  ca_pin?: string;
   local_node: { available: boolean; reason?: string; node_id?: string };
   invitation?: Invitation;
+  reach_enrollment?: SetupReach;
   node?: NodeIdentity;
   share?: Share;
   member?: ShareMember;
@@ -397,12 +421,18 @@ export interface Site {
   latitude?: number;
   longitude?: number;
   location_source?: "override" | "builtin";
+  /** Card PD3: internal sites' edges serve only clients on private networks. Absent: public. */
+  exposure?: Exposure;
   /** Responses only: distinct shares with a member on a stale or offline node of the site; absent when 0. */
   shares_affected?: number;
   revision: number;
 }
 export type Group = Site;
-
+export type Exposure = "public" | "internal";
+export const EXPOSURES: { value: Exposure; label: string; help: string }[] = [
+  { value: "public", label: "Public", help: "Edges serve any client." },
+  { value: "internal", label: "Internal", help: "Edges serve only clients on private networks; lookups never send public clients to them." },
+];
 export type Connectivity = "unknown" | "online" | "stale" | "offline";
 export type NodeStatus = "ok" | "degraded" | "failing";
 
@@ -438,6 +468,10 @@ export interface NodeHealth {
   /** Host gauges (0-1) of the last heartbeat that carried them (v25 console); absent: not reported. */
   cpu_ratio?: number;
   mem_ratio?: number;
+  /** Effective reach mode and last heartbeat per direction (card PD1, v36). */
+  reach_mode?: "node_dials" | "controller_dials";
+  last_node_dialed_at?: string;
+  last_controller_dialed_at?: string;
 }
 
 export interface FleetNode {
@@ -460,6 +494,9 @@ export interface FleetCounts {
   stale: number;
   offline: number;
   unknown: number;
+  /** By effective reach mode (card PD1, v36; absent from older controllers). */
+  node_dials?: number;
+  controller_dials?: number;
 }
 
 export interface FleetPage {
@@ -485,6 +522,7 @@ export interface FleetQuery {
   role?: Role | "";
   version?: string;
   os?: "linux" | "windows" | "";
+  reach?: "node_dials" | "controller_dials" | "";
 }
 
 export type FleetActionKind =
@@ -573,6 +611,9 @@ export interface RemoteTarget {
   platform?: Platform;
   package?: string;
   roles?: Role[];
+  /** Card PD4: lan or remote (elsewhere), and the control listener the controller dials to enroll it. */
+  network?: "lan" | "remote";
+  control_listen?: string;
 }
 
 export interface RemoteEnrollment {
@@ -591,6 +632,8 @@ export interface RemoteEnrollment {
   host_key?: string;
   package?: { name: string; sha256: string; signer: string };
   invitation_id?: string;
+  /** Card PD4: the controller-dialed enrollment the node enrolled over. */
+  reach_enrollment_id?: string;
   node_id?: string;
   fingerprint?: string;
   cleanup?: string;

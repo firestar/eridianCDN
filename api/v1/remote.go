@@ -11,17 +11,45 @@ import (
 // Eridian: instead of an operator running `eridian enroll` on the host,
 // the controller connects out to an explicitly configured target — a
 // preinstalled agent (transport "agent"), or a host it installs a signed
-// agent package on over SSH or WinRM — verifies the host's identity against
-// a pinned key, hands the host a fresh single-use invitation and lets the
-// agent call back through the normal enrollment endpoint. The resulting node
-// is pending with delivery held; an operator still approves it with the
-// fingerprint (POST /api/v1/nodes/{id}/approve).
+// agent package on over SSH or WinRM — and verifies the host's identity
+// against a pinned key. The resulting node is pending with delivery held;
+// an operator still approves it with the fingerprint (POST
+// /api/v1/nodes/{id}/approve).
+//
+// Card PD4: the controller is private and only dials out, so nothing calls
+// back. SSH and WinRM installs configure the node's control listener
+// (control_listener, pinned to the cluster CA) instead of a controller URL,
+// and no invitation travels to the host: the controller opens a
+// connection to that listener (a reach enrollment, card PD1, pinned to the
+// node key the host printed) and the node enrolls over it. Agent targets
+// on the LAN still get the invitation pushed to their accept_enrollment
+// listener; agent targets elsewhere (network "remote") are dialed on their
+// control listener the same way. The node's reach record becomes
+// controller_dials with the address dialed (LAN or public by network).
 //
 // Targets and credentials live only in the controller configuration: the API
 // can start enrollments against configured targets by name, never against an
 // arbitrary address, and credentials are referenced by name (the secret
 // stays in a file on the controller and never enters the database, events or
 // API).
+
+// RemoteNetwork says where a target is relative to the controller.
+type RemoteNetwork string
+
+const (
+	// RemoteLAN: on the controller's network (default).
+	RemoteLAN RemoteNetwork = "lan"
+	// RemoteElsewhere: anywhere else (a cloud, another site). The
+	// controller dials it; it never dials the controller.
+	RemoteElsewhere RemoteNetwork = "remote"
+)
+
+// Valid reports whether n is a known network ("" means lan).
+func (n RemoteNetwork) Valid() bool { return n == "" || n == RemoteLAN || n == RemoteElsewhere }
+
+// DefaultControlPort is the node control listener port remote installs
+// configure when the target names none (card PD4).
+const DefaultControlPort = 7405
 
 // RemoteTransport is how the controller reaches a target.
 type RemoteTransport string
@@ -48,7 +76,7 @@ const (
 	RemoteQueued     RemoteState = "queued"     // waiting for a worker (also between retries)
 	RemoteConnecting RemoteState = "connecting" // dialing and verifying host identity
 	RemoteInstalling RemoteState = "installing" // uploading and installing the package
-	RemoteEnrolling  RemoteState = "enrolling"  // agent is calling back with the invitation
+	RemoteEnrolling  RemoteState = "enrolling"  // the agent enrolls (over the controller's connection, or pushed on the LAN)
 	// RemoteAwaitingApproval: the agent enrolled; node_id and fingerprint
 	// are set and the node is pending until an operator approves it.
 	RemoteAwaitingApproval RemoteState = "awaiting_approval"
@@ -104,6 +132,10 @@ type RemoteTarget struct {
 	Platform   *Platform `json:"platform,omitempty"`   // expected OS/arch, checked before install
 	Package    string    `json:"package,omitempty"`    // signed package file name (ssh, winrm)
 	Roles      []Role    `json:"roles,omitempty"`      // node roles installed (ssh, winrm)
+	// Network is lan or remote (card PD4); ControlListen the node control
+	// listener the controller dials to enroll it (ssh, winrm, remote agent).
+	Network       RemoteNetwork `json:"network,omitempty"`
+	ControlListen string        `json:"control_listen,omitempty"`
 }
 
 // Validate checks RemoteTarget invariants.
@@ -152,8 +184,11 @@ type RemoteEnrollment struct {
 	HostKey      string         `json:"host_key,omitempty"`
 	Package      *RemotePackage `json:"package,omitempty"`
 	InvitationID string         `json:"invitation_id,omitempty"`
-	NodeID       string         `json:"node_id,omitempty"`
-	Fingerprint  string         `json:"fingerprint,omitempty"` // node key, confirm when approving
+	// ReachEnrollmentID is the controller-dialed enrollment (rch_...)
+	// the node enrolled over (card PD4); empty for LAN agent pushes.
+	ReachEnrollmentID string `json:"reach_enrollment_id,omitempty"`
+	NodeID            string `json:"node_id,omitempty"`
+	Fingerprint       string `json:"fingerprint,omitempty"` // node key, confirm when approving
 	// Cleanup reports removal of uploaded files and unused invitations
 	// after the last attempt: "" (nothing yet), "done" or "failed".
 	Cleanup   string    `json:"cleanup,omitempty"`
@@ -247,9 +282,11 @@ func (r *RemoteEnrollmentRequest) Attempts() int {
 }
 
 // AgentEnrollRequest is what the controller sends to a preinstalled agent's
-// enrollment listener (POST /agent/v1/enroll, mutual TLS). The agent checks
-// the token's CA pin against its configured controller CA, enrolls through
-// its controller_url and answers with its eridian.enrollment/v1.
+// enrollment listener (POST /agent/v1/enroll, mutual TLS) on the LAN. The
+// agent checks the token's CA pin against its configured controller CA,
+// enrolls through its controller_url and answers with its
+// eridian.enrollment/v1. Agents elsewhere are enrolled over their control
+// listener instead (card PD4) and never dial the controller.
 type AgentEnrollRequest struct {
 	Schema string `json:"schema"`
 	Token  string `json:"token"`

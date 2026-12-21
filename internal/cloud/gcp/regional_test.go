@@ -11,6 +11,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 )
 
 func fieldOf(err error) string {
@@ -34,7 +35,7 @@ func TestFirewallCreateAndReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := m.instances()[0].Body
-	if b.Tags == nil || strings.Join(b.Tags.Items, ",") != "eridian-node,eridian-agent,eridian-edge" {
+	if b.Tags == nil || strings.Join(b.Tags.Items, ",") != "eridian-node,eridian-agent,eridian-edge,eridian-control" {
 		t.Fatalf("tags in insert body: %+v", b.Tags)
 	}
 	if _, ok := m.instances()[0].Raw["tags"]; !ok {
@@ -61,7 +62,15 @@ func TestFirewallCreateAndReuse(t *testing.T) {
 	if user.Priority != 900 || user.Allowed[0].Ports[0] != "443" {
 		t.Fatalf("operator rule changed: %+v", user)
 	}
-	if m.count("firewalls.insert") != 2 || m.count("subnetworks.get") != 1 {
+	// Card PD2: the controller's access rule, from its egress address only.
+	m.Mu.Lock()
+	ctl := m.Firewalls["eridian-control-default"]
+	m.Mu.Unlock()
+	if !slices.Equal(ctl.SourceRanges, []string{cloudtest.Egress}) || !slices.Equal(ctl.TargetTags, []string{ControlTag}) ||
+		!slices.Equal(ctl.Allowed[0].Ports, []string{"22", "5986", "7405"}) {
+		t.Fatalf("control rule: %+v", ctl)
+	}
+	if m.count("firewalls.insert") != 3 || m.count("subnetworks.get") != 1 {
 		t.Fatalf("calls: %v", m.Calls)
 	}
 	// The next server in the batch: rules are remembered, no API calls.
@@ -72,7 +81,7 @@ func TestFirewallCreateAndReuse(t *testing.T) {
 	}()); err != nil {
 		t.Fatal(err)
 	}
-	if m.count("firewalls.insert") != 2 || m.count("firewalls.get") != 2 {
+	if m.count("firewalls.insert") != 3 || m.count("firewalls.get") != 3 {
 		t.Fatalf("second create: %v", m.Calls)
 	}
 	// Another controller (fresh adapter): existing rules are found and
@@ -83,7 +92,7 @@ func TestFirewallCreateAndReuse(t *testing.T) {
 	if _, err := p2.Create(ctx, testCred(nil), r3); err != nil {
 		t.Fatal(err)
 	}
-	if m.count("firewalls.insert") != 3 || m.count("firewalls.get") != 5 {
+	if m.count("firewalls.insert") != 4 || m.count("firewalls.get") != 7 {
 		t.Fatalf("reuse: %v", m.Calls)
 	}
 	m.Mu.Lock()
@@ -91,6 +100,20 @@ func TestFirewallCreateAndReuse(t *testing.T) {
 		t.Fatalf("lookup rule: %+v", m.Firewalls["eridian-lookup-default"])
 	}
 	m.Mu.Unlock()
+	// The controller's egress address changed: the control rule (Eridian's
+	// own) follows it; role rules stay as they are.
+	r4 := linuxRequest("cprv_0123456789abcdefghjkmnpqrs-4")
+	r4.Control.Sources = []string{"203.0.113.200/32"}
+	r4.Bootstrap.Sources = r4.Control.Sources
+	if _, err := m.provider().Create(ctx, testCred(nil), r4); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Lock()
+	moved := m.Firewalls["eridian-control-default"]
+	m.Mu.Unlock()
+	if m.count("firewalls.patch") != 1 || !slices.Equal(moved.SourceRanges, []string{"203.0.113.200/32"}) {
+		t.Fatalf("egress change: %d patches, rule %+v", m.count("firewalls.patch"), moved)
+	}
 
 	// A rule created concurrently (alreadyExists) counts as present.
 	m2 := newMock(t)
@@ -115,16 +138,16 @@ func TestFirewallCreateAndReuse(t *testing.T) {
 	}
 	if m4.count("firewalls.get")+m4.count("firewalls.insert") != 0 {
 		t.Fatalf("shared VPC: %v", m4.Calls)
-	}
-	// No roles: only the node tag, no rules.
+	// No roles: the node and control tags, only the control rule.
 	m5 := newMock(t)
 	nr := linuxRequest(testToken)
 	nr.Bootstrap.Roles = nil
 	if _, err := m5.provider().Create(ctx, testCred(nil), nr); err != nil {
 		t.Fatal(err)
 	}
-	if got := m5.instances()[0].Body.Tags.Items; !slices.Equal(got, []string{NodeTag}) || m5.count("subnetworks.get") != 0 {
+	if got := m5.instances()[0].Body.Tags.Items; !slices.Equal(got, []string{NodeTag, ControlTag}) || m5.count("firewalls.insert") != 1 {
 		t.Fatalf("no roles: %v %v", got, m5.Calls)
+	}
 	}
 	// Long network names stay within 63 characters, stably.
 	long := strings.Repeat("n", 60)

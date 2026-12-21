@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"runtime"
 	"slices"
@@ -83,6 +84,29 @@ type Options struct {
 	// EstimatePriceWait is how long an estimate waits for prices that are
 	// still loading before it reports price_loading (default 20 seconds).
 	EstimatePriceWait time.Duration
+
+	// Card PD2: the controller dials new servers itself.
+	// Installer reaches them over SSH/WinRM (internal/enroll/remote);
+	// Reach enrolls them over their control listener (internal/reach).
+	// Without both, provisioning is refused (reason no_installer).
+	Installer Installer
+	Reach     Reach
+	// ControllerCA returns the cluster CA pin (sha256:<hex>) installed
+	// nodes accept the controller by (enroll.Service.CAPin).
+	ControllerCA func() (string, error)
+	// PackageDir is the controller's package store
+	// (<data_dir>/controller/cloud/packages); BootstrapDir keeps the
+	// one-time bootstrap credentials of servers being installed (0700;
+	// "": memory only).
+	PackageDir   string
+	BootstrapDir string
+	// HTTPClient fetches packages and probes the egress address (nil: a
+	// default client).
+	HTTPClient *http.Client
+	// ReachTimeout overrides cloud.reach_timeout (tests) and ControlPort
+	// the node control listener port (default 7405).
+	ReachTimeout time.Duration
+	ControlPort  int
 }
 
 // NodeSetup applies placement and share assignments to a newly enrolled
@@ -104,6 +128,9 @@ type Service struct {
 	providers map[apiv1.CloudProvider]Provider
 	wake      chan struct{}
 	cat       *catalogCache // catalog v2 regions, offers, prices
+	egress    egressCache
+	pkgs      packageStore
+	vault     *bootVault
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // provision ID -> attempt cancel
@@ -128,7 +155,7 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 		opts.CallTimeout = DefaultCallTimeout
 	}
 	s := &Service{src: src, en: en, opts: opts, log: opts.Logger, wake: make(chan struct{}, 1), cat: newCatalogCache(),
-		providers: map[apiv1.CloudProvider]Provider{}, running: map[string]context.CancelFunc{}}
+		providers: map[apiv1.CloudProvider]Provider{}, running: map[string]context.CancelFunc{}, vault: &bootVault{dir: opts.BootstrapDir}}
 	s.idle = sync.NewCond(&s.mu)
 	if cfg != nil {
 		s.cfg = *cfg
@@ -142,6 +169,9 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 	return s
 }
 
+// SetReach attaches the reach service (created after the engine on the
+// controller). Call before Run.
+func (s *Service) SetReach(r Reach) { s.opts.Reach = r }
 // Name implements lifecycle.Service.
 func (s *Service) Name() string { return "controller.cloud" }
 
@@ -170,6 +200,26 @@ func (s *Service) enrollTimeout() time.Duration {
 		return time.Duration(s.conf().EnrollTimeout)
 	}
 	return config.DefaultCloudEnrollTimeout
+}
+
+// DefaultReachTimeout bounds dialing a new server (cloud.reach_timeout).
+const DefaultReachTimeout = 5 * time.Minute
+
+func (s *Service) reachTimeout() time.Duration {
+	switch {
+	case s.opts.ReachTimeout > 0:
+		return s.opts.ReachTimeout
+	case s.conf().ReachTimeout > 0:
+		return time.Duration(s.conf().ReachTimeout)
+	}
+	return DefaultReachTimeout
+}
+
+func (s *Service) controlPort() int {
+	if s.opts.ControlPort > 0 {
+		return s.opts.ControlPort
+	}
+	return apiv1.DefaultNodeControlPort
 }
 
 // Run waits for the store and the cluster CA, then runs workers until ctx

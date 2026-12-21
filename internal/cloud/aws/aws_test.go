@@ -14,9 +14,11 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 )
 
-const testInvite = "erdn1.c2VjcmV0LWludml0ZS10b2tlbg.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+// testEgress is the controller egress address of the tests.
+const testEgress = cloudtest.Egress
 
 func testCred(extra string) cloud.Credential {
 	return cloud.Credential{Ref: "aws-test", Data: []byte(`{"access_key_id":"` + mockAccessKey + `","secret_access_key":"` + mockSecret + `"` + extra + `}`)}
@@ -26,7 +28,7 @@ func linuxRequest(token string) cloud.CreateRequest {
 	return cloud.CreateRequest{Token: token, Name: "use-cloud-01", Region: "us-east-1", Image: amiUbuntu,
 		Size: "t3.medium@us-east-1", Network: subnetUSE, DiskGiB: 32,
 		Tags:      map[string]string{"eridian-provision": "cprv_test", "eridian-server": "use-cloud-01", "eridian-account": "cacct_test"},
-		Bootstrap: cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: testInvite, NodeName: "use-cloud-01", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}}}
+		Bootstrap: cloudtest.Bootstrap("use-cloud-01", apiv1.RoleAgent, apiv1.RoleEdge), Control: cloudtest.Control}
 }
 
 // AWS SigV4 test suite "get-vanilla".
@@ -135,7 +137,7 @@ func TestValidateProbeShapes(t *testing.T) {
 	m2 := newMock(t)
 	acc, err = m2.provider().Validate(ctx, testCred(`,"regions":["us-west-2"]`))
 	if err != nil || len(acc.Missing) != 0 ||
-		!slices.Equal(acc.Unverified, []string{"ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:RunInstances", "ec2:CreateTags"}) {
+		!slices.Equal(acc.Unverified, []string{"ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress", "ec2:RunInstances", "ec2:CreateTags"}) {
 		t.Fatalf("no default VPC: %+v %v", acc, err)
 	}
 	// SSM denied: missing, and the RunInstances probe still finds a real
@@ -207,7 +209,13 @@ func TestCreateRequestShape(t *testing.T) {
 	if !slices.Equal(agent.Ports, []int{7401}) || !slices.Equal(edge.Ports, []int{7403}) || agent.Tags["eridian-managed"] != "security-group" || edge.Tags["eridian-role"] != "edge" {
 		t.Fatalf("groups: %+v %+v", agent, edge)
 	}
-	if ids := groupIDs(f); !slices.Equal(ids, []string{agent.ID, edge.ID}) {
+	// Card PD2: the controller access group opens SSH and the control
+	// listener to the egress address only.
+	ctl := m.group(vpcUSE, ControlGroup)
+	if ctl == nil || len(ctl.Ports) != 0 || !slices.Equal(ctl.Rules[22], []string{testEgress}) || !slices.Equal(ctl.Rules[7405], []string{testEgress}) || len(ctl.Rules[5986]) != 0 {
+		t.Fatalf("control group: %+v", ctl)
+	}
+	if ids := groupIDs(f); !slices.Equal(ids, []string{agent.ID, edge.ID, ctl.ID}) {
 		t.Fatalf("security groups %v, want %s %s", ids, agent.ID, edge.ID)
 	}
 	tags := map[string]string{}
@@ -218,12 +226,13 @@ func TestCreateRequestShape(t *testing.T) {
 		t.Fatalf("tags: %+v", tags)
 	}
 	for k, vs := range f {
-		if k != "UserData" && strings.Contains(strings.Join(vs, " "), "erdn1.") {
+		if k != "UserData" && (strings.Contains(strings.Join(vs, " "), "PRIVATE KEY") || strings.Contains(strings.Join(vs, " "), cloudtest.Password)) {
 			t.Fatalf("invitation token outside user data in %s", k)
 		}
 	}
 	ud := got[0].UserData
-	if !strings.HasPrefix(ud, "#!/bin/sh\n") || strings.Count(ud, testInvite) != 1 || !strings.Contains(ud, "url='https://ctl.example.internal:7404'") || !strings.Contains(ud, "roles='agent,edge'") {
+	if !strings.HasPrefix(ud, "#!/bin/sh\n") || !strings.Contains(ud, `from="`+testEgress+`"`) || strings.Contains(ud, "https://") ||
+		strings.Contains(ud, "erdn1.") || !strings.Contains(ud, req.Bootstrap.SSHAuthorizedKey) {
 		t.Fatalf("user data:\n%s", ud)
 	}
 
@@ -238,11 +247,12 @@ func TestCreateRequestShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	wi := m.instances()[1]
-	if ud := wi.UserData; !strings.HasPrefix(ud, "<powershell>\n") || strings.Count(ud, testInvite) != 1 {
+	if ud := wi.UserData; !strings.HasPrefix(ud, "<powershell>\n") || strings.Count(ud, cloudtest.Password) != 1 || !strings.Contains(ud, "-LocalPort 5986") {
 		t.Fatalf("windows user data:\n%s", ud)
 	}
 	lookup := m.group(vpcUSE, "eridian-nodes-lookup")
-	if lookup == nil || m.count("CreateSecurityGroup") != creates+1 || !slices.Equal(groupIDs(wi.Params), []string{agent.ID, lookup.ID}) ||
+	if lookup == nil || m.count("CreateSecurityGroup") != creates+1 || !slices.Equal(groupIDs(wi.Params), []string{agent.ID, lookup.ID, ctl.ID}) ||
+		!slices.Equal(m.group(vpcUSE, ControlGroup).Rules[5986], []string{testEgress}) ||
 		wi.Params.Get("NetworkInterface.1.AssociatePublicIpAddress") != "false" {
 		t.Fatalf("reuse / private subnet: %v %v", groupIDs(wi.Params), wi.Params.Get("NetworkInterface.1.AssociatePublicIpAddress"))
 	}
@@ -256,7 +266,7 @@ func TestCreateRequestShape(t *testing.T) {
 		"not a subnet":             func(r *cloud.CreateRequest) { r.Network = "edge-net" },
 		"unknown subnet":           func(r *cloud.CreateRequest) { r.Network = "subnet-0fff0000ff" },
 		"unknown image":            func(r *cloud.CreateRequest) { r.Image = "ami-0fff00000000000f1" },
-		"no callback url":          func(r *cloud.CreateRequest) { r.Bootstrap.CallbackURL = "" },
+		"no egress address":        func(r *cloud.CreateRequest) { r.Control.Sources, r.Bootstrap.Sources = nil, nil },
 		"marketplace unsubscribed": func(r *cloud.CreateRequest) { r.Image = amiMarket },
 	}
 	for name, mut := range bad {
@@ -289,7 +299,8 @@ func TestSecurityGroupsIdempotent(t *testing.T) {
 	if _, err := p.Create(ctx, testCred(""), linuxRequest("cprv_sg-1")); err != nil {
 		t.Fatal(err)
 	}
-	if m.count("CreateSecurityGroup") != 0 || m.count("AuthorizeSecurityGroupIngress") != 1 || !slices.Equal(m.group(vpcUSE, "eridian-nodes-edge").Ports, []int{7403}) {
+	// The role groups need one rule (edge); the new control group two.
+	if m.count("CreateSecurityGroup") != 1 || m.count("AuthorizeSecurityGroupIngress") != 3 || !slices.Equal(m.group(vpcUSE, "eridian-nodes-edge").Ports, []int{7403}) {
 		t.Fatalf("reuse: creates %d, authorizes %d", m.count("CreateSecurityGroup"), m.count("AuthorizeSecurityGroupIngress"))
 	}
 	// A concurrent launch created the group between describe and create:
@@ -305,7 +316,8 @@ func TestSecurityGroupsIdempotent(t *testing.T) {
 	if _, err := m2.provider().Create(ctx, testCred(""), r); err != nil {
 		t.Fatal(err)
 	}
-	if ids := groupIDs(m2.instances()[0].Params); !slices.Equal(ids, []string{lookupID}) || m2.count("CreateSecurityGroup") != 1 {
+	// Card PD3 gap 2: lookup-only also gets the agent (peer 7401) group.
+	if ids := groupIDs(m2.instances()[0].Params); len(ids) != 3 || ids[1] != lookupID || m2.count("CreateSecurityGroup") != 3 {
 		t.Fatalf("duplicate race: %v", ids)
 	}
 	// CreateTags allowed only for RunInstances: the group is created
@@ -358,7 +370,7 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	// A retry with a new bootstrap (new invitation) keeps the instance
 	// the token already launched instead of failing or launching another.
 	r := linuxRequest("cprv_retry-1")
-	r.Bootstrap.Token = strings.Replace(testInvite, "c2Vj", "b3Ro", 1)
+	r.Bootstrap.NodeName = "use-cloud-01-again"
 	if again, err = p.Create(ctx, testCred(""), r); err != nil || again.ID != inst.ID || len(m.instances()) != 1 {
 		t.Fatalf("mismatched retry: %+v %v", again, err)
 	}
@@ -375,7 +387,7 @@ func TestCreateRetriesAndIdempotency(t *testing.T) {
 	if _, err = p.Create(ctx, testCred(""), linuxRequest("cprv_retry-3")); !cloud.IsPermanent(err) || apiv1.CodeOf(err) != apiv1.CodeResourceExhausted || m.count("RunInstances") != calls+1 {
 		t.Fatalf("quota: %v (%d calls)", err, m.count("RunInstances")-calls)
 	}
-	if len(m.instances()) != 1 || m.count("CreateSecurityGroup") != 2 {
+	if len(m.instances()) != 1 || m.count("CreateSecurityGroup") != 3 {
 		t.Fatalf("failed creates launched instances: %d (groups created %d)", len(m.instances()), m.count("CreateSecurityGroup"))
 	}
 }

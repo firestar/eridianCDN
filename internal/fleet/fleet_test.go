@@ -214,6 +214,8 @@ func TestListFiltersAndPaging(t *testing.T) {
 		"search id":   {apiv1.FleetQuery{Q: win[3].ID}, 1},
 		"share":       {apiv1.FleetQuery{ShareID: sh.ID}, 3},
 		"maintenance": {apiv1.FleetQuery{Maintenance: &yes}, 0},
+		"reach node":  {apiv1.FleetQuery{Reach: apiv1.ReachNodeDials}, 30},
+		"reach ctl":   {apiv1.FleetQuery{Reach: apiv1.ReachControllerDials}, 0},
 		"role":        {apiv1.FleetQuery{Role: apiv1.RoleEdge}, 30},
 		"version":     {apiv1.FleetQuery{Version: "1.0.0"}, 30},
 		"offline":     {apiv1.FleetQuery{Connectivity: apiv1.ConnOffline}, 0},
@@ -233,7 +235,7 @@ func TestListFiltersAndPaging(t *testing.T) {
 			t.Fatalf("share count: %+v", it)
 		}
 	}
-	if p.Counts.Pending != 7 || p.Counts.Approved != 23 || p.Counts.Held != 30 || p.Counts.Unknown != 30 {
+	if p.Counts.Pending != 7 || p.Counts.Approved != 23 || p.Counts.Held != 30 || p.Counts.Unknown != 30 || p.Counts.NodeDials != 30 || p.Counts.ControllerDials != 0 {
 		t.Fatalf("counts: %+v", p.Counts)
 	}
 	if len(p.Versions) != 1 || p.Versions[0] != "1.0.0" {

@@ -212,6 +212,11 @@ func (l *Listeners) Apply(ctx context.Context, d *apiv1.NodeSettingsDelivery) {
 			}
 			r.cancel() // superseded: its new address closes
 		}
+		if target == "" {
+			// No address to move to (an idle listener with neither a file
+			// value nor a setting): it keeps what it has.
+			continue
+		}
 		cur := it.Service.Slot.Primary()
 		if cur == "" {
 			cur = l.Initial(key, it.Service.File)

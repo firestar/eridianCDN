@@ -2,19 +2,35 @@
 id: certificates
 title: Certificates and TLS
 category: feature
-summary: Managed ACME (HTTP-01) certificates, imported certificates and local certificate files for edges and lookups, renewal and rollback.
-keywords: tls, https, certificate, cert, acme, letsencrypt, http-01, wildcard, sni, renewal, import, pem, http3, quic
-related: controller.acme, controller.acme.directory_url, edge.tls_listen, edge.certificates, lookup.certificates, edge.quic_listen, troubleshoot-certificates
+summary: Managed ACME certificates (HTTP-01 through the edges or DNS-01 through a DNS provider, per domain), imported certificates and local certificate files, readiness, renewal and rollback.
+keywords: tls, https, certificate, cert, acme, letsencrypt, http-01, dns-01, wildcard, dns provider, cloudflare, route53, azure dns, google cloud dns, rfc2136, tsig, port 80, sni, renewal, import, pem, http3, quic
+related: controller.acme, controller.acme.directory_url, edge.tls_listen, edge.certificates, lookup.certificates, edge.quic_listen, troubleshoot-certificates, cloud-provisioning
 sources: docs/operator-guide.md, docs/architecture.md, internal/config/tls.go
 ---
-Console **Delivery → Certificates**. Three sources:
+Console **Delivery → Domains**. Three sources:
 
-- **Managed (ACME HTTP-01).** Set `controller.acme` with `directory_url`,
-  optional `email` and `accept_terms: true`, then restart the controller. The
-  CA validates each exact host name on port **80** of the edge, so public
-  port 80 must forward to `edge.listen`. No wildcards. Start with the Let's
-  Encrypt staging directory, then switch to
-  `https://acme-v02.api.letsencrypt.org/directory`. Failed renewals keep
+- **Managed (ACME).** Set ACME in Settings › Managed certificates (directory
+  URL, optional email, accept the terms). The controller is private: the CA
+  never connects to it; it only calls the CA's API. Each domain picks its
+  challenge (`challenges` in the certificate request; tool
+  `eridian_certificate_change`):
+  - **HTTP-01** (default): the CA fetches
+    `http://<domain>/.well-known/acme-challenge/<token>` on public port
+    **80**, which must reach `edge.listen` (7403) on the edges DNS points at.
+    The challenge reaches every edge serving the domain in its snapshot,
+    also edges the controller dials. Forward 80 to `edge.listen`, or create
+    cloud edges with `open_web` (the managed firewall opens 80/443 and the
+    server redirects them to 7403/7443). No wildcards.
+  - **DNS-01**: the controller publishes TXT `_acme-challenge.<domain>`
+    through a DNS provider (Cloudflare, Route 53, Azure DNS, Google Cloud
+    DNS or RFC 2136 with TSIG; tools `eridian_dns_providers`,
+    `eridian_dns_provider_change`), waits until the zone's nameservers answer
+    it, lets the CA validate and removes it. No inbound port; wildcards
+    work. The provider's API secret is a stored credential of kind
+    `dns.<kind>` (`eridian_credential_change`).
+  Check with `eridian_certificate_readiness` (also before creating). Start
+  with the Let's Encrypt staging directory. Failed renewals keep the active
+  certificate and back off from 1 minute, doubling to 12 hours.
   the active certificate and back off from 1 minute, doubling to 12 hours.
 - **Imported.** Upload a PEM chain (leaf first) and key; wildcards allowed.
   Keys are stored sealed (AES-256-GCM, key derived from the CA key).

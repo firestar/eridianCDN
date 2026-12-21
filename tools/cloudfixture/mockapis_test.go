@@ -15,13 +15,11 @@ import (
 	"eridian/internal/cloud"
 	"eridian/internal/cloud/aws/awsmock"
 	"eridian/internal/cloud/azure/azuremock"
+	"eridian/internal/cloud/cloudtest"
 )
 
-const testToken = "erdn1.fixture-invitation-token-0001"
-
 func scripts(t *testing.T) (linux, windows string) {
-	b := cloud.Bootstrap{CallbackURL: "https://127.0.0.1:7494", Token: testToken, NodeName: "use-edge-1",
-		Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}}
+	b := cloudtest.Bootstrap("use-edge-1", apiv1.RoleAgent, apiv1.RoleEdge)
 	l, err := cloud.LinuxUserData(b)
 	if err != nil {
 		t.Fatal(err)
@@ -31,24 +29,6 @@ func scripts(t *testing.T) (linux, windows string) {
 		t.Fatal(err)
 	}
 	return l, w
-}
-
-// The fixture boots instances from the controller's real first-boot
-// scripts.
-func TestParseBootstrap(t *testing.T) {
-	l, w := scripts(t)
-	for _, c := range []struct {
-		script, os string
-	}{{l, "linux"}, {w, "windows"}} {
-		b, ok := parseBootstrap(c.script)
-		if !ok || b.URL != "https://127.0.0.1:7494" || b.Token != testToken || b.Name != "use-edge-1" || b.OS != c.os ||
-			len(b.Roles) != 2 || b.Roles[1] != apiv1.RoleEdge {
-			t.Fatalf("%s: %+v %v", c.os, b, ok)
-		}
-	}
-	if _, ok := parseBootstrap("#!/bin/sh\necho hi\n"); ok {
-		t.Fatal("parsed a script without a token")
-	}
 }
 
 // Every logged call keeps the operation and parameters but never a
@@ -104,7 +84,7 @@ func TestRequestLogRedacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"erdn1.", "ERIDIAN_TOKEN_EOF", azuremock.Secret, awsmock.Secret, "P@ss-123", "eyJ.header.sig", azuremock.AccessToken} {
+	for _, s := range []string{"eridian:cloud-bootstrap", cloudtest.Password, azuremock.Secret, awsmock.Secret, "P@ss-123", "eyJ.header.sig", azuremock.AccessToken} {
 		if strings.Contains(string(data), s) {
 			t.Fatalf("log leaks %q:\n%s", s, data)
 		}

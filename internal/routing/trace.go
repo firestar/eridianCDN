@@ -43,6 +43,9 @@ type traceClaims struct {
 	// Preview is the hex SHA-256 of a POSTed eridian.route_preview_request/v1
 	// body: the lookup replays that burst dry (card PG1, preview.go).
 	Preview string `json:"pv,omitempty"`
+	// Client is the network the traced request's client is treated as
+	// (card PD3 gap: "public" or "internal"; empty: by address).
+	Client apiv1.ClientNetwork `json:"cn,omitempty"`
 }
 
 // simClaims fail edges for one traced request: Offline edges answer no
@@ -138,6 +141,24 @@ type traceRec struct {
 	t   apiv1.RouteTrace
 	sim *simClaims
 	pv  *previewRun // route preview (card PG1): drains and a private pick
+	// client overrides the client's network (card PD3 gap; empty: by
+	// the request's address).
+	client apiv1.ClientNetwork
+}
+
+// publicClient reports whether r's client is treated as on a public
+// network (card PD3): by address, unless a traced request names its
+// network; a trace records the network applied.
+func (tr *traceRec) publicClient(r *http.Request) bool {
+	var want apiv1.ClientNetwork
+	if tr != nil && tr.client.Valid() {
+		want = tr.client
+	}
+	cn := apiv1.ClientNetworkOf(want, r.RemoteAddr)
+	if tr != nil {
+		tr.t.ClientNetwork = cn
+	}
+	return cn == apiv1.ClientNetworkPublic
 }
 
 // simulation is the request's failure simulation (nil: none or untraced).

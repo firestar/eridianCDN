@@ -1,0 +1,97 @@
+Dec 21 02:17:07 remote-1 systemd[1]: Started eridian.service - Eridian file replication and CDN.
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.412Z level=INFO msg="eridian starting" version=1.1.0 commit=unknown roles="[agent lookup edge]" pid=196
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.413Z level=INFO msg=starting service=node.control_listener
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=node.reach_enroll
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=node.enroll
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=node.control
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.inventory
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.shares
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.reverse
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.transfer
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.actions
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.settings
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=agent.peer
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=lookup.routing
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=lookup.http
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=edge.origins
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=edge.http
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=edge.https
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.414Z level=INFO msg=starting service=node.settings
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.415Z level=INFO msg=listening role=agent listener=agent.peer addr=[::]:7401
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.415Z level=INFO msg=listening role=lookup listener=lookup.http addr=[::]:7402
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.415Z level=INFO msg=listening role=edge listener=edge.http addr=[::]:7403
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.415Z level=INFO msg="node settings applied" role=node component=node_settings keys=[]
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.416Z level=INFO msg="control stream waiting for an approved node identity" role=node component=control
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.417Z level=WARN msg="node is not enrolled; run `eridian enroll --token <invitation token>` on this host" role=node component=enroll
+Dec 21 02:17:07 remote-1 eridian[196]: time=2026-12-21T02:17:07.417Z level=INFO msg="control listener open; the controller connects here for controller_dials" role=node component=control_listener listen=[::]:7405 fingerprint=sha256:f461416b336a62ca424e8e63fc9c18be6979fa2ac42f80c92cc0e028c64a1395
+Dec 21 02:17:09 remote-1 eridian[196]: time=2026-12-21T02:17:09.430Z level=INFO msg="enrolled over the controller's connection; awaiting operator approval" role=node component=reach_enroll node_id=node_p42wqj0w6n8fxexpx3wgvk3vv8 fingerprint=sha256:f461416b336a62ca424e8e63fc9c18be6979fa2ac42f80c92cc0e028c64a1395
+Dec 21 02:17:37 remote-1 eridian[196]: time=2026-12-21T02:17:37.422Z level=INFO msg="node certificate issued" role=node component=enroll node_id=node_p42wqj0w6n8fxexpx3wgvk3vv8 not_after=2027-01-20T02:17:37Z delivery=held
+Dec 21 02:17:42 remote-1 eridian[196]: time=2026-12-21T02:17:42.442Z level=INFO msg="cluster snapshot applied" role=node component=control revision=5 delivery=held maintenance=false
+Dec 21 02:17:42 remote-1 eridian[196]: time=2026-12-21T02:17:42.442Z level=INFO msg="control stream connected" role=node component=control node_id=node_p42wqj0w6n8fxexpx3wgvk3vv8
+Dec 21 02:17:42 remote-1 eridian[196]: time=2026-12-21T02:17:42.442Z level=INFO msg="node settings applied" role=node component=node_settings keys="[listen.agent listen.edge listen.lookup]"
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.960Z level=INFO msg="node settings applied" role=node component=node_settings keys="[listen.agent listen.edge listen.edge_tls listen.lookup]"
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.960Z level=INFO msg=listening role=edge listener=edge.https addr=[::]:7443
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.960Z level=INFO msg="listener trial started: old address stays until a client reaches the new one" role=node component=listeners listener=listen.edge_tls from="" to=:7443 deadline=2026-12-21T02:20:26.000Z
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.962Z level=WARN msg="http: TLS handshake error from 198.51.100.2:41506: EOF" role=edge
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.962Z level=WARN msg="http: TLS handshake error from 198.51.100.21:39954: EOF" role=edge
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.963Z level=WARN msg="http: TLS handshake error from 198.51.100.2:56142: EOF" role=edge
+Dec 21 02:18:26 remote-1 eridian[196]: time=2026-12-21T02:18:26.964Z level=INFO msg="listen probes answered" role=node component=control count=1
+Dec 21 02:18:27 remote-1 eridian[196]: time=2026-12-21T02:18:27.161Z level=INFO msg="listener moved" role=node component=listeners listener=listen.edge_tls from="" to=:7443 why="a client connected to :7443"
+Dec 21 02:18:33 remote-1 eridian[196]: time=2026-12-21T02:18:33.568Z level=INFO msg="share folder state" role=agent component=shares share=share_09y3w37kg9t2hz1hczfvcqwbp4 path=/srv/eridian/web state=active detail=""
+Dec 21 02:18:33 remote-1 eridian[196]: time=2026-12-21T02:18:33.569Z level=INFO msg="inventory scan complete" role=agent component=inventory share=share_09y3w37kg9t2hz1hczfvcqwbp4 generation=1 dirs=1 files=0 hashed=0 reused=0 changes=0 issues=0 took=0s
+Dec 21 02:18:54 remote-1 eridian[196]: time=2026-12-21T02:18:54.408Z level=INFO msg="node state changed" role=node component=control revision=16 delivery=active maintenance=false site_id=site_eaw220r262ntn1y9d447epczkm
+Dec 21 02:18:58 remote-1 eridian[196]: time=2026-12-21T02:18:58.431Z level=WARN msg="control stream failed; retrying" role=node component=control err="unavailable: controller unreachable: Post \"https://eridian-controller/node/v1/control\": EOF" failures=1 retry_in=1s
+Dec 21 02:18:59 remote-1 eridian[196]: time=2026-12-21T02:18:59.267Z level=INFO msg="controller restarted; control stream resumed" role=node component=control controller_boot=vv8eQPRNPqr1mEKN
+Dec 21 02:18:59 remote-1 eridian[196]: time=2026-12-21T02:18:59.267Z level=INFO msg="control stream reconnected" role=node component=control after_failures=1
+Dec 21 02:18:59 remote-1 eridian[196]: time=2026-12-21T02:18:59.267Z level=INFO msg="control stream connected" role=node component=control node_id=node_p42wqj0w6n8fxexpx3wgvk3vv8
+Dec 21 02:19:01 remote-1 systemd[1]: Stopping eridian.service - Eridian file replication and CDN...
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.846Z level=INFO msg="shutdown requested" cause="terminated signal received"
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.847Z level=INFO msg=stopped service=node.settings
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.847Z level=INFO msg=stopped service=edge.https
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.847Z level=INFO msg=stopped service=edge.http
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.847Z level=INFO msg=stopped service=edge.origins
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.847Z level=INFO msg=stopped service=lookup.http
+Dec 21 02:19:01 remote-1 eridian[196]: time=2026-12-21T02:19:01.848Z level=INFO msg=stopped service=lookup.routing
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.899Z level=INFO msg=stopped service=agent.peer
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.900Z level=INFO msg=stopped service=agent.settings
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.900Z level=INFO msg=stopped service=agent.actions
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.902Z level=INFO msg=stopped service=agent.transfer
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.902Z level=INFO msg=stopped service=agent.reverse
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.902Z level=INFO msg=stopped service=agent.shares
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg=stopped service=agent.inventory
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg=stopped service=node.control
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg=stopped service=node.enroll
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg=stopped service=node.reach_enroll
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg=stopped service=node.control_listener
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg="shutdown complete" elapsed=1.06s
+Dec 21 02:19:02 remote-1 eridian[196]: time=2026-12-21T02:19:02.906Z level=INFO msg="eridian stopped"
+Dec 21 02:19:02 remote-1 systemd[1]: eridian.service: Deactivated successfully.
+Dec 21 02:19:02 remote-1 systemd[1]: Stopped eridian.service - Eridian file replication and CDN.
+Dec 21 02:19:02 remote-1 systemd[1]: Started eridian.service - Eridian file replication and CDN.
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.002Z level=INFO msg="eridian starting" version=1.1.0 commit=unknown roles="[agent lookup edge]" pid=370
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=node.control_listener
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=node.reach_enroll
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=node.enroll
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=node.control
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.inventory
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.shares
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.reverse
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.transfer
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.actions
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.settings
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=agent.peer
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=lookup.routing
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=lookup.http
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=edge.origins
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=edge.http
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=edge.https
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=starting service=node.settings
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=listening role=lookup listener=lookup.http addr=[::]:7402
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=listening role=edge listener=edge.http addr=[::]:7403
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.004Z level=INFO msg=listening role=edge listener=edge.https addr=[::]:7443
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.005Z level=INFO msg=listening role=agent listener=agent.peer addr=[::]:7401
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.005Z level=INFO msg="node settings applied" role=node component=node_settings keys="[listen.agent listen.edge listen.edge_tls listen.lookup]"
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.005Z level=INFO msg="share folder state" role=agent component=shares share=share_09y3w37kg9t2hz1hczfvcqwbp4 path=/srv/eridian/web state=active detail=""
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.005Z level=INFO msg="control listener open; the controller connects here for controller_dials" role=node component=control_listener listen=[::]:7405 fingerprint=sha256:f461416b336a62ca424e8e63fc9c18be6979fa2ac42f80c92cc0e028c64a1395
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.010Z level=INFO msg="inventory scan complete" role=agent component=inventory share=share_09y3w37kg9t2hz1hczfvcqwbp4 generation=3 dirs=1 files=3 hashed=0 reused=0 changes=0 issues=0 took=2ms
+Dec 21 02:19:03 remote-1 eridian[370]: time=2026-12-21T02:19:03.840Z level=INFO msg="control stream connected" role=node component=control node_id=node_p42wqj0w6n8fxexpx3wgvk3vv8

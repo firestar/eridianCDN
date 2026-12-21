@@ -57,7 +57,55 @@ func (s *Service) Placement(ctx context.Context, id string, policy *apiv1.ShareP
 	if err != nil {
 		return apiv1.SharePlacementStatus{}, err
 	}
-	return replicas.Status(id, policy, in, sites, time.Now()), nil
+	st := replicas.Status(id, policy, in, sites, time.Now())
+	st.LinkWarnings, st.LinkWarningsTotal = s.linkWarnings(in)
+	return st, nil
+}
+
+// LinkReach gives nodes' reachability (card PD3, control.Service);
+// Options.Reports implementing it adds link warnings to placement.
+type LinkReach interface {
+	LinkEndpoint(id string) (apiv1.LinkEndpoint, bool)
+}
+
+// linkWarnings lists sending/receiving member pairs that cannot connect
+// in either direction (card PD3), bounded by
+// apiv1.MaxPlacementLinkWarnings, with the total.
+func (s *Service) linkWarnings(in []replicas.StatusMember) ([]apiv1.PlacementLinkWarning, int) {
+	lr, ok := s.opts.Reports.(LinkReach)
+	if !ok {
+		return nil, 0
+	}
+	ends := make(map[string]apiv1.LinkEndpoint, len(in))
+	for _, m := range in {
+		if e, ok := lr.LinkEndpoint(m.NodeID); ok {
+			ends[m.NodeID] = e
+		}
+	}
+	var out []apiv1.PlacementLinkWarning
+	total := 0
+	for _, from := range in {
+		fe, ok := ends[from.NodeID]
+		if !ok || !from.Role.Sends() {
+			continue
+		}
+		for _, to := range in {
+			te, ok := ends[to.NodeID]
+			if !ok || to.NodeID == from.NodeID || !to.Role.Receives() {
+				continue
+			}
+			c := apiv1.ChooseLink(te, fe, false)
+			if c.Mode != apiv1.LinkNone {
+				continue
+			}
+			total++
+			if len(out) < apiv1.MaxPlacementLinkWarnings {
+				out = append(out, apiv1.PlacementLinkWarning{FromNodeID: from.NodeID, FromName: from.Name,
+					ToNodeID: to.NodeID, ToName: to.Name, Reason: c.Reason})
+			}
+		}
+	}
+	return out, total
 }
 
 // PlacementWhatIf plans req's policy over share id's members plus
@@ -72,7 +120,9 @@ func (s *Service) PlacementWhatIf(ctx context.Context, id string, req apiv1.Plac
 	if err != nil {
 		return apiv1.PlacementWhatIf{}, err
 	}
-	return replicas.WhatIf(id, policy, in, req.ExtraServers, req.CompareCopies, sites, time.Now()), nil
+	out := replicas.WhatIf(id, policy, in, req.ExtraServers, req.CompareCopies, sites, time.Now())
+	out.Plan.LinkWarnings, out.Plan.LinkWarningsTotal = s.linkWarnings(in)
+	return out, nil
 }
 
 // placementInputs loads what placement needs of share id: the policy (the

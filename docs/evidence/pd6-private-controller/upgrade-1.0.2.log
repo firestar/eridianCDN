@@ -1,0 +1,19 @@
+# sh scripts/privlab/upgrade.sh dist/download/1.0.2/eridian_1.0.2_amd64.deb .lab/pkgs/eridian_1.1.0_amd64.deb .lab/bin/settingsdrill 1.0.2 1.1.0
+# (privileged Debian trixie container, systemd PID 1, --network none; script: scripts/test-packages/systemd/host-pd6-upgrade.sh)
+# 2026-12-21 02:10 UTC, exit 0 (final run, after the stale-PUT check fix in tools/settingsdrill/callback.go)
+ok: owner, cluster, single-host server drill-01 (node_rhk389y0dgzty5tjc9j64yhc70) joined and approved
+ok: 1.0.2 cluster settings revision 1 store cloud.callback_url="https://127.0.0.1:7404" and remote.callback_url="https://127.0.0.1:7404"
+ok: 1.0.2 runs with callback_url in the file and in the stored settings
+upgrade check with 1.0.2 binary: Compatible: this build can run on this data directory.
+ok: upgrade 1.0.2 -> 1.1.0: file unchanged and valid (callback_url accepted, ignored)
+ok: after the upgrade: callback URL settings gone (stored, effective, suggested), 26 other stored keys kept (revision 1), changes apply (revision 3), a stale PUT with cloud.callback_url is accepted and dropped; reach enrollments available (CA pin sha256:d53d578c79bfb30b6d084ba4df8138042048eaf82ab2adcd6ed02a8302f80560)
+ok: after the upgrade: callback URL settings gone (stored, effective, suggested), 26 other stored keys kept (revision 3), changes apply (revision 5), a stale PUT with cloud.callback_url is accepted and dropped; reach enrollments available (CA pin sha256:d53d578c79bfb30b6d084ba4df8138042048eaf82ab2adcd6ed02a8302f80560)
+ok: restart keeps the migrated settings
+ALL PASSED (PD6 upgrade 1.0.2 -> 1.1.0)
+ALL PASSED (PD6 upgrade 1.0.2 -> 1.1.0)
+
+# Earlier run of the same drill (before the fix in api/v1/cluster_settings.go
+# Problems): a PUT that still carried cloud.callback_url (a console tab or
+# script holding a pre-upgrade document) was refused:
+# FAIL: retired key in a PUT refused: HTTP 400: {"code":"invalid_argument","message":"values.cloud.callback_url: unknown setting"}
+# Now retired keys in a write are dropped with a warning (api/v1/pd6_test.go).

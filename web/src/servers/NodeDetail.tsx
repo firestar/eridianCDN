@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent, type Ref } from "react";
 import { api, type ApiError } from "../api/client";
-import type { NodeHealth, NodeIdentity, NodeServicePlacement, Session, ShareMember, TargetState } from "../api/types";
+import type { EnrollmentDirection, NodeHealth, NodeIdentity, NodeServicePlacement, Session, ShareMember, TargetState } from "../api/types";
 import { can } from "../access";
 import { Combobox } from "../components/Combobox";
 import { ErrorState, Loading } from "../components/States";
@@ -25,6 +25,7 @@ import { NodeSettingsPanel } from "./NodeSettings";
 import { ago, canEdit, inventoryLink, NodeStatusBadges, nodeStatus, normFingerprint, SERVERS, usePoll, when, type Labels } from "./common";
 import { osName } from "./Inventory";
 import { Pairs, usageTone } from "./parts";
+import { NodeReachPanel } from "./Reach";
 
 const targetText: Record<TargetState, string> = {
   serving: "Serving",
@@ -45,7 +46,7 @@ const deliveryText = { held: "Delivery held", active: "Serving", draining: "Drai
 type Gauges = NodePoint & { cpu_ratio?: number; mem_ratio?: number };
 
 /** How the server joined, when a record of it still exists. */
-type Origin = { how: "incoming" } | { how: "outgoing"; transport: string } | null;
+export type Origin = { how: "incoming" } | { how: "outgoing"; transport: string } | null;
 
 interface Detail {
   node: NodeIdentity & { peer_address?: string };
@@ -112,7 +113,10 @@ export function NodeDetail({
     setGauges(null);
     setOrigin(null);
     void load(ctl.signal);
-    // Which way it enrolled: only known while the enrollment record exists.
+    // Which way it enrolled. The node record says it (enrollment_direction);
+    // the remote-enrollment job adds the transport while it exists. An
+    // invitation alone does not mean incoming: the controller also issues
+    // one when it dials a server's control listener (card PD6).
     Promise.all([api.remoteEnrollments(ctl.signal).catch(() => []), api.invitations(ctl.signal).catch(() => [])]).then(([jobs, invs]) => {
       if (ctl.signal.aborted) return;
       const job = jobs.find((j) => j.node_id === id);
@@ -199,6 +203,14 @@ export function NodeDetail({
 
           {n.membership === "pending" && edit ? <Approve n={n} busy={busy} run={run} /> : null}
           <Management d={d} origin={origin} session={session} />
+          {n.membership !== "decommissioned" ? (
+            <NodeReachPanel
+              id={n.id}
+              edit={edit && live}
+              labels={labels}
+              version={`${n.revision}:${d.health.connectivity}:${d.health.last_heartbeat_at ?? ""}`}
+            />
+          ) : null}
           <Delivery d={d} labels={labels} edit={edit && live} busy={busy} open={open} />
           <div className="sv-two">
             <SiteCard d={d} gauges={gauges} labels={labels} edit={edit && live} busy={busy} run={run} />
@@ -379,6 +391,19 @@ function Approve({ n, busy, run }: { n: Detail["node"]; busy: boolean; run: Run 
   );
 }
 
+/**
+ * How the server enrolled, from the node record first (card PD6): a
+ * controller-dialed enrollment also issues an invitation, so the
+ * invitation list alone cannot tell incoming from outgoing.
+ */
+export function enrolledHow(dir: EnrollmentDirection | undefined, origin: Origin): string {
+  if (origin?.how === "outgoing") return `by Eridian over ${origin.transport === "agent" ? "the agent port" : origin.transport.toUpperCase()} (outgoing)`;
+  if (dir === "outgoing") return "by Eridian over the server's control listener (outgoing)";
+  if (dir === "cloud") return "by Eridian after cloud provisioning (outgoing)";
+  if (dir === "incoming" || origin?.how === "incoming") return "with an invitation (incoming)";
+  return "";
+}
+
 function Management({ d, origin, session }: { d: Detail; origin: Origin; session: Session }) {
   const n = d.node;
   const h = d.health;
@@ -394,13 +419,8 @@ function Management({ d, origin, session }: { d: Detail; origin: Origin; session
   return (
     <Card title="Management connection" actions={<StatusBadge tone={st.tone}>{st.label}</StatusBadge>}>
       <p>
-        Managed agent · Server → Eridian
-        {origin ? (
-          <span className="muted">
-            {" "}
-            · enrolled {origin.how === "incoming" ? "with an invitation (incoming)" : `by Eridian over ${origin.transport === "agent" ? "the agent port" : origin.transport.toUpperCase()} (outgoing)`}
-          </span>
-        ) : null}
+        Managed agent · {h.reach_mode === "controller_dials" ? "Eridian → server (the controller opens the connection)" : "Server → Eridian"}
+        {enrolledHow(n.enrollment_direction, origin) ? <span className="muted"> · enrolled {enrolledHow(n.enrollment_direction, origin)}</span> : null}
       </p>
       <Pairs
         label="Management connection"

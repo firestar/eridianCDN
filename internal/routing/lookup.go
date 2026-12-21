@@ -64,6 +64,10 @@ type Lookup struct {
 	// zero falls back to the snapshot's generated_at.
 	LastContact func() time.Time
 	Creds       transfer.Credentials
+	// Reverse carries reversed links (card PD3): edges that dial this
+	// node's peer listener because it cannot dial them. nil: none (such
+	// edges have no path).
+	Reverse *transfer.Reverse
 	// IndexPath is the replica index database (<data_dir>/node/routing.db).
 	IndexPath string
 	// ProbeEvery is how often each edge's status is fetched; a status
@@ -100,7 +104,11 @@ type edgeHealth struct {
 	next      time.Time
 	fails     int
 	lastError string
-	busy      bool
+	// mode is how the lookup reads the edge (card PD3); noPath why it
+	// cannot (mode none).
+	mode   apiv1.LinkMode
+	noPath string
+	busy   bool
 }
 
 type pairState struct {
@@ -244,14 +252,29 @@ func (l *Lookup) step(ctx context.Context, wg *sync.WaitGroup) {
 		l.worker = make(chan struct{}, n)
 	}
 	var probes, syncs []string
+	// Peer links (card PD3): edges this lookup cannot reach either way are
+	// neither probed nor synced; reversed ones are read over the
+	// connections they opened; re-addressed ones at their address.
+	links := map[string]apiv1.PeerLink{}
+	for _, pl := range snap.PeerLinks {
+		links[pl.PeerID] = pl
+	}
 	for id, addr := range edges {
 		h := l.edges[id]
 		if h == nil {
 			h = &edgeHealth{}
 			l.edges[id] = h
 		}
-		if h.address != addr {
-			h.address, h.next = addr, time.Time{}
+		mode, why := l.linkMode(links[id])
+		if a := links[id].Address; a != "" && mode == apiv1.LinkDirect {
+			addr, edges[id] = a, a
+		}
+		if h.address != addr || h.mode != mode {
+			h.address, h.mode, h.next = addr, mode, time.Time{}
+		}
+		h.noPath = why
+		if mode == apiv1.LinkNone {
+			continue
 		}
 		if !h.busy && !now.Before(h.next) {
 			h.busy = true
@@ -266,6 +289,9 @@ func (l *Lookup) step(ctx context.Context, wg *sync.WaitGroup) {
 		}
 		if a := edges[np[0]]; p.address != a {
 			p.address, p.next = a, time.Time{}
+		}
+		if h := l.edges[np[0]]; h != nil && h.mode == apiv1.LinkNone {
+			continue
 		}
 		if !p.busy && !now.Before(p.next) {
 			p.busy = true
@@ -406,15 +432,47 @@ func (l *Lookup) closeTransports() {
 	}
 }
 
+// linkMode is how this lookup reads an edge given its delivered link
+// (card PD3): a reversed link needs Reverse, else there is no path.
+func (l *Lookup) linkMode(pl apiv1.PeerLink) (apiv1.LinkMode, string) {
+	switch pl.PullMode() {
+	case apiv1.LinkNone:
+		return apiv1.LinkNone, pl.Reason
+	case apiv1.LinkReverse:
+		if l.Reverse == nil {
+			return apiv1.LinkNone, "the edge must dial this lookup, which has no peer listener"
+		}
+		return apiv1.LinkReverse, ""
+	}
+	return apiv1.LinkDirect, ""
+}
+
 func (l *Lookup) get(ctx context.Context, id, addr, p string, q url.Values) (*http.Response, error) {
-	if addr == "" {
-		return nil, apiv1.Errorf(apiv1.CodeUnavailable, "edge %s has no peer listener address", id)
+	l.mu.Lock()
+	mode, why := apiv1.LinkDirect, ""
+	if h := l.edges[id]; h != nil {
+		mode, why = h.mode, h.noPath
 	}
-	tr, err := l.transport(id, addr)
-	if err != nil {
-		return nil, err
+	l.mu.Unlock()
+	var (
+		tr   *http.Transport
+		err  error
+		host = addr
+	)
+	switch mode {
+	case apiv1.LinkNone:
+		return nil, apiv1.Errorf(apiv1.CodeUnavailable, "no network path to edge %s: %s", id, why)
+	case apiv1.LinkReverse:
+		tr, host = l.Reverse.Transport(id, apiv1.DefaultTransportSettings()), transfer.ReverseHost(id)
+	default:
+		if addr == "" {
+			return nil, apiv1.Errorf(apiv1.CodeUnavailable, "edge %s has no peer listener address", id)
+		}
+		if tr, err = l.transport(id, addr); err != nil {
+			return nil, err
+		}
 	}
-	u := url.URL{Scheme: "https", Host: addr, Path: p, RawQuery: q.Encode()}
+	u := url.URL{Scheme: "https", Host: host, Path: p, RawQuery: q.Encode()}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
@@ -606,7 +664,8 @@ func (l *Lookup) serve(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				tr := &traceRec{t: apiv1.RouteTrace{Schema: apiv1.SchemaRouteTrace, LookupNodeID: self, Time: l.now().UTC(),
-					Host: requestHost(r.Host), Path: r.URL.RequestURI(), Simulated: c.Sim != nil, SimVersion: c.Sim.version()}, sim: c.Sim}
+					Host: requestHost(r.Host), Path: r.URL.RequestURI(), Simulated: c.Sim != nil, SimVersion: c.Sim.version()}, sim: c.Sim, client: c.Client}
+				tr.publicClient(r) // records the client network (card PD3 gap)
 				if snap, ok := l.Snapshots.Snapshot(); ok {
 					tr.t.SnapshotRevision = snap.Revision
 				}
@@ -699,7 +758,7 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 			return
 		}
 	}
-	target, status, msg := l.choose(t, rt, host, key, holders, dirOK, now, tr)
+	target, status, msg := l.chooseFor(t, rt, host, key, holders, dirOK, now, tr, tr.publicClient(r))
 	switch status {
 	case http.StatusNotFound:
 		notFound(w, msg)
@@ -770,6 +829,12 @@ func (l *Lookup) resolve(rt *lroute, urlPath string, prefix bool) (key string, d
 // no other edge of either site is eligible, so a dead edge stops getting
 // redirects at its first failed probe instead of at health expiry.
 func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders map[string]bool, dirOK bool, now time.Time, tr *traceRec) (apiv1.RouteEdge, int, string) {
+	return l.chooseFor(t, rt, reqHost, key, holders, dirOK, now, tr, false)
+}
+
+// chooseFor is choose for a client on a public network (public) or a
+// private one (card PD3: internal edges serve private clients only).
+func (l *Lookup) chooseFor(t *lookupTable, rt *lroute, reqHost, key string, holders map[string]bool, dirOK bool, now time.Time, tr *traceRec, public bool) (apiv1.RouteEdge, int, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// pending: a serving, healthy edge whose index is not current (never
@@ -777,6 +842,9 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 	// prove nothing yet (card 13b): 503, not 404. An unreachable edge does
 	// not count — it could not be sent the client either way.
 	known, held, pending := false, false, false
+	// considered: an edge passed the audience and path checks (card PD3);
+	// a public client with only internal or unreachable edges gets 404.
+	considered, skipped := false, false
 	sim := tr.simulation()
 	zones := []string{rt.r.SiteID}
 	if rt.r.FallbackSiteID != "" {
@@ -812,6 +880,20 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 					tc.Reason, tc.Detail = r, detail[:min(len(detail), 200)]
 				}
 			}
+			// Card PD3: a public client is never sent to an internal edge,
+			// and an edge this lookup has no path to is not a candidate (nor
+			// a failure); neither counts as holding the file.
+			if public && e.Internal {
+				reject(apiv1.RejectInternalOnly, "the client is on a public network")
+				skipped = true
+				continue
+			}
+			if h := l.edges[e.NodeID]; h != nil && h.mode == apiv1.LinkNone {
+				reject(apiv1.RejectNoPath, h.noPath)
+				skipped = true
+				continue
+			}
+			considered = true
 			dir, has := holders[e.NodeID]
 			has = rt.r.Proxy || (has && (!dir || dirOK))
 			if has {
@@ -940,6 +1022,8 @@ func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders
 		return apiv1.RouteEdge{}, http.StatusServiceUnavailable, "no edge serving this proxy service is available"
 	case held:
 		return apiv1.RouteEdge{}, http.StatusServiceUnavailable, "no edge holding this file is available"
+	case !considered && skipped:
+		return apiv1.RouteEdge{}, http.StatusNotFound, "no edge of this route can serve this client"
 	case !known:
 		return apiv1.RouteEdge{}, http.StatusServiceUnavailable, "replica index is not available yet"
 	case pending:

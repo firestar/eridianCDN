@@ -338,4 +338,53 @@ func TestRouteTestEndToEnd(t *testing.T) {
 	if res.StatusCode != 307 {
 		t.Fatalf("production answer after previews: %d", res.StatusCode)
 	}
+
+	// Card PD3 gap: route tests and previews may name the client's
+	// network. With the site internal-only, a public client is refused
+	// (internal_only, 404) and an internal one served; without a choice
+	// the controller's own (loopback) address counts as internal.
+	shdr := must(200, "GET", "/api/v1/sites/"+site.ID, nil, nil, nil)
+	must(200, "PUT", "/api/v1/sites/"+site.ID, apiv1.SiteRequest{Schema: apiv1.SchemaSiteRequest, Name: "SFO", Exposure: apiv1.ExposureInternal},
+		nil, map[string]string{"If-Match": shdr.Get("ETag")})
+	netTest := func(cn apiv1.ClientNetwork) apiv1.RouteTest {
+		t.Helper()
+		var rt apiv1.RouteTest
+		must(200, "POST", "/api/v1/zones/"+z.ID+"/test", apiv1.RouteTestRequest{Schema: apiv1.SchemaRouteTestRequest, Path: "/site/index.html",
+			ClientNetwork: cn}, &rt, nil)
+		return rt
+	}
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		rt = netTest(apiv1.ClientNetworkPublic)
+		if rt.Trace != nil && len(rt.Trace.Candidates) == 1 && rt.Trace.Candidates[0].Reason == apiv1.RejectInternalOnly {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("internal-only edge never refused to a public client: %+v trace %+v", rt, rt.Trace)
+		}
+	}
+	if rt.Outcome != apiv1.RouteTestRejected || rt.Lookup.Status != 404 || rt.Edge != nil ||
+		rt.ClientNetwork != apiv1.ClientNetworkPublic || rt.Trace.ClientNetwork != apiv1.ClientNetworkPublic {
+		t.Fatalf("public client: %+v trace %+v", rt, rt.Trace)
+	}
+	if rt = netTest(apiv1.ClientNetworkInternal); rt.Outcome != apiv1.RouteTestServed || rt.ClientNetwork != apiv1.ClientNetworkInternal ||
+		rt.Trace.SelectedNodeID != edgeID {
+		t.Fatalf("internal client: %+v trace %+v", rt, rt.Trace)
+	}
+	if rt = netTest(""); rt.Outcome != apiv1.RouteTestServed || rt.ClientNetwork != apiv1.ClientNetworkInternal {
+		t.Fatalf("default client network: %+v", rt)
+	}
+	must(400, "POST", "/api/v1/zones/"+z.ID+"/test", apiv1.RouteTestRequest{Schema: apiv1.SchemaRouteTestRequest, Path: "/site/index.html",
+		ClientNetwork: "dmz"}, nil, nil)
+	var pubPv, intPv apiv1.RoutePreview
+	must(200, "POST", "/api/v1/zones/"+z.ID+"/route-preview", apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest,
+		Paths: []string{"/site/index.html"}, ClientNetwork: apiv1.ClientNetworkPublic}, &pubPv, nil)
+	if st := pubPv.Runs[0].Steps[0]; pubPv.ClientNetwork != apiv1.ClientNetworkPublic || st.Status != 404 || st.SelectedNodeID != "" ||
+		st.Candidates[0].Reason != apiv1.RejectInternalOnly {
+		t.Fatalf("public preview: %+v", pubPv)
+	}
+	must(200, "POST", "/api/v1/zones/"+z.ID+"/route-preview", apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest,
+		Paths: []string{"/site/index.html"}, ClientNetwork: apiv1.ClientNetworkInternal}, &intPv, nil)
+	if st := intPv.Runs[0].Steps[0]; intPv.ClientNetwork != apiv1.ClientNetworkInternal || st.SelectedNodeID != edgeID {
+		t.Fatalf("internal preview: %+v", intPv)
+	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
@@ -34,6 +35,12 @@ func (a *App) cmdIdentity(args []string) int {
 	c := agent.Enrollment(cfg, newLogger(a.Stderr, cfg.Log))
 	fp, err := c.EnsureKey()
 	if err != nil {
+		fmt.Fprintf(a.Stderr, "eridian identity: %v\n", err)
+		return ExitError
+	}
+	// Run as root (sudo, the remote install script): the service user
+	// must still own the new key.
+	if err := matchDataOwner(filepath.Join(cfg.DataDir, roles.NodeDir), cfg.DataDir); err != nil {
 		fmt.Fprintf(a.Stderr, "eridian identity: %v\n", err)
 		return ExitError
 	}

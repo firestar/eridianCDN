@@ -11,24 +11,24 @@ var fileManaged = map[string]string{
 	// File credentials: deprecated; stored credentials replace them
 	// (listed by eridian_credentials, imported with eridian_credential_change
 	// import_file).
-	"controller.cloud.credentials":                       "eridian_credential_change imports them (import_file)",
-	"controller.cloud.credentials[].file":                "eridian_credentials",
-	"controller.cloud.credentials[].name":                "eridian_credentials",
-	"controller.cloud.credentials[].provider":            "eridian_credentials",
-	"controller.remote_enroll.credentials":               "eridian_credential_change imports them (import_file)",
-	"controller.remote_enroll.credentials[].key_file":    "eridian_credentials",
-	"controller.remote_enroll.credentials[].kind":        "eridian_credentials",
-	"controller.remote_enroll.credentials[].name":        "eridian_credentials",
+	"controller.cloud.credentials":                           "eridian_credential_change imports them (import_file)",
+	"controller.cloud.credentials[].file":                    "eridian_credentials",
+	"controller.cloud.credentials[].name":                    "eridian_credentials",
+	"controller.cloud.credentials[].provider":                "eridian_credentials",
+	"controller.remote_enroll.credentials":                   "eridian_credential_change imports them (import_file)",
+	"controller.remote_enroll.credentials[].key_file":        "eridian_credentials",
+	"controller.remote_enroll.credentials[].kind":            "eridian_credentials",
+	"controller.remote_enroll.credentials[].name":            "eridian_credentials",
 	"controller.remote_enroll.credentials[].passphrase_file": "eridian_credentials",
 	"controller.remote_enroll.credentials[].password_file":   "eridian_credentials",
-	"controller.remote_enroll.credentials[].user":        "eridian_credentials",
-	"controller.smtp.password_file":                      "eridian_credential_change imports it (import_file); smtp.password is set with eridian_settings_set (credentials.secret_write)",
+	"controller.remote_enroll.credentials[].user":            "eridian_credentials",
+	"controller.smtp.password_file":                          "eridian_credential_change imports it (import_file); smtp.password is set with eridian_settings_set (credentials.secret_write)",
 	// Local certificate files: emergency fallback; managed and imported
 	// certificates come from the controller.
-	"edge.certificates":              "eridian_certificate_change (local files are an emergency fallback)",
-	"edge.certificates[].cert_file":  "eridian_certificate_change",
-	"edge.certificates[].key_file":   "eridian_certificate_change",
-	"lookup.certificates":            "eridian_certificate_change (local files are an emergency fallback)",
+	"edge.certificates":               "eridian_certificate_change (local files are an emergency fallback)",
+	"edge.certificates[].cert_file":   "eridian_certificate_change",
+	"edge.certificates[].key_file":    "eridian_certificate_change",
+	"lookup.certificates":             "eridian_certificate_change (local files are an emergency fallback)",
 	"lookup.certificates[].cert_file": "eridian_certificate_change",
 	"lookup.certificates[].key_file":  "eridian_certificate_change",
 	// Edge origin credential files: stored origin credentials (card ST3).

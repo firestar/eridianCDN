@@ -21,6 +21,10 @@ type peerClient struct {
 	creds Credentials
 	now   func() time.Time
 	links *linkBook // optional: records directional link health (card 35)
+	// rev, when set, carries the delivered link directions (card PD3):
+	// reversed peers are reached over the connections they opened, peers
+	// with no path are not dialed, re-addressed ones at their address.
+	rev *Reverse
 
 	mu  sync.Mutex
 	tr  map[string]*peerTransport
@@ -110,17 +114,49 @@ func (c *peerClient) reset(peer string) {
 
 func (c *peerClient) closeAll() { c.forget(nil) }
 
+// route resolves how p is reached (card PD3): the transport, the URL host
+// and an error when there is no path.
+func (c *peerClient) route(p apiv1.SharePeer) (*http.Transport, string, error) {
+	l := c.rev.Link(p.NodeID)
+	switch l.PullMode() {
+	case apiv1.LinkNone:
+		return nil, "", apiv1.Errorf(apiv1.CodeUnavailable, "no network path to peer %s: %s", p.NodeID, l.Reason)
+	case apiv1.LinkReverse:
+		c.mu.Lock()
+		set := c.set
+		c.mu.Unlock()
+		return c.rev.Transport(p.NodeID, set), ReverseHost(p.NodeID), nil
+	}
+	if l.Address != "" {
+		p.Address = l.Address
+	}
+	if p.Address == "" {
+		return nil, "", apiv1.Errorf(apiv1.CodeUnavailable, "peer %s has no peer listener address", p.NodeID)
+	}
+	tr, err := c.transport(p)
+	return tr, p.Address, err
+}
+
+// reachable reports whether p can be fetched from at all (card PD3).
+func (c *peerClient) reachable(p apiv1.SharePeer) bool {
+	l := c.rev.Link(p.NodeID)
+	switch l.PullMode() {
+	case apiv1.LinkNone:
+		return false
+	case apiv1.LinkReverse:
+		return true
+	}
+	return p.Address != "" || l.Address != ""
+}
+
 // get issues GET https://<peer>/peer/v1/shares/<share>/<op>?q. Non-2xx
 // (except 304) responses become the peer's typed error.
 func (c *peerClient) get(ctx context.Context, p apiv1.SharePeer, share, op string, q url.Values) (*http.Response, error) {
-	if p.Address == "" {
-		return nil, apiv1.Errorf(apiv1.CodeUnavailable, "peer %s has no peer listener address", p.NodeID)
-	}
-	tr, err := c.transport(p)
+	tr, host, err := c.route(p)
 	if err != nil {
 		return nil, err
 	}
-	u := url.URL{Scheme: "https", Host: p.Address, Path: fmt.Sprintf("/peer/v1/shares/%s/%s", share, op), RawQuery: q.Encode()}
+	u := url.URL{Scheme: "https", Host: host, Path: fmt.Sprintf("/peer/v1/shares/%s/%s", share, op), RawQuery: q.Encode()}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err

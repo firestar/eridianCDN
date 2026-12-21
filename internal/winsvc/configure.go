@@ -16,13 +16,19 @@ const (
 	DisplayName = "Eridian Node"
 	Description = "Eridian file replication and CDN node (agent, lookup, edge roles)."
 )
+
 // ConfigureOptions are the installer's inputs for a node configuration.
 type ConfigureOptions struct {
 	Path          string // configuration file to write
 	DataDir       string
 	Roles         []apiv1.Role // agent, lookup and/or edge
-	ControllerURL string       // https URL of the controller node listener
-	AgentListen   string       // optional overrides; defaults from config.Example
+	ControllerURL string       // https URL of the controller node listener ("" with ControlListen)
+	// ControlListen and ControllerCA configure the node control listener
+	// the controller dials (card PD4: a server off the controller's LAN
+	// never dials the controller).
+	ControlListen string
+	ControllerCA  string
+	AgentListen   string // optional overrides; defaults from config.Example
 	LookupListen  string
 	EdgeListen    string
 	Overwrite     bool // replace an existing file; otherwise it is kept (repair/upgrade)
@@ -67,6 +73,9 @@ func Configure(o ConfigureOptions) (written bool, err error) {
 		cfg.DataDir = o.DataDir
 	}
 	cfg.ControllerURL = o.ControllerURL
+	if o.ControlListen != "" {
+		cfg.ControlListener = &config.ControlListener{Listen: o.ControlListen, ControllerCA: o.ControllerCA}
+	}
 	if cfg.Agent != nil && o.AgentListen != "" {
 		cfg.Agent.Listen = o.AgentListen
 	}

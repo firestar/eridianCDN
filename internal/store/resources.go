@@ -198,6 +198,37 @@ func (tx *Tx) Create(kind apiv1.ResourceKind, id string, data json.RawMessage, c
 	}
 	return tx.record(kind, id, 1, "create", "created", ch)
 }
+// Recreate is Create for resources keyed by another resource's ID (such as
+// a per-node setting) that may be removed and set again: an ID whose
+// resource was deleted is revived with the next revision number, so its
+// history stays one chain. A live ID is already_exists; a new one is
+// created as by Create.
+func (tx *Tx) Recreate(kind apiv1.ResourceKind, id string, data json.RawMessage, ch Change) (apiv1.Revision, error) {
+	if err := checkKey(kind, id); err != nil {
+		return apiv1.Revision{}, err
+	}
+	row, err := tx.load(kind, id)
+	if err != nil {
+		return apiv1.Revision{}, err
+	}
+	if row == nil || !row.deleted {
+		return tx.Create(kind, id, data, ch)
+	}
+	doc, err := compactJSON(data)
+	if err != nil {
+		return apiv1.Revision{}, err
+	}
+	if err := ch.Actor.Validate(); err != nil {
+		return apiv1.Revision{}, err
+	}
+	next := row.Revision + 1
+	if _, err := tx.q.ExecContext(tx.ctx, `UPDATE resources SET revision = ?, data = ?, deleted = 0, created_at = ?, updated_at = ? WHERE kind = ? AND id = ?`,
+		int64(next), doc, nanos(tx.now), nanos(tx.now), string(kind), id); err != nil {
+		return apiv1.Revision{}, dbErr(tx.ctx, err, "recreate resource")
+	}
+	return tx.record(kind, id, next, "create", "created", ch)
+}
+
 
 // Update replaces a resource's data. expected is the revision the caller
 // read (If-Match); a stale or missing precondition fails via

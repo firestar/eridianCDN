@@ -2,10 +2,7 @@ package cloud_test
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +13,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/cloud/fake"
 	"eridian/internal/config"
 	"eridian/internal/enroll"
@@ -24,17 +22,20 @@ import (
 
 const fakeSecret = "fake-provider-secret-value-0001"
 
-// fixture is an isolated controller: store, enrollment service with its
-// mutual-TLS node listener on loopback, a fake provider whose instances
-// "boot" by enrolling an in-process agent with their bootstrap token, and
-// the provisioning engine. Nothing leaves the machine; nothing costs money.
+// fixture is an isolated private controller (card PD2): store,
+// enrollment and the reach service, and no node listener at all, so
+// nothing can connect to it. A fake provider's instances "boot" by
+// running their first-boot script on a simulated server (cloudtest.VMs):
+// the engine dials it with the one-time credential, installs, and the
+// reach service enrolls the node over a connection the controller opens.
+// Nothing leaves the machine; nothing costs money.
 type fixture struct {
 	t     *testing.T
 	ctx   context.Context
 	dir   string
 	st    *store.Store
 	en    *enroll.Service
-	url   string
+	ctl   *cloudtest.Controller
 	owner apiv1.Actor
 	cfg   *config.Cloud
 	fp    *fake.Provider
@@ -44,62 +45,53 @@ type fixture struct {
 
 	mu     sync.Mutex
 	booted int
+	// onBoot, when set, changes a VM before it answers.
+	onBoot func(vm *cloudtest.VM)
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, ctx: context.Background(), dir: t.TempDir()}
-	st, err := store.Open(f.ctx, filepath.Join(f.dir, store.FileName), store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
-	f.st = st
-	f.en = enroll.New(auth.Static(st), enroll.Options{CADir: filepath.Join(f.dir, "ca")})
-	if err := f.en.Start(); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	f.en.NodeRoutes(mux)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(tls.NewListener(ln, f.en.ServerTLSConfig()))
-	t.Cleanup(func() { srv.Close() })
-	f.url = "https://" + ln.Addr().String()
-	f.owner = apiv1.Actor{Kind: apiv1.ActorUser, ID: apiv1.NewID(apiv1.PrefixUser)}
+	f.ctl = cloudtest.NewController(t, f.dir, nil, nil)
+	f.st, f.en, f.owner = f.ctl.Store, f.ctl.Enroll, f.ctl.Owner
 
 	f.fp = fake.New(fakeSecret)
 	t.Cleanup(f.fp.Close)
 	f.fp.Boot = f.boot
-	f.cfg = &config.Cloud{CallbackURL: f.url, Credentials: []config.CloudCredential{
+	f.cfg = &config.Cloud{EgressAddresses: []string{cloudtest.Egress}, Credentials: []config.CloudCredential{
 		{Name: "fake-main", Provider: apiv1.CloudFake, File: f.secretFile("main.json", `{"account":"acct-0001","secret":"`+fakeSecret+`"}`, 0o600)},
 		{Name: "fake-wrong", Provider: apiv1.CloudFake, File: f.secretFile("wrong.json", `{"account":"acct-0002","secret":"nope"}`, 0o600)},
 		{Name: "fake-open", Provider: apiv1.CloudFake, File: f.secretFile("open.json", `{"account":"acct-0003","secret":"`+fakeSecret+`"}`, 0o644)},
 		{Name: "aws-main", Provider: apiv1.CloudAWS, File: f.secretFile("aws.json", `{}`, 0o600)},
 	}}
-	f.opts = cloud.Options{Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond,
-		Retry: 30 * time.Millisecond, CallTimeout: 5 * time.Second, EnrollTimeout: 20 * time.Second}
+	f.opts = f.ctl.Options(cloud.Options{Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond,
+		Retry: 30 * time.Millisecond, CallTimeout: 5 * time.Second, EnrollTimeout: 20 * time.Second})
 	return f
 }
 
-// boot simulates first boot: the agent enrolls with the bootstrap token.
+// boot simulates first boot: the instance runs and its first-boot script
+// sets up the one-time credential; its host keys appear on the console.
 func (f *fixture) boot(ctx context.Context, inst fake.Instance) {
+	if strings.Contains(inst.UserData, "erdn1.") || strings.Contains(inst.UserData, "callback") {
+		f.t.Errorf("first-boot data of %s carries an invitation or callback", inst.ID)
+	}
+	vm, console := f.ctl.VMs.Boot(inst.Address, inst.OS, inst.UserData)
+	pre := false
+	f.fp.Set(func(p *fake.Provider) {
+		for _, im := range p.Offer.Images {
+			pre = pre || (im.ID == inst.Request.Image && im.Eridian)
+		}
+	})
+	f.ctl.VMs.Set(inst.Address, func(*cloudtest.VM) {
+		vm.Preinstalled = pre // images tagged eridian-image need no package
+		if f.onBoot != nil {
+			f.onBoot(vm)
+		}
+	})
+	if keys := cloud.ParseHostKeys(console); len(keys) > 0 {
+		f.fp.SetHostKeys(inst.ID, keys)
+	}
 	f.fp.SetState(inst.ID, cloud.InstanceRunning)
-	b := inst.Request.Bootstrap
-	if b.CallbackURL != f.url || !strings.HasPrefix(b.Token, "erdn1.") {
-		f.t.Errorf("bad bootstrap for %s: url %q", inst.ID, b.CallbackURL)
-		return
-	}
-	c := enroll.NewClient(filepath.Join(f.dir, "nodes", inst.ID), b.CallbackURL, nil)
-	_, err := c.Enroll(ctx, b.Token, enroll.EnrollInfo{Hostname: inst.ID, Name: b.NodeName,
-		Platform: apiv1.Platform{OS: "linux", Arch: "amd64"}, Roles: b.Roles, Version: "0.0.0-test"})
-	if err != nil && ctx.Err() == nil {
-		f.t.Logf("boot %s: enroll: %v", inst.ID, err)
-		return
-	}
 	f.mu.Lock()
 	f.booted++
 	f.mu.Unlock()
@@ -263,7 +255,14 @@ func (f *fixture) events(typ string) []apiv1.Event {
 // token or the provider credential.
 func (f *fixture) assertNoSecrets() {
 	f.t.Helper()
-	secrets := []string{"erdn1.", fakeSecret}
+	// Invitation tokens, the provider credential and the servers' one-time
+	// bootstrap credentials (keys, passwords) never reach the store.
+	secrets := []string{"erdn1.", fakeSecret, "PRIVATE KEY"}
+	for _, vmInst := range f.fp.Instances() {
+		if p := vmInst.Request.Bootstrap.WinRMPassword; p != "" {
+			secrets = append(secrets, p)
+		}
+	}
 	var blobs []string
 	for _, ev := range f.events("") {
 		b, _ := json.Marshal(ev)

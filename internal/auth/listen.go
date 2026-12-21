@@ -73,12 +73,94 @@ func (s *Service) secureCookies() bool {
 	return s.opts.SecureCookies
 }
 
-// secureFor is the Secure-cookie mode for r (trial URL or current).
+// SetConsoleOrigins installs the live list of extra console origins
+// (setting console.origins, card PD4): addresses the console is opened at
+// besides the public URL, http (LAN) or https. They are trusted for
+// state-changing requests and pick the cookie mode of requests made at
+// them.
+func (s *Service) SetConsoleOrigins(fn func() []string) {
+	if fn == nil {
+		s.consoleOrigins.Store(nil)
+		return
+	}
+	s.consoleOrigins.Store(&fn)
+}
+
+func (s *Service) extraOrigins() []string {
+	p := s.consoleOrigins.Load()
+	if p == nil {
+		return nil
+	}
+	var out []string
+	for _, o := range (*p)() {
+		if n := OriginOf(o); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// requestOrigin is the console origin the browser made r from: the Origin
+// header (browsers send it on state changes) or the console's own
+// apiv1.ConsoleOriginHeader (sent on every API call; browsers never attach
+// custom headers cross-site without a preflight, which is refused). It is
+// only returned when it is r's own origin (scheme of the claim, r.Host) or
+// a trusted origin, so a foreign claim cannot choose the cookie mode.
+func (s *Service) requestOrigin(r *http.Request) string {
+	o := r.Header.Get("Origin")
+	if o == "" {
+		o = r.Header.Get(apiv1.ConsoleOriginHeader)
+	}
+	o = OriginOf(strings.TrimSuffix(o, "/"))
+	if o == "" {
+		return ""
+	}
+	for _, self := range []string{OriginOf("http://" + r.Host), OriginOf("https://" + r.Host)} {
+		if o == self {
+			return o
+		}
+	}
+	for _, t := range s.trustedOrigins() {
+		if strings.EqualFold(o, OriginOf(t)) {
+			return o
+		}
+	}
+	return ""
+}
+
+// secureFor is the Secure-cookie mode for r (card PD4: per request). A
+// trial URL keeps its mode. Otherwise the console origin the browser is
+// on decides: https gets Secure __Host- cookies, http (e.g. the LAN
+// address while public_url is https) plain ones, so sign-in works on
+// both. Without a claim, a request whose Host is that of a known console
+// origin takes its scheme; anything else the configured default.
 func (s *Service) secureFor(r *http.Request) bool {
 	if t, ok := s.viaTrial(r); ok {
 		return t.secure
 	}
+	if o := s.requestOrigin(r); o != "" {
+		return strings.HasPrefix(o, "https://")
+	}
+	for _, o := range s.trustedOrigins() {
+		if u, err := url.Parse(OriginOf(o)); err == nil && strings.EqualFold(u.Host, r.Host) {
+			return u.Scheme == "https"
+		}
+	}
 	return s.secureCookies()
+}
+
+// httpsOrigin reports whether an https console address is in use or
+// tried (Secure cookies are set somewhere).
+func (s *Service) httpsOrigin() bool {
+	if s.secureCookies() {
+		return true
+	}
+	for _, o := range s.trustedOrigins() {
+		if strings.HasPrefix(strings.ToLower(o), "https://") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) trustedOrigins() []string {
@@ -87,6 +169,9 @@ func (s *Service) trustedOrigins() []string {
 		out = o.origins
 	} else {
 		out = s.opts.TrustedOrigins
+	}
+	if extra := s.extraOrigins(); len(extra) > 0 {
+		out = append(append([]string(nil), out...), extra...)
 	}
 	if t := s.trial.Load(); t != nil && len(t.origins) > 0 {
 		out = append(append([]string(nil), out...), t.origins...)

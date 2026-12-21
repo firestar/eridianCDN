@@ -14,24 +14,40 @@ discovers it from the `401` challenge, registers (or uses a pre-registered
 short-lived tokens limited to the scopes the user approved. Tools and guide
 resources are the same as `eridian mcp stdio`.
 
+## Where it works
+
+- **On your network.** `public_url` is just the controller's https
+  address as clients reach it; a LAN name such as
+  `https://eridian.corp.internal` is fine. Any MCP client that can reach
+  that address (an agent on your workstation, a build host on the LAN)
+  connects. The controller does not need to be public and does not need
+  inbound access from the internet.
+- **Over stdio.** On a machine with the `eridian` binary, `eridian mcp
+  stdio` needs no endpoint at all (see `mcp-stdio-setup`).
+- **Hosted AI apps** (running in someone else's cloud) only connect if
+  you choose to expose the address to them yourself, for example through
+  your own reverse proxy or tunnel. Eridian never requires this.
+
 ## 1. Enable it on the controller
 
-In the controller's `eridian.json` (needs `controller.public_url`, https):
+In the console: **Settings › Remote MCP** → turn on **Remote MCP
+endpoint** (applies at once; needs your password). It needs an https
+`public_url` (**Settings › Listen addresses**), which may be a name on
+your own network. Or in the controller's `eridian.json`:
 
 ```json
 "controller": {
   "listen": "127.0.0.1:7400",
-  "public_url": "https://eridian.example.net",
+  "public_url": "https://eridian.corp.internal",
   "mcp": {"enabled": true}
 }
 ```
 
-Restart the controller (`systemctl restart eridian`). Optional keys:
-`controller.mcp.allowed_origins` (browser-based clients),
-`controller.mcp.access_token_ttl` (1h), `controller.mcp.refresh_token_ttl`
-(720h), `controller.mcp.dynamic_registration` (true) and
-`controller.mcp.clients` (pre-registered public clients). Ask
-`eridian_help` for any of these keys.
+Optional settings: `controller.mcp.allowed_origins` (browser-based
+clients), `controller.mcp.access_token_ttl` (1h),
+`controller.mcp.refresh_token_ttl` (720h),
+`controller.mcp.dynamic_registration` (true) and `controller.mcp.clients`
+(pre-registered public clients). Ask `eridian_help` for any of these keys.
 
 ## 2. Add it to the client
 
@@ -40,7 +56,7 @@ Claude Code (`.mcp.json`) or another client using `mcpServers`:
 ```json
 {
   "mcpServers": {
-    "eridian": {"type": "http", "url": "https://eridian.example.net/mcp"}
+    "eridian": {"type": "http", "url": "https://eridian.corp.internal/mcp"}
   }
 }
 ```
@@ -50,12 +66,12 @@ VS Code (`.vscode/mcp.json`):
 ```json
 {
   "servers": {
-    "eridian": {"type": "http", "url": "https://eridian.example.net/mcp"}
+    "eridian": {"type": "http", "url": "https://eridian.corp.internal/mcp"}
   }
 }
 ```
 
-Replace `https://eridian.example.net` with `controller.public_url`. The
+Replace `https://eridian.corp.internal` with `controller.public_url`. The
 URL ends in `/mcp`; no header or token goes into the configuration.
 
 A client without dynamic registration needs a pre-registered client

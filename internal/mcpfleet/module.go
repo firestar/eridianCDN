@@ -70,8 +70,11 @@ func Module(o Options) mcpserver.Module {
 		m.operations(r)
 		m.fleetAction(r)
 		m.settings(r)
-		m.resources(r) // card ST4
-		m.listen(r)    // card ST5
+		m.resources(r)    // card ST4
+		m.listen(r)               // card ST5
+		m.reach(r)                // card PD1
+		m.siteExposure(r)         // card PD3
+		m.certificateReadiness(r) // card PD5
 	}
 }
 
@@ -91,7 +94,7 @@ var ToolNames = append([]string{
 	"eridian_job_list", "eridian_job_get", "eridian_job_control",
 	"eridian_fleet_action",
 	"eridian_settings_get", "eridian_settings_validate", "eridian_settings_set", "eridian_settings_history", "eridian_settings_rollback",
-}, append(ResourceToolNames(), "eridian_listen", "eridian_listen_change")...)
+}, append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness")...)
 
 // ---- shared helpers ----
 

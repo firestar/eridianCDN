@@ -110,6 +110,9 @@ type Server struct {
 	NoGallery  bool                // galleries read denied (403)
 	Actions    map[string]bool     // Azure actions the adapter's requests needed (recorded)
 	PricePages int                 // Retail Prices pages served
+
+	ipMu sync.Mutex
+	ips  map[string]string // public IP addresses by resource name
 }
 
 // New returns a mock with one subscription and the fixture resource
@@ -393,6 +396,21 @@ func (m *Server) arm(w http.ResponseWriter, r *http.Request, path string, body [
 	}
 }
 
+// PublicIP is the address the mock gives the public IP resource name
+// (the first one is 20.50.0.7, then .8, ...).
+func (m *Server) PublicIP(name string) string {
+	m.ipMu.Lock()
+	defer m.ipMu.Unlock()
+	if m.ips == nil {
+		m.ips = map[string]string{}
+	}
+	if ip, ok := m.ips[name]; ok {
+		return ip
+	}
+	ip := fmt.Sprintf("20.50.0.%d", 7+len(m.ips))
+	m.ips[name] = ip
+	return ip
+}
 func goldenImage() map[string]any {
 	return map[string]any{"id": "/subscriptions/" + Sub + "/resourceGroups/golden/providers/Microsoft.Compute/images/eridian-ubuntu-v3",
 		"name": "eridian-ubuntu-v3", "location": "westeurope", "tags": map[string]any{"eridian-image": "1"},
@@ -659,10 +677,18 @@ func (m *Server) resource(w http.ResponseWriter, r *http.Request, lp, kind strin
 		}
 		switch kind {
 		case "virtualmachines":
+			osType := "Linux"
+			if props, ok := res["properties"].(map[string]any); ok {
+				if op, ok := props["osProfile"].(map[string]any); ok && op["windowsConfiguration"] != nil {
+					osType = "Windows"
+				}
+			}
 			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"provisioningState": "Succeeded",
-				"instanceView": map[string]any{"statuses": []any{map[string]any{"code": "ProvisioningState/succeeded"}, map[string]any{"code": "PowerState/running"}}}}})
+				"storageProfile": map[string]any{"osDisk": map[string]any{"osType": osType}},
+				"instanceView":   map[string]any{"statuses": []any{map[string]any{"code": "ProvisioningState/succeeded"}, map[string]any{"code": "PowerState/running"}}}}})
 		case "publicipaddresses":
-			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"ipAddress": "20.50.0.7"}})
+			name, _ := res["name"].(string)
+			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"ipAddress": m.PublicIP(name)}})
 		case "networkinterfaces":
 			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"ipConfigurations": []any{
 				map[string]any{"properties": map[string]any{"privateIPAddress": "10.10.1.4"}}}}})

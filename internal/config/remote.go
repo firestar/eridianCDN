@@ -18,10 +18,10 @@ import (
 // Credentials are references to files on the controller; their contents
 // are read when an attempt runs and never stored or returned.
 type RemoteEnroll struct {
-	// CallbackURL is the https URL of controller.node_listen as reachable
-	// from the targets; installed agents enroll and connect through it.
-	// Required for ssh and winrm targets.
-	CallbackURL string `json:"callback_url,omitempty"`
+	// LegacyCallbackURL is the retired callback_url (card PD4): the
+	// controller is private and nothing calls back, so it is accepted in
+	// old files and ignored.
+	LegacyCallbackURL string `json:"callback_url,omitempty"`
 	// PackageDir holds signed agent packages: <name> plus <name>.sig.
 	PackageDir string `json:"package_dir,omitempty"`
 	// TrustedKeys are Ed25519 package-signing public keys,
@@ -67,15 +67,53 @@ type RemoteTarget struct {
 	// ID (scred_..., card ST2).
 	Credential string `json:"credential,omitempty"`
 	// User overrides the credential's user (stored credentials, card ST2).
-	User    string `json:"user,omitempty"`
-	OS      string `json:"os,omitempty"` // expected platform (checked on the host)
-	Arch    string `json:"arch,omitempty"`
-	Package string `json:"package,omitempty"` // file in package_dir (ssh: .deb/.rpm, winrm: .msi)
-	// Roles installed on the host (ssh, winrm; default agent).
-	Roles []apiv1.Role `json:"roles,omitempty"`
+	User    string       `json:"user,omitempty"`
+	OS      string       `json:"os,omitempty"` // expected platform (checked on the host)
+	Arch    string       `json:"arch,omitempty"`
+	Package string       `json:"package,omitempty"` // file in package_dir (ssh: .deb/.rpm, winrm: .msi)
+	Roles   []apiv1.Role `json:"roles,omitempty"`
 	// Become runs the installer through "sudo" (non-interactive) when the
 	// SSH user is not root. ssh only.
 	Become string `json:"become,omitempty"`
+	// Network is where the host is: "lan" (default) or "remote" (card
+	// PD4). Remote agent targets are enrolled over their control listener.
+	Network apiv1.RemoteNetwork `json:"network,omitempty"`
+	// ControlListen is the node control listener the controller dials to
+	// enroll the host (host:port). Default for ssh and winrm: the
+	// address's host with port 7405; for remote agent targets: address.
+	ControlListen string `json:"control_listen,omitempty"`
+}
+
+// Remote reports whether the target is off the controller's LAN.
+func (t *RemoteTarget) Remote() bool { return t.Network == apiv1.RemoteElsewhere }
+
+// ControlAddress is the control listener the controller dials to enroll
+// the host ("" for LAN agent targets, which get the invitation pushed).
+func (t *RemoteTarget) ControlAddress() string {
+	if t.ControlListen != "" {
+		return t.ControlListen
+	}
+	switch t.Transport {
+	case apiv1.RemoteAgent:
+		if t.Remote() {
+			return t.Address
+		}
+		return ""
+	default:
+		host, _, err := net.SplitHostPort(t.Address)
+		if err != nil {
+			return ""
+		}
+		return net.JoinHostPort(host, fmt.Sprint(apiv1.DefaultControlPort))
+	}
+}
+
+// ControlPort is the port of ControlAddress (DefaultControlPort if none).
+func (t *RemoteTarget) ControlPort() string {
+	if _, p, err := net.SplitHostPort(t.ControlAddress()); err == nil && p != "" {
+		return p
+	}
+	return fmt.Sprint(apiv1.DefaultControlPort)
 }
 
 // AcceptEnrollment lets a preinstalled, not yet enrolled node accept an
@@ -139,13 +177,8 @@ func (c *Config) validateRemoteEnroll(ve *ValidationError) {
 	if r.Concurrency < 0 || r.Concurrency > MaxRemoteConcurrency {
 		ve.add(p+".concurrency", "must be between 1 and %d", MaxRemoteConcurrency)
 	}
-	if r.CallbackURL != "" {
-		if err := checkURL(r.CallbackURL, true); err != nil {
-			ve.add(p+".callback_url", "%v", err)
-		} else if !strings.HasPrefix(r.CallbackURL, "https://") {
-			ve.add(p+".callback_url", "must use https (the controller node listener always uses TLS)")
-		}
-	}
+	// LegacyCallbackURL is retired (card PD4) and ignored: nothing
+	// connects to the controller.
 	if r.PackageDir != "" && !filepath.IsAbs(r.PackageDir) {
 		ve.add(p+".package_dir", "must be an absolute path")
 	}
@@ -217,6 +250,16 @@ func (c *Config) validateRemoteEnroll(ve *ValidationError) {
 		if t.Become != "" && (t.Become != "sudo" || t.Transport != apiv1.RemoteSSH) {
 			ve.add(f+".become", "only \"sudo\" for ssh targets")
 		}
+		if !t.Network.Valid() {
+			ve.add(f+".network", "must be lan or remote")
+		}
+		if t.ControlListen != "" {
+			if host, port, err := net.SplitHostPort(t.ControlListen); err != nil || host == "" || port == "" || port == "0" || checkListen(t.ControlListen) != nil {
+				ve.add(f+".control_listen", "must be host:port of the server's control listener, got %q", t.ControlListen)
+			} else if t.Transport == apiv1.RemoteAgent && !t.Remote() {
+				ve.add(f+".control_listen", "only for ssh, winrm or remote agent targets (LAN agents get the invitation on their enrollment listener)")
+			}
+		}
 		install := func(wantKinds []string, ext []string) {
 			if t.Credential == "" {
 				ve.add(f+".credential", "required for %s targets", t.Transport)
@@ -244,9 +287,6 @@ func (c *Config) validateRemoteEnroll(ve *ValidationError) {
 			}
 			if len(r.TrustedKeys) == 0 {
 				ve.add(p+".trusted_keys", "at least one package-signing key required for %s targets", t.Transport)
-			}
-			if r.CallbackURL == "" {
-				ve.add(p+".callback_url", "required for %s targets", t.Transport)
 			}
 		}
 		switch t.Transport {

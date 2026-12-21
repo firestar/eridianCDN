@@ -5,6 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -159,17 +165,23 @@ func (s *Service) account(ctx context.Context, id string) (apiv1.CloudAccount, e
 	return a, err
 }
 
-// attempt creates every server not created yet, then waits until each
-// enrolled, failed or timed out.
+// attempt creates every server not created yet, then brings each up
+// (card PD2): waits until it runs, dials it over SSH/WinRM, installs
+// Eridian, enrolls it over its control listener, approves it per the
+// provision's policy and revokes its bootstrap credential. Nothing on the
+// new servers ever connects to the controller.
 func (s *Service) attempt(ctx context.Context, p apiv1.CloudProvision, job store.Job) error {
 	bg := context.WithoutCancel(ctx)
 	if _, err := s.mutate(bg, p.ID, systemActor, 0, true, "provisioning attempt started", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
-		d.State, d.Step = apiv1.CloudRunning, fmt.Sprintf("attempt %d of %d", job.Attempts, job.MaxAttempts)
+		d.State, d.Step = apiv1.CloudRunning, "creating servers; the controller dials each to install and enroll it"
 		d.Attempts++
 		d.ErrorCode, d.Error = "", ""
 		return nil, nil
 	}); err != nil {
 		return err
+	}
+	if err := s.requireInstaller(); err != nil {
+		return Permanent(err)
 	}
 	a, err := s.account(bg, p.AccountID)
 	if err != nil {
@@ -183,32 +195,50 @@ func (s *Service) attempt(ctx context.Context, p apiv1.CloudProvision, job store
 	if err != nil {
 		return err
 	}
+	var sources []string
 	for _, sv := range p.Servers {
 		if sv.State != apiv1.CloudServerPending && sv.State != apiv1.CloudServerCreating {
 			continue
 		}
-		if err := s.createServer(ctx, p, sv, pr, cred); err != nil {
+		if sources == nil {
+			if sources, err = s.egressSources(ctx); err != nil {
+				return err
+			}
+		}
+		if err := s.createServer(ctx, p, sv, pr, cred, sources); err != nil {
 			return err
 		}
 	}
-	return s.waitEnrolled(ctx, p.ID, pr, cred)
+	return s.bringUpAll(ctx, p.ID, pr, cred)
 }
 
-// createServer issues the server's invitation and creates its instance.
-// The invitation ID is stored before the create call, so a retry after a
-// crash finds the instance by its idempotency token and keeps it.
-func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) error {
+// requireInstaller refuses provisioning on a controller that cannot dial
+// servers (no installer or reach service wired).
+func (s *Service) requireInstaller() error {
+	if s.opts.Installer == nil || s.opts.Reach == nil || s.opts.ControllerCA == nil {
+		return precondition("no_installer", "this controller cannot install new servers (no SSH/WinRM installer or reach service)")
+	}
+	return nil
+}
+
+// createServer makes the server's one-time bootstrap credential and
+// creates its instance. The credential is kept (BootstrapDir) before the
+// create call, so a retry after a crash finds the instance by its
+// idempotency token and can still log in.
+func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential, sources []string) error {
 	bg := context.WithoutCancel(ctx)
 	token := serverToken(p.ID, sv)
 	if sv.State == apiv1.CloudServerCreating {
-		cctx, cancel := s.call(ctx)
-		inst, err := pr.Find(cctx, cred, p.Region, token)
-		cancel()
-		if err != nil {
-			return err
-		}
-		if inst != nil {
-			return s.recordInstance(bg, p.ID, sv.Index, *inst)
+		if _, ok := s.vault.get(token); ok {
+			cctx, cancel := s.call(ctx)
+			inst, err := pr.Find(cctx, cred, p.Region, token)
+			cancel()
+			if err != nil {
+				return err
+			}
+			if inst != nil {
+				return s.recordInstance(bg, p.ID, sv.Index, *inst)
+			}
 		}
 	}
 	// Re-check the account right before spending: disconnecting stops
@@ -220,27 +250,31 @@ func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv a
 	if err := requireConnected(a); err != nil {
 		return Permanent(err)
 	}
-	s.revokeInvitation(bg, sv.InvitationID)
-	ttl := s.enrollTimeout() + 10*time.Minute
-	inv, err := s.en.CreateInvitation(bg, apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}, apiv1.InvitationRequest{
-		Schema: apiv1.SchemaInvitationRequest, Label: fmt.Sprintf("cloud:%s:%d", p.ID, sv.Index),
-		ExpiresIn: int64(min(ttl, apiv1.MaxInvitationTTL) / time.Second)})
-	if err != nil {
-		return err
+	sec, ok := s.vault.get(token)
+	if !ok {
+		if sec, err = newBootSecret(sv.Name); err != nil {
+			return apiv1.Wrap(apiv1.CodeInternal, err, "make the bootstrap credential")
+		}
+		if err := s.vault.put(token, sec); err != nil {
+			return apiv1.Wrap(apiv1.CodeUnavailable, err, "keep the bootstrap credential")
+		}
 	}
-	if _, err := s.mutate(bg, p.ID, systemActor, 0, true, "server invitation issued", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
+	boot, err := sec.bootstrap(sv.Name, p.Roles, sources)
+	if err != nil {
+		return apiv1.Wrap(apiv1.CodeInternal, err, "bootstrap credential")
+	}
+	if _, err := s.mutate(bg, p.ID, systemActor, 0, true, "server bootstrap credential made", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
 		x := &d.Servers[sv.Index-1]
-		x.State, x.InvitationID, x.ErrorCode, x.Error = apiv1.CloudServerCreating, inv.ID, "", ""
+		x.State, x.Bootstrap, x.Step, x.ErrorCode, x.Error = apiv1.CloudServerCreating, apiv1.BootstrapActive, "creating the instance", "", ""
 		return nil, nil
 	}); err != nil {
-		s.revokeInvitation(bg, inv.ID)
 		return err
 	}
 	cctx, cancel := s.call(ctx)
 	inst, err := pr.Create(cctx, cred, CreateRequest{
 		Token: token, Name: sv.Name, Region: p.Region, Image: p.Image, Size: p.Size, Network: p.Network, DiskGiB: p.DiskGiB,
 		Tags:      map[string]string{"eridian-provision": p.ID, "eridian-server": sv.Name, "eridian-account": p.AccountID},
-		Bootstrap: Bootstrap{CallbackURL: s.conf().CallbackURL, Token: inv.Token, NodeName: sv.Name, Roles: p.Roles, Packages: s.packages()},
+		Bootstrap: boot, Control: ControlAccess{Sources: sources, ControlPort: s.controlPort()}, Web: p.OpenWeb,
 	})
 	cancel()
 	if err != nil {
@@ -260,13 +294,20 @@ func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv a
 func (s *Service) recordInstance(ctx context.Context, id string, index int, inst Instance) error {
 	_, err := s.mutate(ctx, id, systemActor, 0, false, "server created", func(tx *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
 		x := &d.Servers[index-1]
-		x.InstanceID, x.Address = inst.ID, inst.Address
+		x.InstanceID = inst.ID
+		if inst.Address != "" {
+			x.Address = inst.Address
+		}
+		x.Transport = TransportSSH
+		if inst.OS == "windows" {
+			x.Transport = TransportWinRM
+		}
 		if x.BootStartedAt == nil {
 			now := tx.Now()
 			x.BootStartedAt = &now
 		}
 		if x.State == apiv1.CloudServerCreating {
-			x.State = apiv1.CloudServerBooting
+			x.State, x.Step = apiv1.CloudServerBooting, "waiting for the instance to run"
 		}
 		return []apiv1.Event{{Type: "cloud_provision.server_created", Actor: systemActor,
 			Data: mustJSON(map[string]any{"index": index, "instance_id": inst.ID})}}, nil
@@ -277,51 +318,549 @@ func (s *Service) recordInstance(ctx context.Context, id string, index int, inst
 	return err
 }
 
-// waitEnrolled polls booting servers: the invitation tells when the agent
-// enrolled; the provider tells when the instance died. A server that did
-// not enroll within the enroll timeout fails.
-func (s *Service) waitEnrolled(ctx context.Context, id string, pr Provider, cred Credential) error {
+// maxBringUps bounds servers of one provision brought up at once.
+const maxBringUps = 8
+
+// bringUpAll brings every server that is on its way up the rest of the
+// way, at most maxBringUps at once. A server that fails is marked failed
+// with the reason; the provision then fails (its servers that did not
+// enroll are deleted by finishFailed's cleanup).
+func (s *Service) bringUpAll(ctx context.Context, id string, pr Provider, cred Credential) error {
 	bg := context.WithoutCancel(ctx)
-	for {
-		p, err := s.GetProvision(bg, id)
-		if err != nil {
-			return err
-		}
-		if p.State == apiv1.CloudCanceled {
-			return errCanceled
-		}
-		booting, failed := 0, 0
-		for _, sv := range p.Servers {
-			switch sv.State {
-			case apiv1.CloudServerFailed:
-				failed++
-			case apiv1.CloudServerBooting:
-				booting++
-				if err := s.checkBooting(ctx, p, sv, pr, cred); err != nil {
-					return err
+	p, err := s.GetProvision(bg, id)
+	if err != nil {
+		return err
+	}
+	if p.State == apiv1.CloudCanceled {
+		return errCanceled
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, maxBringUps)
+	for _, sv := range p.Servers {
+		switch {
+		case sv.State.InFlight():
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+				case <-ctx.Done():
+					return
 				}
-			case apiv1.CloudServerEnrolled, apiv1.CloudServerApproved:
-				if sv.Setup == "" && sv.NodeID != "" && needsSetup(p.Placement, p.Shares) {
-					s.applySetup(bg, p, sv)
+				defer func() { <-sem }()
+				if err := s.bringUp(ctx, p, sv, pr, cred); err != nil && ctx.Err() == nil && !errors.Is(err, errCanceled) {
+					s.failServer(bg, p, sv, err)
 				}
+			}()
+		case sv.State == apiv1.CloudServerEnrolled || sv.State == apiv1.CloudServerApproved:
+			if sv.Bootstrap == apiv1.BootstrapActive {
+				s.revokeBootstrap(ctx, p, sv, pr, cred)
 			}
-		}
-		if booting == 0 {
-			if failed > 0 {
-				return Permanent(apiv1.Errorf(apiv1.CodeUnavailable, "%d of %d servers did not enroll", failed, p.Quantity))
+			if sv.Setup == "" && sv.NodeID != "" && needsSetup(p.Placement, p.Shares) {
+				s.applySetup(bg, p, sv)
 			}
-			_, err := s.mutate(bg, id, systemActor, 0, true, "every server enrolled", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
-				d.State, d.Step = apiv1.CloudAwaitingApproval, "servers enrolled; approve each node with its fingerprint"
-				return nil, nil
-			})
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(s.opts.BootPoll):
 		}
 	}
+	wg.Wait()
+	if s.isCanceled(bg, id) {
+		return errCanceled
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if p, err = s.GetProvision(bg, id); err != nil {
+		return err
+	}
+	failed, first := 0, ""
+	for _, sv := range p.Servers {
+		switch {
+		case sv.State == apiv1.CloudServerFailed:
+			failed++
+			if first == "" {
+				first = sv.Name + ": " + sv.Error
+			}
+		case sv.State.InFlight():
+			// Interrupted (lost lease): the next attempt resumes it.
+			return apiv1.Errorf(apiv1.CodeUnavailable, "server %s is still being brought up", sv.Name)
+		}
+	}
+	if failed > 0 {
+		return Permanent(apiv1.Errorf(apiv1.CodeUnavailable, "%d of %d servers did not enroll (%s)", failed, p.Quantity, first))
+	}
+	step := "servers enrolled; approve each node with its fingerprint"
+	if p.Approval == apiv1.CloudApprovalAuto {
+		step = "servers enrolled and approved; release delivery when ready"
+	}
+	_, err = s.mutate(bg, id, systemActor, 0, true, "every server enrolled", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
+		d.State, d.Step = apiv1.CloudAwaitingApproval, step
+		return nil, nil
+	})
+	return err
+}
+
+// setServer updates server index of provision id and returns it.
+func (s *Service) setServer(ctx context.Context, id string, index int, summary string, fn func(x *apiv1.CloudServer) []apiv1.Event) (apiv1.CloudServer, error) {
+	var out apiv1.CloudServer
+	_, err := s.mutate(context.WithoutCancel(ctx), id, systemActor, 0, true, summary, func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
+		x := &d.Servers[index-1]
+		evs := fn(x)
+		out = *x
+		return evs, nil
+	})
+	return out, err
+}
+
+// step records what the controller does with a server now.
+func (s *Service) step(ctx context.Context, id string, index int, text string) {
+	_, _ = s.setServer(ctx, id, index, "server step", func(x *apiv1.CloudServer) []apiv1.Event {
+		x.Step = text
+		return nil
+	})
+}
+
+// failServer marks a server failed with the reason (and audits a host
+// identity mismatch).
+func (s *Service) failServer(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, cause error) {
+	msg := errorMessage(cause)
+	code := apiv1.CodeOf(cause)
+	if code == apiv1.CodeInternal && !IsPermanent(cause) {
+		code = apiv1.CodeUnavailable
+	}
+	s.log.Info("cloud server failed", "provision", p.ID, "server", sv.Name, "err", msg)
+	_, err := s.setServer(ctx, p.ID, sv.Index, "server failed", func(x *apiv1.CloudServer) []apiv1.Event {
+		x.State, x.ErrorCode, x.Error = apiv1.CloudServerFailed, code, msg
+		data := map[string]any{"index": sv.Index, "code": code, "error": msg}
+		typ := "cloud_provision.server_failed"
+		if IsHostKeyMismatch(cause) {
+			typ = "cloud_provision.host_key_mismatch"
+		}
+		return []apiv1.Event{{Type: typ, Data: mustJSON(data)}}
+	})
+	if err != nil && !errors.Is(err, errCanceled) {
+		s.log.Warn("record cloud server failure", "provision", p.ID, "server", sv.Name, "err", err)
+	}
+}
+
+// deadline is when sv must have enrolled (controller.cloud.enroll_timeout
+// from its creation).
+func (s *Service) deadline(sv apiv1.CloudServer) time.Time {
+	if sv.BootStartedAt == nil {
+		return s.now().Add(s.enrollTimeout())
+	}
+	return sv.BootStartedAt.Add(s.enrollTimeout())
+}
+
+// sleep waits d or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// bringUp takes one server from booting to enrolled, resuming at its
+// recorded state.
+func (s *Service) bringUp(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) error {
+	token := serverToken(p.ID, sv)
+	sec, ok := s.vault.get(token)
+	if !ok && sv.State != apiv1.CloudServerEnrolling {
+		return Permanent(precondition("bootstrap_lost",
+			"the server's one-time bootstrap credential is gone (controller data directory lost); retry the provision to replace the server"))
+	}
+	var err error
+	if sv.State == apiv1.CloudServerBooting {
+		if sv, err = s.waitRunning(ctx, p, sv, pr, cred); err != nil {
+			return err
+		}
+	}
+	if sv.State == apiv1.CloudServerConnecting {
+		if sv, err = s.connect(ctx, p, sv, pr, cred, sec); err != nil {
+			return err
+		}
+	}
+	if sv.State == apiv1.CloudServerInstalling {
+		if sv, err = s.install(ctx, p, sv, sec); err != nil {
+			return err
+		}
+	}
+	if sv.State == apiv1.CloudServerEnrolling {
+		if sv, err = s.enrollServer(ctx, p, sv); err != nil {
+			return err
+		}
+	}
+	if sv.State != apiv1.CloudServerEnrolled {
+		return nil
+	}
+	s.advertise(ctx, p, sv)
+	if needsSetup(p.Placement, p.Shares) && s.opts.Setup != nil {
+		s.applySetup(context.WithoutCancel(ctx), p, sv)
+	}
+	if p.Approval == apiv1.CloudApprovalAuto {
+		s.autoApprove(ctx, p, sv)
+	}
+	s.revokeBootstrap(ctx, p, sv, pr, cred)
+	return nil
+}
+
+// adminTarget is how the controller reaches sv with its bootstrap
+// credential.
+func adminTarget(sv apiv1.CloudServer, sec *bootSecret) InstallTarget {
+	port := SSHPort
+	if sv.Transport == TransportWinRM {
+		port = WinRMPort
+	}
+	t := InstallTarget{Transport: sv.Transport, Address: net.JoinHostPort(sv.Address, strconv.Itoa(port)), HostKey: sv.HostKey, User: BootstrapUser}
+	if t.Transport == "" {
+		t.Transport = TransportSSH
+	}
+	if sec != nil {
+		t.SSHKey, t.Password = sec.SSHKey, sec.WinRMPassword
+	}
+	return t
+}
+
+// waitRunning polls the provider until the instance runs with an address.
+func (s *Service) waitRunning(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) (apiv1.CloudServer, error) {
+	for {
+		if s.now().After(s.deadline(sv)) {
+			return sv, Permanent(apiv1.Errorf(apiv1.CodeDeadlineExceeded, "the instance did not start within %s", s.enrollTimeout()))
+		}
+		cctx, cancel := s.call(ctx)
+		inst, err := pr.Get(cctx, cred, p.Region, sv.InstanceID)
+		cancel()
+		switch {
+		case err != nil:
+			// Status reads are best effort; the deadline bounds the wait.
+			s.log.Debug("read cloud instance", "provision", p.ID, "instance", sv.InstanceID, "err", errorMessage(err))
+		case inst == nil || inst.State == InstanceTerminated || inst.State == InstanceFailed:
+			return sv, Permanent(apiv1.NewError(apiv1.CodeUnavailable, "the instance stopped before the controller could install it"))
+		case inst.State == InstanceRunning && inst.Address != "":
+			public := "private"
+			if ip, err := netip.ParseAddr(inst.Address); err == nil && apiv1.PublicPrefix(netip.PrefixFrom(ip, ip.BitLen())) {
+				public = "public"
+			}
+			return s.setServer(ctx, p.ID, sv.Index, "server running", func(x *apiv1.CloudServer) []apiv1.Event {
+				x.Address, x.State = inst.Address, apiv1.CloudServerConnecting
+				x.Step = fmt.Sprintf("running at %s (%s); the controller dials it", inst.Address, public)
+				if inst.OS == "windows" {
+					x.Transport = TransportWinRM
+				}
+				return nil
+			})
+		}
+		if err := sleep(ctx, s.opts.BootPoll); err != nil {
+			return sv, err
+		}
+	}
+}
+
+// connect is the dial test and host identity pin (card PD2 guardrail):
+// the controller opens SSH/WinRM to the server until it answers or
+// cloud.reach_timeout passes, then pins the identity the server
+// presented: the controller-made WinRM certificate, the SSH host key the
+// server printed on its console (adapters with HostKeyReader), else the
+// key seen first (recorded as first_use).
+func (s *Service) connect(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential, sec *bootSecret) (apiv1.CloudServer, error) {
+	t := adminTarget(sv, sec)
+	t.HostKey = ""
+	limit := s.reachTimeout()
+	deadline := s.now().Add(limit)
+	var seen string
+	var last error
+	for {
+		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		seen, last = s.opts.Installer.Probe(pctx, t)
+		cancel()
+		if last == nil && seen != "" {
+			break
+		}
+		if ctx.Err() != nil {
+			return sv, ctx.Err()
+		}
+		if s.now().After(deadline) {
+			why := "no answer"
+			if last != nil {
+				why = errorMessage(last)
+			}
+			return sv, Permanent(precondition("unreachable",
+				"the controller could not reach %s (%s) within %s: %s. The managed firewall opens it only to the controller's egress address %s; "+
+					"check that address (Settings > Cloud provisioning) and that the network gives the server an address the controller can route to. "+
+					"The server is deleted", t.Address, t.Transport, limit, why, strings.Join(s.Egress().Addresses, ", ")))
+		}
+		if err := sleep(ctx, s.opts.BootPoll); err != nil {
+			return sv, err
+		}
+	}
+	pin, source := seen, apiv1.HostKeyFirstUse
+	switch t.Transport {
+	case TransportWinRM:
+		pin, source = sec.winrmPin(), apiv1.HostKeyGenerated
+		if seen != pin {
+			return sv, Permanent(&HostKeyMismatch{Got: seen, Want: pin})
+		}
+	default:
+		if hr, ok := pr.(HostKeyReader); ok {
+			s.step(ctx, p.ID, sv.Index, "reading the host keys the server printed on its console")
+			for {
+				cctx, cancel := s.call(ctx)
+				keys, err := hr.HostKeys(cctx, cred, p.Region, sv.InstanceID)
+				cancel()
+				if err == nil && len(keys) > 0 {
+					if !slices.Contains(keys, seen) {
+						return sv, Permanent(&HostKeyMismatch{Got: seen, Want: strings.Join(keys, " or ")})
+					}
+					source = apiv1.HostKeyConsole
+					break
+				}
+				if err != nil {
+					s.log.Debug("read console host keys", "provision", p.ID, "instance", sv.InstanceID, "err", errorMessage(err))
+				}
+				if s.now().After(deadline) {
+					s.log.Warn("server did not publish its host keys on the console; trusting the first key seen",
+						"provision", p.ID, "server", sv.Name, "host_key", seen)
+					break
+				}
+				if err := sleep(ctx, s.opts.BootPoll); err != nil {
+					return sv, err
+				}
+			}
+		}
+	}
+	return s.setServer(ctx, p.ID, sv.Index, "server host identity pinned", func(x *apiv1.CloudServer) []apiv1.Event {
+		x.HostKey, x.HostKeySource, x.State = pin, source, apiv1.CloudServerInstalling
+		x.Step = "connected; installing Eridian"
+		return []apiv1.Event{{Type: "cloud_provision.host_key_pinned",
+			Data: mustJSON(map[string]any{"index": sv.Index, "host_key": pin, "source": source, "transport": t.Transport})}}
+	})
+}
+
+// installAttempts bounds install retries of one server per attempt.
+const installAttempts = 3
+
+// install copies the package, installs it with a control listener and
+// records the node key the installed node reports.
+func (s *Service) install(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, sec *bootSecret) (apiv1.CloudServer, error) {
+	ca, err := s.opts.ControllerCA()
+	if err != nil {
+		return sv, err
+	}
+	ictx, cancel := context.WithDeadline(ctx, s.deadline(sv))
+	defer cancel()
+	req := InstallRequest{Target: adminTarget(sv, sec), Name: sv.Name, Roles: p.Roles,
+		ControlListen: ":" + strconv.Itoa(s.controlPort()), ControllerCA: ca, Package: s.packageResolver(),
+		Progress: func(step string) { s.step(ctx, p.ID, sv.Index, step) }}
+	if p.OpenWeb && slices.Contains(p.Roles, apiv1.RoleEdge) {
+		// Card PD5: the firewall opens 80/443; the server redirects them
+		// to the unprivileged edge listeners.
+		req.WebRedirect = &WebRedirect{HTTPPort: EdgeHTTPPort, HTTPSPort: EdgeHTTPSPort}
+	}
+	var res InstallResult
+	for n := 1; ; n++ {
+		res, err = s.opts.Installer.Install(ictx, req)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil {
+			return sv, ctx.Err()
+		}
+		if ictx.Err() != nil {
+			return sv, Permanent(apiv1.Errorf(apiv1.CodeDeadlineExceeded, "installing did not finish within %s: %s", s.enrollTimeout(), errorMessage(err)))
+		}
+		if IsPermanent(err) || IsHostKeyMismatch(err) || n >= installAttempts {
+			return sv, Permanent(err)
+		}
+		s.step(ctx, p.ID, sv.Index, fmt.Sprintf("install attempt %d failed (%s); retrying", n, errorMessage(err)))
+		if err := sleep(ictx, s.opts.BootPoll); err != nil {
+			return sv, err
+		}
+	}
+	fp := apiv1.NormalizeFingerprint(res.Fingerprint)
+	if fp == "" {
+		return sv, Permanent(apiv1.NewError(apiv1.CodeUnavailable, "the installed node did not report its key fingerprint"))
+	}
+	addr := res.ControlAddress
+	if addr == "" {
+		addr = net.JoinHostPort(sv.Address, strconv.Itoa(s.controlPort()))
+	}
+	return s.setServer(ctx, p.ID, sv.Index, "server installed", func(x *apiv1.CloudServer) []apiv1.Event {
+		x.Fingerprint, x.ControlAddress, x.State = fp, addr, apiv1.CloudServerEnrolling
+		x.Step = "installed; the controller dials the control listener at " + addr
+		return []apiv1.Event{{Type: "cloud_provision.server_installed",
+			Data: mustJSON(map[string]any{"index": sv.Index, "fingerprint": fp, "os": res.Platform.OS, "arch": res.Platform.Arch})}}
+	})
+}
+
+// enrollServer has the reach service dial the server's control listener,
+// pinned to the node key the install reported, until the node enrolled
+// over that connection (card PD1).
+func (s *Service) enrollServer(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer) (apiv1.CloudServer, error) {
+	actor := apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}
+	id := sv.ReachEnrollmentID
+	if id == "" {
+		host, _, _ := net.SplitHostPort(sv.ControlAddress)
+		public := false
+		if ip, err := netip.ParseAddr(host); err == nil {
+			public = apiv1.PublicPrefix(netip.PrefixFrom(ip.Unmap(), ip.Unmap().BitLen()))
+		}
+		e, err := s.opts.Reach.CreateEnrollment(context.WithoutCancel(ctx), actor, apiv1.ReachEnroll{Schema: apiv1.SchemaReachEnroll,
+			Address: sv.ControlAddress, Public: public, HostKey: sv.Fingerprint, Name: sv.Name})
+		var ae *apiv1.Error
+		switch {
+		case err == nil:
+			id = e.ID
+		case apiv1.CodeOf(err) == apiv1.CodeAlreadyExists && errors.As(err, &ae) && ae.Details["id"] != "":
+			id = ae.Details["id"]
+		default:
+			return sv, err
+		}
+		if sv, err = s.setServer(ctx, p.ID, sv.Index, "server enrollment started", func(x *apiv1.CloudServer) []apiv1.Event {
+			x.ReachEnrollmentID = id
+			return nil
+		}); err != nil {
+			return sv, err
+		}
+	}
+	for {
+		e, err := s.opts.Reach.Enrollment(context.WithoutCancel(ctx), id)
+		if err != nil {
+			return sv, err
+		}
+		switch e.State {
+		case apiv1.ReachEnrollEnrolled:
+			if e.Fingerprint != sv.Fingerprint {
+				return sv, Permanent(apiv1.Errorf(apiv1.CodePermissionDenied, "the node that enrolled has key %s, not the installed %s", e.Fingerprint, sv.Fingerprint))
+			}
+			return s.setServer(ctx, p.ID, sv.Index, "server enrolled", func(x *apiv1.CloudServer) []apiv1.Event {
+				x.State, x.NodeID, x.InvitationID, x.ErrorCode, x.Error = apiv1.CloudServerEnrolled, e.NodeID, e.InvitationID, "", ""
+				x.Step = "enrolled over the controller's connection"
+				return []apiv1.Event{{Type: "cloud_provision.server_enrolled",
+					Data: mustJSON(map[string]any{"index": sv.Index, "node_id": e.NodeID, "fingerprint": e.Fingerprint})}}
+			})
+		case apiv1.ReachEnrollCancelled, apiv1.ReachEnrollExpired:
+			return sv, Permanent(apiv1.Errorf(apiv1.CodeCanceled, "the enrollment %s was %s", id, e.State))
+		}
+		if s.now().After(s.deadline(sv)) {
+			_, _ = s.opts.Reach.CancelEnrollment(context.WithoutCancel(ctx), actor, id)
+			why := e.Dial.LastError
+			if why == "" {
+				why = "no answer"
+			}
+			return sv, Permanent(apiv1.Errorf(apiv1.CodeDeadlineExceeded, "the node at %s did not enroll within %s: %s", sv.ControlAddress, s.enrollTimeout(), why))
+		}
+		if err := sleep(ctx, s.opts.BootPoll); err != nil {
+			return sv, err
+		}
+	}
+}
+
+// rolePorts are the role listeners new servers advertise publicly. The
+// peer listener (7401) runs on agents and, card PD3 gap 2, on lookups
+// without the agent role (reversed links from LAN edges).
+var rolePorts = []struct {
+	roles []apiv1.Role
+	reach apiv1.ReachRole
+	port  int
+}{
+	{[]apiv1.Role{apiv1.RoleAgent, apiv1.RoleLookup}, apiv1.ReachRolePeer, 7401},
+	{[]apiv1.Role{apiv1.RoleLookup}, apiv1.ReachRoleLookupHTTP, 7402},
+	{[]apiv1.Role{apiv1.RoleEdge}, apiv1.ReachRoleEdgeHTTP, 7403},
+}
+
+// advertise records the node's reach: controller_dials at the control
+// address, plus its role ports at the same address, public when the
+// address is.
+func (s *Service) advertise(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer) {
+	host, _, err := net.SplitHostPort(sv.ControlAddress)
+	if err != nil || sv.NodeID == "" {
+		return
+	}
+	public := false
+	if ip, err := netip.ParseAddr(host); err == nil {
+		public = apiv1.PublicPrefix(netip.PrefixFrom(ip.Unmap(), ip.Unmap().BitLen()))
+	}
+	set := func(role apiv1.ReachRole, addr string) apiv1.ReachAddress {
+		if public {
+			return apiv1.ReachAddress{Role: role, Public: addr}
+		}
+		return apiv1.ReachAddress{Role: role, LAN: addr}
+	}
+	addrs := []apiv1.ReachAddress{set(apiv1.ReachRoleControl, sv.ControlAddress)}
+	for _, rp := range rolePorts {
+		if slices.ContainsFunc(rp.roles, func(r apiv1.Role) bool { return slices.Contains(p.Roles, r) }) {
+			port := rp.port
+			if rp.reach == apiv1.ReachRoleEdgeHTTP && p.OpenWeb && public {
+				port = 80 // card PD5: open_web redirects public 80 to edge.listen
+			}
+			addrs = append(addrs, set(rp.reach, net.JoinHostPort(host, strconv.Itoa(port))))
+		}
+	}
+	actor := apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}
+	if err := s.opts.Reach.SetAddresses(context.WithoutCancel(ctx), actor, sv.NodeID, addrs); err != nil {
+		s.log.Warn("record the new server's addresses", "provision", p.ID, "node", sv.NodeID, "err", errorMessage(err))
+	}
+}
+
+// autoApprove approves the node with the fingerprint the controller
+// verified end to end (approval policy auto). Delivery stays held.
+func (s *Service) autoApprove(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer) {
+	bg := context.WithoutCancel(ctx)
+	n, err := s.en.GetNode(bg, sv.NodeID)
+	if err != nil || n.Membership != apiv1.MembershipPending {
+		return
+	}
+	if n.Fingerprint != sv.Fingerprint {
+		s.log.Warn("not approving: the node key differs from the installed one", "provision", p.ID, "node", n.ID)
+		return
+	}
+	if _, err := s.en.Approve(bg, apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}, n.ID, n.Revision, n.Fingerprint); err != nil {
+		s.log.Warn("auto-approve cloud server", "provision", p.ID, "node", n.ID, "err", errorMessage(err))
+		return
+	}
+	_, _ = s.setServer(ctx, p.ID, sv.Index, "server approved by policy", func(x *apiv1.CloudServer) []apiv1.Event {
+		return []apiv1.Event{{Type: "cloud_provision.server_approved",
+			Data: mustJSON(map[string]any{"index": sv.Index, "node_id": n.ID, "fingerprint": n.Fingerprint, "policy": apiv1.CloudApprovalAuto})}}
+	})
+}
+
+// revokeBootstrap removes the bootstrap access from an enrolled server
+// and forgets its credential; providers that can also clear the
+// first-boot data from the instance metadata do.
+func (s *Service) revokeBootstrap(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) {
+	token := serverToken(p.ID, sv)
+	sec, ok := s.vault.get(token)
+	state, msg := apiv1.BootstrapRevoked, ""
+	if ok {
+		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		err := s.opts.Installer.Revoke(rctx, adminTarget(sv, sec))
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			state, msg = apiv1.BootstrapRevokeFailed, "removing the bootstrap access failed: "+errorMessage(err)
+		}
+	}
+	if bc, ok := pr.(BootstrapClearer); ok && state == apiv1.BootstrapRevoked {
+		cctx, cancel := s.call(ctx)
+		if err := bc.ClearBootstrap(cctx, cred, p.Region, sv.InstanceID); err != nil {
+			s.log.Info("clear first-boot data", "provision", p.ID, "instance", sv.InstanceID, "err", errorMessage(err))
+		}
+		cancel()
+	}
+	if state == apiv1.BootstrapRevoked {
+		s.vault.drop(token)
+	}
+	_, _ = s.setServer(ctx, p.ID, sv.Index, "server bootstrap "+state, func(x *apiv1.CloudServer) []apiv1.Event {
+		x.Bootstrap = state
+		if msg != "" {
+			x.Error = msg
+		}
+		return []apiv1.Event{{Type: "cloud_provision.bootstrap_" + state, Data: mustJSON(map[string]any{"index": sv.Index})}}
+	})
 }
 
 // applySetup writes the provision's placement and share assignments to an
@@ -349,49 +888,6 @@ func (s *Service) applySetup(ctx context.Context, p apiv1.CloudProvision, sv api
 	if merr != nil {
 		s.log.Warn("record cloud server setup", "provision", p.ID, "server", sv.Name, "err", merr)
 	}
-}
-
-func (s *Service) checkBooting(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) error {
-	bg := context.WithoutCancel(ctx)
-	if sv.InvitationID != "" {
-		inv, err := s.en.Invitation(bg, sv.InvitationID)
-		if err == nil && inv.NodeID != "" {
-			n, err := s.en.GetNode(bg, inv.NodeID)
-			if err != nil {
-				return err
-			}
-			_, err = s.mutate(bg, p.ID, systemActor, 0, true, "server enrolled", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
-				x := &d.Servers[sv.Index-1]
-				x.State, x.NodeID, x.Fingerprint, x.ErrorCode, x.Error = apiv1.CloudServerEnrolled, n.ID, n.Fingerprint, "", ""
-				return []apiv1.Event{{Type: "cloud_provision.server_enrolled",
-					Data: mustJSON(map[string]any{"index": sv.Index, "node_id": n.ID, "fingerprint": n.Fingerprint})}}, nil
-			})
-			return err
-		}
-	}
-	fail := func(msg string) error {
-		_, err := s.mutate(bg, p.ID, systemActor, 0, true, "server failed", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
-			x := &d.Servers[sv.Index-1]
-			x.State, x.ErrorCode, x.Error = apiv1.CloudServerFailed, apiv1.CodeDeadlineExceeded, msg
-			return nil, nil
-		})
-		return err
-	}
-	if sv.BootStartedAt != nil && time.Since(*sv.BootStartedAt) > s.enrollTimeout() {
-		return fail(fmt.Sprintf("server did not enroll within %s", s.enrollTimeout()))
-	}
-	cctx, cancel := s.call(ctx)
-	inst, err := pr.Get(cctx, cred, p.Region, sv.InstanceID)
-	cancel()
-	if err != nil {
-		// Status reads are best effort; the timeout still bounds the wait.
-		s.log.Debug("read cloud instance", "provision", p.ID, "instance", sv.InstanceID, "err", errorMessage(err))
-		return nil
-	}
-	if inst == nil || inst.State == InstanceTerminated || inst.State == InstanceFailed {
-		return fail("instance stopped before its agent enrolled")
-	}
-	return nil
 }
 
 func (s *Service) revokeInvitation(ctx context.Context, id string) {
@@ -535,6 +1031,19 @@ func (s *Service) cleanup(ctx context.Context, id string) (int, error) {
 func (s *Service) deleteServer(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) error {
 	bg := context.WithoutCancel(ctx)
 	nodeID := sv.NodeID
+	// A reach enrollment still dialing is cancelled (its invitation is
+	// revoked with it); one that enrolled names the node.
+	if nodeID == "" && sv.ReachEnrollmentID != "" && s.opts.Reach != nil {
+		if e, err := s.opts.Reach.Enrollment(bg, sv.ReachEnrollmentID); err == nil {
+			nodeID = e.NodeID
+			if e.State == apiv1.ReachEnrollDialing {
+				if _, err := s.opts.Reach.CancelEnrollment(bg, apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}, e.ID); err != nil &&
+					apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+					return err
+				}
+			}
+		}
+	}
 	if nodeID == "" && sv.InvitationID != "" {
 		if inv, err := s.en.Invitation(bg, sv.InvitationID); err == nil {
 			nodeID = inv.NodeID
@@ -585,6 +1094,7 @@ func (s *Service) deleteServer(ctx context.Context, p apiv1.CloudProvision, sv a
 			return err
 		}
 	}
+	s.vault.drop(serverToken(p.ID, sv))
 	_, err := s.mutate(bg, p.ID, systemActor, 0, false, "server deleted", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
 		x := &d.Servers[sv.Index-1]
 		if x.State != apiv1.CloudServerDeleting {

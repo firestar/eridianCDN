@@ -33,7 +33,11 @@ type NodeRow struct {
 	LastHeartbeatAt *time.Time `json:"last_heartbeat_at,omitempty"`
 	InSync          bool       `json:"in_sync"`
 	Eligible        bool       `json:"eligible" jsonschema:"lookups may route clients to it now"`
-	Shares          int        `json:"shares" jsonschema:"share memberships held"`
+	ReachMode       string     `json:"reach_mode,omitempty" jsonschema:"node_dials (server dials the controller) or controller_dials"`
+	// Last heartbeat over a connection the server opened / the controller opened.
+	LastNodeDialedAt       *time.Time `json:"last_node_dialed_at,omitempty"`
+	LastControllerDialedAt *time.Time `json:"last_controller_dialed_at,omitempty"`
+	Shares                 int        `json:"shares" jsonschema:"share memberships held"`
 }
 
 func nodeRow(n apiv1.NodeIdentity, h apiv1.NodeHealth, shares int) NodeRow {
@@ -45,7 +49,8 @@ func nodeRow(n apiv1.NodeIdentity, h apiv1.NodeHealth, shares int) NodeRow {
 		SiteID: n.SiteID, GroupIDs: n.GroupIDs, Membership: string(n.Membership), Delivery: string(n.Delivery),
 		Maintenance: n.Maintenance, Version: n.Version, Fingerprint: n.Fingerprint, Revision: n.Revision,
 		Connectivity: string(h.Connectivity), Status: string(h.Status), LastHeartbeatAt: h.LastHeartbeatAt,
-		InSync: h.InSync, Eligible: h.Eligible, Shares: shares}
+		InSync: h.InSync, Eligible: h.Eligible, Shares: shares, ReachMode: string(h.ReachMode),
+		LastNodeDialedAt: h.LastNodeDialedAt, LastControllerDialedAt: h.LastControllerDialedAt}
 }
 
 // FleetListInput filters the inventory.
@@ -61,6 +66,7 @@ type FleetListInput struct {
 	Role         string `json:"role,omitempty"`
 	Version      string `json:"version,omitempty"`
 	OS           string `json:"os,omitempty"`
+	Reach        string `json:"reach,omitempty" jsonschema:"node_dials or controller_dials"`
 	Cursor       string `json:"cursor,omitempty"`
 	Limit        int    `json:"limit,omitempty"`
 }
@@ -147,7 +153,8 @@ func (m *module) inventory(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_fleet_list", Title: "List servers", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "List enrolled servers (nodes) with membership, delivery, maintenance, connectivity, version, revision and share count, " +
-			"plus fleet-wide counts. Filter by text, site, group, share, membership, delivery, maintenance, connectivity, role, version or OS. " +
+			"plus fleet-wide counts. Filter by text, site, group, share, membership, delivery, maintenance, connectivity, role, version, OS " +
+			"or reach mode (who opens the control connection). " +
 			"Paginated: pass next_cursor back as cursor.",
 		Schema: func(in *jsonschema.Schema) {
 			mcpserver.PageSchema(in)
@@ -156,6 +163,7 @@ func (m *module) inventory(r *mcpserver.Registry) {
 			enum(in, "connectivity", connectivityEnum...)
 			enum(in, "role", "agent", "lookup", "edge")
 			enum(in, "os", "linux", "windows")
+			enum(in, "reach", "node_dials", "controller_dials")
 			maxLen(in, 128, "q", "site_id", "group_id", "share_id")
 			maxLen(in, 64, "version")
 		},
@@ -196,6 +204,7 @@ func fleetQuery(in FleetListInput) (url.Values, error) {
 	setIf(q, "role", in.Role)
 	setIf(q, "version", in.Version)
 	setIf(q, "os", in.OS)
+	setIf(q, "reach", in.Reach)
 	if in.Maintenance != nil {
 		q.Set("maintenance", strconv.FormatBool(*in.Maintenance))
 	}

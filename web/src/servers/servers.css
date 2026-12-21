@@ -100,6 +100,11 @@
 .sv-name {
   font-weight: var(--fw-head);
 }
+.sv-reach {
+  display: flex;
+  flex-direction: column;
+  white-space: nowrap;
+}
 .sv-table .badge + .badge {
   margin-left: 5px;
 }
@@ -211,6 +216,16 @@
   font-size: var(--fs-control);
   font-weight: var(--fw-semi);
   color: var(--muted);
+}
+/* Reachability tables scroll sideways on phones: keep host:port on one line
+   and give the reason column room instead of a one-word-per-line strip. */
+.reach-card .reach-addr {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.reach-card .reach-why {
+  display: inline-block;
+  min-width: 16rem;
 }
 .sv-card-foot {
   display: flex;
@@ -563,4 +578,60 @@
 .sv-set + .sv-set {
   padding-top: 4px;
   border-top: 0;
+}
+
+/* Reachability (card PD1) */
+.notice-warn {
+  border-left-color: var(--warn, #c98a00);
+}
+.reach-edit {
+  margin-top: 12px;
+}
+.reach-addrs,
+.reach-urls {
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  padding: 10px 12px;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.reach-addrs legend,
+.reach-urls legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+.reach-addr-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(160px, 1.3fr) minmax(160px, 1.3fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.reach-addr-row input,
+.reach-urls input {
+  width: 100%;
+  min-width: 0;
+}
+.reach-remove {
+  align-self: end;
+}
+@media (max-width: 760px) {
+  .reach-addr-row {
+    grid-template-columns: 1fr;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--control-line);
+  }
+  .reach-remove {
+    justify-self: start;
+  }
+}
+.reach-config pre {
+  margin: 4px 0 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  background: var(--panel-2);
 }

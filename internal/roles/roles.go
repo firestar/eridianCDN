@@ -21,11 +21,13 @@ import (
 	"eridian/internal/logx"
 	"eridian/internal/nodesettings"
 	"eridian/internal/publish"
+	"eridian/internal/reach"
 	"eridian/internal/roles/agent"
 	"eridian/internal/roles/controller"
 	"eridian/internal/roles/edge"
 	"eridian/internal/roles/lookup"
 	"eridian/internal/routing"
+	"eridian/internal/transfer"
 )
 
 // Data directory layout under config.DataDir. Owners: controller state
@@ -84,10 +86,20 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 		// lookups answers zone lookups on the agent peer listener about
 		// this node's edge (card 13).
 		lookups *routing.EdgeServer
+		// rev carries reversed peer links (card PD3) on a node with a peer
+		// listener: replication and lookup reads use it.
+		rev *transfer.Reverse
 	)
 	nlog := log.With("role", "node")
+	// Card PD1: a node the controller dials holds its controller-opened
+	// connections in pool.
+	var pool *reach.Pool
 	if cfg.Has(apiv1.RoleAgent) || cfg.Has(apiv1.RoleLookup) || cfg.Has(apiv1.RoleEdge) {
 		ec = agent.Enrollment(cfg, nlog)
+		if cfg.ControlListener != nil {
+			pool = reach.NewPool()
+			ec.Reverse = pool
+		}
 	}
 	for _, r := range apiv1.AllRoles {
 		if !cfg.Has(r) {
@@ -96,6 +108,17 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 		rlog := log.With("role", string(r))
 		if r != apiv1.RoleController && ctl == nil {
 			ctl = agent.Control(cfg, ec, nlog)
+			if pool != nil {
+				// Card PD1: the control listener and enrollment over the
+				// controller's connection; the snapshot sets the mode.
+				ctl.ControlListen = agent.Advertised(cfg.ControlListener.Listen)
+				ctl.ReachMode = pool.SetMode
+				ctl.LoadReachMode()
+				out = append(out, &reach.Listener{Addr: cfg.ControlListener.Listen, ControllerCA: cfg.ControlListener.ControllerCA,
+					Identity: ec, Pool: pool, Logger: nlog.With("component", "control_listener")},
+					&reach.Enroller{Client: ec, Pool: pool, ControllerCA: cfg.ControlListener.ControllerCA,
+						Info: func() (enroll.EnrollInfo, error) { return agent.NodeInfo(cfg, "") }, Logger: nlog.With("component", "reach_enroll")})
+			}
 			out = append(out, lifecycle.Func{N: "node.enroll", F: ec.Run}, ctl)
 			// Card ST3: the file's node settings are reported as seeds and
 			// delivered values are applied live.
@@ -137,12 +160,21 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 					// replica index and status lookups read (card 13).
 					lookups = &routing.EdgeServer{Creds: ec, Snapshots: ctl, Inventory: inv,
 						Log: rlog.With("component", "routing")}
-					svcs = agent.Transfer(cfg, ec, ctl, inv, sn, svcs, rlog, lookups.Routes)
+					if cfg.Agent.Listen != "" {
+						rev = &transfer.Reverse{Creds: ec, Snapshots: ctl, Log: rlog.With("component", "reverse")}
+					}
+					svcs = agent.Transfer(cfg, ec, ctl, inv, sn, svcs, rev, rlog, lookups.Routes)
 					break
 				}
 			}
 		case apiv1.RoleLookup:
-			svcs = lookup.Services(cfg, ctl, ec, rlog)
+			// Card PD3 gap: a lookup-only node with agent.listen accepts
+			// the reversed connections of edges it cannot dial.
+			lrev, peer := agent.LookupPeer(cfg, ec, ctl, rlog)
+			if lrev != nil {
+				rev = lrev
+			}
+			svcs = append(peer, lookup.Services(cfg, ctl, ec, rev, rlog)...)
 		case apiv1.RoleEdge:
 			svcs = edge.Services(cfg, ctl, local, lookups, rlog, ap)
 		}

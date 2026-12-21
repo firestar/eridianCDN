@@ -3,16 +3,16 @@ package gcp
 import (
 	"context"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 )
 
 func firewallReq(r cloud.CreateRequest) cloud.FirewallRequest {
-	return cloud.FirewallRequest{Region: r.Region, Network: r.Network, Roles: r.Bootstrap.Roles}
+	return cloud.FirewallRequest{Region: r.Region, Network: r.Network, Roles: r.Bootstrap.Roles, OS: "linux", Control: r.Control, Web: r.Web}
 }
 
 // TestFirewallPlanMatchesCreate (card CS7): the plan lists the rules
@@ -31,13 +31,17 @@ func TestFirewallPlanMatchesCreate(t *testing.T) {
 	if m.count("firewalls.insert") != 0 {
 		t.Fatal("planning inserted rules")
 	}
-	if plan.Lifetime != apiv1.FirewallKept || plan.Note != "" || len(plan.Entries) != 2 {
+	if plan.Lifetime != apiv1.FirewallKept || plan.Note != "" || len(plan.Entries) != 3 {
 		t.Fatalf("plan: %+v", plan)
 	}
 	for _, e := range plan.Entries {
-		if e.Action != apiv1.CloudFirewallCreate || e.Kind != apiv1.CloudFirewallRule || !e.Public || e.Scope != "network default" {
+		if e.Action != apiv1.CloudFirewallCreate || e.Kind != apiv1.CloudFirewallRule || e.Public != (e.Purpose == apiv1.FirewallPurposeRole) || e.Scope != "network default" {
 			t.Fatalf("entry: %+v", e)
 		}
+	}
+	if c := plan.Entries[2]; c.Name != "eridian-control-default" || c.Purpose != apiv1.FirewallPurposeController ||
+		!slices.Equal(c.Sources, []string{cloudtest.Egress}) || !slices.Equal(c.Ports, []int{22, 5986, 7405}) {
+		t.Fatalf("control entry: %+v", c)
 	}
 	if _, err := p.Create(ctx, testCred(nil), req); err != nil {
 		t.Fatal(err)
@@ -46,7 +50,7 @@ func TestFirewallPlanMatchesCreate(t *testing.T) {
 	for _, e := range plan.Entries {
 		fw, ok := m.Firewalls[e.Name]
 		if !ok || !slices.Equal(fw.SourceRanges, e.Sources) || !slices.Equal(fw.TargetTags, e.Targets) ||
-			!slices.Equal(fw.Allowed[0].Ports, []string{strconv.Itoa(e.Ports[0])}) || fw.Allowed[0].IPProtocol != e.Protocol {
+			!slices.Equal(fw.Allowed[0].Ports, portStrings(e.Ports)) || fw.Allowed[0].IPProtocol != e.Protocol {
 			m.Mu.Unlock()
 			t.Fatalf("created rule %s = %+v, planned %+v", e.Name, fw, e)
 		}
@@ -60,7 +64,7 @@ func TestFirewallPlanMatchesCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, e := range again.Entries {
-		if e.Action != apiv1.CloudFirewallReuse || !slices.Equal(e.Sources, []string{"0.0.0.0/0"}) {
+		if e.Action != apiv1.CloudFirewallReuse || (e.Purpose == apiv1.FirewallPurposeRole && !slices.Equal(e.Sources, []string{"0.0.0.0/0"})) {
 			t.Fatalf("after create: %+v", e)
 		}
 	}

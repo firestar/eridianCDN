@@ -19,11 +19,15 @@ export const GCP_PERMISSIONS = [
   "compute.subnetworks.useExternalIp",
   "compute.firewalls.get",
   "compute.firewalls.create",
+  // Card PD2: the controller access rule follows the egress address.
+  "compute.firewalls.update",
   "compute.networks.updatePolicy",
   "compute.instances.create",
   "compute.instances.get",
   "compute.instances.delete",
   "compute.instances.setMetadata",
+  // Card PD2: new servers' SSH host keys are read from serial port 1.
+  "compute.instances.getSerialPortOutput",
   "compute.instances.setLabels",
   "compute.instances.setTags",
   "compute.disks.create",
@@ -139,8 +143,9 @@ export const gcp: ProviderGuide = {
   notes: [
     `Inbound firewall: Eridian adds the network tag eridian-node plus one per role to every server and creates one ingress rule per role port on the subnetwork's network: ${GCP_FIREWALL_RULES.map(
       (r) => `${r.rule} (tcp ${r.port} to tag ${r.tag})`,
-    ).join(", ")}. Rules that already exist are reused and never changed or deleted, and your own rules (for example forwarding 80/443) are left alone.`,
-    "Servers created without an external IP (no_external_ip) need Cloud NAT in the subnetwork's region, or another route to the controller and the package URLs, to enroll.",
+    ).join(", ")}. Rules that already exist are reused and never changed or deleted, and your own rules are left alone.`,
+    "Controller access (nothing calls back to the controller): every server also gets the tag eridian-control and the rule eridian-control-<network> opens tcp 22, 5986 and 7405 only to the controller's egress address; Eridian keeps that rule's sources in step with the address (compute.firewalls.update). The controller reads the new server's SSH host key from serial port 1 (compute.instances.getSerialPortOutput) and removes the startup script after installing (compute.instances.setMetadata).",
+    "Servers created without an external IP (no_external_ip) are reachable only if the controller routes to the subnetwork (VPN or Interconnect): the controller dials them; they never need to reach the controller or download anything.",
     "Shared VPC subnetworks: grant compute.subnetworks.use and compute.subnetworks.useExternalIp on the host project too; firewall rules there are left to the host project's administrators.",
     "Delete the downloaded key file after saving; the controller keeps its own encrypted copy.",
   ],

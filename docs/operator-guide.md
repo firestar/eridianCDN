@@ -40,7 +40,9 @@ eridian setup-url                                      # e.g. http://host:7400/
    this machine, or an invitation for another) → approve its fingerprint →
    first share → finish.
 4. Unattended installs: `ERIDIAN_ROLES`, `ERIDIAN_LISTEN`,
-   `ERIDIAN_CONTROLLER_URL`, `ERIDIAN_NO_START=1`. Read only when
+   `ERIDIAN_CONTROLLER_URL` (node on the controller's LAN) or
+   `ERIDIAN_CONTROL_LISTEN` + `ERIDIAN_CONTROLLER_CA` (node elsewhere: the
+   controller dials it, section 4a), `ERIDIAN_NO_START=1`. Read only when
    `/etc/eridian/eridian.json` does not exist (see the Linux packaging page).
 
 Check: `eridian version`, `eridian config validate`, `systemctl status eridian`,
@@ -53,7 +55,8 @@ All defaults are unprivileged; the service runs with no capabilities.
 | Port | Role / config key | Protocol | Open to |
 | --- | --- | --- | --- |
 | 7400 | `controller.listen` | HTTP, console and API | operators only (default loopback) |
-| 7404 | `controller.node_listen` | HTTPS, mutual TLS | every node |
+| 7404 | `controller.node_listen` | HTTPS, mutual TLS | nodes that dial the controller (`node_dials`); optional on a private controller |
+| 7405 | `control_listener.listen` (optional, `controller_dials` nodes) | TLS, mutual, ALPN `eridian-reach/1` | the controller only |
 | 7405 | `accept_enrollment.listen` (optional, preinstalled agents) | HTTPS | controller |
 | 7401 | `agent.listen` | peer transfers, mutual TLS | other agents in the same share |
 | 7402 | `lookup.listen` | HTTP (zone requests, redirects) | clients |
@@ -64,8 +67,10 @@ Clients expect 80 and 443. Because the service cannot bind privileged ports,
 forward them at the firewall, for example 80→7403 and 443→`tls_listen`, and set
 `edge.public_https_port` to `443` so redirects and `Alt-Svc` carry the public port.
 Listeners must not overlap (`config validate` reports clashes).
-Nodes only dial out to the controller (7404); the controller does not carry
-content, so size its bandwidth for control traffic only.
+By default nodes dial out to the controller (7404). A controller on a private
+network that nothing can dial into reaches nodes itself instead (section 4a);
+the controller does not carry content, so size its bandwidth for control
+traffic only.
 
 ## 4. Identity and trust
 
@@ -85,13 +90,96 @@ content, so size its bandwidth for control traffic only.
 - Node connections use mutual TLS; the controller's certificate name is fixed
   and does not depend on DNS.
 
+## 4a. Private controller: the controller dials the node
+
+The controller may sit on a private network: it can dial out, nothing can dial
+in. Nothing in Eridian needs the controller to be public or port 7404 to be
+open from the internet. Servers it cannot be reached from (cloud, other
+sites) run a **control listener** and the controller opens and keeps their
+control connection; LAN servers may keep dialing the controller as before.
+These servers are never given a controller URL.
+
+1. Install the server with a control listener (no `controller_url`):
+
+   ```sh
+   sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROL_LISTEN=:7405 \
+     ERIDIAN_CONTROLLER_CA=sha256:<cluster CA pin> apt-get install -y ./eridian_<version>_amd64.deb
+   ```
+
+   Windows: `msiexec /i Eridian-Node-<version>-x64.msi /qn ROLES=agent
+   CONTROL_LISTEN=:7405 CONTROLLER_CA=sha256:<pin>`. Or by hand in its
+   configuration: `"control_listener": { "listen": ":7405", "controller_ca":
+   "sha256:<pin>" }`. The service starts and waits for the controller.
+
+   **Servers › Add server › Incoming → Where is the server? Elsewhere** (and
+   the setup wizard's first-server step) prints these commands with the
+   pin filled in; `eridian_reach_enrollments` returns the pin too. Only a
+   controller whose certificate chains to that CA can connect. Open 7405 to
+   the controller's outbound address only.
+2. Run `eridian identity` on the server, then on the same page enter the
+   listener's `host:port` and that key and **Dial and enroll**. The controller
+   connects, hands over the invitation and CA, collects the key; the server
+   appears pending and held, with reachability *Controller dials the server*.
+3. Approve the fingerprint as usual. The controller keeps a spare connection
+   open and reconnects with backoff (1–30 s); the agent runs the normal control
+   protocol over it, so settings, rollouts, purges, node actions and ACME
+   challenges work unchanged.
+
+**Remote enrollment** (SSH/WinRM targets, `controller.remote_enroll`) works
+the same way: the install configures the control listener (port 7405 or the
+target's `control_listen`), prints the node key over the verified SSH/WinRM
+session and starts the service; no invitation goes to the host and nothing
+calls back. The controller then dials the listener pinned to that key. Set
+the target's `network` to `remote` for servers elsewhere (their address is
+recorded as public); `remote` agent targets are enrolled over their control
+listener instead of getting an invitation pushed.
+
+Every server's **Reachability** card (server page) shows who opens its control
+connection and where that comes from (server, group or default), the last
+successful connection in each direction, the controller's last dial error,
+and the addresses in use. Addresses the controller only *guessed* from a
+connection's source address are flagged: set explicit LAN and public
+addresses per port (control, peer, lookup, edge) there. Controller URLs per
+server or group (split horizon: an internal URL for one group, another for
+others) replace the one pushed node URL. MCP: `eridian_reach`,
+`eridian_reach_change`, `eridian_reach_enrollments`,
+`eridian_reach_enrollment_change`. A private controller may run without
+`controller.node_listen` at all.
+
+**Console addresses.** The console may be opened at several addresses, for
+example `http://10.0.0.5:7400` on the LAN and an https public URL through a
+proxy. List the extra ones in **Settings › Console addresses**
+(`console.origins`); the session cookie mode is chosen per request (https:
+Secure `__Host-` cookie, http: plain cookie), so signing in on the LAN keeps
+working when `public_url` is https. Notification emails link
+`console.link_url` (default: the public URL).
+
+### 4b. Replication and lookups across private networks (PD3)
+
+Servers that dial the controller (or have a LAN address set) count as on the
+controller's private network; servers the controller dials, without a LAN
+address, count as on the internet. Replication pulls and lookup reads dial the
+serving server when they can; when only the serving side can open the
+connection (a LAN sender and a cloud receiver, a LAN edge and a cloud lookup)
+the serving server dials the puller's peer listener instead and answers over
+that connection, mutual TLS both ways. Nothing has to be opened into the LAN:
+the cloud server's peer port (7401) must accept the LAN's outbound connections.
+The server's Reachability card lists its reversed and impossible links; share
+placement warns about members that cannot connect either way (set a public
+address on one side). A lookup must run the agent peer listener to read edges
+that dial it.
+
+Edge exposure: mark a site (Sites and groups), group or server internal so its
+edges only get clients on private networks (RFC 1918, unique local, loopback,
+link-local, 100.64/10); lookups never send public clients there, whatever the
+route's strategy. MCP: `eridian_site_exposure`, `eridian_reach_change exposure`.
 ## 5. DNS and TLS
 
 DNS you own:
 
 | Name (example) | Points to |
 | --- | --- |
-| `ctl.example.net` | controller (`controller_url` host, port 7404) |
+| `ctl.example.net` (internal name is fine) | controller (`controller_url` host of LAN nodes, port 7404); servers elsewhere never resolve it |
 | `sfo1.cdn.example.net` | the SFO edge (an edge's host is `<label>.<edge_domain>`; label = node name if a DNS label) |
 | `sfo.cdn.example.net` (zone host name) | the SFO lookup node(s); two or more avoid a single point of failure |
 
@@ -114,6 +202,16 @@ Certificates (console Delivery → certificates; contract in architecture.md
   the Let's Encrypt staging directory (as in the example), then switch to
   `https://acme-v02.api.letsencrypt.org/directory`. Failures keep the active
   certificate and back off 1 m doubling to 12 h. Rollback swaps current/previous.
+- **Managed (ACME DNS-01).** Add a DNS provider (Delivery → Domains → DNS
+  providers) and pick DNS-01 per domain: the controller publishes the TXT
+  record through the provider's API, nothing has to reach the controller or
+  the edges, and wildcards work. Lookups redirect to `<server>.<edge_domain>`,
+  so an HTTPS service also needs that name covered, e.g. `*.<edge_domain>`.
+- **Edge HTTPS listener.** `edge.tls_listen` in the file, or the per-server
+  node setting "Edge HTTPS listener" (`listen.edge_tls`, e.g. `:7443`) for
+  servers the controller installed (cloud, elsewhere): the edge starts it
+  without a restart once the controller reached the new address. Forward
+  443 to it (cloud servers created with "Open HTTP 80 and HTTPS 443" do).
 - **Imported.** Upload a PEM chain (leaf first) and key; wildcards allowed. Keys
   are stored sealed (AES-256-GCM, key derived from the CA key).
 - **Local files.** `edge.certificates: [{cert_file, key_file}]`, absolute paths,
@@ -188,9 +286,14 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
   the passphrase; `--no-keys` and pre-upgrade backups leave them out (an
   in-place restore keeps the ones present). Keep `master.key` with the data
   directory: without it stored credentials cannot be read.
-- `controller.cloud.callback_url` must be the public `https://…:7404` address new
-  servers can reach, and `controller.cloud.packages` must hold a package for
-  every platform you provision with public images. See
+- Nothing connects to the controller: it dials each new server over SSH
+  (Linux, 22) or WinRM (Windows, 5986) from its egress address, copies an
+  Eridian package, and enrolls the server over its control listener (7405).
+  The controller needs no public address, inbound port or port forward.
+  `cloud.egress_addresses` (or the egress probe) must give its public egress
+  address, and packages (release feed or `cloud.packages`) must cover every
+  platform you provision with public images. The retired
+  `controller.cloud.callback_url` is ignored. See
   [Cloud provisioning readiness](#cloud-provisioning-readiness).
 - The **Prepare access** step of Add cloud account shows, per provider, the
   setup steps, every permission the access check looks for (full names), a
@@ -212,15 +315,19 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
 - AWS firewall: Eridian creates or reuses security groups
   `eridian-nodes-agent` (TCP 7401), `eridian-nodes-lookup` (7402) and
   `eridian-nodes-edge` (7403) in each VPC it launches into, open to the
-  internet, and attaches those of each server's roles. They are kept when
+  internet, and attaches those of each server's roles. It also manages
+  `eridian-nodes-control` (SSH 22 / WinRM 5986 and control 7405 from the
+  controller's egress address only; stale sources are revoked) and, for
+  edges created with open web, `eridian-nodes-web` (80/443). They are kept when
   servers are deleted; delete them yourself once no server uses them.
   Security groups Eridian did not create are never changed. Public subnets
   give servers a public IPv4 address (billed by AWS); a private subnet
   without NAT is warned about in the cost review.
-- If **Save** stores the credential but connecting the account then fails,
 - Azure firewall: every server gets its own network security group
   `mrd-<token>-nsg` on its network interface, allowing only its roles' ports
-  from anywhere (7401 peer, 7402 lookup, 7403 edge); Azure's default rules
+  from anywhere (7401 peer, 7402 lookup, 7403 edge), plus `eridian-controller`
+  (SSH/WinRM and 7405 from the egress address) and, with open web,
+  `eridian-web` (80/443); Azure's default rules
   deny the rest. It is deleted with the server (and on a rolled-back create).
   Servers join an existing subnet, which may be in another resource group
   (the subscription role covers `subnets/join/action` there). Locations
@@ -230,6 +337,7 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
   show **accept terms first** with the `az vm image terms accept` command
   until the subscription accepts them. Paste the client secret's **Value**,
   not its Secret ID; new roles take 5–10 minutes to propagate.
+- If **Save** stores the credential but connecting the account then fails,
   the stored credential is removed and the wizard returns to the credentials
   step: the secret was cleared for safety, so enter it again, test and save.
 - **Cost review is mandatory.** The console shows an estimate of
@@ -238,7 +346,20 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
   The estimate covers compute and disk (Azure also a static IP); it does not
   include traffic, snapshots or taxes. There is no spend cap beyond this
   per-request review.
-- Servers enroll held. You approve each by fingerprint. A server that does not
+- Each server shows its bring-up step (connecting, installing, enrolling),
+  its pinned host key and where the pin came from: **console output** (AWS,
+  GCP: the server prints its SSH host keys on the serial console),
+  **generated** (Windows: the controller made the WinRM certificate) or
+  **first use** (Azure, or no console keys in time; recorded and shown).
+  A server presenting another key fails and is deleted; nothing is sent to
+  it. After enrolling, the one-time bootstrap account is removed
+  (**bootstrap revoked**).
+- A server the controller cannot reach within `cloud.reach_timeout` (5 m)
+  fails fast with the egress address in the reason (check routes and
+  that the egress address is right) and is cleaned up.
+- Approval: **manual** (default) leaves servers held; you approve each by
+  fingerprint. **Automatic** approves with the fingerprint the install
+  reported; delivery stays held either way. A server that does not
   enroll within `enroll_timeout` (30 m) fails and is cleaned up; use **cancel**
   or **remove server** to delete instances. Deleting a provisioned node:
   decommission it first.
@@ -255,10 +376,10 @@ checklist and the Provisioning page shows a banner while anything is wrong.
 
 | Check | Status when wrong | Fix |
 | --- | --- | --- |
-| Callback URL set | **blocking**: create is refused (`reason=no_callback_url`) | Set `controller.cloud.callback_url` to the https URL of `controller.node_listen` as reached from the cloud, e.g. `https://ctl.example.com:7404`; restart. |
-| Callback URL reachable from clouds | warning (the estimate carries `private_callback_url`) | Loopback, RFC 1918 / unique-local, link-local, 100.64/10, `.local`, `.internal`, `.lan`, `.home.arpa` and single-label names cannot be reached from a cloud. Use a public name or address (port forward or TLS pass-through proxy to the node listener) or a VPN/peering that routes the cloud network to the controller. Only the URL's form is checked; DNS is not resolved. |
-| Controller node port | always listed | Allow inbound TCP from the cloud networks to the controller node listener on the callback URL's port (default 7404) in the host firewall and any firewall/NAT in front of it. Content traffic never uses this port. |
-| First-boot packages | warning | `controller.cloud.packages`: one entry per platform (`linux` amd64/arm64 `.deb` or `.rpm`, `windows` amd64 `.msi`) with an https `url` and `sha256`. Linux servers pick deb or rpm themselves, so either format counts for an architecture. |
+| Controller egress (`egress`) | **blocking** while unknown: create is refused; warning when an address is not public or the probe sees an address the setting lacks | Set `cloud.egress_addresses` in Settings > Cloud provisioning to the public IP/CIDR your outbound traffic leaves from, or a `cloud.egress_probe_url` the controller can reach. New servers open SSH/WinRM and the control listener only to these addresses. |
+| Installer (`installer`) | **blocking** when this controller cannot install servers | Run the controller with its control CA and remote installer (default install). |
+| Packages (`packages`) | warning | Release signing keys (signed release feed) or custom `cloud.packages`: one entry per platform (`linux` amd64/arm64 `.deb` or `.rpm`, `windows` amd64 `.msi`) with an https `url` and `sha256`. The controller downloads each itself; servers never do. |
+| Managed firewall (`firewall`) | always ok | Informational: SSH 22 / WinRM 5986 and control 7405 open only to the egress address; role ports 7401-7403 to everyone; 80/443 on edges when requested. Nothing needs to reach the controller: no inbound port or port forward. |
 
 A request whose image does not include Eridian and has no matching package
 is refused by the estimate and by create (`failed_precondition`,

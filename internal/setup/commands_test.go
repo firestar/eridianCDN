@@ -52,3 +52,47 @@ func TestCommandsUseProductNames(t *testing.T) {
 		}
 	}
 }
+
+// TestElsewhereCommandsNeverNameTheController (card PD4): a server off the
+// controller's LAN is installed with a control listener pinned to the
+// cluster CA; its commands carry no controller URL, no LAN address and no
+// invitation token, and they exist without a node listener.
+func TestElsewhereCommandsNeverNameTheController(t *testing.T) {
+	pin := "sha256:" + strings.Repeat("ab", 32)
+	for _, w := range []*apiv1.SetupWizard{
+		{NodeListener: true, ControllerURL: "https://10.0.0.5:7404", CAPin: pin},
+		{NodeListener: false, CAPin: pin},
+	} {
+		away := map[string]string{}
+		for _, c := range commands(w, "erdn1.abc.def") {
+			if c.Location != apiv1.SetupElsewhere {
+				continue
+			}
+			away[c.ID] = c.Command
+			for _, bad := range []string{"10.0.0.5", "7404", "CONTROLLER_URL", "controller-url", "erdn1.", "ENROLL_TOKEN", "<controller>"} {
+				if strings.Contains(c.Command, bad) {
+					t.Errorf("%s names %q: %s", c.ID, bad, c.Command)
+				}
+			}
+		}
+		for id, sub := range map[string]string{
+			"linux-install-elsewhere":    "ERIDIAN_ROLES=agent ERIDIAN_CONTROL_LISTEN=:7405 ERIDIAN_CONTROLLER_CA=" + pin + " apt-get install -y ./eridian_",
+			"linux-identity-elsewhere":   "sudo -u eridian eridian identity",
+			"windows-install-elsewhere":  "ROLES=agent CONTROL_LISTEN=:7405 CONTROLLER_CA=" + pin,
+			"windows-identity-elsewhere": "eridian.exe' identity",
+		} {
+			if !strings.Contains(away[id], sub) {
+				t.Errorf("%s = %q, want %q", id, away[id], sub)
+			}
+		}
+	}
+	// LAN enroll commands are marked lan; a bad pin is never echoed.
+	for _, c := range commands(&apiv1.SetupWizard{NodeListener: true, CAPin: "sha256:'; rm -rf /"}, apiv1.SetupTokenPlaceholder) {
+		if c.Purpose == "enroll" && c.Location == "" {
+			t.Errorf("%s has no location", c.ID)
+		}
+		if strings.Contains(c.Command, "rm -rf") {
+			t.Errorf("%s echoes an invalid pin: %s", c.ID, c.Command)
+		}
+	}
+}

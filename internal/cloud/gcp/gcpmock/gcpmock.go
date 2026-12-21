@@ -144,7 +144,8 @@ type AccessConfig struct {
 }
 
 type Metadata struct {
-	Items []MetadataItem `json:"items"`
+	Fingerprint string         `json:"fingerprint,omitempty"`
+	Items       []MetadataItem `json:"items"`
 }
 
 type MetadataItem struct {
@@ -176,6 +177,21 @@ type Inst struct {
 	Body               InsertBody
 	Raw                map[string]any
 	Script             string
+	// NatIP is the instance's external address (with an access config);
+	// Metadata its current metadata (setMetadata changes it; Fingerprint
+	// counts versions); Console what serial port 1 shows (SetConsole).
+	NatIP    string
+	Metadata Metadata
+	Console  string
+}
+
+// SetConsole sets serial port 1 output of zone/name.
+func (m *Server) SetConsole(zone, name, text string) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	if inst, ok := m.Insts[zone+"/"+name]; ok {
+		inst.Console = text
+	}
 }
 
 // Fail is a queued HTTP failure answer.
@@ -320,6 +336,12 @@ func Route(method, path string) (action string, args []string) {
 		return "firewalls.insert", []string{proj}
 	case len(rest) == 3 && rest[0] == "global" && rest[1] == "firewalls" && method == http.MethodGet:
 		return "firewalls.get", []string{proj, rest[2]}
+	case len(rest) == 3 && rest[0] == "global" && rest[1] == "firewalls" && method == http.MethodPatch:
+		return "firewalls.patch", []string{proj, rest[2]}
+	case len(rest) == 5 && rest[0] == "zones" && rest[2] == "instances" && rest[4] == "serialPort" && method == http.MethodGet:
+		return "instances.getSerialPortOutput", []string{proj, rest[1], rest[3]}
+	case len(rest) == 5 && rest[0] == "zones" && rest[2] == "instances" && rest[4] == "setMetadata" && method == http.MethodPost:
+		return "instances.setMetadata", []string{proj, rest[1], rest[3]}
 	case len(rest) == 2 && rest[0] == "aggregated" && rest[1] == "machineTypes":
 		return "machineTypes.aggregatedList", []string{proj}
 	case len(rest) == 2 && rest[0] == "aggregated" && rest[1] == "subnetworks":
@@ -599,6 +621,62 @@ func (m *Server) handle(w http.ResponseWriter, r *http.Request, action string, a
 			return nil
 		}
 		writeJSON(w, 200, fw)
+	case "firewalls.patch":
+		var patch struct {
+			SourceRanges []string          `json:"sourceRanges"`
+			Allowed      []FirewallAllowed `json:"allowed"`
+		}
+		m.Mu.Lock()
+		fw, ok := m.Firewalls[args[1]]
+		if ok && json.Unmarshal(body, &patch) == nil {
+			if patch.SourceRanges != nil {
+				fw.SourceRanges = patch.SourceRanges
+			}
+			if patch.Allowed != nil {
+				fw.Allowed = patch.Allowed
+			}
+			m.Firewalls[args[1]] = fw
+		}
+		m.opSerial++
+		name := fmt.Sprintf("operation-%d-firewall", m.opSerial)
+		m.Mu.Unlock()
+		if !ok {
+			gErr(w, 404, "notFound", "The resource 'projects/"+Project+"/global/firewalls/"+args[1]+"' was not found")
+			return nil
+		}
+		writeJSON(w, 200, map[string]any{"kind": "compute#operation", "name": name, "status": "RUNNING", "operationType": "patch"})
+	case "instances.getSerialPortOutput":
+		m.Mu.Lock()
+		inst, ok := m.Insts[args[1]+"/"+args[2]]
+		out := ""
+		if ok {
+			out = inst.Console
+		}
+		m.Mu.Unlock()
+		if !ok || q.Get("port") != "1" {
+			gErr(w, 404, "notFound", "The resource 'projects/"+Project+"/zones/"+args[1]+"/instances/"+args[2]+"' was not found")
+			return nil
+		}
+		writeJSON(w, 200, map[string]any{"kind": "compute#serialPortOutput", "contents": out, "start": "0", "next": strconv.Itoa(len(out))})
+	case "instances.setMetadata":
+		var md Metadata
+		m.Mu.Lock()
+		inst, ok := m.Insts[args[1]+"/"+args[2]]
+		stale := ok && (json.Unmarshal(body, &md) != nil || md.Fingerprint != inst.Metadata.Fingerprint)
+		var op map[string]any
+		if ok && !stale {
+			inst.Metadata = Metadata{Fingerprint: inst.Metadata.Fingerprint + "x", Items: md.Items}
+			op = m.newOp(args[1], args[2], "setMetadata")
+		}
+		m.Mu.Unlock()
+		switch {
+		case !ok:
+			gErr(w, 404, "notFound", "The resource 'projects/"+Project+"/zones/"+args[1]+"/instances/"+args[2]+"' was not found")
+		case stale:
+			gErr(w, 412, "conditionNotMet", "Supplied fingerprint does not match current metadata fingerprint.")
+		default:
+			writeJSON(w, 200, op)
+		}
 	case "firewalls.insert":
 		var fw Firewall
 		if json.Unmarshal(body, &fw) != nil || !nameRe.MatchString(fw.Name) || len(fw.Allowed) != 1 || len(fw.TargetTags) != 1 ||
@@ -748,11 +826,11 @@ func (m *Server) handle(w http.ResponseWriter, r *http.Request, action string, a
 func instanceJSON(inst *Inst) map[string]any {
 	ip := map[string]any{"networkIP": "10.128.0." + strconv.Itoa(len(inst.Name)%200+2)}
 	if len(inst.Body.NetworkInterfaces) > 0 && len(inst.Body.NetworkInterfaces[0].AccessConfigs) > 0 {
-		ip["accessConfigs"] = []map[string]string{{"type": "ONE_TO_ONE_NAT", "natIP": "203.0.113." + strconv.Itoa(len(inst.Name)%200+2)}}
+		ip["accessConfigs"] = []map[string]string{{"type": "ONE_TO_ONE_NAT", "natIP": inst.NatIP}}
 	}
 	return map[string]any{"kind": "compute#instance", "name": inst.Name, "status": inst.Status, "labels": inst.Body.Labels,
 		"zone":              "https://www.googleapis.com/compute/v1/projects/" + Project + "/zones/" + inst.Zone,
-		"networkInterfaces": []map[string]any{ip}}
+		"networkInterfaces": []map[string]any{ip}, "metadata": inst.Metadata}
 }
 
 // newOp registers an operation (Mu held) and returns its JSON.
@@ -832,7 +910,8 @@ func (m *Server) insert(w http.ResponseWriter, zone string, body []byte) func() 
 		gErr(w, 409, "alreadyExists", "The resource 'projects/"+Project+"/zones/"+zone+"/instances/"+in.Name+"' already exists")
 		return nil
 	}
-	inst := &Inst{Name: in.Name, Zone: zone, Status: "PROVISIONING", Body: in, Raw: raw}
+	inst := &Inst{Name: in.Name, Zone: zone, Status: "PROVISIONING", Body: in, Raw: raw,
+		NatIP: fmt.Sprintf("203.0.113.%d", len(m.Order)%250+1), Metadata: Metadata{Fingerprint: "fp1", Items: in.Metadata.Items}}
 	if len(in.Metadata.Items) == 1 {
 		inst.Script = in.Metadata.Items[0].Value
 	}

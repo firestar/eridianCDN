@@ -56,6 +56,21 @@ type Config struct {
 	// AcceptEnrollment opens a listener on a preinstalled node through
 	// which the controller can push an invitation (card 22).
 	AcceptEnrollment *AcceptEnrollment `json:"accept_enrollment,omitempty"`
+
+	// ControlListener opens the node control listener the controller
+	// dials when it cannot be dialed itself (card PD1, controller_dials).
+	ControlListener *ControlListener `json:"control_listener,omitempty"`
+}
+
+// ControlListener is the node control listener (card PD1): bootstrap
+// configuration written by the installer; the node's reach mode and
+// addresses are managed in the console and over MCP.
+type ControlListener struct {
+	Listen string `json:"listen"` // host:port, mutual TLS
+	// ControllerCA pins the cluster CA ("sha256:<hex>", the last part of
+	// an invitation token) until the node is enrolled: only that
+	// controller can connect, deliver an invitation and enroll it.
+	ControllerCA string `json:"controller_ca,omitempty"`
 }
 
 // Log configures structured logging to stderr.
@@ -67,9 +82,10 @@ type Log struct {
 // Controller role settings. The controller never serves published content.
 type Controller struct {
 	Listen    string `json:"listen"`               // console and API, host:port
-	PublicURL string `json:"public_url,omitempty"` // externally reachable base URL for setup links
-	// NodeListen is the mutual-TLS listener nodes enroll and connect to
-	// (host:port). Without it no node can enroll.
+	PublicURL string `json:"public_url,omitempty"` // console base URL for setup links (need not be public, card PD4)
+	// NodeListen is the mutual-TLS listener LAN nodes enroll and connect
+	// to (host:port). Optional: without it only servers the controller
+	// dials (control_listener, card PD1) can join.
 	NodeListen string `json:"node_listen,omitempty"`
 	// RemoteEnroll configures Eridian-initiated enrollment over SSH,
 	// WinRM or to preinstalled agents (card 22).
@@ -309,6 +325,13 @@ func (c *Config) applyDefaults() {
 // Has reports whether role r is enabled.
 func (c *Config) Has(r apiv1.Role) bool { return slices.Contains(c.Roles, r) }
 
+// HasPeerListener reports whether this node opens the peer listener
+// (agent.listen): agent nodes, and (card PD3 gap) lookup-only nodes that
+// set it so edges can open reversed connections to them.
+func (c *Config) HasPeerListener() bool {
+	return c.Agent != nil && c.Agent.Listen != "" && (c.Has(apiv1.RoleAgent) || c.Has(apiv1.RoleLookup))
+}
+
 // Validate checks the configuration and returns a *ValidationError listing
 // every problem, or nil.
 func (c *Config) Validate() error {
@@ -412,6 +435,20 @@ func (c *Config) Validate() error {
 			needListen("lookup.tls_listen", c.Lookup.TLSListen, false)
 			c.validateLookupCerts(ve)
 		}
+		if !c.Has(apiv1.RoleAgent) && c.Agent != nil {
+			// Card PD3 gap: a lookup-only node may open the peer listener
+			// (agent.listen, agent.advertise) so edges it cannot dial open
+			// reversed connections to it. Nothing else of the section
+			// applies without the agent role.
+			needListen("agent.listen", c.Agent.Listen, false)
+			if a := c.Agent.Advertise; a != "" {
+				if c.Agent.Listen == "" {
+					ve.add("agent.advertise", "requires agent.listen")
+				} else if err := apiv1.ValidatePeerAddress(a, false); err != nil {
+					ve.add("agent.advertise", "%v", err)
+				}
+			}
+		}
 	}
 	if c.Has(apiv1.RoleEdge) {
 		if c.Edge == nil {
@@ -446,11 +483,21 @@ func (c *Config) Validate() error {
 			// The node listener always speaks mutual TLS, even on loopback.
 			ve.add("controller_url", "must use https (the controller node listener always uses TLS)")
 		}
-	case nodeRole && !c.Has(apiv1.RoleController):
-		ve.add("controller_url", "required for agent, lookup and edge roles unless the controller runs in the same process")
+	case nodeRole && !c.Has(apiv1.RoleController) && c.ControlListener == nil:
+		ve.add("controller_url", "required for agent, lookup and edge roles unless the controller runs in the same process or dials this node (control_listener)")
 	}
 	if c.AcceptEnrollment != nil {
 		c.validateAcceptEnrollment(ve, needListen)
+	}
+	if cl := c.ControlListener; cl != nil {
+		if !nodeRole {
+			ve.add("control_listener", "needs a node role (agent, lookup or edge)")
+		} else {
+			needListen("control_listener.listen", cl.Listen, true)
+			if cl.ControllerCA != "" && apiv1.NormalizeFingerprint(cl.ControllerCA) == "" {
+				ve.add("control_listener.controller_ca", "must be the cluster CA fingerprint sha256:<hex>")
+			}
+		}
 	}
 
 	for i := range listeners {

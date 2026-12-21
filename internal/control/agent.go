@@ -92,6 +92,12 @@ type Agent struct {
 	// DialProbe dials another server's new listener address for a listen
 	// probe request (ST5 follow-up); nil: TCP connect.
 	DialProbe func(ctx context.Context, addr string) error
+	// ControlListen is the node control listener (card PD1) reported in
+	// heartbeats; "" without one.
+	ControlListen string
+	// ReachMode receives the reach mode of the applied snapshot (card PD1:
+	// reach.Pool.SetMode); nil: ignored.
+	ReachMode func(apiv1.ReachMode)
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
@@ -119,6 +125,9 @@ type Agent struct {
 	telemetry   []func(*apiv1.TelemetryReport)
 	tr          *http.Transport
 	certSerial  string
+	// reachMode is the mode last passed to ReachMode ("" undecided).
+	reachMode    apiv1.ReachMode
+	reachModeSet bool
 	// probeResults are listen probe outcomes for the next heartbeat;
 	// probeDone remembers recent ones so a repeated request is answered
 	// without dialing again.
@@ -169,6 +178,7 @@ func (a *Agent) initLocked() {
 	}
 	a.snap = &s
 	a.loadPeerSetsLocked()
+	a.reachModeLocked()
 	a.refreshViewLocked()
 }
 
@@ -309,6 +319,7 @@ func (a *Agent) transport() *http.Transport {
 			MaxIdleConns:        2,
 			Proxy:               http.ProxyFromEnvironment,
 		}
+		a.Identity.ApplyTransport(a.tr)
 	}
 	if serial != a.certSerial {
 		a.certSerial = serial
@@ -446,7 +457,8 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 		StartedAt: a.startedAt, SentAt: a.now().UTC(), Version: a.Version, Roles: a.Roles,
 		ApplyError: a.applyErr, ControllerBoot: a.ctrlBoot, Status: status, Checks: checks,
 		InFlight: inFlight, WaitSeconds: min(max(wait, 0), apiv1.MaxControlWait), Shares: reports, PeerAddress: a.PeerAddress,
-		Usage: usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials,
+		ControlListen: a.ControlListen,
+		Usage:         usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials,
 	}
 	if a.snap != nil && a.snap.NodeID == st.NodeID {
 		hb.AppliedRevision = a.snap.Revision
@@ -608,6 +620,10 @@ func (a *Agent) apply(s apiv1.ClusterSnapshot) error {
 	if s.Node.Membership == apiv1.MembershipApproved {
 		a.Identity.SetEndpoint(s.Controller)
 	}
+	// Card PD1: who opens the control connection.
+	a.mu.Lock()
+	a.reachModeLocked()
+	a.mu.Unlock()
 	return nil
 }
 

@@ -213,9 +213,10 @@ func TestDefaultsMatchSource(t *testing.T) {
 		"cloud_settings.catalog_ttl_seconds":            strconv.Itoa(apiv1.DefaultCatalogTTLSeconds),
 		"cloud_settings.price_ttl_seconds":              strconv.Itoa(apiv1.DefaultPriceTTLSeconds),
 		// v32: Azure credential server options (defaults resolved by the API).
-		"cloud_credential.azure.disk_sku":  (&apiv1.CloudAzureSecret{}).AzureOptions().DiskSKU,
-		"cloud_credential.azure.public_ip": strconv.FormatBool((&apiv1.CloudAzureSecret{}).AzureOptions().PublicIP),
-		"agent.transfer.min_free_bytes":                 strconv.Itoa(transfer.DefaultMinFree),
+		"cloud_credential.azure.disk_sku":            (&apiv1.CloudAzureSecret{}).AzureOptions().DiskSKU,
+		"cloud_credential.azure.public_ip":           strconv.FormatBool((&apiv1.CloudAzureSecret{}).AzureOptions().PublicIP),
+		"agent.transfer.min_free_bytes":              strconv.Itoa(transfer.DefaultMinFree),
+		"controller.remote_enroll.targets[].network": string(apiv1.RemoteLAN),
 	}
 	def := apiv1.DefaultTransportSettings()
 	dv := reflect.ValueOf(def)

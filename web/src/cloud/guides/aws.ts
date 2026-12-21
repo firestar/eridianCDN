@@ -14,7 +14,11 @@ export const AWS_PERMISSIONS = [
   "ec2:DescribeSecurityGroups",
   "ec2:CreateSecurityGroup",
   "ec2:AuthorizeSecurityGroupIngress",
+  // Card PD2: the controller access group follows the egress address;
+  // new servers' SSH host keys are read from their console output.
+  "ec2:RevokeSecurityGroupIngress",
   "ec2:DescribeInstances",
+  "ec2:GetConsoleOutput",
   "ec2:RunInstances",
   "ec2:CreateTags",
   "ec2:TerminateInstances",
@@ -71,7 +75,8 @@ export const aws: ProviderGuide = {
   ],
   notes: [
     "Firewall: Eridian creates (or reuses) security groups eridian-nodes-agent (TCP 7401, peer transfers), eridian-nodes-lookup (TCP 7402) and eridian-nodes-edge (TCP 7403) in each VPC it launches into, open to 0.0.0.0/0 and ::/0, and attaches those of each server's roles. They are kept when servers are deleted; Eridian never edits or deletes security groups it did not create, and keeps a narrower source you set on its own groups.",
-    "Subnets are listed as public (internet gateway route: servers get a public IPv4 address, billed by AWS per hour) or private. A private subnet without a NAT gateway cannot reach a controller outside the VPC; the cost review warns about it.",
+    "Controller access (no callback): eridian-nodes-control opens SSH 22 (Linux) or WinRM 5986 (Windows) and the node control listener 7405 only to the controller's egress address; Eridian moves its rules when that address changes (ec2:RevokeSecurityGroupIngress). The controller reads each new server's SSH host key from its console output (ec2:GetConsoleOutput) before it connects.",
+    "Subnets are listed as public (internet gateway route: servers get a public IPv4 address, billed by AWS per hour) or private. The controller dials new servers, so a private subnet works only if the controller routes to it (VPN or Direct Connect); the cost review warns about it.",
     "sts:GetCallerIdentity, used to show which AWS account the keys reach, needs no permission and is not in the policy.",
     "Prices come from the AWS Price List API, which runs only in us-east-1 (whatever region you provision in). A service control policy that denies us-east-1 also blocks pricing; exempt pricing:GetProducts there.",
     "Official images (Ubuntu, Debian, Amazon Linux, Windows Server) are found through AWS's public SSM parameters (ssm:GetParameters); RHEL, Rocky, AlmaLinux and SUSE through their publishers' AMI owner IDs.",

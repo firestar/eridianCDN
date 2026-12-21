@@ -29,7 +29,7 @@ func TestImportRemoteFileCredential(t *testing.T) {
 	}
 	pin := "SHA256:" + strings.Repeat("A", 43)
 	cfg := &config.Config{Controller: &config.Controller{
-		RemoteEnroll: &config.RemoteEnroll{CallbackURL: "https://ctl.example.com:7404", PackageDir: "/srv/pkg",
+		RemoteEnroll: &config.RemoteEnroll{PackageDir: "/srv/pkg",
 			TrustedKeys: []string{"ed25519:" + strings.Repeat("A", 43) + "="},
 			Credentials: []config.RemoteCredential{{Name: "deploy", Kind: config.CredSSHPassword, User: "ops", PasswordFile: pw}},
 			Targets: []config.RemoteTarget{{Name: "sfo-07", Transport: apiv1.RemoteSSH, Address: "10.0.0.7:22", HostKey: pin,

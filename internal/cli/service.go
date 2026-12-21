@@ -35,7 +35,9 @@ func (a *App) cmdConfigure(args []string) int {
 	fs := a.newFlags("configure")
 	path := fs.String("config", DefaultConfigPath(), "configuration file to write")
 	roles := fs.String("roles", "agent", "node roles: agent, lookup, edge (comma-separated)")
-	url := fs.String("controller-url", "", "https URL of the controller node listener (required)")
+	url := fs.String("controller-url", "", "https URL of the controller node listener (required unless --control-listen)")
+	controlListen := fs.String("control-listen", "", "node control listener the controller dials, host:port (card PD4)")
+	controllerCA := fs.String("controller-ca", "", "cluster CA fingerprint sha256:<hex> the control listener accepts")
 	dataDir := fs.String("data-dir", "", "data directory (default: platform default)")
 	agentL := fs.String("agent-listen", "", "agent listener host:port")
 	lookupL := fs.String("lookup-listen", "", "lookup listener host:port")
@@ -72,7 +74,7 @@ func (a *App) cmdConfigure(args []string) int {
 		return ExitUsage
 	}
 	written, err := winsvc.Configure(winsvc.ConfigureOptions{
-		Path: *path, DataDir: *dataDir, Roles: rl, ControllerURL: *url,
+		Path: *path, DataDir: *dataDir, Roles: rl, ControllerURL: *url, ControlListen: *controlListen, ControllerCA: *controllerCA,
 		AgentListen: *agentL, LookupListen: *lookupL, EdgeListen: *edgeL, Overwrite: *overwrite,
 	})
 	if err != nil {

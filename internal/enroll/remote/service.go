@@ -45,14 +45,25 @@ type Options struct {
 	// Poll is how often idle workers look for queued jobs (they are also
 	// woken when an enrollment is created or retried).
 	Poll time.Duration
-	// CallbackWait bounds how long an attempt waits for the agent to use
-	// its invitation after the host reported success.
+	// CallbackWait bounds how long an attempt waits for the node to enroll
+	// after the host reported success (over the controller's connection,
+	// or with the invitation pushed to a LAN agent).
 	CallbackWait time.Duration
 	// Retry is the delay before a failed attempt runs again (0: the
 	// store's exponential backoff, 1s doubling).
 	Retry time.Duration
 	// Now is the clock for TLS verification (tests).
 	Now func() time.Time
+}
+
+// Reach is the controller-dialed enrollment API (reach.Service, card PD1)
+// remote enrollment uses for ssh, winrm and remote agent targets (card
+// PD4): the controller dials the installed node's control listener and
+// the node enrolls over that connection.
+type Reach interface {
+	CreateEnrollment(ctx context.Context, actor apiv1.Actor, req apiv1.ReachEnroll) (apiv1.ReachEnrollment, error)
+	Enrollment(ctx context.Context, id string) (apiv1.ReachEnrollment, error)
+	CancelEnrollment(ctx context.Context, actor apiv1.Actor, id string) (apiv1.ReachEnrollment, error)
 }
 
 // Service runs Eridian-initiated enrollment on the controller
@@ -71,6 +82,21 @@ type Service struct {
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // enrollment ID -> attempt cancel
+	reach   Reach
+}
+
+// SetReach attaches controller-dialed enrollment (the reach service is
+// built after this one).
+func (s *Service) SetReach(r Reach) {
+	s.mu.Lock()
+	s.reach = r
+	s.mu.Unlock()
+}
+
+func (s *Service) reachService() Reach {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reach
 }
 
 // New returns a Service. cfg may be nil (no targets configured).
@@ -290,6 +316,10 @@ func (s *Service) Targets() []apiv1.RemoteTarget {
 		d := apiv1.RemoteTarget{
 			Schema: apiv1.SchemaRemoteTarget, Name: t.Name, Transport: t.Transport, Address: t.Address,
 			HostKey: t.HostKey, Credential: t.Credential, Package: t.Package, Roles: targetRoles(&t),
+			Network: apiv1.RemoteLAN, ControlListen: t.ControlAddress(),
+		}
+		if t.Remote() {
+			d.Network = apiv1.RemoteElsewhere
 		}
 		if t.Transport == apiv1.RemoteAgent {
 			d.Roles = nil

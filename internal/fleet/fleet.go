@@ -173,7 +173,8 @@ func matches(q apiv1.FleetQuery, n apiv1.NodeIdentity, h apiv1.NodeHealth, sn sn
 		q.Connectivity != "" && h.Connectivity != q.Connectivity,
 		q.Role != "" && !slices.Contains(n.Roles, q.Role),
 		q.Version != "" && n.Version != q.Version,
-		q.OS != "" && n.Platform.OS != q.OS:
+		q.OS != "" && n.Platform.OS != q.OS,
+		q.Reach != "" && reachOf(h) != q.Reach:
 		return false
 	}
 	if q.Q != "" {
@@ -219,6 +220,19 @@ func count(c *apiv1.FleetCounts, n apiv1.NodeIdentity, h apiv1.NodeHealth) {
 	default:
 		c.Unknown++
 	}
+	if reachOf(h) == apiv1.ReachControllerDials {
+		c.ControllerDials++
+	} else {
+		c.NodeDials++
+	}
+}
+
+// reachOf is h's reach mode; node_dials when unset.
+func reachOf(h apiv1.NodeHealth) apiv1.ReachMode {
+	if h.ReachMode == "" {
+		return apiv1.ReachNodeDials
+	}
+	return h.ReachMode
 }
 
 // List returns one page of the inventory. Filtering happens before the

@@ -9,9 +9,11 @@ import (
 	apiv1 "eridian/api/v1"
 )
 
-// Commands run on targets. Secrets (the invitation token) only ever travel
-// on stdin into a 0600 file inside a private temporary directory, never on
-// a command line where other local users could read them.
+// Commands run on targets. Card PD4: no secret travels to the host. The
+// install configures the node's control listener (pinned to the cluster
+// CA) instead of a controller URL, prints the node key and starts the
+// service; the controller then dials the listener and the node enrolls
+// over that connection, so it never dials the controller.
 
 // shQuote quotes s for a POSIX shell.
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -59,7 +61,6 @@ func lastLine(s string) string {
 const (
 	sshUname   = "uname -sm"
 	sshMktemp  = "umask 077 && mktemp -d /tmp/eridian-enroll.XXXXXXXX"
-	tokenFile  = "token"
 	installLog = "install.log"
 )
 
@@ -73,35 +74,36 @@ func sshCleanup(dir string) string { return "rm -rf -- " + shQuote(dir) }
 const (
 	exitUnsupported   = 64
 	exitInstallFailed = 65
-	exitEnrollFailed  = 66
+	exitEnrollFailed  = 66 // node key unavailable, or the host is already enrolled
 	exitServiceFailed = 67
 )
 
 // linuxInstallScript runs as root (directly or via sudo -n) with
-// arguments: dir package controller_url roles name [bin conf systemd_dir].
-// It installs the package without starting the service (postinst reads
-// ERIDIAN_*), enrolls with the token file, deletes the token and starts
-// the service. Existing configuration is kept by the package scripts.
-// Enrolling as root is safe: `eridian enroll` chowns <data_dir>/node to the
-// data directory owner (the eridian service user).
+// arguments: dir package control_listen controller_ca roles [bin conf
+// systemd_dir]. It installs the package without starting the service
+// (postinst reads ERIDIAN_*: a control listener, no controller URL),
+// prints the node key fingerprint (`eridian identity`, which leaves the
+// key owned by the service user) and starts the service. Existing
+// configuration is kept by the package scripts; a host that is already
+// enrolled is refused.
 const linuxInstallScript = `# eridian:install-linux
 set -eu
-dir=$1 pkg=$2 url=$3 roles=$4 name=$5
+dir=$1 pkg=$2 control=$3 ca=$4 roles=$5
 bin=${6:-/usr/bin/eridian}
 conf=${7:-/etc/eridian/eridian.json}
 systemd=${8:-/run/systemd/system}
-export ERIDIAN_ROLES="$roles" ERIDIAN_CONTROLLER_URL="$url" ERIDIAN_NO_START=1
+export ERIDIAN_ROLES="$roles" ERIDIAN_CONTROL_LISTEN="$control" ERIDIAN_CONTROLLER_CA="$ca" ERIDIAN_NO_START=1
 case "$pkg" in
-*.deb) dpkg -i "$dir/$pkg" >"$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log" >&2; rm -f "$dir/token"; exit 65; } ;;
-*.rpm) rpm -U --replacepkgs "$dir/$pkg" >"$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log" >&2; rm -f "$dir/token"; exit 65; } ;;
-*) echo "unsupported package type: $pkg" >&2; rm -f "$dir/token"; exit 64 ;;
+*.deb) dpkg -i "$dir/$pkg" >"$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log" >&2; exit 65; } ;;
+*.rpm) rpm -U --replacepkgs "$dir/$pkg" >"$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log" >&2; exit 65; } ;;
+*) echo "unsupported package type: $pkg" >&2; exit 64 ;;
 esac
-set -- enroll --config "$conf" --token-file "$dir/token"
-if [ -n "$name" ]; then set -- "$@" --name "$name"; fi
-status=0
-"$bin" "$@" || status=$?
-rm -f "$dir/token"
-[ "$status" -eq 0 ] || exit 66
+fp=$("$bin" identity --config "$conf" 2>"$dir/identity.err") || { cat "$dir/identity.err" >&2; exit 66; }
+case "$(cat "$dir/identity.err")" in
+*"membership revoked"*|*"membership decommissioned"*) ;;
+*"Enrolled as "*) echo "already enrolled: $(cat "$dir/identity.err")" >&2; exit 66 ;;
+esac
+echo "Node key fingerprint: $fp"
 if [ -d "$systemd" ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl enable eridian.service >/dev/null 2>&1 || true
 	systemctl restart eridian.service || { echo "eridian service failed to start" >&2; exit 67; }
@@ -109,15 +111,13 @@ fi
 `
 
 // sshInstall is the command that runs linuxInstallScript (on stdin).
-func sshInstall(become, dir, pkg, url string, roles []apiv1.Role, name string) string {
-	cmd := "sh -s -- " + strings.Join([]string{shQuote(dir), shQuote(pkg), shQuote(url), shQuote(rolesArg(roles)), shQuote(name)}, " ")
+func sshInstall(become, dir, pkg, control, ca string, roles []apiv1.Role) string {
+	cmd := "sh -s -- " + strings.Join([]string{shQuote(dir), shQuote(pkg), shQuote(control), shQuote(ca), shQuote(rolesArg(roles))}, " ")
 	if become == "sudo" {
 		cmd = "sudo -n " + cmd
 	}
 	return cmd
 }
-
-// platformFromUname maps `uname -sm` output.
 func platformFromUname(out string) (apiv1.Platform, bool) {
 	f := strings.Fields(out)
 	if len(f) != 2 || f[0] != "Linux" {
@@ -179,25 +179,21 @@ func winCleanup(dir string) string {
 
 var winTmpRe = regexp.MustCompile(`^[A-Za-z]:\\[^"'\r\n]*\\eridian-enroll-[0-9a-f]{32}$`)
 
-// winInstall installs the MSI unattended without a token, enrolls with the
-// token file, deletes it and starts the service.
-func winInstall(dir, pkg, url string, roles []apiv1.Role, name string) string {
+// winInstall installs the MSI unattended with a control listener (no
+// controller URL, no token), prints the node key fingerprint and starts
+// the service.
+func winInstall(dir, pkg, control, ca string, roles []apiv1.Role) string {
 	msi := dir + `\` + pkg
-	tok := dir + `\` + tokenFile
 	log := dir + `\` + installLog
-	nameArg := ""
-	if name != "" {
-		nameArg = ", '--name', " + psQuote(name)
-	}
 	return psPrelude + "# eridian:install-windows\n" +
 		"$p = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList @('/i', '\"" + strings.ReplaceAll(msi, "'", "''") + "\"', '/qn', '/norestart', '/l*v', '\"" + strings.ReplaceAll(log, "'", "''") + "\"', " +
-		psQuote("ROLES="+rolesArg(roles)) + ", " + psQuote("CONTROLLER_URL="+url) + ", 'START_SERVICE=0')\n" +
-		"if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Remove-Item -Force -LiteralPath " + psQuote(tok) + " -ErrorAction SilentlyContinue; [Console]::Error.Write('msiexec failed with ' + $p.ExitCode); exit 65 }\n" +
-		"$out = & " + psQuote(winBin) + " @('enroll', '--config', " + psQuote(winConf) + ", '--token-file', " + psQuote(tok) + nameArg + ") 2>&1 | Out-String\n" +
-		"$code = $LASTEXITCODE\n" +
-		"Remove-Item -Force -LiteralPath " + psQuote(tok) + " -ErrorAction SilentlyContinue\n" +
-		"[Console]::Out.Write($out)\n" +
-		"if ($code -ne 0) { exit 66 }\n" +
+		psQuote("ROLES="+rolesArg(roles)) + ", " + psQuote("CONTROL_LISTEN="+control) + ", " + psQuote("CONTROLLER_CA="+ca) + ", 'START_SERVICE=0')\n" +
+		"if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { [Console]::Error.Write('msiexec failed with ' + $p.ExitCode); exit 65 }\n" +
+		"$fp = & " + psQuote(winBin) + " @('identity', '--config', " + psQuote(winConf) + ") 2>&1 | Out-String\n" +
+		"if ($LASTEXITCODE -ne 0) { [Console]::Error.Write($fp); exit 66 }\n" +
+		"if ($fp -match 'Enrolled as ' -and $fp -notmatch 'membership (revoked|decommissioned)') { [Console]::Error.Write('already enrolled: ' + $fp.Trim()); exit 66 }\n" +
+		"$m = [regex]::Match($fp, 'sha256:[0-9a-f]{64}')\n" +
+		"[Console]::Out.Write('Node key fingerprint: ' + $m.Value + \"`n\")\n" +
 		"& " + psQuote(winBin) + " @('service', 'start', '--config', " + psQuote(winConf) + ") | Out-Null\n" +
 		"if ($LASTEXITCODE -ne 0) { [Console]::Error.Write('eridian service failed to start'); exit 67 }\n"
 }

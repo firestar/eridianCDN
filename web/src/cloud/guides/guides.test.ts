@@ -88,10 +88,10 @@ describe("gcp guide content (CS4)", () => {
     expect(ex).toContain("gcloud org-policies set-policy");
     expect(ex).toContain("enforce: false");
   });
-  it("covers project overrides, the managed firewall and Cloud NAT", () => {
+  it("covers project overrides, the managed firewall and the controller's own access (PD2)", () => {
     expect(all).toMatch(/both projects/);
-    for (const p of ["7401", "7402", "7403", "eridian-node"]) expect(all).toContain(p);
-    expect(all).toContain("Cloud NAT");
+    for (const p of ["7401", "7402", "7403", "eridian-node", "eridian-control", "7405", "egress address", "serial port 1"]) expect(all).toContain(p);
+    expect(all).not.toMatch(/Cloud NAT|callback/i);
   });
   it("names full permissions, never a|b|c shorthands", () => {
     expect(all).not.toMatch(/compute\.[a-zA-Z]+\.[a-zA-Z]+\|/);
@@ -114,21 +114,20 @@ describe("guide UI pieces", () => {
     const r: CloudReadiness = {
       schema: "eridian.cloud_readiness/v1",
       ready: false,
-      callback_set: false,
-      callback_reachability: "unset",
-      node_port: 7404,
+      egress: { addresses: [], source: "none" },
+      control_port: 7405,
       packages: [],
       checks: [
-        { id: "callback_url", status: "blocking", title: "Callback URL is not set", fix: "Set controller.cloud.callback_url", config_key: "controller.cloud.callback_url", doc: "docs/operator-guide.md#x" },
-        { id: "node_port", status: "ok", title: "Controller node port 7404 must be reachable from the cloud" },
+        { id: "egress", status: "blocking", title: "The controller's egress address is unknown", fix: "Set the egress addresses in Settings > Cloud provisioning", setting_key: "cloud.egress_addresses", doc: "docs/operator-guide.md#x" },
+        { id: "firewall", status: "ok", title: "Managed firewall: the controller dials in on 7405, nothing dials the controller" },
       ],
     };
     const html = renderToStaticMarkup(h(ReadinessList, { readiness: r }));
     expect(html).toContain("Blocking: ");
     expect(html).toContain("How to fix:");
-    expect(html).toContain("controller.cloud.callback_url");
-    expect(html).toContain("7404");
-    expect(renderToStaticMarkup(h(ReadinessList, { readiness: r, only: ["blocking"] }))).not.toContain("7404");
+    expect(html).toContain("Settings &gt; Cloud provisioning");
+    expect(html).toContain("7405");
+    expect(renderToStaticMarkup(h(ReadinessList, { readiness: r, only: ["blocking"] }))).not.toContain("7405");
   });
 
   it("check failure after authentication says what was reached and lists missing permissions once", () => {

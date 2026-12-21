@@ -14,10 +14,12 @@ sources: internal/cli/cli.go, docs/operator-guide.md, internal/config/config.go
   the file (or `--role`) lists only the controller.
 - `eridian enroll: set controller_url (or controller.node_listen when the
   controller runs in this process)` — the node has no controller address.
-- Connection errors — `controller_url` must be the https URL of
-  `controller.node_listen` (default port 7404) reachable from the node; the
-  listener always uses mutual TLS, even on loopback. Without
-  `controller.node_listen` on the controller no node can enroll.
+- Connection errors (LAN node that dials the controller) — `controller_url`
+  must be the https URL of `controller.node_listen` (default port 7404)
+  reachable from the node; the listener always uses mutual TLS, even on
+  loopback. A server outside the controller's network never dials it: use
+  Add server → "Elsewhere (cloud, another site)" (or `--control-listen`), so it runs a
+  `control_listener` and the controller dials it (see remote-enrollment).
 - Node already has an identity — enroll again with `--force` only if you
   mean to discard it (the node then needs approval again).
 - `eridian node status` says pending approval — expected: enrolled nodes are

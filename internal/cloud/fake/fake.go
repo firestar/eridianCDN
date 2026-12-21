@@ -1,7 +1,9 @@
 // Package fake is an in-memory cloud provider for tests and browser
 // fixtures. It never contacts a real provider and costs nothing. Failures
 // are injected through the exported fields; Boot simulates the instance's
-// first boot (for example by enrolling an agent with the bootstrap token).
+// first boot (for example by starting an SSH endpoint the controller
+// dials, card PD2). HostKeys returns what SetHostKeys published as the
+// instance's console output.
 package fake
 
 import (
@@ -25,7 +27,8 @@ type Credential struct {
 type Instance struct {
 	cloud.Instance
 	Token     string
-	Request   cloud.CreateRequest // includes the bootstrap (and its token)
+	Request   cloud.CreateRequest // includes the bootstrap credential
+	UserData  string              // the rendered first-boot script
 	Deleted   bool
 	CreatedBy string // credential account
 }
@@ -81,7 +84,11 @@ type Provider struct {
 	FirewallExisting map[string][]string
 	// FirewallErr fails FirewallPlan.
 	FirewallErr error
+	// NoConsole makes HostKeys fail as for a provider whose console
+	// cannot be read.
+	NoConsole bool
 
+	hostKeys map[string][]string // console host keys by instance ID
 	instances     map[string]*Instance // by ID
 	byToken       map[string]string    // token -> ID
 	createCalls   int
@@ -244,8 +251,25 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		return cloud.Instance{}, apiv1.NewError(apiv1.CodeUnavailable, "fake provider: request throttled")
 	}
 	p.serial++
-	inst := &Instance{Instance: cloud.Instance{ID: fmt.Sprintf("i-%04d", p.serial), State: cloud.InstancePending,
-		Address: fmt.Sprintf("192.0.2.%d", p.serial%250+1)}, Token: req.Token, Request: req, CreatedBy: c.Account}
+	os := "linux"
+	for _, im := range p.Offer.Images {
+		if im.ID == req.Image && im.OS != "" {
+			os = im.OS
+		}
+	}
+	var ud string
+	if os == "windows" {
+		ud, err = cloud.WindowsScript(req.Bootstrap)
+	} else {
+		ud, err = cloud.LinuxUserData(req.Bootstrap)
+	}
+	if err != nil {
+		p.mu.Unlock()
+		return cloud.Instance{}, err
+	}
+	p.serial++
+	inst := &Instance{Instance: cloud.Instance{ID: fmt.Sprintf("i-%04d", p.serial), State: cloud.InstancePending, OS: os, Public: true,
+		Address: fmt.Sprintf("192.0.2.%d", p.serial%250+1)}, Token: req.Token, Request: req, UserData: ud, CreatedBy: c.Account}
 	p.instances[inst.ID] = inst
 	p.byToken[req.Token] = inst.ID
 	lost := p.CreateLost > 0
@@ -346,4 +370,38 @@ func (p *Provider) Calls() (create, del int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.createCalls, p.deleteCalls
+}
+
+// SetAddress changes an instance's address ("" while none is assigned).
+func (p *Provider) SetAddress(id, addr string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if inst, ok := p.instances[id]; ok {
+		inst.Address = addr
+	}
+}
+
+// SetHostKeys publishes host key fingerprints on an instance's console.
+func (p *Provider) SetHostKeys(id string, keys []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.hostKeys == nil {
+		p.hostKeys = map[string][]string{}
+	}
+	p.hostKeys[id] = keys
+}
+
+var _ cloud.HostKeyReader = (*Provider)(nil)
+
+// HostKeys returns the fingerprints SetHostKeys published (nil: none yet).
+func (p *Provider) HostKeys(ctx context.Context, cred cloud.Credential, region, id string) ([]string, error) {
+	if _, err := p.auth(cred); err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.NoConsole {
+		return nil, apiv1.NewError(apiv1.CodeUnavailable, "fake provider: console output unavailable")
+	}
+	return append([]string(nil), p.hostKeys[id]...), nil
 }

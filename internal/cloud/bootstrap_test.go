@@ -1,33 +1,60 @@
 package cloud_test
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"errors"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
 )
 
-const bootToken = "erdn1.c2VjcmV0LWludml0ZS10b2tlbg.0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-func bootstrap(pkgs ...cloud.Package) cloud.Bootstrap {
-	return cloud.Bootstrap{CallbackURL: "https://ctl.example.internal:7404", Token: bootToken, NodeName: "use-cloud-01",
-		Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}, Packages: pkgs}
+// bootstrap returns a complete first-boot credential (card PD2).
+func bootstrap(t *testing.T) cloud.Bootstrap {
+	t.Helper()
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	spub, _ := ssh.NewPublicKey(pub)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "use-cloud-01"},
+		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cloud.Bootstrap{NodeName: "use-cloud-01", Roles: []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge},
+		Sources: []string{"198.51.100.7/32", "2001:db8::7/128"}, SSHUser: cloud.BootstrapUser,
+		SSHAuthorizedKey: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(spub))) + " eridian-bootstrap",
+		WinRMUser:        cloud.BootstrapUser, WinRMPassword: "AbCdEfGhJkMnPqRsTuVwAa7.", WinRMCert: der, WinRMKey: key}
 }
 
-// linuxHost is a sandbox for the Linux first-boot script: PATH holds only
-// links to the real basic tools plus stubs for curl, dpkg, systemctl and
-// eridian, and the script's absolute paths point into a temp dir.
+// forbidden are things no first-boot data may contain any more: the
+// server must not download anything or call the controller.
+var forbidden = []string{"erdn1.", "callback", "curl", "wget", "Invoke-WebRequest", "https://", "http://", "enroll --", "token"}
+
+// linuxHost is a sandbox for the Linux first-boot script: PATH holds
+// links to the basic tools plus stubs for the account tools, systemctl
+// and ssh-keygen; the script's absolute paths point into a temp dir.
 type linuxHost struct {
-	t                    *testing.T
-	dir, stubs, bin, log string
+	t                             *testing.T
+	dir, stubs, home, log, sshDir string
 }
 
 func newLinuxHost(t *testing.T) *linuxHost {
@@ -35,13 +62,13 @@ func newLinuxHost(t *testing.T) *linuxHost {
 		t.Skip("linux bootstrap script runs on linux")
 	}
 	h := &linuxHost{t: t, dir: t.TempDir()}
-	h.stubs = filepath.Join(h.dir, "path")
-	h.bin = filepath.Join(h.dir, "usr-bin-eridian")
-	h.log = filepath.Join(h.dir, "calls.log")
-	if err := os.MkdirAll(h.stubs, 0o755); err != nil {
-		t.Fatal(err)
+	h.stubs, h.home, h.log, h.sshDir = filepath.Join(h.dir, "path"), filepath.Join(h.dir, "home"), filepath.Join(h.dir, "calls.log"), filepath.Join(h.dir, "etc-ssh")
+	for _, d := range []string{h.stubs, h.home, h.sshDir, filepath.Join(h.dir, "sudoers.d")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, tool := range []string{"sh", "mktemp", "cat", "uname", "rm", "dirname", "install", "getent", "id", "chown", "chgrp", "date", "sha256sum", "cp"} {
+	for _, tool := range []string{"sh", "cat", "rm", "chmod", "date", "ls", "sleep", "awk", "printf", "cut", "mkdir"} {
 		p, err := exec.LookPath(tool)
 		if err != nil {
 			t.Skipf("%s not available", tool)
@@ -50,20 +77,15 @@ func newLinuxHost(t *testing.T) *linuxHost {
 			t.Fatal(err)
 		}
 	}
+	h.stub("id", `exit 1`)
+	h.stub("useradd", `echo "useradd $*" >>"$CALLS"`)
+	h.stub("usermod", `echo "usermod $*" >>"$CALLS"`)
+	h.stub("getent", `echo "eridian-bootstrap:x:1001:1001::$HOME_DIR:/bin/sh"`)
+	h.stub("install", `echo "install $*" >>"$CALLS"; for a; do d=$a; done; mkdir -p "$d" 2>/dev/null || /bin/mkdir -p "$d"`)
+	h.stub("chown", `echo "chown $*" >>"$CALLS"`)
 	h.stub("systemctl", `echo "systemctl $*" >>"$CALLS"`)
-	h.stub("curl", `out=; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) url=$1; shift ;; esac; done
-echo "curl $url" >>"$CALLS"; printf '%s' "$PKG_CONTENT" >"$out"`)
-	h.stub("dpkg", `echo "dpkg $* roles=$ERIDIAN_ROLES url=$ERIDIAN_CONTROLLER_URL nostart=$ERIDIAN_NO_START" >>"$CALLS"; cp "$ERIDIAN_STUB" "$ERIDIAN_BIN"`)
-	if err := os.WriteFile(filepath.Join(h.dir, "eridian-stub"), []byte(`#!/bin/sh
-echo "eridian $*" >>"$CALLS"
-if [ "$1" = config ]; then echo '{"roles":["agent"]}'; exit 0; fi
-while [ $# -gt 0 ]; do
-	if [ "$1" = --token-file ]; then cp "$2" "$TOKEN_SEEN"; fi
-	shift
-done
-echo "Node key fingerprint: sha256:0000000000000000000000000000000000000000000000000000000000000000"
-exit "${ENROLL_EXIT:-0}"
-`), 0o755); err != nil {
+	h.stub("ssh-keygen", `echo "256 SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA root@host (ED25519)"`)
+	if err := os.WriteFile(filepath.Join(h.sshDir, "ssh_host_ed25519_key.pub"), []byte("ssh-ed25519 AAAA host\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	return h
@@ -75,193 +97,164 @@ func (h *linuxHost) stub(name, body string) {
 	}
 }
 
-func (h *linuxHost) preinstall() {
-	b, _ := os.ReadFile(filepath.Join(h.dir, "eridian-stub"))
-	if err := os.WriteFile(h.bin, b, 0o755); err != nil {
-		h.t.Fatal(err)
-	}
-}
-
-// run renders and runs the script; it returns the exit code and the calls
-// the stubs recorded.
-func (h *linuxHost) run(b cloud.Bootstrap, env ...string) (int, string) {
+// run renders and runs the script; it returns the exit code.
+func (h *linuxHost) run(b cloud.Bootstrap) int {
 	h.t.Helper()
 	script, err := cloud.LinuxUserData(b)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	conf := filepath.Join(h.dir, "etc", "eridian.json")
-	script = strings.NewReplacer("'/usr/bin/eridian'", "'"+h.bin+"'", "'/etc/eridian/eridian.json'", "'"+conf+"'",
-		"'"+cloud.LinuxBootstrapLog+"'", "'"+filepath.Join(h.dir, "bootstrap.log")+"'").Replace(script)
+	script = strings.NewReplacer("/etc/sudoers.d/", filepath.Join(h.dir, "sudoers.d")+"/", "/etc/ssh/", h.sshDir+"/",
+		"/dev/ttyS0", filepath.Join(h.dir, "console"), "/dev/ttyAMA0", filepath.Join(h.dir, "nope", "x"), "/dev/console", filepath.Join(h.dir, "nope", "y"),
+		cloud.LinuxBootstrapLog, filepath.Join(h.dir, "bootstrap.log")).Replace(script)
+	if err := os.WriteFile(filepath.Join(h.dir, "console"), nil, 0o644); err != nil {
+		h.t.Fatal(err)
+	}
 	path := filepath.Join(h.dir, "user-data.sh")
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		h.t.Fatal(err)
 	}
 	cmd := exec.Command(filepath.Join(h.stubs, "sh"), path)
-	cmd.Env = append([]string{"PATH=" + h.stubs, "CALLS=" + h.log, "TOKEN_SEEN=" + filepath.Join(h.dir, "token-seen"),
-		"ERIDIAN_STUB=" + filepath.Join(h.dir, "eridian-stub"), "ERIDIAN_BIN=" + h.bin}, env...)
+	cmd.Env = []string{"PATH=" + h.stubs, "CALLS=" + h.log, "HOME_DIR=" + h.home}
 	err = cmd.Run()
-	code := 0
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
-		code = ee.ExitCode()
+		return ee.ExitCode()
 	} else if err != nil {
 		h.t.Fatal(err)
 	}
-	calls, _ := os.ReadFile(h.log)
-	return code, string(calls)
+	return 0
 }
 
-func (h *linuxHost) bootLog() string {
-	b, _ := os.ReadFile(filepath.Join(h.dir, "bootstrap.log"))
+func (h *linuxHost) read(rel string) string {
+	b, _ := os.ReadFile(filepath.Join(h.dir, rel))
 	return string(b)
 }
 
-func TestLinuxBootstrapPreinstalledImage(t *testing.T) {
-	h := newLinuxHost(t)
-	h.preinstall()
-	code, calls := h.run(bootstrap())
-	if code != 0 {
-		t.Fatalf("exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
-	}
-	conf := filepath.Join(h.dir, "etc", "eridian.json")
-	for _, want := range []string{
-		"eridian config example --role agent,edge --controller-url https://ctl.example.internal:7404",
-		"eridian enroll --config " + conf + " --token-file /tmp/eridian-bootstrap.",
-		" --name use-cloud-01",
-		"systemctl enable eridian.service", "systemctl restart eridian.service",
-	} {
-		if !strings.Contains(calls, want) {
-			t.Fatalf("missing %q in calls:\n%s", want, calls)
-		}
-	}
-	if strings.Contains(calls, "dpkg") || strings.Contains(calls, "curl") {
-		t.Fatalf("preinstalled image downloaded a package:\n%s", calls)
-	}
-	if seen, _ := os.ReadFile(filepath.Join(h.dir, "token-seen")); strings.TrimSpace(string(seen)) != bootToken {
-		t.Fatalf("token file held %q", seen)
-	}
-	if _, err := os.Stat(conf); err != nil {
-		t.Fatalf("configuration not written: %v", err)
-	}
-	if strings.Contains(h.bootLog()+calls, bootToken) {
-		t.Fatal("token appeared in the log or on a command line")
-	}
-	// The private token directory is gone.
-	for _, line := range strings.Split(calls, "\n") {
-		if i := strings.Index(line, "--token-file "); i >= 0 {
-			tok := strings.Fields(line[i+len("--token-file "):])[0]
-			if _, err := os.Stat(filepath.Dir(tok)); !os.IsNotExist(err) {
-				t.Fatalf("token dir %s left behind", filepath.Dir(tok))
-			}
-		}
-	}
-}
-
-func TestLinuxBootstrapInstallsVerifiedPackage(t *testing.T) {
-	content := "eridian-package-bytes"
-	sum := sha256.Sum256([]byte(content))
-	pkg := cloud.Package{OS: "linux", Arch: goArch(t), Format: "deb", URL: "https://pkg.example.internal/eridian_1.0_" + goArch(t) + ".deb", SHA256: hex.EncodeToString(sum[:])}
-	h := newLinuxHost(t)
-	code, calls := h.run(bootstrap(pkg), "PKG_CONTENT="+content)
-	if code != 0 || !strings.Contains(calls, "curl "+pkg.URL) || !strings.Contains(calls, "roles=agent,edge url=https://ctl.example.internal:7404 nostart=1") ||
-		!strings.Contains(calls, "eridian enroll") {
-		t.Fatalf("exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
-	}
-
-	// A tampered download is refused before installing or enrolling.
-	h = newLinuxHost(t)
-	code, calls = h.run(bootstrap(pkg), "PKG_CONTENT=tampered")
-	if code != 65 || strings.Contains(calls, "dpkg") || strings.Contains(calls, "enroll") || !strings.Contains(h.bootLog(), "checksum mismatch") {
-		t.Fatalf("tampered: exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
-	}
-
-	// No Eridian and no matching package: fail clearly.
-	h = newLinuxHost(t)
-	code, _ = h.run(bootstrap())
-	if code != 65 || !strings.Contains(h.bootLog(), "controller.cloud.packages has no linux") {
-		t.Fatalf("no package: exit %d\nlog:\n%s", code, h.bootLog())
-	}
-
-	// A failed enroll exits 66 and still removes the token.
-	h = newLinuxHost(t)
-	h.preinstall()
-	code, calls = h.run(bootstrap(), "ENROLL_EXIT=1")
-	if code != 66 || strings.Contains(calls, "systemctl restart") {
-		t.Fatalf("enroll failure: exit %d\ncalls:\n%s", code, calls)
-	}
-}
-
-func goArch(t *testing.T) string {
-	switch runtime.GOARCH {
-	case "amd64", "arm64":
-		return runtime.GOARCH
-	}
-	t.Skipf("unsupported arch %s", runtime.GOARCH)
-	return ""
-}
-
-func TestWindowsBootstrapScript(t *testing.T) {
-	pkg := cloud.Package{OS: "windows", Arch: "amd64", Format: "msi", URL: "https://pkg.example.internal/eridian.msi", SHA256: strings.Repeat("ab", 32)}
-	ud, err := cloud.WindowsUserData(bootstrap(pkg, cloud.Package{OS: "linux", Arch: "amd64", Format: "deb", URL: "https://pkg.example.internal/m.deb", SHA256: strings.Repeat("cd", 32)}))
+// TestLinuxBootstrapOnlyLetsTheControllerIn (card PD2): the first-boot
+// script creates the bootstrap user with the one-time key accepted only
+// from the controller's egress addresses, gives it sudo, prints the SSH
+// host key fingerprints between the markers on the serial console, and
+// downloads nothing and contacts nothing.
+func TestLinuxBootstrapOnlyLetsTheControllerIn(t *testing.T) {
+	b := bootstrap(t)
+	script, err := cloud.LinuxUserData(b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"<powershell>\n", "</powershell>\n", "$url = 'https://ctl.example.internal:7404'", "$roles = 'agent,edge'",
-		"$pkgs['amd64'] = @('https://pkg.example.internal/eridian.msi', '" + strings.Repeat("ab", 32) + "')",
-		"[IO.File]::WriteAllText($tok, '" + bootToken + "')", "'START_SERVICE=0'", "'--token-file', $tok", "Remove-Item -Recurse -Force -LiteralPath $dir"} {
-		if !strings.Contains(ud, want) {
-			t.Fatalf("missing %q in:\n%s", want, ud)
+	for _, f := range forbidden {
+		if strings.Contains(script, f) {
+			t.Errorf("linux first-boot script contains %q", f)
 		}
 	}
-	if strings.Count(ud, bootToken) != 1 || strings.Contains(ud, "m.deb") {
-		t.Fatalf("windows script:\n%s", ud)
+	h := newLinuxHost(t)
+	if code := h.run(b); code != 0 {
+		t.Fatalf("script exited %d; log:\n%s", code, h.read("bootstrap.log"))
+	}
+	keys := h.read("home/.ssh/authorized_keys")
+	want := `from="198.51.100.7/32,2001:db8::7/128",no-agent-forwarding,no-port-forwarding,no-X11-forwarding ` + b.SSHAuthorizedKey
+	if strings.TrimSpace(keys) != want {
+		t.Fatalf("authorized_keys:\n%s\nwant\n%s", keys, want)
+	}
+	if s := h.read("sudoers.d/eridian-bootstrap"); strings.TrimSpace(s) != "eridian-bootstrap ALL=(root) NOPASSWD: ALL" {
+		t.Fatalf("sudoers: %q", s)
+	}
+	console := h.read("console")
+	if got := cloud.ParseHostKeys(console); len(got) != 1 || got[0] != "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" {
+		t.Fatalf("console host keys %v from %q", got, console)
+	}
+	calls := h.read("calls.log")
+	if !strings.Contains(calls, "useradd -m -s /bin/sh eridian-bootstrap") || !strings.Contains(calls, "systemctl enable --now ssh") {
+		t.Fatalf("calls:\n%s", calls)
+	}
+	if !strings.Contains(h.read("bootstrap.log"), "waiting for the controller to connect") {
+		t.Fatalf("log: %s", h.read("bootstrap.log"))
 	}
 }
 
-func TestBootstrapRejectsUnsafeInput(t *testing.T) {
+// TestWindowsBootstrapListenerAndCredential: the Windows script creates
+// the local administrator with the password, imports the controller-made
+// key and certificate (exact .NET RSAParameters lengths), opens WinRM
+// HTTPS 5986 to the egress addresses only and downloads nothing.
+func TestWindowsBootstrapListenerAndCredential(t *testing.T) {
+	b := bootstrap(t)
+	ud, err := cloud.WindowsUserData(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(ud, "<powershell>\n") || !strings.HasSuffix(ud, "</powershell>\n") {
+		t.Fatalf("not wrapped for EC2Launch: %.60q", ud)
+	}
+	for _, f := range forbidden {
+		if strings.Contains(ud, f) {
+			t.Errorf("windows first-boot script contains %q", f)
+		}
+	}
+	for _, want := range []string{"$user = 'eridian-bootstrap'", "$pass = '" + b.WinRMPassword + "'",
+		"$sources = @('198.51.100.7/32', '2001:db8::7/128')", "-LocalPort 5986 -RemoteAddress $sources",
+		"-Transport HTTPS", "Auth\\Basic -Value $true", "UseMachineKeyStore", "$cer = '" + base64.StdEncoding.EncodeToString(b.WinRMCert) + "'"} {
+		if !strings.Contains(ud, want) {
+			t.Errorf("windows script lacks %q", want)
+		}
+	}
+	field := func(name string) []byte {
+		m := regexp.MustCompile(name + ` = '([A-Za-z0-9+/=]+)'`).FindStringSubmatch(ud)
+		if m == nil {
+			t.Fatalf("no %s", name)
+		}
+		v, _ := base64.StdEncoding.DecodeString(m[1])
+		return v
+	}
+	n := len(b.WinRMKey.N.Bytes())
+	if mod := field("Modulus"); new(big.Int).SetBytes(mod).Cmp(b.WinRMKey.N) != 0 || len(field("D")) != n || len(field("P")) != n/2 ||
+		len(field("InverseQ")) != n/2 || len(field("DQ")) != n/2 {
+		t.Fatal("RSA parameters have the wrong values or lengths")
+	}
+	if len(ud) > 16<<10 {
+		t.Fatalf("windows user data is %d bytes, above the 16 KiB AWS limit", len(ud))
+	}
+}
+
+// TestBootstrapRefusesBadInput: nothing unknown or unquotable reaches a
+// script, and no script is made without the egress addresses.
+func TestBootstrapRefusesBadInput(t *testing.T) {
 	cases := map[string]func(b *cloud.Bootstrap){
-		"http callback":      func(b *cloud.Bootstrap) { b.CallbackURL = "http://ctl.example:7404" },
-		"quote in callback":  func(b *cloud.Bootstrap) { b.CallbackURL = "https://ctl.example:7404/'$(id)'" },
-		"token with newline": func(b *cloud.Bootstrap) { b.Token = bootToken + "\nERIDIAN_TOKEN_EOF\nreboot" },
-		"controller role":    func(b *cloud.Bootstrap) { b.Roles = []apiv1.Role{apiv1.RoleController} },
-		"odd node name":      func(b *cloud.Bootstrap) { b.NodeName = "a'; reboot; '" },
-		"bad package": func(b *cloud.Bootstrap) {
-			b.Packages = []cloud.Package{{OS: "linux", Arch: "amd64", Format: "deb", URL: "https://x/'a.deb", SHA256: strings.Repeat("ab", 32)}}
-		},
+		"no egress":         func(b *cloud.Bootstrap) { b.Sources = nil },
+		"bad egress":        func(b *cloud.Bootstrap) { b.Sources = []string{"0.0.0.0/0"} },
+		"quote in name":     func(b *cloud.Bootstrap) { b.NodeName = "x'; rm -rf /" },
+		"controller role":   func(b *cloud.Bootstrap) { b.Roles = []apiv1.Role{apiv1.RoleController} },
+		"key with options":  func(b *cloud.Bootstrap) { b.SSHAuthorizedKey = `command="sh" ` + b.SSHAuthorizedKey },
+		"key with newline":  func(b *cloud.Bootstrap) { b.SSHAuthorizedKey += "\nssh-ed25519 AAAA evil" },
+		"password quote":    func(b *cloud.Bootstrap) { b.WinRMPassword = "abc'defghijklmnopq" },
+		"no certificate":    func(b *cloud.Bootstrap) { b.WinRMCert = nil },
+		"user with a space": func(b *cloud.Bootstrap) { b.SSHUser, b.WinRMUser = "bad user", "bad user" },
 	}
 	for name, mut := range cases {
-		b := bootstrap()
+		b := bootstrap(t)
 		mut(&b)
-		if _, err := cloud.LinuxUserData(b); !cloud.IsPermanent(err) {
-			t.Fatalf("%s: linux accepted (%v)", name, err)
+		_, lerr := cloud.LinuxUserData(b)
+		_, werr := cloud.WindowsUserData(b)
+		if !cloud.IsPermanent(lerr) && !cloud.IsPermanent(werr) {
+			t.Errorf("%s: accepted (linux %v, windows %v)", name, lerr, werr)
 		}
-		if _, err := cloud.WindowsUserData(b); !cloud.IsPermanent(err) {
-			t.Fatalf("%s: windows accepted (%v)", name, err)
-		}
+	}
+	b := bootstrap(t)
+	b.Sources = nil
+	if _, err := cloud.LinuxUserData(b); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+		t.Fatalf("no egress: %v", err)
 	}
 }
 
-// A host that already has a configuration keeps using it: no new file is
-// written and the node enrolls against that path.
-func TestLinuxBootstrapKeepsExistingConfiguration(t *testing.T) {
-	h := newLinuxHost(t)
-	h.preinstall()
-	conf := filepath.Join(h.dir, "etc", "eridian.json")
-	if err := os.MkdirAll(filepath.Dir(conf), 0o755); err != nil {
-		t.Fatal(err)
+// TestParseHostKeys reads the last complete marker block of console
+// output and ignores junk inside it.
+func TestParseHostKeys(t *testing.T) {
+	k1, k2 := "SHA256:"+strings.Repeat("a", 43), "SHA256:"+strings.Repeat("B", 43)
+	console := "boot\n" + cloud.HostKeysBegin + "\r\n" + k1 + "\r\nnot a key\n" + cloud.HostKeysEnd + "\nlater\n" +
+		cloud.HostKeysBegin + "\n" + k2 + "\n" + k1 + "\n" + cloud.HostKeysEnd + "\n" + cloud.HostKeysBegin + "\n" + "SHA256:partial"
+	if got := cloud.ParseHostKeys(console); len(got) != 2 || got[0] != k2 || got[1] != k1 {
+		t.Fatalf("host keys %v", got)
 	}
-	if err := os.WriteFile(conf, []byte(`{"roles":["agent"]}`), 0o640); err != nil {
-		t.Fatal(err)
-	}
-	code, calls := h.run(bootstrap())
-	if code != 0 {
-		t.Fatalf("exit %d\ncalls:\n%s\nlog:\n%s", code, calls, h.bootLog())
-	}
-	if strings.Contains(calls, "config example") || !strings.Contains(calls, "eridian enroll --config "+conf) {
-		t.Fatalf("existing configuration not used:\n%s", calls)
-	}
-	if b, err := os.ReadFile(conf); err != nil || string(b) != `{"roles":["agent"]}` {
-		t.Fatalf("configuration rewritten: %q %v", b, err)
+	if got := cloud.ParseHostKeys("no markers yet"); got != nil {
+		t.Fatalf("host keys without markers %v", got)
 	}
 }

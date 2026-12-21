@@ -2,9 +2,11 @@
 // authority for tests (card 27): no public CA, DNS or network access.
 // It supports accounts, orders, http-01 authorizations — validated by
 // fetching the key authorization through Fetch, as a real CA would from
-// the edge's port 80 — finalize and certificate download. JWS signatures
-// are not verified; the account key thumbprint is, through the key
-// authorization.
+// the edge's port 80 —, dns-01 authorizations and wildcard identifiers
+// (card PD5) — validated by looking up the _acme-challenge TXT record
+// through LookupTXT, as a real CA asks the zone's nameservers — finalize
+// and certificate download. JWS signatures are not verified; the account
+// key thumbprint is, through the key authorization.
 package acmetest
 
 import (
@@ -12,19 +14,21 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 )
 
@@ -35,8 +39,16 @@ type CA struct {
 	DER  []byte
 }
 
+// TB is what the CA needs of a test (testing.TB satisfies it; browser
+// fixtures supply their own).
+type TB interface {
+	Helper()
+	Fatal(args ...any)
+	Cleanup(func())
+}
+
 // NewCA returns a CA named cn, valid for ten years.
-func NewCA(t testing.TB, cn string) *CA {
+func NewCA(t TB, cn string) *CA {
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn}, IsCA: true,
@@ -57,7 +69,7 @@ func (ca *CA) Pool() *x509.CertPool {
 }
 
 // Issue signs a server leaf for pub covering dns, valid from nb for life.
-func (ca *CA) Issue(t testing.TB, pub any, nb time.Time, life time.Duration, dns ...string) []byte {
+func (ca *CA) Issue(t TB, pub any, nb time.Time, life time.Duration, dns ...string) []byte {
 	t.Helper()
 	sn, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
 	tmpl := &x509.Certificate{SerialNumber: sn, Subject: pkix.Name{CommonName: dns[0]}, DNSNames: dns,
@@ -70,7 +82,7 @@ func (ca *CA) Issue(t testing.TB, pub any, nb time.Time, life time.Duration, dns
 }
 
 // Pair returns a PEM chain (leaf, CA) and PKCS#8 key PEM for dns.
-func (ca *CA) Pair(t testing.TB, nb time.Time, life time.Duration, dns ...string) (string, string) {
+func (ca *CA) Pair(t TB, nb time.Time, life time.Duration, dns ...string) (string, string) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der := ca.Issue(t, &key.PublicKey, nb, life, dns...)
 	kd, _ := x509.MarshalPKCS8PrivateKey(key)
@@ -81,11 +93,13 @@ func (ca *CA) Pair(t testing.TB, nb time.Time, life time.Duration, dns ...string
 
 // Server is the fake ACME server.
 type Server struct {
-	t   testing.TB
+	t   TB
 	srv *httptest.Server
 	CA  *CA
 	// Fetch GETs http://<domain><path> (the edge) and returns the body.
 	Fetch func(domain, path string) (string, error)
+	// LookupTXT returns the TXT values at a name (the zone's nameservers).
+	LookupTXT func(name string) ([]string, error)
 
 	mu       sync.Mutex
 	n        int
@@ -101,6 +115,8 @@ type Server struct {
 	Orders int
 	// Lifetime of issued certificates (default 90 days).
 	Lifetime time.Duration
+	// validations counts successful validations by challenge type.
+	validations map[string]int
 }
 
 type order struct {
@@ -110,14 +126,37 @@ type order struct {
 
 type authz struct {
 	ID, Domain, Token, Status, Kid string
+	Wildcard                       bool
 	Order                          *order
 }
 
 // New starts a server (closed at test cleanup).
-func New(t testing.TB) *Server {
+func New(t TB) *Server { return NewOn(t, "") }
+
+// NewOn starts a server listening on addr (host:port; empty: a loopback
+// port), over TLS with cert when one is given (a non-loopback ACME
+// directory must be https). The PD6 private-controller lab serves it on
+// its public network.
+func NewOn(t TB, addr string, cert ...tls.Certificate) *Server {
 	f := &Server{t: t, CA: NewCA(t, "Fake ACME CA"), thumbs: map[string]string{}, orders: map[string]*order{},
-		authzs: map[string]*authz{}, certs: map[string][]byte{}, Lifetime: 90 * 24 * time.Hour}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+		authzs: map[string]*authz{}, certs: map[string][]byte{}, Lifetime: 90 * 24 * time.Hour, validations: map[string]int{}}
+	if addr == "" {
+		f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	} else {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.srv = httptest.NewUnstartedServer(http.HandlerFunc(f.serve))
+		f.srv.Listener.Close()
+		f.srv.Listener = ln
+		if len(cert) > 0 {
+			f.srv.TLS = &tls.Config{Certificates: cert, MinVersion: tls.VersionTLS12}
+			f.srv.StartTLS()
+		} else {
+			f.srv.Start()
+		}
+	}
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -127,6 +166,14 @@ func (f *Server) URL() string { return f.srv.URL + "/directory" }
 
 // Count returns the number of orders so far.
 func (f *Server) Count() int { f.mu.Lock(); defer f.mu.Unlock(); return f.Orders }
+
+// Validated returns how many authorizations were validated with typ
+// (http-01, dns-01).
+func (f *Server) Validated(typ string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.validations[typ]
+}
 
 // Set changes the failure switches.
 func (f *Server) Set(failValidate, failFinalize bool) {
@@ -169,14 +216,61 @@ func (f *Server) orderJSON(o *order) map[string]any {
 	return m
 }
 
-func (f *Server) authzJSON(a *authz) map[string]any {
-	ch := map[string]any{"type": "http-01", "url": f.srv.URL + "/chal/" + a.ID, "token": a.Token, "status": a.Status}
+// challenges are an authorization's challenge objects: http-01 and
+// dns-01, or only dns-01 for a wildcard (RFC 8555 section 7.1.3).
+func (f *Server) challenges(a *authz) []map[string]any {
+	http01 := map[string]any{"type": "http-01", "url": f.srv.URL + "/chal/" + a.ID, "token": a.Token, "status": a.Status}
+	dns01 := map[string]any{"type": "dns-01", "url": f.srv.URL + "/chal/dns-" + a.ID, "token": a.Token, "status": a.Status}
 	if a.Status == "invalid" {
-		ch["error"] = map[string]any{"type": "urn:ietf:params:acme:error:unauthorized", "detail": "key authorization mismatch: got " + f.lastBody}
+		e := map[string]any{"type": "urn:ietf:params:acme:error:unauthorized", "detail": "challenge validation failed: got " + f.lastBody}
+		http01["error"], dns01["error"] = e, e
 	}
-	return map[string]any{"status": a.Status, "identifier": map[string]string{"type": "dns", "value": a.Domain},
-		"challenges": []any{ch, map[string]any{"type": "dns-01", "url": f.srv.URL + "/chal/dns-" + a.ID, "token": a.Token, "status": "pending"}},
-		"expires":    time.Now().Add(time.Hour).Format(time.RFC3339)}
+	if a.Wildcard {
+		return []map[string]any{dns01}
+	}
+	return []map[string]any{http01, dns01}
+}
+
+func (f *Server) authzJSON(a *authz) map[string]any {
+	var chals []any
+	for _, c := range f.challenges(a) {
+		chals = append(chals, c)
+	}
+	return map[string]any{"status": a.Status, "identifier": map[string]string{"type": "dns", "value": a.Domain}, "wildcard": a.Wildcard,
+		"challenges": chals, "expires": time.Now().Add(time.Hour).Format(time.RFC3339)}
+}
+
+// validate checks a pending authorization over typ, outside f.mu.
+func (f *Server) validate(a *authz, typ string) {
+	want, fail := a.Token+"."+f.thumbs[a.Kid], f.FailValidate
+	f.mu.Unlock()
+	var got string
+	var err error
+	if typ == "dns-01" {
+		sum := sha256.Sum256([]byte(want))
+		want = b64(sum[:])
+		var vals []string
+		if f.LookupTXT == nil {
+			err = errors.New("no DNS")
+		} else if vals, err = f.LookupTXT("_acme-challenge." + a.Domain); err == nil {
+			got = strings.Join(vals, ",")
+			for _, v := range vals {
+				if v == want {
+					got = v
+				}
+			}
+		}
+	} else {
+		got, err = f.Fetch(a.Domain, "/.well-known/acme-challenge/"+a.Token)
+	}
+	f.mu.Lock()
+	f.lastBody = got
+	if err != nil || got != want || fail {
+		a.Status, a.Order.Status = "invalid", "invalid"
+		return
+	}
+	a.Status = "valid"
+	f.validations[typ]++
 }
 
 func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
@@ -244,8 +338,8 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		f.Orders++
 		o := &order{ID: fmt.Sprint(f.n), Status: "pending"}
 		for i, id := range req.Identifiers {
-			a := &authz{ID: fmt.Sprintf("%d-%d", f.n, i), Domain: id.Value, Status: "pending", Kid: kid, Order: o,
-				Token: b64([]byte(fmt.Sprintf("token-%d-%d-%s", f.n, i, strings.Repeat("x", 16))))}
+			a := &authz{ID: fmt.Sprintf("%d-%d", f.n, i), Domain: strings.TrimPrefix(id.Value, "*."), Wildcard: strings.HasPrefix(id.Value, "*."),
+				Status: "pending", Kid: kid, Order: o, Token: b64([]byte(fmt.Sprintf("token-%d-%d-%s", f.n, i, strings.Repeat("x", 16))))}
 			f.authzs[a.ID] = a
 			o.Domains, o.Authz = append(o.Domains, id.Value), append(o.Authz, a.ID)
 		}
@@ -259,25 +353,25 @@ func (f *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.reply(w, 200, "", f.authzJSON(a))
 	case "chal":
-		a := f.authzs[parts[1]]
-		if a == nil {
+		id, isDNS := strings.CutPrefix(parts[1], "dns-")
+		a := f.authzs[id]
+		if a == nil || (a.Wildcard && !isDNS) {
 			f.problem(w, 404, "malformed", "no such challenge")
 			return
 		}
+		typ := "http-01"
+		if isDNS {
+			typ = "dns-01"
+		}
 		if a.Status == "pending" {
-			want, fail := a.Token+"."+f.thumbs[a.Kid], f.FailValidate
-			f.mu.Unlock()
-			got, err := f.Fetch(a.Domain, "/.well-known/acme-challenge/"+a.Token)
-			f.mu.Lock()
-			f.lastBody = got
-			if err != nil || got != want || fail {
-				a.Status, a.Order.Status = "invalid", "invalid"
-			} else {
-				a.Status = "valid"
-			}
+			f.validate(a, typ)
 		}
 		w.Header().Add("Link", fmt.Sprintf(`<%s/authz/%s>;rel="up"`, f.srv.URL, a.ID))
-		f.reply(w, 200, "", f.authzJSON(a)["challenges"].([]any)[0])
+		for _, c := range f.challenges(a) {
+			if c["type"] == typ {
+				f.reply(w, 200, "", c)
+			}
+		}
 	case "finalize":
 		o := f.orders[parts[1]]
 		if o == nil {

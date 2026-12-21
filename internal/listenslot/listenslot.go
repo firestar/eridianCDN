@@ -118,6 +118,10 @@ type Slot struct {
 	Log   *slog.Logger
 	// BindTimeout bounds how long Add waits for the bind (default 10s).
 	BindTimeout time.Duration
+	// Idle lets Run start without an address (""): the slot binds
+	// nothing until Add (card PD3 gap 2: a lookup's peer listener enabled
+	// from the console).
+	Idle bool
 
 	mu      sync.Mutex
 	base    context.Context
@@ -159,15 +163,18 @@ func (s *Slot) Started() <-chan struct{} {
 }
 
 // Run binds addr (the primary address) and serves until ctx ends or the
-// primary address fails; then every address is closed.
+// primary address fails; then every address is closed. An Idle slot
+// with no address binds nothing until Add.
 func (s *Slot) Run(ctx context.Context, addr string) error {
 	s.mu.Lock()
 	s.initLocked()
 	s.base = ctx
 	s.primary = addr
 	s.mu.Unlock()
-	if _, err := s.Add(addr); err != nil {
-		return err
+	if addr != "" || !s.Idle {
+		if _, err := s.Add(addr); err != nil {
+			return err
+		}
 	}
 	s.mu.Lock()
 	close(s.started)

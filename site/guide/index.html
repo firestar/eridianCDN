@@ -56,7 +56,7 @@
 <li><strong>Node hosts:</strong> Linux amd64/arm64, or Windows x64 through the Windows installer.</li>
 <li><strong>To build from source:</strong> Go with toolchain <code>go1.26.5</code> (it is pinned in <code>go.mod</code>; with Go 1.21 or later the <code>go</code> command fetches it). Node.js and npm are needed only to rebuild the console, which is already built into the binary.</li>
 <li><strong>Not needed:</strong> Docker, a Node runtime on servers, an external database or a message broker.</li>
-<li><strong>Network:</strong> nodes dial the controller on 7404 (mutual TLS). Agents in the same share reach each other on 7401. Clients reach lookups on 7402 and edges on 7403. Operators reach the console on 7400, which listens on loopback by default. The full table is in the <a href="reference.html#ports">reference</a>.</li>
+<li><strong>Network:</strong> the controller can stay private: nothing needs to connect into it. LAN nodes may dial it on 7404 (mutual TLS); cloud and other-site servers run a control listener on 7405 that the controller dials. Agents in the same share reach each other on 7401. Clients reach lookups on 7402 and edges on 7403. Operators reach the console on 7400, which listens on loopback by default. The full table is in the <a href="reference.html#ports">reference</a>.</li>
 <li><strong>Disk:</strong> enough for the share plus retained versions (10 versions for 14 days by default) and 256 MiB of headroom, which replication always leaves free.</li>
 </ul>
 <p class="small muted" data-src="go.mod|toolchain go1.26.5">Source: <code>go.mod</code>, <code>docs/operator-guide.md</code> §1, §3, §6.</p>

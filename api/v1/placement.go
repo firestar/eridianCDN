@@ -166,7 +166,26 @@ type SharePlacementStatus struct {
 	Surplus           int64           `json:"surplus"`
 	Zones             []PlacementZone `json:"zones"`
 	GeneratedAt       time.Time       `json:"generated_at"`
+	// LinkWarnings name sending and receiving members that cannot
+	// connect in either direction (card PD3: private networks dial out
+	// only), at most MaxPlacementLinkWarnings; LinkWarningsTotal counts
+	// them all.
+	LinkWarnings      []PlacementLinkWarning `json:"link_warnings,omitempty"`
+	LinkWarningsTotal int                    `json:"link_warnings_total,omitempty"`
 }
+
+// PlacementLinkWarning is one receiving member that cannot pull from a
+// sending member: neither can dial the other.
+type PlacementLinkWarning struct {
+	FromNodeID string `json:"from_node_id"`
+	FromName   string `json:"from_name,omitempty"`
+	ToNodeID   string `json:"to_node_id"`
+	ToName     string `json:"to_name,omitempty"`
+	Reason     string `json:"reason"`
+}
+
+// MaxPlacementLinkWarnings bounds SharePlacementStatus.link_warnings.
+const MaxPlacementLinkWarnings = 100
 
 // PlacementPlanRequest asks for the placement status a policy would have,
 // without changing the share (eridian.placement_plan_request/v1). Nil

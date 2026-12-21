@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -32,7 +33,9 @@ type fakeWinRM struct {
 	pin     string
 	user    string
 	pass    string
-	ctlURL  string
+	reach   *fakeReach
+	caPin   string
+	control string // CONTROL_LISTEN the MSI was given
 	nodeDir string
 
 	mu       sync.Mutex
@@ -56,7 +59,7 @@ type fakeCmd struct {
 func newFakeWinRM(t *testing.T, f *fixture) *fakeWinRM {
 	t.Helper()
 	w := &fakeWinRM{
-		t: t, user: "Administrator", pass: "correct horse battery", ctlURL: f.url, nodeDir: filepath.Join(f.dir, "win-node"),
+		t: t, user: "Administrator", pass: "correct horse battery", reach: f.reach, caPin: f.caPin, nodeDir: filepath.Join(f.dir, "win-node"),
 		shells: map[string]bool{}, cmds: map[string]*fakeCmd{}, files: map[string][]byte{}, dirs: map[string]bool{},
 	}
 	w.srv = httptest.NewTLSServer(http.HandlerFunc(w.serve))
@@ -166,9 +169,8 @@ func (w *fakeWinRM) serve(rw http.ResponseWriter, r *http.Request) {
 var (
 	psOpenRe    = regexp.MustCompile(`\[IO\.File\]::Open\('((?:[^']|'')*)'`)
 	psLiteralRe = regexp.MustCompile(`-LiteralPath '((?:[^']|'')*)'`)
-	psTokenRe   = regexp.MustCompile(`'--token-file', '((?:[^']|'')*)'`)
-	psNameRe    = regexp.MustCompile(`'--name', '((?:[^']|'')*)'`)
-	psURLRe     = regexp.MustCompile(`'CONTROLLER_URL=((?:[^']|'')*)'`)
+	psControlRe = regexp.MustCompile(`'CONTROL_LISTEN=((?:[^']|'')*)'`)
+	psCARe      = regexp.MustCompile(`'CONTROLLER_CA=((?:[^']|'')*)'`)
 	psMsiRe     = regexp.MustCompile(`'/i', '"((?:[^']|'')*)"'`)
 )
 
@@ -225,21 +227,25 @@ func (w *fakeWinRM) run(ctx context.Context, c *fakeCmd) (string, string, int) {
 		if _, ok := w.files[msi]; !ok {
 			return "", "msiexec failed with 1619", exitInstallFailed
 		}
-		tokPath := psUnq(psTokenRe.FindStringSubmatch(sc)[1])
-		token := string(w.files[tokPath])
-		delete(w.files, tokPath)
-		url := psUnq(psURLRe.FindStringSubmatch(sc)[1])
-		name := ""
-		if m := psNameRe.FindStringSubmatch(sc); m != nil {
-			name = psUnq(m[1])
+		if strings.Contains(sc, "CONTROLLER_URL") || strings.Contains(sc, "token") {
+			return "", "the install must not carry a controller URL or token", 2
 		}
-		cl := enroll.NewClient(w.nodeDir, url, nil)
-		e, err := cl.Enroll(ctx, token, nodeInfoNamed("win-host", name, apiv1.Platform{OS: "windows", Arch: "amd64"}))
+		control := psUnq(psControlRe.FindStringSubmatch(sc)[1])
+		ca := psUnq(psCARe.FindStringSubmatch(sc)[1])
+		w.control = control
+		if ca != w.caPin {
+			return "", "wrong controller CA " + ca, exitEnrollFailed
+		}
+		cl := enroll.NewClient(w.nodeDir, "", nil)
+		fp, err := cl.EnsureKey()
 		if err != nil {
-			return "eridian enroll: " + err.Error(), "", exitEnrollFailed
+			return "", err.Error(), exitEnrollFailed
 		}
-		w.enrolled = e.Fingerprint
-		return "Enrolled as " + e.NodeID + "\r\nNode key fingerprint: " + e.Fingerprint + "\r\n", "", 0
+		host, _, _ := net.SplitHostPort(w.addr)
+		_, port, _ := net.SplitHostPort(control)
+		w.reach.listen(net.JoinHostPort(host, port), w.nodeDir, nodeInfo("win-host", apiv1.Platform{OS: "windows", Arch: "amd64"}))
+		w.enrolled = fp
+		return "Node key fingerprint: " + fp + "\r\n", "", 0
 	}
 	return "", "unknown script", 1
 }

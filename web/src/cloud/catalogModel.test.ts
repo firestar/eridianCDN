@@ -150,6 +150,8 @@ describe("request form with a v2 region catalog", () => {
         siteId: "",
         groupIds: [],
         shares: [{ share_id: "share_1", role: "receive_only", path: "/srv/x" }],
+        approval: "manual",
+        openWeb: false,
       },
       shape,
     );

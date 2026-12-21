@@ -34,15 +34,18 @@ func isPermanent(err error) bool {
 
 // session is the input of one attempt for a driver.
 type session struct {
-	Target      *config.RemoteTarget
-	Cred        *config.RemoteCredential
-	Token       string // invitation token: never logged, never stored
-	Name        string // node name ("" = host name)
-	CallbackURL string
-	Roles       []apiv1.Role
-	Package     *signedPackage
-	Now         func() time.Time
-	Log         *slog.Logger
+	Target *config.RemoteTarget
+	Cred   *config.RemoteCredential
+	Token  string // invitation token (LAN agent push only): never logged, never stored
+	Name   string // node name ("" = host name)
+	// ControlListen and ControllerCA configure the installed node's
+	// control listener (ssh, winrm; card PD4).
+	ControlListen string
+	ControllerCA  string
+	Roles         []apiv1.Role
+	Package       *signedPackage
+	Now           func() time.Time
+	Log           *slog.Logger
 	// Progress reports a step; it fails once the enrollment was canceled.
 	Progress func(state apiv1.RemoteState, step string) error
 	// Verified records the host identity that matched the pin.
@@ -200,8 +203,10 @@ func (s *Service) finishFailed(ctx context.Context, id string, res attemptResult
 	}
 }
 
-// attempt runs one try: verify the package, issue a fresh invitation, let
-// the driver deliver it, then confirm the callback.
+// attempt runs one try: verify the package, install over SSH/WinRM, then
+// let the node enroll over a connection the controller opens to its
+// control listener (card PD4; ssh, winrm and remote agent targets), or
+// push a fresh invitation to a LAN agent; then confirm the identity.
 func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job store.Job) (res attemptResult) {
 	t, cred, ok, cerr := s.target(ctx, e.Target)
 	if !ok {
@@ -247,25 +252,47 @@ func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job sto
 		}
 	}
 
-	// A fresh single-use invitation per attempt; the previous one, if
-	// unused, is withdrawn first.
-	s.revokeInvitation(ctx, e.InvitationID)
-	inv, err := s.en.CreateInvitation(ctx, apiv1.Actor{Kind: apiv1.ActorUser, ID: e.CreatedBy}, apiv1.InvitationRequest{
-		Schema: apiv1.SchemaInvitationRequest, Label: "remote:" + t.Name, ExpiresIn: int64(invitationTTL / time.Second),
-	})
-	if err != nil {
-		return attemptResult{err: err}
+	// Card PD4: everything but a LAN agent push enrolls over a connection
+	// the controller opens; the controller is never dialed.
+	dialed := t.ControlAddress() != ""
+	rc := s.reachService()
+	if dialed && rc == nil {
+		return attemptResult{err: permanent(apiv1.NewError(apiv1.CodeFailedPrecondition,
+			"controller-dialed enrollment is not available on this controller"))}
 	}
-	if _, err := s.mutate(context.WithoutCancel(ctx), e.ID, systemActor, 0, "invitation issued", func(d *apiv1.RemoteEnrollment) error {
-		d.InvitationID = inv.ID
-		return nil
-	}); err != nil {
-		s.revokeInvitation(context.WithoutCancel(ctx), inv.ID)
-		return attemptResult{err: err}
+	// The previous attempt's invitation or reach enrollment, if unused,
+	// is withdrawn first.
+	s.revokeInvitation(ctx, e.InvitationID)
+	s.cancelReach(ctx, e.ReachEnrollmentID)
+
+	var inv apiv1.Invitation
+	caPin := ""
+	if dialed {
+		var err error
+		if caPin, err = s.en.CAPin(); err != nil {
+			return attemptResult{err: err}
+		}
+	} else {
+		// A fresh single-use invitation per attempt.
+		var err error
+		inv, err = s.en.CreateInvitation(ctx, apiv1.Actor{Kind: apiv1.ActorUser, ID: e.CreatedBy}, apiv1.InvitationRequest{
+			Schema: apiv1.SchemaInvitationRequest, Label: "remote:" + t.Name, ExpiresIn: int64(invitationTTL / time.Second),
+		})
+		if err != nil {
+			return attemptResult{err: err}
+		}
+		if _, err := s.mutate(context.WithoutCancel(ctx), e.ID, systemActor, 0, "invitation issued", func(d *apiv1.RemoteEnrollment) error {
+			d.InvitationID = inv.ID
+			return nil
+		}); err != nil {
+			s.revokeInvitation(context.WithoutCancel(ctx), inv.ID)
+			return attemptResult{err: err}
+		}
 	}
 
 	sess := &session{
-		Target: t, Cred: cred, Token: inv.Token, Name: e.Name, CallbackURL: live.CallbackURL,
+		Target: t, Cred: cred, Token: inv.Token, Name: e.Name,
+		ControlListen: ":" + t.ControlPort(), ControllerCA: caPin,
 		Roles: targetRoles(t), Package: pkg, Now: s.opts.Now, Log: log,
 		Progress: func(state apiv1.RemoteState, step string) error { return progress(state, step) },
 		Verified: func(hostKey string) {
@@ -275,7 +302,15 @@ func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job sto
 			}, apiv1.Event{Type: "remote_enroll.host_verified", Data: mustJSON(map[string]any{"host_key": hostKey})})
 		},
 	}
-	out, derr := s.drivers[t.Transport].run(ctx, sess)
+	var (
+		out  outcome
+		derr error
+	)
+	if !(dialed && t.Transport == apiv1.RemoteAgent) {
+		// Remote agents are preinstalled with a control listener: there
+		// is nothing to deliver, the controller dials them below.
+		out, derr = s.drivers[t.Transport].run(ctx, sess)
+	}
 	res.cleanup = out.Cleanup
 	if derr != nil {
 		log.Info("remote enrollment attempt failed", "err", derr)
@@ -284,24 +319,43 @@ func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job sto
 		}
 	}
 
-	// The host may have enrolled even if the driver saw an error (lost
-	// response, already-enrolled retry): the invitation tells.
 	nodeID := ""
-	if derr == nil {
-		if err := progress(apiv1.RemoteEnrolling, "waiting for the agent to call back"); err != nil {
+	var err error
+	switch {
+	case dialed && derr == nil:
+		// The node key to pin: the one the host printed over the
+		// verified SSH/WinRM session, or the remote agent's pinned key.
+		pin := out.Fingerprint
+		if t.Transport == apiv1.RemoteAgent {
+			pin = apiv1.NormalizeFingerprint(t.HostKey)
+		}
+		if pin == "" {
+			derr = apiv1.NewError(apiv1.CodeUnavailable, "the host did not report its node key after the install")
+			break
+		}
+		nodeID, err = s.dialEnroll(ctx, e, t, pin, progress)
+	case dialed:
+		// The driver failed before anything could enroll.
+	case derr == nil:
+		// LAN agent push: the agent enrolled through its controller_url.
+		if err := progress(apiv1.RemoteEnrolling, "waiting for the agent to enroll with its invitation"); err != nil {
 			s.revokeInvitation(context.WithoutCancel(ctx), inv.ID)
 			return attemptResult{err: err, cleanup: res.cleanup}
 		}
 		nodeID, err = s.waitCallback(ctx, inv.ID, s.opts.CallbackWait)
-	} else {
+	default:
+		// The agent may have enrolled even if the driver saw an error
+		// (lost response, already-enrolled retry): the invitation tells.
 		nodeID, err = s.waitCallback(context.WithoutCancel(ctx), inv.ID, 0)
 	}
 	if nodeID == "" {
-		s.revokeInvitation(context.WithoutCancel(ctx), inv.ID)
+		if !dialed {
+			s.revokeInvitation(context.WithoutCancel(ctx), inv.ID)
+		}
 		if derr == nil {
 			derr = err
 			if derr == nil {
-				derr = apiv1.NewError(apiv1.CodeUnavailable, "the host reported success but the agent did not call back with its invitation")
+				derr = apiv1.NewError(apiv1.CodeUnavailable, "the host reported success but the agent did not enroll with its invitation")
 			}
 		}
 		if ctx.Err() != nil && !isPermanent(derr) {
@@ -315,7 +369,6 @@ func (s *Service) attempt(ctx context.Context, e apiv1.RemoteEnrollment, job sto
 		}
 		return attemptResult{err: derr, cleanup: res.cleanup}
 	}
-
 	// Callback received: confirm the identity that enrolled.
 	node, err := s.en.GetNode(context.WithoutCancel(ctx), nodeID)
 	if err != nil {
@@ -370,6 +423,80 @@ func (s *Service) waitCallback(ctx context.Context, invID string, wait time.Dura
 	}
 }
 
+// dialEnroll has the controller dial the target's control listener (a
+// reach enrollment pinned to the node key pin) until the node enrolled
+// over that connection; it returns the node ID. The node's reach record
+// becomes controller_dials with the address dialed, recorded as LAN or
+// public by the target's network (internal/reach). Card PD4.
+func (s *Service) dialEnroll(ctx context.Context, e apiv1.RemoteEnrollment, t *config.RemoteTarget, pin string,
+	progress func(apiv1.RemoteState, string, ...apiv1.Event) error) (string, error) {
+	rc := s.reachService()
+	addr := t.ControlAddress()
+	bg := context.WithoutCancel(ctx)
+	re, err := rc.CreateEnrollment(bg, apiv1.Actor{Kind: apiv1.ActorUser, ID: e.CreatedBy}, apiv1.ReachEnroll{
+		Schema: apiv1.SchemaReachEnroll, Address: addr, HostKey: pin, Name: e.Name, Public: t.Remote()})
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.mutate(bg, e.ID, systemActor, 0, "controller dials the server", func(d *apiv1.RemoteEnrollment) error {
+		d.ReachEnrollmentID = re.ID
+		return nil
+	}); err != nil {
+		s.cancelReach(bg, re.ID)
+		return "", err
+	}
+	if err := progress(apiv1.RemoteEnrolling, "the controller dials "+addr+"; the server enrolls over that connection"); err != nil {
+		s.cancelReach(bg, re.ID)
+		return "", err
+	}
+	deadline := time.Now().Add(s.opts.CallbackWait)
+	for {
+		cur, err := rc.Enrollment(bg, re.ID)
+		if err == nil {
+			switch cur.State {
+			case apiv1.ReachEnrollEnrolled:
+				return cur.NodeID, nil
+			case apiv1.ReachEnrollCancelled, apiv1.ReachEnrollExpired:
+				return "", apiv1.Errorf(apiv1.CodeUnavailable, "the controller-dialed enrollment of %s was %s", addr, cur.State)
+			}
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			s.cancelReach(bg, re.ID)
+			// It may have enrolled just now.
+			if last, gerr := rc.Enrollment(bg, re.ID); gerr == nil && last.State == apiv1.ReachEnrollEnrolled {
+				return last.NodeID, nil
+			}
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			msg := "the controller could not enroll the server over its control listener " + addr
+			if cur.Dial.LastError != "" {
+				msg += ": " + cur.Dial.LastError
+			} else if cur.Fingerprint != "" && cur.Fingerprint != pin {
+				msg += ": it presented node key " + cur.Fingerprint + ", not the " + pin + " the host reported"
+			}
+			return "", apiv1.NewError(apiv1.CodeUnavailable, msg+" (check that the controller can reach it and nothing blocks the port)")
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// cancelReach stops a reach enrollment that still dials ("" or finished:
+// nothing to do).
+func (s *Service) cancelReach(ctx context.Context, id string) {
+	rc := s.reachService()
+	if id == "" || rc == nil {
+		return
+	}
+	if _, err := rc.CancelEnrollment(context.WithoutCancel(ctx), systemActor, id); err != nil &&
+		apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition && apiv1.CodeOf(err) != apiv1.CodeNotFound {
+		s.log.Warn("cancel controller-dialed enrollment", "reach_enrollment", id, "err", err)
+	}
+}
+
 func (s *Service) revokeInvitation(ctx context.Context, id string) {
 	if id == "" {
 		return
@@ -390,6 +517,20 @@ func (s *Service) cleanupCanceled(ctx context.Context, id, remote string) {
 	cleanup := "done"
 	if remote == "failed" {
 		cleanup = "failed"
+	}
+	if e.ReachEnrollmentID != "" && s.reachService() != nil {
+		s.cancelReach(ctx, e.ReachEnrollmentID)
+		re, err := s.reachService().Enrollment(ctx, e.ReachEnrollmentID)
+		switch {
+		case err != nil:
+			cleanup = "failed"
+		case re.State == apiv1.ReachEnrollEnrolled && re.NodeID != "":
+			if n, err := s.en.GetNode(ctx, re.NodeID); err == nil && n.Membership == apiv1.MembershipPending {
+				if _, err := s.en.Revoke(ctx, systemActor, n.ID, n.Revision); err != nil {
+					cleanup = "failed"
+				}
+			}
+		}
 	}
 	if e.InvitationID != "" {
 		inv, err := s.en.Invitation(ctx, e.InvitationID)

@@ -44,6 +44,7 @@ import {
   type ShareMember,
   type ShareRole,
   type Site,
+  type Exposure,
   type TeamInvitation,
   type User,
   type UserUpdate,
@@ -52,6 +53,8 @@ import {
 
 /** api/v1 CSRFHeader. */
 export const CSRF_HEADER = "X-CSRF-Token";
+/** api/v1 ConsoleOriginHeader. */
+export const CONSOLE_ORIGIN_HEADER = "X-Eridian-Origin";
 
 const retryableCodes: ReadonlySet<string> = new Set(["unavailable", "deadline_exceeded", "resource_exhausted"]);
 
@@ -233,6 +236,11 @@ export class ApiClient {
     }
     if (opts.ifMatch !== undefined) headers["If-Match"] = etagFor(opts.ifMatch);
     if (method !== "GET" && this.csrf) headers[CSRF_HEADER] = this.csrf;
+    // api/v1 ConsoleOriginHeader (card PD4): the controller picks the
+    // session cookie mode for the address this console is opened at
+    // (LAN http and public https both sign in).
+    const origin = globalThis.location?.origin;
+    if (origin && origin !== "null") headers[CONSOLE_ORIGIN_HEADER] = origin;
 
     const ctl = new AbortController();
     let timedOut = false;
@@ -373,7 +381,11 @@ export class ApiClient {
     return this.wizardWrite("PUT", "/api/v1/setup/cluster", { schema: Schemas.clusterRequest, name }, revision, Schemas.setupWizard);
   }
 
-  joinFirstServer(req: { mode: SetupMode; name?: string; expires_in?: number }, revision: number): Promise<SetupJoin> {
+  /** Card PD4: location "elsewhere" has the controller dial address (the server's control listener); no invitation is shown. */
+  joinFirstServer(
+    req: { mode: SetupMode; name?: string; expires_in?: number; location?: "lan" | "elsewhere"; address?: string; host_key?: string; public?: boolean },
+    revision: number,
+  ): Promise<SetupJoin> {
     return this.wizardWrite("POST", "/api/v1/setup/join", { schema: Schemas.setupJoinRequest, ...req }, revision, Schemas.setupJoin);
   }
 
@@ -502,21 +514,34 @@ export class ApiClient {
     return this.all<Share>("/api/v1/shares", signal);
   }
 
-  async createLabel(kind: "sites" | "groups", name: string, description: string): Promise<Site> {
+  async createLabel(kind: "sites" | "groups", name: string, description: string, exposure?: Exposure): Promise<Site> {
     const schema = kind === "sites" ? Schemas.siteRequest : Schemas.groupRequest;
     return (
       await this.request<Site>("POST", `/api/v1/${kind}`, {
-        body: { schema, name, ...(description ? { description } : {}) },
+        body: { schema, name, ...(description ? { description } : {}), ...(kind === "sites" && exposure === "internal" ? { exposure } : {}) },
         schema: kind === "sites" ? Schemas.site : Schemas.group,
       })
     ).data;
   }
 
-  async updateLabel(kind: "sites" | "groups", id: string, revision: number, name: string, description: string): Promise<Site> {
+  /** Replaces a site or group. For sites, `current` keeps what the form does not edit: a location override and (unless `exposure` is given) the exposure (card PD3). */
+  async updateLabel(kind: "sites" | "groups", id: string, revision: number, name: string, description: string, current?: Site, exposure?: Exposure): Promise<Site> {
     const schema = kind === "sites" ? Schemas.siteRequest : Schemas.groupRequest;
+    const keep: Record<string, unknown> = {};
+    if (kind === "sites" && current) {
+      if (current.location_source === "override") {
+        if (current.city) keep.city = current.city;
+        if (current.latitude !== undefined && current.longitude !== undefined) {
+          keep.latitude = current.latitude;
+          keep.longitude = current.longitude;
+        }
+      }
+      const ex = exposure ?? current.exposure;
+      if (ex === "internal") keep.exposure = ex;
+    }
     return (
       await this.request<Site>("PUT", `/api/v1/${kind}/${encodeURIComponent(id)}`, {
-        body: { schema, name, ...(description ? { description } : {}) },
+        body: { schema, name, ...(description ? { description } : {}), ...keep },
         ifMatch: revision,
         schema: kind === "sites" ? Schemas.site : Schemas.group,
       })

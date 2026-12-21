@@ -23,6 +23,7 @@ import { Field, InlineError, toApiError } from "../setup";
 import { PageHeader } from "../ui";
 import {
   actionInfo,
+  ago,
   addServerLink,
   canEdit,
   nodePath,
@@ -32,6 +33,7 @@ import {
   queryString,
   SERVERS,
   usePoll,
+  when,
   type Labels,
   type Sel,
 } from "./common";
@@ -187,7 +189,7 @@ export function Inventory({
     }
     navigate(`${SERVERS}${queryString(next)}#inventory`);
   };
-  const moreActive = [fleetQuery.membership === "approved", fleetQuery.delivery, fleetQuery.maintenance, fleetQuery.role, fleetQuery.os].filter(Boolean).length;
+  const moreActive = [fleetQuery.membership === "approved", fleetQuery.delivery, fleetQuery.maintenance, fleetQuery.role, fleetQuery.os, fleetQuery.reach].filter(Boolean).length;
   const pageNo = cursors.length;
   const pages = data ? Math.max(1, Math.ceil(data.matching / size)) : 1;
   const qs = queryString(fleetQuery);
@@ -298,6 +300,16 @@ export function Inventory({
                   ["", "Any"],
                   ["linux", "Linux"],
                   ["windows", "Windows"],
+                ]}
+              />
+              <Select
+                label="Control connection"
+                value={fleetQuery.reach ?? ""}
+                onChange={(v) => setFilter("reach", v)}
+                options={[
+                  ["", "Any"],
+                  ["node_dials", `Server dials${cnt(c?.node_dials)}`],
+                  ["controller_dials", `Controller dials${cnt(c?.controller_dials)}`],
                 ]}
               />
             </MoreFilters>
@@ -412,6 +424,9 @@ export function Inventory({
                     ) : null}
                     <th scope="col">Server</th>
                     <th scope="col">Status</th>
+                    <th scope="col" className="col-opt">
+                      Control
+                    </th>
                     <th scope="col">Site</th>
                     <th scope="col" className="col-opt">
                       Group
@@ -456,6 +471,9 @@ export function Inventory({
                         </td>
                         <td>
                           <NodeStatusBadges n={n} h={h} />
+                        </td>
+                        <td className="col-opt">
+                          <ReachCell h={h} />
                         </td>
                         <td>{n.site_id ? labels.siteName(n.site_id) : <span className="muted">—</span>}</td>
                         <td className="col-opt">
@@ -518,6 +536,20 @@ export function Inventory({
     </>
   );
 }
+/** Who opens the control connection, with the last heartbeat over that direction. */
+function ReachCell({ h }: { h: FleetNode["health"] }) {
+  const ctl = h.reach_mode === "controller_dials";
+  const last = ctl ? h.last_controller_dialed_at : h.last_node_dialed_at;
+  return (
+    <span className="sv-reach">
+      <span>{ctl ? "Controller dials" : "Server dials"}</span>
+      <span className="muted small" title={last ? `Last heartbeat over this direction: ${when(last)}` : undefined}>
+        {last ? `OK ${ago(last)}` : "No connection yet"}
+      </span>
+    </span>
+  );
+}
+
 
 export function osName(os: string): string {
   return os === "linux" ? "Linux" : os === "windows" ? "Windows" : os === "darwin" ? "macOS" : os;

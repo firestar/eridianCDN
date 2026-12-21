@@ -229,16 +229,12 @@ func (d *sshDriver) run(ctx context.Context, s *session) (out outcome, err error
 	if sum := strings.Fields(so); code != 0 || len(sum) == 0 || "sha256:"+sum[0] != s.Package.SHA256 {
 		return out, apiv1.NewError(apiv1.CodeUnavailable, "uploaded package hash differs from the signed package; not installing")
 	}
-	if _, se, code, err = sshExec(ctx, c, sshWrite(dir+"/"+tokenFile), strings.NewReader(s.Token)); err != nil {
-		return out, err
-	} else if code != 0 {
-		return out, apiv1.Errorf(apiv1.CodeUnavailable, "token upload failed: %s", lastLine(se))
-	}
-
-	if err := s.Progress(apiv1.RemoteInstalling, "installing "+s.Package.Name+" and enrolling"); err != nil {
+	// Card PD4: no invitation goes to the host; it gets a control
+	// listener and the controller enrolls it over its own connection.
+	if err := s.Progress(apiv1.RemoteInstalling, "installing "+s.Package.Name+" with a control listener on "+s.ControlListen); err != nil {
 		return out, err
 	}
-	so, se, code, err = sshExec(ctx, c, sshInstall(s.Target.Become, dir, s.Package.Name, s.CallbackURL, s.Roles, s.Name), strings.NewReader(linuxInstallScript))
+	so, se, code, err = sshExec(ctx, c, sshInstall(s.Target.Become, dir, s.Package.Name, s.ControlListen, s.ControllerCA, s.Roles), strings.NewReader(linuxInstallScript))
 	if err != nil {
 		return out, err
 	}
@@ -262,7 +258,7 @@ func installError(code int, stderr string) error {
 	case code == exitInstallFailed:
 		return apiv1.Errorf(apiv1.CodeUnavailable, "package installation failed: %s", msg)
 	case code == exitEnrollFailed:
-		return apiv1.Errorf(apiv1.CodeUnavailable, "eridian enroll failed: %s", msg)
+		return apiv1.Errorf(apiv1.CodeUnavailable, "could not read the node key on the host: %s", msg)
 	case code == exitServiceFailed:
 		return apiv1.Errorf(apiv1.CodeUnavailable, "service did not start: %s", msg)
 	}

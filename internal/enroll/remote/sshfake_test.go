@@ -24,16 +24,18 @@ import (
 
 // fakeSSH is an in-process SSH server emulating a Linux host. It
 // implements exactly the commands the ssh driver sends (with an in-memory
-// filesystem) and performs the agent's real enrollment callback against
-// the fixture controller when the install script runs.
+// filesystem). Its install creates the node key, prints it and registers
+// the node's control listener with the fixture's fake reach (card PD4):
+// nothing on the host dials the controller.
 type fakeSSH struct {
 	t        *testing.T
 	addr     string
 	hostKey  string // SHA256:... fingerprint
 	user     string
 	clientPK ssh.PublicKey
+	reach    *fakeReach
+	caPin    string
 	uname    string
-	ctlURL   string
 	nodeDir  string
 
 	mu        sync.Mutex
@@ -48,7 +50,8 @@ type fakeSSH struct {
 	failFirst int           // fail this many installs with exit 65
 	block     chan struct{} // non-nil: install blocks until closed or killed
 	killed    int
-	enrolled  string // fingerprint of the enrolled key
+	enrolled  string // fingerprint of the node key the install created
+	control   string // control_listen the install was given
 }
 
 func newFakeSSH(t *testing.T, f *fixture) (*fakeSSH, []byte) {
@@ -66,7 +69,7 @@ func newFakeSSH(t *testing.T, f *fixture) (*fakeSSH, []byte) {
 	cpk, _ := ssh.NewPublicKey(clientPub)
 	s := &fakeSSH{
 		t: t, hostKey: ssh.FingerprintSHA256(hostSigner.PublicKey()), user: "deploy", clientPK: cpk,
-		uname: "Linux x86_64\n", ctlURL: f.url, nodeDir: filepath.Join(f.dir, "ssh-node"),
+		uname: "Linux x86_64\n", reach: f.reach, caPin: f.caPin, nodeDir: filepath.Join(f.dir, "ssh-node"),
 		files: map[string][]byte{}, dirs: map[string]bool{},
 	}
 	cfg := &ssh.ServerConfig{
@@ -267,11 +270,10 @@ func (s *fakeSSH) install(ctx context.Context, script string, args []string) (st
 	if !strings.HasPrefix(script, "# eridian:install-linux") || len(args) != 5 {
 		return "", "bad install invocation", 2
 	}
-	dir, pkg, url, name := args[0], args[1], args[2], args[4]
+	dir, pkg, control, ca := args[0], args[1], args[2], args[3]
 	s.mu.Lock()
 	_, hasPkg := s.files[dir+"/"+pkg]
-	token := string(s.files[dir+"/"+tokenFile])
-	delete(s.files, dir+"/"+tokenFile) // the script deletes the token
+	s.control = control
 	s.mu.Unlock()
 	if !hasPkg {
 		return "", "package missing", exitInstallFailed
@@ -286,18 +288,24 @@ func (s *fakeSSH) install(ctx context.Context, script string, args []string) (st
 			return "", "killed", 137
 		}
 	}
-	if url != s.ctlURL {
-		return "", "wrong controller url " + url, exitEnrollFailed
+	if ca != s.caPin {
+		return "", "wrong controller CA " + ca, exitEnrollFailed
 	}
-	c := enroll.NewClient(s.nodeDir, url, nil)
-	e, err := c.Enroll(ctx, token, nodeInfoNamed("ssh-host", name, apiv1.Platform{OS: "linux", Arch: "amd64"}))
+	c := enroll.NewClient(s.nodeDir, "", nil)
+	if st, ok := c.State(); ok && st.Membership != apiv1.MembershipRevoked && st.Membership != apiv1.MembershipDecommissioned {
+		return "", "already enrolled: Enrolled as " + st.NodeID, exitEnrollFailed
+	}
+	fp, err := c.EnsureKey()
 	if err != nil {
-		return "", "eridian enroll: " + err.Error(), exitEnrollFailed
+		return "", err.Error(), exitEnrollFailed
 	}
+	host, _, _ := net.SplitHostPort(s.addr)
+	_, port, _ := net.SplitHostPort(control)
+	s.reach.listen(net.JoinHostPort(host, port), s.nodeDir, nodeInfo("ssh-host", apiv1.Platform{OS: "linux", Arch: "amd64"}))
 	s.mu.Lock()
-	s.enrolled = e.Fingerprint
+	s.enrolled = fp
 	s.mu.Unlock()
-	return "Enrolled as " + e.NodeID + "\nNode key fingerprint: " + e.Fingerprint + "\n", "", 0
+	return "Node key fingerprint: " + fp + "\n", "", 0
 }
 
 func nodeInfoNamed(host, name string, plat apiv1.Platform) enroll.EnrollInfo {

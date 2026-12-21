@@ -47,7 +47,11 @@ type RoutePreviewRequest struct {
 	DrainedNodeIDs []string          `json:"drained_node_ids,omitempty"`
 	// LookupNodeID picks one of the zone's lookups (default: the first
 	// that reported its listener).
-	LookupNodeID string `json:"lookup_node_id,omitempty"`
+	// ClientNetwork replays the burst as a client on a public or an
+	// internal network (card PD3 gap, contract v41): public clients are
+	// never sent to internal-only edges. Empty: as the controller itself.
+	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
+	LookupNodeID  string        `json:"lookup_node_id,omitempty"`
 }
 
 // ValidPreviewPath reports whether p may be replayed: like a route test
@@ -95,6 +99,9 @@ func (r *RoutePreviewRequest) Validate() error {
 		if err := ValidateID(r.LookupNodeID, PrefixNode); err != nil {
 			return err.(*Error).WithField("lookup_node_id")
 		}
+	}
+	if !r.ClientNetwork.Valid() {
+		return Errorf(CodeInvalidArgument, "client_network must be public or internal, got %q", r.ClientNetwork).WithField("client_network")
 	}
 	return validateIDList(r.DrainedNodeIDs, PrefixNode, "drained_node_ids", MaxSimNodes)
 }
@@ -203,6 +210,9 @@ type RoutePreview struct {
 	Runs             []RoutePreviewRun `json:"runs"`
 	// CandidatesTruncated: MaxPreviewCandidates was reached.
 	CandidatesTruncated bool `json:"candidates_truncated,omitempty"`
+	// ClientNetwork is the network the lookup treated the burst's client
+	// as (card PD3 gap, contract v41; empty: a lookup that predates it).
+	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
 }
 
 // Validate checks RoutePreview invariants.

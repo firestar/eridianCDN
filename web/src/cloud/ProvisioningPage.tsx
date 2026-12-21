@@ -56,6 +56,8 @@ import {
   SERVER_STEPS,
   serverProgress,
   serverStateText,
+  hostKeySourceText,
+  bootstrapText,
   serverTone,
   terms,
   toRequest,
@@ -95,7 +97,7 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
   }, []);
   useEffect(load, [load]);
   const moving = (provisions ?? []).some(active);
-  // Controller readiness (callback URL, node port, packages); refreshed
+  // Controller readiness (egress address, installer, packages, firewall); refreshed
   // with the page, failures leave the last known value.
   const [readiness, setReadiness] = useState<CloudReadiness | undefined>(undefined);
   const loadReadiness = useCallback(() => {
@@ -140,21 +142,22 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
 }
 
 
-/** Readiness problems of this controller: blocking items stop provisioning, warnings may keep servers from enrolling. */
+/** Readiness problems of this controller: blocking items stop provisioning, warnings may keep some servers from coming up. */
 function ReadinessBanner({ readiness }: { readiness: CloudReadiness }) {
   const problems = readiness.checks.filter((c) => c.status !== "ok");
   const blocked = !readiness.ready;
+  if (problems.length === 0) return null;
   return (
     <section
       className={`readiness-banner ${blocked ? "readiness-banner-blocking" : "readiness-banner-warning"}`}
       role={blocked ? "alert" : "status"}
       aria-labelledby="readiness-banner-h"
     >
-      <h3 id="readiness-banner-h">{blocked ? "Provisioning is blocked on this controller" : "New servers may not be able to enroll"}</h3>
+      <h3 id="readiness-banner-h">{blocked ? "Provisioning is blocked on this controller" : "Some servers may not come up"}</h3>
       <p className="small">
         {blocked
           ? "Fix the blocking item below in Settings › Cloud provisioning (it applies at once, no restart); until then requests are refused and nothing is created."
-          : "Requests are allowed, but servers that cannot reach the controller boot, cost money and never enroll."}
+          : "Requests are allowed, but a server the controller cannot reach or install fails fast and is deleted; it is billed for the minutes it ran."}
       </p>
       <ReadinessList readiness={readiness} only={["blocking", "warning"]} />
     </section>
@@ -224,8 +227,9 @@ const emptyForm = (accountId: string): ProvisionForm => ({
   siteId: "",
   groupIds: [],
   shares: [],
+  approval: "manual",
+  openWeb: false,
 });
-
 function RequestPanel({
   accounts,
   asked,
@@ -651,10 +655,10 @@ function RequestPanel({
                     error={fe("network", problems.network)}
                     hint={
                       acct?.provider === "gcp"
-                        ? "Servers without an external IP (no_external_ip) need Cloud NAT in this region to enroll"
+                        ? "Servers without an external IP (no_external_ip) are reachable only by a controller inside the VPC or a connected network"
                         : acct?.provider === "aws"
                           ? (meta.networks?.items ?? []).find((n) => n.id === f.network)?.detail ??
-                            "Public subnets give servers a public IPv4 address; private subnets need NAT to reach the controller"
+                            "Public subnets give servers a public IPv4 address the controller dials; private subnets are reachable only from inside the VPC or a connected network"
                           : undefined
                     }
                   >
@@ -717,6 +721,30 @@ function RequestPanel({
                     ))}
                   </div>
                   {problems.roles ? <p className="field-error">{problems.roles}</p> : null}
+                </div>
+                {f.roles.includes("edge") ? (
+                  <label className="inline-check">
+                    <input type="checkbox" checked={f.openWeb} onChange={(e) => set({ openWeb: e.target.checked })} /> Open HTTP 80 and HTTPS 443 to everyone
+                    on the edges (ACME http-01 and serving)
+                  </label>
+                ) : null}
+                <div className="sv-grid">
+                  <Field
+                    label="Approval"
+                    error={fe("approval")}
+                    hint={
+                      f.approval === "auto"
+                        ? "The controller approves each node with the key it verified over its own connection. Delivery stays held."
+                        : "Each node waits for you to approve its fingerprint. Delivery stays held."
+                    }
+                  >
+                    {(p) => (
+                      <select {...p} value={f.approval} onChange={(e) => set({ approval: e.target.value as ProvisionForm["approval"] })}>
+                        <option value="manual">Manual: approve each fingerprint</option>
+                        <option value="auto">Automatic: approve the verified key</option>
+                      </select>
+                    )}
+                  </Field>
                 </div>
               </fieldset>
 
@@ -1156,6 +1184,38 @@ function ServerItem({
             );
           })}
         </ol>
+      ) : null}
+      {sv.step && (sv.state === "booting" || sv.state === "connecting" || sv.state === "installing" || sv.state === "enrolling" || sv.state === "creating") ? (
+        <p className="small muted" aria-live="polite">
+          {sv.step}
+        </p>
+      ) : null}
+      {sv.host_key && sv.state !== "deleted" ? (
+        <dl className="sv-identity small">
+          <div>
+            <dt>{sv.transport === "winrm" ? "WinRM certificate" : "SSH host key"}</dt>
+            <dd>
+              <code className="fp">{sv.host_key}</code>{" "}
+              {sv.host_key_source ? (
+                <span className={sv.host_key_source === "first_use" ? "warn-text" : "muted"}>({hostKeySourceText[sv.host_key_source]})</span>
+              ) : null}
+            </dd>
+          </div>
+          {sv.control_address ? (
+            <div>
+              <dt>Control listener</dt>
+              <dd>
+                <code>{sv.control_address}</code> <span className="muted">(the controller dials it)</span>
+              </dd>
+            </div>
+          ) : null}
+          {sv.bootstrap ? (
+            <div>
+              <dt>Bootstrap</dt>
+              <dd className={sv.bootstrap === "revoke_failed" ? "bad-text" : sv.bootstrap === "active" ? "warn-text" : "muted"}>{bootstrapText[sv.bootstrap]}</dd>
+            </div>
+          ) : null}
+        </dl>
       ) : null}
       {sv.fingerprint && sv.state !== "deleted" && sv.membership !== "approved" ? (
         <p className="small">

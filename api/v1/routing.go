@@ -210,6 +210,9 @@ type RouteEdge struct {
 	// State is the controller's view: serving, held, draining or
 	// maintenance. Only serving edges are selected.
 	State TargetState `json:"state"`
+	// Internal: the edge serves only clients on private networks (card
+	// PD3, exposure internal); lookups never send public clients to it.
+	Internal bool `json:"internal,omitempty"`
 }
 
 // NodeRoute is a zone route as delivered to one of its lookup nodes in

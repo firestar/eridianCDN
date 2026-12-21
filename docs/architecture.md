@@ -304,16 +304,25 @@ against the pinned CA and that name, not the URL host.
 
 Direction is relative to Eridian: the controller connects out to a target
 listed in `controller.remote_enroll.targets` (the API names targets, never
-addresses, so it cannot be used to reach arbitrary hosts), verifies the
-host identity against the pinned `host_key` before sending credentials or
-secrets, gives the host a fresh single-use invitation and lets the agent
-call back through `POST /node/v1/enroll`. The node arrives pending with
-delivery held; approval stays `POST /api/v1/nodes/{id}/approve` with the
-fingerprint the enrollment shows (callback approval).
+addresses, so it cannot be used to reach arbitrary hosts) and verifies the
+host identity against the pinned `host_key` before sending credentials.
+Card PD4: the controller is private and only dials out, so nothing calls
+back and there is no callback URL. ssh/winrm installs configure the host's
+`control_listener` (port 7405 or the target's `control_listen`, pinned to
+the cluster CA), print the node key and start the service; no invitation
+goes to the host. The controller then creates a reach enrollment (card
+PD1, `reach.Service.CreateEnrollment`) for the control address, pinned to
+the key the host printed over the verified session, and the node enrolls
+over the controller-opened connection. LAN agent targets still get the
+invitation pushed and enroll through their LAN `controller_url`; agent
+targets with `network: remote` are dialed on their control listener
+instead. The node arrives pending with delivery held and reach
+`controller_dials` (address recorded as LAN or public by `network`);
+approval stays `POST /api/v1/nodes/{id}/approve` with the fingerprint the
+enrollment shows.
 
 ```json
-"controller": { "node_listen": "0.0.0.0:7404", "remote_enroll": {
-  "callback_url": "https://ctl.example.internal:7404",
+"controller": { "remote_enroll": {
   "package_dir": "/var/lib/eridian/packages",
   "trusted_keys": ["ed25519:<base64>"],
   "credentials": [
@@ -322,11 +331,16 @@ fingerprint the enrollment shows (callback approval).
   "targets": [
     {"name": "sfo-07", "transport": "ssh", "address": "10.0.7.7:22", "host_key": "SHA256:<ssh-keygen -lf>",
      "credential": "deploy", "become": "sudo", "os": "linux", "arch": "amd64", "package": "eridian_1.2.3_amd64.deb"},
+    {"name": "fra-cloud-1", "transport": "ssh", "address": "203.0.113.7:22", "network": "remote",
+     "host_key": "SHA256:<ssh-keygen -lf>", "credential": "deploy", "package": "eridian_1.2.3_amd64.deb"},
     {"name": "win-01", "transport": "winrm", "address": "10.0.8.1:5986", "host_key": "sha256:<cert sha256>",
      "credential": "win", "package": "Eridian-Node-1.2.3-x64.msi", "roles": ["agent", "edge"]},
     {"name": "edge-pre", "transport": "agent", "address": "edge.example:7405", "host_key": "sha256:<eridian identity>"}]}}
 ```
-Preinstalled node: `"accept_enrollment": {"listen": "0.0.0.0:7405", "controller_ca": "sha256:<CA pin>"}`
+The retired `callback_url` is still accepted in old files and ignored;
+the settings key `remote.callback_url` is dropped from stored documents
+(`apiv1.RetiredSettingKeys`).
+Preinstalled LAN node: `"accept_enrollment": {"listen": "0.0.0.0:7405", "controller_ca": "sha256:<CA pin>"}`
 (the CA pin is the last part of any invitation token). `concurrency` bounds
 simultaneous attempts (default 4, ≤64).
 - Transports: `agent` — a preinstalled node with `accept_enrollment
@@ -340,18 +354,20 @@ simultaneous attempts (default 4, ≤64).
   optional `become: sudo` (`sudo -n`), installs a signed `.deb`/`.rpm`.
   `winrm` — HTTPS only, SHA-256 pin of the listener certificate, Basic
   auth (local admin; enable Basic on the HTTPS listener), installs the
-  signed MSI (`START_SERVICE=0`, then `eridian enroll`, `eridian service
-  start`). NTLM/Kerberos are not implemented.
+  signed MSI (`CONTROL_LISTEN`, `CONTROLLER_CA`, `START_SERVICE=0`, then
+  `eridian identity`, `eridian service start`). NTLM/Kerberos are not
+  implemented.
 - Packages: `package_dir/<name>` + `<name>.sig` = base64 Ed25519 signature
   of `eridian.package/v1\n<name>\nsha256:<hex>\n`, checked against
   `trusted_keys` (`ed25519:<base64>`) before connecting; the hash the host
   computes after upload must match before install. `tools/signpkg`
   (`genkey|sign|verify`) makes test keys and signatures.
 - Secrets: credentials are file references (`key_file`, `passphrase_file`,
-  `password_file`, owner-only permissions enforced on Unix) read per
-  attempt. The token travels only on stdin into a 0600 file inside a
-  private `mktemp` directory, is deleted right after `eridian enroll`, and
-  the directory is removed after every attempt (also on cancel/shutdown;
+  `password_file`, owner-only permissions enforced on Unix) or stored
+  credentials, read per attempt. No invitation token goes to ssh/winrm
+  hosts (the reach enrollment hands the node one over the
+  controller-opened connection); the private `mktemp` directory holding
+  the package is removed after every attempt (also on cancel/shutdown;
   result in `cleanup`). Nothing secret reaches the resource, job payload
   or events.
 - State: resource `remote_enrollment` (`renr_`, `eridian.remote_enrollment/v1`)
@@ -361,22 +377,27 @@ simultaneous attempts (default 4, ≤64).
   `failed`, `canceled`. Permanent errors (pin mismatch, untrusted package,
   bad credentials, wrong platform, already enrolled, identity mismatch)
   fail at once; others retry with backoff up to `max_attempts` (default 3,
-  ≤10), each with a new invitation (the previous one revoked). If the key
-  that called back differs from the host-reported or pinned key, the node
-  is revoked. Controller shutdown leaves the job leased; it resumes after
-  lease expiry.
+  ≤10), each with a new reach enrollment or (LAN agent push) invitation,
+  the previous one cancelled/revoked. An attempt whose control listener
+  does not enroll within the wait (2 min) fails with the controller's last
+  dial error and stops dialing. If the key that enrolled differs from the
+  host-reported or pinned key, the node is revoked. Controller shutdown
+  leaves the job leased; it resumes after lease expiry.
 - API (session + CSRF; `cluster.read` / `cluster.edit`):
   `GET /api/v1/remote-targets`, `POST/GET /api/v1/remote-enrollments`,
   `GET /api/v1/remote-enrollments/{id}` (ETag),
   `POST /api/v1/remote-enrollments/{id}/cancel|retry` (If-Match required).
   Cancel stops the running attempt (kills the remote command), removes
-  uploaded files and revokes the unused invitation (or a node that already
-  called back while still pending). Retry restarts failed/canceled runs.
+  uploaded files and cancels the dialing reach enrollment or revokes the
+  unused invitation (or a node that already enrolled while still
+  pending). Retry restarts failed/canceled runs.
 - Audit: `remote_enrollment.created|updated` (each step),
   `remote_enroll.host_verified|host_key_mismatch|identity_mismatch|callback|failed`.
 - Limits: no sweep of temp directories left by an attempt whose connection
-  died (`cleanup: failed`; their token's invitation is already revoked);
-  an existing node config on the host keeps its own `controller_url`.
+  died (`cleanup: failed`); an existing node config on the host keeps its
+  own settings (a host configured with only `controller_url` is not
+  dialed; reinstall or add `control_listener`).
+
 ## Console (`web/`, `internal/console`)
 
 React 19 + TypeScript (Vite 7), source in `web/`, versions pinned exact in
@@ -467,6 +488,229 @@ The next request is heartbeat, acknowledgment and poll at once.
   snapshot_rejected|drained` (actor node or system `control`),
   `node.assignment_changed|maintenance_changed|delivery_changed`,
   `site.*`, `group.*`.
+
+## ACME DNS-01 and edge ports for certificates (`internal/acmedns`, card PD5, contract v40)
+
+The controller is private: an ACME CA never connects to it; the controller
+only calls the CA's API. Each domain of a managed certificate chooses its
+challenge (`Certificate.challenges`, `[{domain, type, dns_provider_id}]`;
+omitted domains use http-01; wildcards need dns-01; normalized to dns-01
+entries in domain order).
+
+- **HTTP-01** (card 27): the challenge travels in the snapshot of every
+  online edge serving the domain on its HTTP listener, over the control
+  connection, including edges the controller dials (PD1; e2e
+  `internal/roles/controller/acme_reach_e2e_test.go`). The CA must reach
+  public port 80 → `edge.listen`.
+- **DNS-01**: `internal/acmedns` publishes TXT `_acme-challenge.<base>`
+  (values of one name are grouped: `example.com` + `*.example.com`) through
+  a DNS provider, polls the zone's nameservers (provider `nameservers`, else
+  NS lookup; `propagation_seconds`, default 120) until every one answers
+  every value, then the CA validates; records are removed after the
+  attempt (and at issuer start for records an interrupted attempt left:
+  `acme_challenge` records with `type: dns-01` are never delivered to
+  edges). Adapters: Cloudflare (API token), Route 53 (SigV4, waits for
+  INSYNC), Azure DNS (ARM, client credentials), Google Cloud DNS (service
+  account JWT), RFC 2136 (TCP UPDATE signed with TSIG, `dnswire.go`). Add
+  keeps existing values, Remove deletes only ours.
+- Resource `dns_provider` (`dnsp_`): kind, zones, non-secret `settings`,
+  `auth_ref` = stored credential (`internal/secrets`, kinds
+  `dns.cloudflare|route53|azure_dns|google_dns|rfc2136`, Prepare validates
+  fields, Check signs in except rfc2136), `last_test`. Deleting a provider
+  (or its credential) is refused while a certificate's challenges name it.
+  API `/api/v1/dns-providers` (read service.read, write cluster.edit,
+  `/{id}/test`), `/api/v1/dns-provider-kinds`.
+- Readiness: `GET /api/v1/certificates/readiness` (every managed
+  certificate) and `POST` (domains + challenges before creating). HTTP-01:
+  online edges serving the domain (`control.Service.ACMEEdges`, reach mode
+  named) and their public `edge_http` address on port 80; DNS-01: provider,
+  credential kind, zone, last test. Status ok|warning|blocking per check.
+- Cloud `open_web` (PD2 firewall 80/443): the installer
+  (`internal/enroll/remote/webredirect.go`) redirects public TCP 80/443 to
+  7403/7443 inside the server (nftables, else iptables; boot unit
+  `eridian-web-redirect.service`; firewalld/ufw opened when active; Windows:
+  netsh portproxy + firewall rule, client address becomes 127.0.0.1), and the
+  edge's public `edge_http` reach address is recorded as host:80.
+- MCP: `eridian_dns_providers`, `eridian_dns_provider_change` (create,
+  update, delete, test), `eridian_certificate_readiness`; certificate
+  `challenges` through `eridian_certificate_change`. Console: Delivery ›
+  Domains (challenge per domain: select HTTP-01/DNS-01, searchable provider
+  combobox, readiness; "Validation" editor per certificate; DNS providers
+  panel). Browser fixture: `go run ./tools/acmefixture` (mock CA + mock
+  DNS providers on 127.0.0.1; evidence `docs/evidence/pd5-acme-dns01/`).
+- Card PD6: every edge has the `edge.https` listener slot; without
+  `edge.tls_listen` it is idle until the per-server `listen.edge_tls` node
+  setting gives it an address (controller-installed and cloud edges).
+
+## Private-controller integration lab (card PD6)
+
+`tools/privlab` proves the controller needs no inbound connection: Docker
+hosts (systemd, real .deb, real sshd) on two `--internal` networks, a
+router that NATs lan→public and counts every non-reply packet from public.
+The run provisions through the AWS adapter against `awsmock` (instances map
+onto VM containers that run their user data like cloud-init), SSH-installs,
+enrolls over :7405, exercises settings/rollout/purge/node action, replicates
+both ways (reversed links), serves internal/public edges, issues a DNS-01
+certificate from `acmetest`/`dnstest` served on the public network
+(`NewOn`), restarts controller and nodes, and requires the drop counters to
+stay 0. Evidence and the upgrade drill from 1.0.2:
+`docs/evidence/pd6-private-controller/`. `RetiredSettingKeys` are dropped on
+write too (warning), so a pre-upgrade document can be saved.
+
+## Node reachability and controller-dialed control (`internal/reach`, card PD1, contract v36)
+
+Hard constraint: the controller may be on a private network that nothing can
+dial into. Every flow that needs a connection between controller and node can
+therefore run with the controller as the dialer.
+
+- **Records** (resource `node_reach`, ID = node or group ID;
+  `eridian.node_reach/v1`): `mode` (`node_dials` default |
+  `controller_dials`), `addresses` per role (`control`, `peer`,
+  `lookup_http`, `edge_http`, `edge_https`; `lan` and/or `public` host:port;
+  servers only) and `controller_urls`. A server's own record wins over its
+  groups' (group_ids order); `apiv1.ResolveReach` is shared by the control
+  stream, the reach service and MCP. API and MCP table in `api/v1/reach.go`.
+- **Explicit addresses**: `control.Service.applyReach` replaces heartbeat
+  peer/listener addresses with the preferred explicit one (LAN, else public)
+  before they are stored; only bare `:port` ones are still resolved against the
+  source address (`ResolvePeerAddress`) and recorded as *guessed*
+  (`ReachStatus.guessed`, console badge).
+- **Split horizon**: snapshots of approved nodes carry `controller` =
+  the resolved `controller_urls` when set, else the cluster endpoint (ST5).
+  `ClusterSnapshot.reach` tells controller-dialed nodes their mode; the node
+  then never dials (`reach.Pool.Only`).
+- **Reversed transport**: node config `control_listener` (bootstrap: listen,
+  `controller_ca` pin until enrolled) runs `reach.Listener`: TLS 1.3, ALPN
+  `eridian-reach/1`, mandatory client certificate verified against the stored
+  CA (or the pin) for `eridian-controller`; it presents the node's current
+  certificate (CA-issued, else the self-signed key certificate) and writes the
+  acknowledgment `eridian-reach/1 ok\n` (TLS 1.3 clients finish before the
+  server verified them). Accepted connections wait in `reach.Pool`, watched for
+  closure; `enroll.Client.Reverse`/`DialTLS` hands them to the enrollment
+  client's and control agent's `http.Transport` (`DialTLSContext`), so the node
+  stays the HTTP client and the control protocol is unchanged. Connections
+  handshaken with a certificate the node no longer presents are dropped.
+- **Controller side**: `reach.Dialer` keeps, per target, one unused spare and
+  at most 6 connections (dial 10 s, backoff 1-30 s with jitter, 50 ms pacing),
+  checks the node key (`enroll.Service.IdentifyKey` = the target node; or the
+  pinned `host_key` for enrollments), reads the acknowledgment and serves the
+  node listener's routes over the connection with a plain HTTP/1.1
+  `http.Server` (wrapped `reachConn`: net/http closes TLS connections with an
+  unknown ALPN; `withTLS` restores `r.TLS`). Requests carry
+  `control.WithControllerDialed`; heartbeats are counted per direction
+  (`ReachObservation`) and the ST5 listen-trial accounting ignores them
+  (`NodeListenerOnline/Known`). `reach.Service` ("controller.reach") syncs
+  targets every 2 s from live nodes in `controller_dials` with a control
+  address and dialing enrollments. Every node it dials gets a dial mark
+  (resource `reach_dialed`, by node ID: address, since; controller
+  bookkeeping, system actor). A node that leaves `controller_dials` keeps
+  being dialed (explicit control address, else the marked one) until it
+  heartbeats over a connection it opened itself after the mark and after its
+  last controller-dialed heartbeat; then the mark is dropped. This covers a
+  node switched to `node_dials` while still pending (no heartbeats; it learns
+  the mode only from an approved snapshot) and a controller restart
+  mid-handover (observations are in memory only). Without a mark, a pending
+  node enrolled via `reach_enrollment` is dialed at the enrollment address.
+- **Enrollment over a controller-opened connection**
+  (`eridian.reach_enrollment/v1`, resource `reach_enrollment`, `rch_` IDs):
+  the controller dials the address; the node's `reach.Enroller` asks
+  `GET /node/v1/reach/invitation` (served only on controller-opened
+  connections of that enrollment; invitation created lazily, label
+  `reach:<address>`, token in memory only), checks the token's CA pin against
+  `controller_ca` and enrolls with `POST /node/v1/enroll` over the same kind of
+  connection. The enroll response is observed: the enrollment becomes
+  `enrolled`, the node gets a `controller_dials` record with the dialed address
+  and the requested groups. Approval and certificate pickup run over
+  controller-opened connections too. Building block for PD2/PD4.
+- Tests: `internal/reach` (handshake, refusals, pool), `control`
+  (`TestApplyReachGuessedAndExplicit`), and
+  `internal/roles/controller/reach_e2e_test.go` (controller with no node
+  listener: enroll, approve, settings, rollout, purge, node action, controller
+  and node restart).
+
+## Peer links across private networks (card PD3, contract v38)
+
+Private networks dial out only. Replication pulls and a lookup's edge index
+and status reads normally dial the serving node's peer listener; when only the
+serving side can open the connection the controller reverses the link.
+
+- Reachability model (`api/v1/peerlink.go`): `LinkEndpointOf` — a node is on
+  the controller's network (`OnLAN`) when it dials the controller
+  (`node_dials`) or has an explicit LAN address; its peer listener is its
+  explicit LAN/public peer address, else the reported one. `DialAddress`:
+  public addresses from anywhere (LAN viewers prefer a LAN address), LAN
+  addresses from the LAN, reported addresses from the same side or from the
+  LAN to an off-LAN node. `ChooseLink(puller, server, failing)`: direct, else
+  reverse (server dials puller), else none, with a reason.
+- Controller (`internal/control/peerlinks.go`): per node, for every share
+  co-member (both directions), every edge of its routes (it pulls) and every
+  lookup routing to its services (they pull), only non-default entries go
+  into `ClusterSnapshot.peer_links` (`pull`, `serve`, `address` to dial,
+  `reason`), so clusters without reach records keep their snapshot hashes.
+  Live link health: `Options.LinkHealth` (telemetry) is read at most every
+  30 s; a direct link reported failing (server → puller) is reversed for 30
+  min when the server can dial the puller (`modeDirty` triggers the rebuild).
+- Reversed connections (`internal/transfer/reverse.go`, service
+  `agent.reverse` on nodes with a peer listener): the serving node opens
+  mutual-TLS connections (it accepts only the puller's node certificate, ALPN
+  http/1.1) to the puller's peer listener, `POST /peer/v1/reverse` with
+  `Upgrade: eridian-peer-reverse/1`; the puller verifies the caller's node
+  certificate, accepts only peers its snapshot names as `pull: reverse`,
+  hijacks the connection (101) into a per-peer pool (≤4, liveness-watched).
+  The serving node keeps 2 spare connections (≤8) and answers the puller's
+  ordinary peer requests on them with the peer listener's own mux (r.TLS
+  restored from the handshake, so authorization is unchanged). Pullers use
+  `Reverse.Transport(peer)`, whose dial takes a pooled connection (waits ≤10
+  s). Replication (`peerClient.route`): none → refused without dialing and not
+  polled; reverse → pooled connections; direct → the link's address when set.
+  Catch-up, conflicts, retention and placement use the same client.
+- Lookups (`routing.Lookup`): an edge with no path is neither probed nor
+  synced and is never counted failed (trace reason `no_path`); a reversed edge
+  is read through `Lookup.Reverse`. A lookup-only node (no agent role) opens
+  the peer listener when `agent.listen` is set (only `agent.listen` and
+  `agent.advertise` apply there): `agent.LookupPeer` runs `agent.reverse`
+  and an `agent.peer` listener carrying only `/healthz` and
+  `POST /peer/v1/reverse` (`Reverse.PeerMux`), and advertises its peer
+  address, so LAN edges (`node_dials`) dial it (PD3 gap, contract v41).
+  Without a peer listener the link is no path.
+- Lookup peer listener everywhere (PD3 gap 2; no wire change, contract v41
+  unchanged): `config example` / `eridian configure` / the packages and cloud
+  installs write `agent.listen: :7401` for a lookup without the agent role;
+  cloud provisioning records the peer reach address (`cloud.rolePorts`) and
+  every provider firewall opens 7401 for it (`cloud.PortRoles`; plan entry
+  labelled lookup, `cloud.EntryRoles`). A lookup-only node always runs the
+  `agent.peer` slot: without `agent.listen` it starts idle
+  (`listenslot.Slot.Idle`) and the console/MCP "Peer listener" setting
+  (`listen.agent`) binds it as an ST5 trial; on commit the heartbeat peer
+  address follows, and a restart binds the committed address
+  (`listeners.json`) and advertises it (`roles.registerListeners`). An empty
+  target never moves a listener. `agent.advertise` from the console applies
+  only while the listener is bound or about to be.
+- Exposure: `site.exposure` and `node_reach.exposure` (node over group over
+  site, default public) → `RouteEdge.internal`. Lookups classify the client
+  by `RemoteAddr` (`apiv1.InternalClient`: RFC 1918, ULA, loopback,
+  link-local, 100.64/10): public clients skip internal edges in every
+  strategy (trace reason `internal_only`); only-internal holders → 404.
+- Client network (contract v41): route tests and previews take
+  `client_network` (`public` | `internal`; empty: by the controller's own
+  address). It rides the signed trace claim (`cn`) or the preview body; the
+  lookup echoes the network it applied (`route_trace.client_network`,
+  `route_preview.client_network`, `route_test.client_network`) and the
+  controller refuses (failed_precondition) when a lookup ignores a requested
+  network. Console: URL tester and Traffic replay "Client network" select;
+  MCP: `client_network` on `eridian_zone_test` and
+  `eridian_zone_route_preview`.
+- Controller probes: route tests and previews use `routing.Options.Advertise`
+  (explicit role address, LAN first); listen-change trials
+  (`listenctl.Options.Reach`) probe from the controller at the explicit role
+  address and ask only peers that can reach the node, each at its host
+  (`apiv1.ProbeHost`).
+- Placement and what-if: `link_warnings` / `link_warnings_total` list
+  sending → receiving member pairs with no path either way.
+- API/MCP/console: `reach_status` gains `exposure`, `exposure_from`, `on_lan`,
+  `peer_links`; `eridian_reach_change exposure`, `eridian_site_exposure`;
+  console Reachability card (network, exposure, peer links table and editor),
+  Sites (exposure select + badge), Placement/what-if warnings.
 ## Backup, upgrade and recovery (`internal/backup`)
 
 Operator guide: `docs/backup-upgrade-recovery.md`. `eridian backup
@@ -1804,14 +2048,48 @@ tests and fixtures. Nothing contacts a real provider in tests.
 
 ```json
 "controller": { "cloud": {
-  "callback_url": "https://ctl.example.internal:7404",
   "enroll_timeout": "30m", "concurrency": 4,
   "credentials": [{"name": "aws-prod", "provider": "aws", "file": "/etc/eridian/cloud/aws-prod.json"}]}}
 ```
+- Private controller (card PD2, v37): nothing connects to the controller.
+  The worker dials each new server over SSH 22 (Linux) or WinRM 5986
+  (Windows) from the controller's egress address (`cloud.egress_addresses`
+  or the `cloud.egress_probe_url` probe; unknown = `reason=no_egress`),
+  copies a verified package from the controller's package store, installs
+  Eridian and enrolls it over its control listener (7405). The managed
+  firewall opens SSH/WinRM and 7405 only to the egress CIDRs. A controller
+  without installer/reach/control CA refuses with `reason=no_installer`.
+  Bring-up per server (`internal/cloud/run.go`): `booting` (wait for the
+  public IP) → `connecting` (dial test, host key pin) → `installing` →
+  `enrolling` (reach enrollment, `controller_dials` at the public control
+  address) → `enrolled`; then advertise role addresses, approve per
+  policy, revoke the bootstrap credential and clear first-boot metadata
+  where the adapter can (`BootstrapClearer`, GCP). Host key sources:
+  `console_output` (fingerprints printed between markers on the serial
+  console: AWS `GetConsoleOutput`, GCP `getSerialPortOutput`),
+  `generated` (Windows: the controller generates the WinRM certificate and
+  pins its DER sha256), `first_use` (Azure, or no console keys before the
+  timeout; recorded and shown). A mismatch fails the server permanently
+  (`cloud_provision.host_key_mismatch`) and nothing is sent. Guardrail:
+  a server not reachable within `cloud.reach_timeout` (default 5m) fails
+  fast with the egress address in the reason and is deleted. Bootstrap
+  credentials (ed25519 SSH key; Windows password + RSA-2048 cert) live
+  0600 under `<controller>/cloud/bootstrap/` until revoked or deleted.
+  Packages: the controller downloads each package once into
+  `<controller>/cloud/packages/<sha>/` and verifies the sha256 (release
+  feed signature for feed packages) before copying it over the
+  connection; readiness HEADs each package URL. Approval policy:
+  `approval=manual` (default) leaves nodes pending; `approval=auto`
+  approves with the fingerprint the install reported. `open_web` (edge
+  role) adds 80/443 to everyone.
+  `controller.cloud.callback_url` is retired: accepted in old files and
+  ignored (`config.Cloud.LegacyCallbackURL`), dropped from stored
+  settings (`apiv1.RetiredSettingKeys`).
 - Secrets: an account stores only `credential_ref`; the file (adapter's
   format, owner-only on Unix, ≤64 KiB) is read per provider call. Nothing
-  secret reaches resources, job payloads, events or the API; the bootstrap
-  invitation token goes only to the instance.
+  secret reaches resources, job payloads, events or the API; the
+  one-time bootstrap credential goes only to the instance and the
+  controller's bootstrap store.
 - Stored credentials (v25): cloud accounts are the first consumer of
   `internal/secrets` (see "Stored credentials"). Kinds `cloud.aws|azure|gcp`
   take the provider's fields (`apiv1.CloudAWSSecret|CloudAzureSecret|
@@ -1841,12 +2119,14 @@ tests and fixtures. Nothing contacts a real provider in tests.
   so a lost create response or a crash finds the instance instead of
   creating another; retry after cleanup bumps the generation.
 - Jobs: `cloud.provision` (dedupe per provision, lease 2m + heartbeat,
-  `max_attempts` default 3) issues one invitation per server (ID stored
-  before the create call; TTL enroll timeout + 10m), creates the instance
-  with `Bootstrap{callback_url, token, node name, roles}` and tags
-  `eridian-provision|server|account`, then waits for the invitation to be
-  used. Enrolled nodes are pending with delivery held: the engine never
-  approves (`POST /api/v1/nodes/{id}/approve` with the server fingerprint).
+  `max_attempts` default 3) creates the instance with
+  `Bootstrap{node name, roles, sources, one-time SSH key or WinRM
+  credential}` (no token, callback or package URL) and tags
+  `eridian-provision|server|account`, then dials in, installs and enrolls
+  it over its control listener. Enrolled nodes are pending with delivery
+  held: with `approval=manual` the engine never approves
+  (`POST /api/v1/nodes/{id}/approve` with the server fingerprint); with
+  `approval=auto` it approves the verified fingerprint, delivery still held.
   Transient errors retry with backoff; `cloud.Permanent` errors (quota,
   bad credentials, disconnected account) and servers that die or miss
   `enroll_timeout` fail the provision. `cloud.cleanup` (dedupe per
@@ -1879,23 +2159,21 @@ tests and fixtures. Nothing contacts a real provider in tests.
   `failed` + `setup_error` (a failure, e.g. an overlapping folder, never
   fails the provision). Without a `Setup` the request is refused
   (`reason=no_node_setup`). No spend cap beyond per-request review.
-- Readiness and preconditions (v28, card CS1): `GET /api/v1/cloud-providers`
-  is `CloudProviderPage{items, readiness}`; `readiness`
-  (`eridian.cloud_readiness/v1`, `cloud.Service.Readiness`) reports whether
-  `callback_url` is set, its reachability class (`cloud.ClassifyCallback`:
-  public, or private for loopback, RFC 1918/ULA, link-local, 100.64/10,
-  `.local`/`.internal`/`.lan`/`.home.arpa`, single-label; form only, no
-  DNS), the node port (callback port, default 7404) that must accept
-  inbound TCP from the clouds, package availability per
-  linux amd64/arm64 deb/rpm and windows amd64 msi, and `checks[]` with
-  status ok/warning/blocking, fix text, config key and operator-guide
-  anchor. Only a missing callback URL blocks. Estimate and create share
+- Readiness and preconditions (v28, card CS1; reworked v37, card PD2):
+  `GET /api/v1/cloud-providers` is `CloudProviderPage{items, readiness}`;
+  `readiness` (`eridian.cloud_readiness/v1`, `cloud.Service.Readiness`)
+  reports `egress` (addresses, source setting/detected/none, last probe),
+  `control_port` (7405), package availability per linux amd64/arm64
+  deb/rpm and windows amd64 msi, and `checks[]` (`egress`, `installer`,
+  `packages`, `firewall`) with status ok/warning/blocking, fix text,
+  config/setting key and operator-guide anchor. An unknown egress address
+  or missing installer blocks. Nothing asks for an inbound port on the
+  controller. Estimate and create share
   `checkPackage`: an image without `CloudOption.eridian` (adapters set it
   for the account's own `eridian-image` images) and no package for its
   OS/arch is `failed_precondition reason=no_package field=image`; nothing
-  is queued or launched. A private callback adds
-  `estimate.warnings[{code: private_callback_url}]` (kept on the
-  provision's estimate). Access checks: `Access.Help` /
+  is queued or launched. An unknown egress address adds
+  `estimate.warnings[{code: no_egress}]`. Access checks: `Access.Help` /
   `CloudAccessCheck.help` / `CredentialCheck.help` carry per-item help
   (GCP links disabled APIs); `field` carries the credential data field of
   a failure (adapters build parse errors with `cloud.CredentialError`, Azure
@@ -1997,29 +2275,31 @@ tests and fixtures. Nothing contacts a real provider in tests.
   listener, with mock-format credential files (aws-sandbox, aws-legacy
   rotated to a wrong secret, azure-dev, gcp-demo, aws-allowlists). An
   instance boots like the fake Boot: the mock's `OnRun`/`OnDeploy`/
-  `OnInsert` hook parses the controller's first-boot script from user
-  data / customData / startup script (Linux or Windows form) and enrolls
-  under `<dir>/nodes/<provider>/<id>`. Every provider call is appended to
+  `OnInsert` hook hands the first-boot script from user data / customData
+  / startup script (Linux or Windows form) to the `cloudtest` VM
+  simulator and sets the console host keys; the controller then dials the
+  simulated server, installs and enrolls it (card PD2). Every provider
+  call is appended to
   `<dir>/requests.jsonl` (`seq, time, provider, method, path, action,
   status, query, params|body`; headers never; UserData, customData,
   adminPassword, client_secret, JWT assertion, private keys and any value
-  holding a bootstrap token replaced by `[redacted N bytes]`;
+  holding a one-time bootstrap credential replaced by `[redacted N bytes]`;
   `TestRequestLogRedacts`). No seed provision; the fake-only console
   credential keywords (`limited`, `unverified`, `connectfail`, `wrong`) do
   not apply; not combinable with `-large-catalog`. Walkthrough evidence
   (desktop + mobile per provider, recorded SG/NSG/firewall requests):
   `docs/evidence/cs8-mock-apis/`.
-- First boot (`internal/cloud/bootstrap.go`, shared by adapters):
-  `LinuxUserData` (cloud-init `#!/bin/sh`) / `WindowsUserData`
-  (`<powershell>`). Installs Eridian only when the image lacks it, from
-  `controller.cloud.packages` (`[{os, arch, url (https .deb/.rpm/.msi),
-  sha256}]`, verified before install), writes a config with the callback
-  URL when none exists, enrolls from a private token file (as the
-  `eridian` user when present), deletes it, starts the service. Logs to
-  `/var/log/eridian-bootstrap.log` / `C:\ProgramData\Eridian-bootstrap.log`
-  without the token. The token sits in user data (readable on the instance
-  via IMDSv2 and by principals allowed `ec2:DescribeInstanceAttribute`);
-  it is single-use and expires with the invitation.
+- First boot (`internal/cloud/bootstrap.go`, shared by adapters, card
+  PD2): `LinuxUserData` (cloud-init `#!/bin/sh`) / `WindowsUserData`
+  (`<powershell>`) hold no token, callback or package URL. Linux creates
+  `eridian-bootstrap` with the one-time public key restricted
+  `from="<egress CIDRs>"` plus a sudoers rule, and prints the SSH host key
+  fingerprints to the serial console between `HostKeysBegin/End`.
+  Windows creates the local admin with the one-time password, imports the
+  controller-generated certificate, opens a WinRM HTTPS listener (5986,
+  Basic) and a firewall rule scoped to the egress CIDRs. The controller
+  then connects, installs (`internal/enroll/remote` `CloudInstaller`,
+  same SSH/WinRM drivers as remote enrollment) and revokes the account.
 
 ### AWS adapter (`internal/cloud/aws`)
 
@@ -2400,8 +2680,8 @@ with Eridian fields:
   answer gets `alreadyExists` and the existing instance is returned when
   its `eridian-token` label matches, else permanent
   `failed_precondition`). Boot disk pd-balanced `autoDelete`, subnetwork
-  with ephemeral external IP unless `no_external_ip` (the subnetwork then
-  needs Cloud NAT to reach the controller), no service account, network
+  with ephemeral external IP unless `no_external_ip` (the controller then
+  must route to the subnetwork, e.g. VPN/Interconnect, since it dials the VM), no service account, network
   tags `eridian-node` plus `eridian-agent|eridian-lookup|eridian-edge`
   per role, labels `eridian-token|provision|server|account|name` on
   instance and

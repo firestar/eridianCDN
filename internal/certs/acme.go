@@ -37,14 +37,20 @@ type accountRecord struct {
 	SealedKey    []byte `json:"sealed_key"`
 }
 
-// challengeRecord is a pending HTTP-01 challenge (resource acme_challenge,
-// ID = token).
+// challengeRecord is a pending challenge (resource acme_challenge, ID =
+// token): HTTP-01 ones are delivered to the edges serving Domain; DNS-01
+// ones (card PD5) are TXT values published through a DNS provider and
+// kept here so an interrupted attempt is cleaned up at the next start.
 type challengeRecord struct {
 	Token            string    `json:"token"`
 	Domain           string    `json:"domain"`
-	KeyAuthorization string    `json:"key_authorization"`
+	KeyAuthorization string    `json:"key_authorization,omitempty"`
 	CertificateID    string    `json:"certificate_id"`
 	CreatedAt        time.Time `json:"created_at"`
+	// Type is dns-01 for DNS records ("": http-01).
+	Type          apiv1.ChallengeType `json:"type,omitempty"`
+	DNSProviderID string              `json:"dns_provider_id,omitempty"`
+	Value         string              `json:"value,omitempty"`
 }
 
 // Run issues and renews managed certificates until ctx ends: every Tick
@@ -58,6 +64,8 @@ func (s *Service) Run(ctx context.Context) error {
 		return nil
 	}
 	if st, err := s.store(); err == nil {
+		// DNS records of an interrupted attempt are removed first.
+		s.cleanupDNS(ctx, s.storedDNS(ctx, st))
 		if err := st.Update(ctx, func(tx *store.Tx) error { return dropChallenges(tx, issuerActor, "") }); err != nil {
 			s.log.Warn("cannot remove stale ACME challenges", "err", err)
 		}
@@ -133,8 +141,10 @@ func (s *Service) attempt(ctx context.Context, c apiv1.Certificate) {
 		return
 	}
 	s.log.Info("issuing certificate", "certificate", c.ID, "domains", c.Domains, "renewal", c.Current != nil)
-	m, err := s.issue(actx, &c)
+	var published []challengeRecord
+	m, err := s.issue(actx, &c, &published)
 	defer func() {
+		s.cleanupDNS(context.WithoutCancel(ctx), published)
 		if err := st.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error { return dropChallenges(tx, issuerActor, c.ID) }); err != nil {
 			s.log.Warn("cannot remove ACME challenges", "certificate", c.ID, "err", err)
 		}
@@ -209,11 +219,14 @@ func (s *Service) fail(ctx context.Context, id string, cause error) {
 	}
 }
 
-// issue runs one ACME order for c's domains: HTTP-01 challenges are
-// stored for the edges serving each domain, acknowledged, then accepted;
-// the resulting chain is validated like an import and must cover every
-// domain.
-func (s *Service) issue(ctx context.Context, c *apiv1.Certificate) (*material, error) {
+// issue runs one ACME order for c's domains, each with its challenge:
+// HTTP-01 challenges are stored for the edges serving the domain and
+// acknowledged; DNS-01 values are published through the domain's DNS
+// provider and checked at the zone's nameservers (card PD5). Then every
+// challenge is accepted. DNS records published are appended to published
+// (the caller removes them). The resulting chain is validated like an
+// import and must cover every domain.
+func (s *Service) issue(ctx context.Context, c *apiv1.Certificate, published *[]challengeRecord) (*material, error) {
 	if a := s.acmeConfig(); a == nil || a.DirectoryURL == "" {
 		return nil, errors.New("ACME is not configured: set the directory URL and accept the terms in Settings > Managed certificates (ACME), or import a certificate")
 	}
@@ -230,7 +243,7 @@ func (s *Service) issue(ctx context.Context, c *apiv1.Certificate) (*material, e
 		chal  *acme.Challenge
 	}
 	var todo []pending
-	var recs []challengeRecord
+	var recs, dnsRecs []challengeRecord
 	for _, u := range order.AuthzURLs {
 		z, err := client.GetAuthorization(ctx, u)
 		if err != nil {
@@ -239,28 +252,49 @@ func (s *Service) issue(ctx context.Context, c *apiv1.Certificate) (*material, e
 		if z.Status == acme.StatusValid {
 			continue
 		}
+		dom := apiv1.NormalizeDomain(z.Identifier.Value)
+		if z.Wildcard {
+			dom = "*." + dom
+		}
+		if !slices.Contains(c.Domains, dom) {
+			return nil, fmt.Errorf("acme: authorization for unexpected identifier %q", z.Identifier.Value)
+		}
+		cc := apiv1.ChallengeFor(c.Challenges, dom)
 		var ch *acme.Challenge
 		for _, x := range z.Challenges {
-			if x.Type == "http-01" {
+			if x.Type == string(cc.Type) {
 				ch = x
 			}
 		}
 		if ch == nil {
-			return nil, fmt.Errorf("acme: no http-01 challenge offered for %s", z.Identifier.Value)
+			return nil, fmt.Errorf("acme: the CA offered no %s challenge for %s", cc.Type, dom)
 		}
 		if !apiv1.ValidACMEToken(ch.Token) {
-			return nil, fmt.Errorf("acme: malformed challenge token for %s", z.Identifier.Value)
+			return nil, fmt.Errorf("acme: malformed challenge token for %s", dom)
 		}
-		ka, err := client.HTTP01ChallengeResponse(ch.Token)
-		if err != nil {
+		if cc.Type == apiv1.ChallengeDNS01 {
+			if s.dns() == nil {
+				return nil, errors.New("DNS-01 is not available on this controller")
+			}
+			v, err := client.DNS01ChallengeRecord(ch.Token)
+			if err != nil {
+				return nil, err
+			}
+			dnsRecs = append(dnsRecs, challengeRecord{Token: ch.Token, Domain: dom, CertificateID: c.ID, CreatedAt: s.now(),
+				Type: apiv1.ChallengeDNS01, DNSProviderID: cc.DNSProviderID, Value: v})
+		} else {
+			ka, err := client.HTTP01ChallengeResponse(ch.Token)
+			if err != nil {
+				return nil, err
+			}
+			recs = append(recs, challengeRecord{Token: ch.Token, Domain: dom, KeyAuthorization: ka, CertificateID: c.ID, CreatedAt: s.now()})
+		}
+		todo = append(todo, pending{authz: z.URI, chal: ch})
+	}
+	if len(dnsRecs) > 0 {
+		if err := s.presentDNS(ctx, dnsRecs, published); err != nil {
 			return nil, err
 		}
-		dom := apiv1.NormalizeDomain(z.Identifier.Value)
-		if !slices.Contains(c.Domains, dom) {
-			return nil, fmt.Errorf("acme: authorization for unexpected identifier %q", z.Identifier.Value)
-		}
-		recs = append(recs, challengeRecord{Token: ch.Token, Domain: dom, KeyAuthorization: ka, CertificateID: c.ID, CreatedAt: s.now()})
-		todo = append(todo, pending{authz: z.URI, chal: ch})
 	}
 	if len(recs) > 0 {
 		if err := s.publishChallenges(ctx, recs); err != nil {

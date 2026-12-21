@@ -21,6 +21,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/cloud/fake"
 	"eridian/internal/config"
 	"eridian/internal/enroll"
@@ -177,9 +178,12 @@ func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 				return a.Reauthenticate(r.Context(), p, pw, code, auth.Client(r))
 			}})
 	}
-	cl := cloud.New(auth.Static(st), en, &config.Cloud{CallbackURL: "https://ctl.example.internal:7404",
+	// Card PD2: a private controller dials new servers (simulated); nothing
+	// is provisioned here (no worker runs: Poll is an hour).
+	ctl := cloudtest.NewController(t, filepath.Join(dir, "cloudtest"), st, en)
+	cl := cloud.New(auth.Static(st), en, &config.Cloud{EgressAddresses: []string{"198.51.100.7/32"},
 		Credentials: []config.CloudCredential{{Name: "fake-main", Provider: apiv1.CloudFake, File: credFile}}},
-		cloud.Options{Providers: providers, Secrets: sec, Poll: time.Hour, BootPoll: time.Hour, EnrollTimeout: time.Minute})
+		ctl.Options(cloud.Options{Providers: providers, Secrets: sec, Poll: time.Hour, BootPoll: time.Hour, EnrollTimeout: time.Minute}))
 	health := httpapi.NewHealth(apiv1.RoleController)
 	health.Set(apiv1.HealthOK)
 	srv := httptest.NewServer(controller.Handler(health, a, func(mux *http.ServeMux) {
@@ -782,9 +786,10 @@ func TestCloudProvisioning(t *testing.T) {
 	}
 	// The inbound firewall (card CS7): in the estimate and as summary lines.
 	sum := strings.Join(pv.Impact.Summary, "\n")
-	if fw := pp.Estimate.Firewall; fw == nil || len(fw.Entries) != 2 || fw.Entries[1].Name != "eridian-nodes-edge" ||
+	if fw := pp.Estimate.Firewall; fw == nil || len(fw.Entries) != 3 || fw.Entries[1].Name != "eridian-nodes-edge" ||
 		!strings.Contains(sum, "inbound firewall: create security_group eridian-nodes-agent (vpc of edge-net): tcp 7401 from 0.0.0.0/0, ::/0 (open to the internet)") ||
-		!strings.Contains(sum, "tcp 7403") || !strings.Contains(sum, "kept when the servers are deleted") {
+		!strings.Contains(sum, "tcp 7403") || !strings.Contains(sum, "kept when the servers are deleted") ||
+		!strings.Contains(sum, "eridian-nodes-control (vpc of edge-net): tcp 22,7405 from 198.51.100.7/32 (the controller's egress address only") {
 		t.Fatalf("firewall preview = %s\n%s", sum, jsonOf(pp.Estimate.Firewall))
 	}
 	var list mcpserver.Page[apiv1.CloudProvision]
@@ -802,8 +807,8 @@ func TestCloudProvisioning(t *testing.T) {
 	}
 	var st apiv1.CloudProvision
 	ed.call("eridian_cloud_provision_status", map[string]any{"provision_id": p.ID}, &st)
-	if st.Firewall == nil || len(st.Firewall.Entries) != 2 || st.Firewall.Entries[0].Ports[0] != 7401 || !st.Firewall.Entries[0].Public {
-		t.Fatalf("status firewall = %s", jsonOf(st.Firewall))
+	if st.Firewall == nil || len(st.Firewall.Entries) != 3 || st.Firewall.Entries[0].Ports[0] != 7401 || !st.Firewall.Entries[0].Public || st.Firewall.Entries[2].Public {
+		t.Fatalf("status firewall = %s", jsonOf(st))
 	}
 	reason(t, ed.fail("eridian_cloud_provision", with(pa, "confirm", pv.Confirmation.Code)), apiv1.CodeFailedPrecondition, "confirmation_used")
 	// A re-spelled code (same bytes, different trailing padding bits) must

@@ -207,10 +207,10 @@ func (s subnetInfo) option(region string) apiv1.CloudOption {
 	case routePublic:
 		o.Detail = "public: internet gateway route; servers get a public IPv4 address (mapPublicIpOnLaunch " + auto + ")"
 	case routeEgress:
-		o.Detail = "private: no public address, outbound through NAT or a gateway; clients outside the VPC cannot reach these servers (mapPublicIpOnLaunch " + auto + ")"
+		o.Detail = "private: no public address, outbound through NAT or a gateway; only a controller inside the VPC or a connected network (VPN, peering) can reach these servers (mapPublicIpOnLaunch " + auto + ")"
 	case routeNone:
 		o.Reason = apiv1.NetworkNoEgress
-		o.Detail = "private without NAT: no route to the internet; servers reach only a controller inside the VPC or a connected network (mapPublicIpOnLaunch " + auto + ")"
+		o.Detail = "private without NAT: no route to the internet; only a controller inside the VPC or a connected network can reach these servers (mapPublicIpOnLaunch " + auto + ")"
 	default:
 		o.Detail = kind + " by mapPublicIpOnLaunch " + auto + " (route tables not readable)"
 	}
@@ -320,11 +320,10 @@ func (g xmlGroup) sources(port int) []string {
 }
 
 // wantGroups returns the indexes into rolePorts the roles need (agent
-// when roles is empty) and the managed group name of each.
+// when roles is empty; a lookup without the agent role also gets the
+// peer group, cloud.PortRoles) and the managed group name of each.
 func wantGroups(roles []apiv1.Role) ([]int, []string, error) {
-	if len(roles) == 0 {
-		roles = []apiv1.Role{apiv1.RoleAgent}
-	}
+	roles = cloud.PortRoles(roles)
 	var want []int // indexes into rolePorts
 	for i, rp := range rolePorts {
 		if slices.Contains(roles, rp.role) {
@@ -447,6 +446,137 @@ func (p *Provider) authorize(ctx context.Context, k keys, region, group string, 
 	return inRegion(region, "ec2:AuthorizeSecurityGroupIngress", err)
 }
 
+// ---- the controller's access and web ports (card PD2) ----
+
+// ControlGroup lets only the controller in: SSH 22 (Linux) or WinRM 5986
+// (Windows) and the node control listener 7405, from the controller's
+// egress addresses. Its rules follow those addresses: missing ones are
+// added, rules from other sources on those ports removed. WebGroup opens
+// 80/443 to everyone on edges that asked for it. Both are managed per
+// VPC like the role groups and never deleted.
+const (
+	ControlGroup = SecurityGroupPrefix + "control"
+	WebGroup     = SecurityGroupPrefix + "web"
+)
+
+var webPorts = []int{80, 443}
+
+// allows reports whether g has a TCP rule for exactly port from cidr.
+func (g xmlGroup) allows(port int, cidr string) bool {
+	for _, r := range g.Perms {
+		if (r.Protocol == "tcp" || r.Protocol == "6") && r.From == port && r.To == port &&
+			(slices.Contains(r.IPv4, cidr) || slices.Contains(r.IPv6, cidr)) {
+			return true
+		}
+	}
+	return false
+}
+
+// stale lists g's (port, cidr) rules on ports from sources not in keep.
+func (g xmlGroup) stale(ports []int, keep []string) [][2]string {
+	var out [][2]string
+	for _, r := range g.Perms {
+		if (r.Protocol != "tcp" && r.Protocol != "6") || r.From != r.To || !slices.Contains(ports, r.From) {
+			continue
+		}
+		for _, c := range append(slices.Clone(r.IPv4), r.IPv6...) {
+			if !slices.Contains(keep, c) {
+				out = append(out, [2]string{fmt.Sprint(r.From), c})
+			}
+		}
+	}
+	return out
+}
+
+// ingress adds (or with revoke removes) TCP port from cidr.
+func (p *Provider) ingress(ctx context.Context, k keys, region, group string, port int, cidr, what string, revoke bool) error {
+	action := "AuthorizeSecurityGroupIngress"
+	if revoke {
+		action = "RevokeSecurityGroupIngress"
+	}
+	v := url.Values{"Action": {action}, "GroupId": {group},
+		"IpPermissions.1.IpProtocol": {"tcp"}, "IpPermissions.1.FromPort": {fmt.Sprint(port)}, "IpPermissions.1.ToPort": {fmt.Sprint(port)}}
+	if strings.Contains(cidr, ":") {
+		v.Set("IpPermissions.1.Ipv6Ranges.1.CidrIpv6", cidr)
+		if !revoke {
+			v.Set("IpPermissions.1.Ipv6Ranges.1.Description", what)
+		}
+	} else {
+		v.Set("IpPermissions.1.IpRanges.1.CidrIp", cidr)
+		if !revoke {
+			v.Set("IpPermissions.1.IpRanges.1.Description", what)
+		}
+	}
+	err := p.c.query(ctx, k, "ec2", region, v, nil)
+	if codeOf(err) == "InvalidPermission.Duplicate" || codeOf(err) == "InvalidPermission.NotFound" {
+		return nil
+	}
+	return inRegion(region, "ec2:"+action, err)
+}
+
+// controlPorts are every port the control group may hold.
+func controlPorts(ctl cloud.ControlAccess) []int {
+	return []int{cloud.SSHPort, cloud.WinRMPort, ctl.Ports("")[1]}
+}
+
+// ensureControl returns the control group of vpc with ctl.Ports(os) open
+// from ctl.Sources only.
+func (p *Provider) ensureControl(ctx context.Context, k keys, region, vpc, os string, ctl cloud.ControlAccess) (string, error) {
+	if len(ctl.Sources) == 0 {
+		return "", cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "aws: the controller's egress address is required to open SSH/WinRM to it"))
+	}
+	g, err := p.ensureGroup(ctx, k, region, vpc, ControlGroup, "", "Eridian controller access (SSH/WinRM and node control listener) from its egress addresses only")
+	if err != nil {
+		return "", err
+	}
+	for _, port := range ctl.Ports(os) {
+		for _, src := range ctl.Sources {
+			if !g.allows(port, src) {
+				if err := p.ingress(ctx, k, region, g.ID, port, src, "Eridian controller", false); err != nil {
+					return "", err
+				}
+			}
+		}
+	}
+	for _, st := range g.stale(controlPorts(ctl), ctl.Sources) {
+		port := 0
+		fmt.Sscan(st[0], &port)
+		if err := p.ingress(ctx, k, region, g.ID, port, st[1], "", true); err != nil {
+			return "", err
+		}
+		p.log.Info("aws: removed a stale source from the controller access group", "region", region, "group", g.ID, "port", port, "source", st[1])
+	}
+	return g.ID, nil
+}
+
+// ensureWeb returns the web group of vpc with 80/443 open to everyone.
+func (p *Provider) ensureWeb(ctx context.Context, k keys, region, vpc string) (string, error) {
+	g, err := p.ensureGroup(ctx, k, region, vpc, WebGroup, apiv1.RoleEdge, "Eridian edge HTTP/HTTPS (ACME http-01 and serving)")
+	if err != nil {
+		return "", err
+	}
+	for _, port := range webPorts {
+		if !g.opens(port) {
+			if err := p.authorize(ctx, k, region, g.ID, port, "Eridian edge web"); err != nil {
+				return "", err
+			}
+		}
+	}
+	return g.ID, nil
+}
+
+// ensureGroup finds or creates a managed group by name in vpc.
+func (p *Provider) ensureGroup(ctx context.Context, k keys, region, vpc, name string, role apiv1.Role, what string) (xmlGroup, error) {
+	found, err := p.findGroups(ctx, k, region, vpc, []string{name})
+	if err != nil {
+		return xmlGroup{}, inRegion(region, "ec2:DescribeSecurityGroups", err)
+	}
+	if g, ok := found[name]; ok {
+		return g, nil
+	}
+	return p.createGroup(ctx, k, region, vpc, name, role, what)
+}
+
 // ---- firewall plan (card CS7) ----
 
 var _ cloud.FirewallPlanner = (*Provider)(nil)
@@ -454,7 +584,10 @@ var _ cloud.FirewallPlanner = (*Provider)(nil)
 // FirewallPlan lists the managed security groups Create attaches for
 // req: one per role in the subnet's VPC, created with TCP <port> from
 // 0.0.0.0/0 and ::/0 when missing, reused (with their current sources)
-// when they already open the port. Describe calls only; nothing changes.
+// when they already open the port; the controller access group (card
+// PD2) with the admin port and control listener from the controller's
+// egress addresses only; the web group when asked. Describe calls only;
+// nothing changes.
 func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req cloud.FirewallRequest) (apiv1.CloudFirewallPlan, error) {
 	_, k, err := parseCredential(cred)
 	if err != nil {
@@ -475,7 +608,15 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 		rp := rolePorts[w]
 		plan.Entries = append(plan.Entries, apiv1.CloudFirewallEntry{Name: names[i], Kind: apiv1.CloudFirewallSecurityGroup,
 			Action: apiv1.CloudFirewallUnknown, Protocol: "tcp", Ports: []int{rp.port},
-			Sources: []string{apiv1.AnyIPv4, apiv1.AnyIPv6}, Roles: []apiv1.Role{rp.role}})
+			Sources: []string{apiv1.AnyIPv4, apiv1.AnyIPv6}, Roles: cloud.EntryRoles(req.Roles, rp.role), Purpose: apiv1.FirewallPurposeRole})
+	}
+	plan.Entries = append(plan.Entries, apiv1.CloudFirewallEntry{Name: ControlGroup, Kind: apiv1.CloudFirewallSecurityGroup,
+		Action: apiv1.CloudFirewallUnknown, Protocol: "tcp", Ports: req.Control.Ports(req.OS),
+		Sources: slices.Clone(req.Control.Sources), Purpose: apiv1.FirewallPurposeController})
+	if req.Web && slices.Contains(req.Roles, apiv1.RoleEdge) {
+		plan.Entries = append(plan.Entries, apiv1.CloudFirewallEntry{Name: WebGroup, Kind: apiv1.CloudFirewallSecurityGroup,
+			Action: apiv1.CloudFirewallUnknown, Protocol: "tcp", Ports: webPorts,
+			Sources: []string{apiv1.AnyIPv4, apiv1.AnyIPv6}, Roles: []apiv1.Role{apiv1.RoleEdge}, Purpose: apiv1.FirewallPurposeWeb})
 	}
 	unknown := func(why string, err error) (apiv1.CloudFirewallPlan, error) {
 		plan.Note = why + " (" + cloud.ErrorMessage(err) + "); groups missing in the VPC are created when the servers are"
@@ -485,10 +626,12 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 	if err != nil {
 		return unknown("could not look up the subnet's VPC", err)
 	}
+	all := make([]string, 0, len(plan.Entries))
 	for i := range plan.Entries {
 		plan.Entries[i].Scope = "vpc " + sub.VPC
+		all = append(all, plan.Entries[i].Name)
 	}
-	found, err := p.findGroups(ctx, k, req.Region, sub.VPC, names)
+	found, err := p.findGroups(ctx, k, req.Region, sub.VPC, all)
 	if err != nil {
 		return unknown("could not list security groups", inRegion(req.Region, "ec2:DescribeSecurityGroups", err))
 	}
@@ -506,6 +649,32 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 			// The group exists without the port: the rule is added.
 			e.Action = apiv1.CloudFirewallCreate
 			e.Note = "adds the rule to existing group " + g.ID
+		}
+	}
+	for i := len(want); i < len(plan.Entries); i++ {
+		e := &plan.Entries[i]
+		g, ok := found[e.Name]
+		if !ok {
+			e.Action = apiv1.CloudFirewallCreate
+			continue
+		}
+		complete := true
+		for _, port := range e.Ports {
+			if e.Purpose == apiv1.FirewallPurposeWeb {
+				complete = complete && g.opens(port)
+				continue
+			}
+			for _, src := range e.Sources {
+				complete = complete && g.allows(port, src)
+			}
+		}
+		switch {
+		case complete && (e.Purpose == apiv1.FirewallPurposeWeb || len(g.stale(controlPorts(req.Control), e.Sources)) == 0):
+			e.Action, e.Note = apiv1.CloudFirewallReuse, "existing group "+g.ID+" is used as it is"
+		case e.Purpose == apiv1.FirewallPurposeController:
+			e.Action, e.Note = apiv1.CloudFirewallCreate, "updates existing group "+g.ID+" to the controller's egress addresses (other sources are removed)"
+		default:
+			e.Action, e.Note = apiv1.CloudFirewallCreate, "adds the rules to existing group "+g.ID
 		}
 	}
 	plan.MarkPublic()

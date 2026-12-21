@@ -65,7 +65,7 @@ func FileSeed(cfg *config.Config) map[string]json.RawMessage {
 		put("origins.credentials", owners)
 	}
 	if cl := c.Cloud; cl != nil {
-		putStr("cloud.callback_url", cl.CallbackURL)
+		// controller.cloud.callback_url is retired (card PD2): not imported.
 		putDur("cloud.enroll_timeout", cl.EnrollTimeout)
 		if cl.Concurrency > 0 {
 			put("cloud.concurrency", cl.Concurrency)
@@ -79,7 +79,6 @@ func FileSeed(cfg *config.Config) map[string]json.RawMessage {
 		}
 	}
 	if r := c.RemoteEnroll; r != nil {
-		putStr("remote.callback_url", r.CallbackURL)
 		if r.Concurrency > 0 {
 			put("remote.concurrency", r.Concurrency)
 		}
@@ -91,7 +90,8 @@ func FileSeed(cfg *config.Config) map[string]json.RawMessage {
 			var ts []apiv1.SettingsRemoteTarget
 			for _, t := range r.Targets {
 				st := apiv1.SettingsRemoteTarget{Name: t.Name, Transport: string(t.Transport), Address: t.Address, HostKey: t.HostKey,
-					Credential: t.Credential, User: t.User, OS: t.OS, Arch: t.Arch, Package: t.Package, Become: t.Become}
+					Credential: t.Credential, User: t.User, OS: t.OS, Arch: t.Arch, Package: t.Package, Become: t.Become,
+					Network: string(t.Network), Control: t.ControlListen}
 				for _, role := range t.Roles {
 					st.Roles = append(st.Roles, string(role))
 				}

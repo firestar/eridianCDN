@@ -117,6 +117,12 @@ const (
 	// RejectFallbackNotNeeded: a local edge was selected, so the fallback
 	// site was not consulted.
 	RejectFallbackNotNeeded RejectReason = "fallback_not_needed"
+	// RejectNoPath: the lookup cannot reach the edge in either direction
+	// (card PD3); it neither probes it nor counts it as failed.
+	RejectNoPath RejectReason = "no_path"
+	// RejectInternalOnly: the edge is internal and the client is on a
+	// public network (card PD3).
+	RejectInternalOnly RejectReason = "internal_only"
 )
 
 // RouteCandidate is one edge a lookup considered.
@@ -183,6 +189,10 @@ type RouteTrace struct {
 	// (RouteSimVersion; 0: a card-29 lookup that knows single scenarios
 	// only). Combined simulations need RouteSimVersion.
 	SimVersion int `json:"sim_version,omitempty"`
+	// ClientNetwork is the network the lookup classified the client as
+	// (public or internal; card PD3 gap, contract v41). A lookup that
+	// predates client_network claims leaves it empty.
+	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
 }
 
 // Route file listings (card 29): the console offers the files a zone can
@@ -278,6 +288,37 @@ func (t *RouteTrace) Validate() error {
 	return nil
 }
 
+// ClientNetwork is the network a route test or preview client is on
+// (card PD3 gap, contract v41). Lookups classify real clients by address
+// (InternalClient); a route test or preview may name it instead, so an
+// operator on the private network can check what public clients get.
+type ClientNetwork string
+
+const (
+	ClientNetworkPublic   ClientNetwork = "public"
+	ClientNetworkInternal ClientNetwork = "internal"
+)
+
+// ClientNetworks lists the networks in display order.
+var ClientNetworks = []ClientNetwork{ClientNetworkInternal, ClientNetworkPublic}
+
+// Valid reports whether c is empty (by address) or a known network.
+func (c ClientNetwork) Valid() bool {
+	return c == "" || c == ClientNetworkPublic || c == ClientNetworkInternal
+}
+
+// ClientNetworkOf is the network a lookup treats a client as: want when
+// set, else by the client's address.
+func ClientNetworkOf(want ClientNetwork, remoteAddr string) ClientNetwork {
+	if want == ClientNetworkPublic || want == ClientNetworkInternal {
+		return want
+	}
+	if InternalClient(remoteAddr) {
+		return ClientNetworkInternal
+	}
+	return ClientNetworkPublic
+}
+
 // RouteTestRequest asks the controller to test one zone URL
 // (eridian.route_test_request/v1, POST /api/v1/zones/{id}/test).
 type RouteTestRequest struct {
@@ -297,6 +338,11 @@ type RouteTestRequest struct {
 	// TraceOnly asks the lookup only and does not follow the redirect to
 	// the edge (live candidate refresh).
 	TraceOnly bool `json:"trace_only,omitempty"`
+	// ClientNetwork tests the URL as a client on a public or an internal
+	// (private) network would get it (card PD3 gap, contract v41): a
+	// public client is never sent to internal-only edges. Empty: as the
+	// controller itself, which usually connects from the private network.
+	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
 }
 
 // SimScenario is a failure a route test simulates.
@@ -413,6 +459,9 @@ func (r *RouteTestRequest) Validate() error {
 			return err.(*Error).WithField("lookup_node_id")
 		}
 	}
+	if !r.ClientNetwork.Valid() {
+		return Errorf(CodeInvalidArgument, "client_network must be public or internal, got %q", r.ClientNetwork).WithField("client_network")
+	}
 	return r.Simulate.validate()
 }
 
@@ -479,6 +528,10 @@ type RouteTest struct {
 	// SkippedLookups are the lookups a lookup_offline simulation passed
 	// over.
 	SkippedLookups []string `json:"skipped_lookups,omitempty"`
+	// ClientNetwork is the network the lookup treated the client as
+	// (card PD3 gap, contract v41): the request's client_network, or the
+	// controller's own address when it set none.
+	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
 }
 
 // Validate checks RouteTest invariants.

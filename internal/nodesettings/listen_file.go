@@ -14,7 +14,7 @@ func FileListeners(cfg *config.Config) map[string]string {
 			out[k] = v
 		}
 	}
-	if cfg.Agent != nil && cfg.Has(apiv1.RoleAgent) {
+	if cfg.HasPeerListener() {
 		set(apiv1.NodeKeyListenAgent, cfg.Agent.Listen)
 	}
 	if cfg.Lookup != nil && cfg.Has(apiv1.RoleLookup) {

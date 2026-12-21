@@ -12,6 +12,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 )
 
 // Card CS3: managed NSG, full catalog v2, subnets, sign-in hints and the
@@ -145,7 +146,8 @@ func TestManagedNSG(t *testing.T) {
 	if got := RolePorts(nil); !slices.Equal(got, []int{7401}) {
 		t.Fatalf("default ports: %v", got)
 	}
-	if got := RolePorts([]apiv1.Role{apiv1.RoleLookup}); !slices.Equal(got, []int{7402}) {
+	// Card PD3 gap 2: a lookup without the agent role opens the peer port.
+	if got := RolePorts([]apiv1.Role{apiv1.RoleLookup}); !slices.Equal(got, []int{7401, 7402}) {
 		t.Fatalf("lookup ports: %v", got)
 	}
 	m := newMock(t)
@@ -167,6 +169,13 @@ func TestManagedNSG(t *testing.T) {
 		if rp["direction"] != "Inbound" || rp["access"] != "Allow" || rp["protocol"] != "Tcp" {
 			t.Fatalf("rule: %+v", rp)
 		}
+		if rp["destinationPortRange"] == nil {
+			// Card PD2: the controller's rule, from its egress address only.
+			if r.(map[string]any)["name"] != ControlRule || !slices.Equal(anyStrings(rp["sourceAddressPrefixes"]), []string{cloudtest.Egress}) {
+				t.Fatalf("controller rule: %+v", r)
+			}
+			continue
+		}
 		ports = append(ports, rp["destinationPortRange"].(string))
 	}
 	if strings.Join(ports, ",") != "7401,7402,7403" {
@@ -185,7 +194,7 @@ func TestManagedNSG(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := template(t, m2.deployment(name))["Microsoft.Network/networkSecurityGroups"]["properties"].(map[string]any)["securityRules"].([]any)
-	if len(rules) != 1 || rules[0].(map[string]any)["properties"].(map[string]any)["destinationPortRange"] != "7403" {
+	if len(rules) != 2 || rules[0].(map[string]any)["properties"].(map[string]any)["destinationPortRange"] != "7403" {
 		t.Fatalf("edge rules: %+v", rules)
 	}
 	// Deleted with the server (after the NIC it is attached to).

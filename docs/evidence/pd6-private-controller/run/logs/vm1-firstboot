@@ -1,0 +1,9 @@
+01:59:14 running user data (1831 bytes)
+01:59:14 first boot done; console 340 bytes posted (200 OK)
+eridian bootstrap: start 2026-12-21T01:59:14Z for aws-01
+-----BEGIN ERIDIAN HOST KEYS-----
+SHA256:ZZYghe3OYUR2ER2kcnemWHQyvpy8XdhqraOuuFH2TJU
+SHA256:b/B/gLdicroq7ujnXUSHWLLhrYqVb0/ciS2BOzFNmA8
+SHA256:WCvITPsLScYYf4N7fNcxQyNBj8uB7lWc1UYBI/ouMVs
+-----END ERIDIAN HOST KEYS-----
+eridian bootstrap: ready: waiting for the controller to connect

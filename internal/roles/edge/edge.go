@@ -83,7 +83,11 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		svcs = append(svcs, listenslot.NewHTTP(&httpapi.Server{Label: "edge.http", Addr: cfg.Edge.Listen, Handler: mux(health, apiv1.ListenerHTTP),
 			Health: health, Logger: log}, apiv1.NodeKeyListenEdge))
 	}
-	if cfg.Edge.TLSListen != "" {
+	// Card PD6: every edge gets the HTTPS slot. Without edge.tls_listen it
+	// starts idle and binds once the console's per-server listen.edge_tls
+	// gives it an address (servers the controller installed, e.g. cloud
+	// edges, have no file value; open_web already redirects 443 to 7443).
+	{
 		health := httpapi.NewHealth(apiv1.RoleEdge)
 		srv := &httpapi.Server{Label: "edge.https", Addr: cfg.Edge.TLSListen, Handler: mux(health, apiv1.ListenerHTTPS),
 			Health: health, Logger: log}
@@ -103,13 +107,14 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 			return loadErr
 		}
 		e.HTTPSPort = cfg.Edge.PublicHTTPSPort
-		if e.HTTPSPort == 0 {
+		if e.HTTPSPort == 0 && cfg.Edge.TLSListen != "" {
 			e.HTTPSPort = portOf(cfg.Edge.TLSListen)
 		}
 		if ap != nil {
 			ap.HTTPSPort = e.SetPublicHTTPSPort
 		}
 		ls := listenslot.NewHTTP(srv, apiv1.NodeKeyListenEdgeTLS)
+		ls.Slot.Idle = true // no file address: bind nothing until the console sets one
 		ls.Before = func(ctx context.Context) error {
 			if err := load(); err != nil {
 				return err
@@ -123,7 +128,7 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 			ls.OnMove = func(addr string) { e.SetPublicHTTPSPort(portOf(addr)) }
 		}
 		svcs = append(svcs, ls)
-		if cfg.Edge.QUICListen != "" {
+		if cfg.Edge.QUICListen != "" && cfg.Edge.TLSListen != "" {
 			port := cfg.Edge.PublicHTTPSPort
 			if port == 0 {
 				port = portOf(cfg.Edge.QUICListen)

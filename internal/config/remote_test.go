@@ -20,7 +20,6 @@ func remoteConfig(t *testing.T) *Config {
 	c.DataDir = filepath.Join(dir, "data")
 	c.Controller.NodeListen = "0.0.0.0:7404"
 	c.Controller.RemoteEnroll = &RemoteEnroll{
-		CallbackURL: "https://ctl.example.internal:7404",
 		PackageDir:  filepath.Join(dir, "packages"),
 		TrustedKeys: []string{"ed25519:" + base64.StdEncoding.EncodeToString(pub)},
 		Credentials: []RemoteCredential{
@@ -88,8 +87,9 @@ func TestRemoteEnrollConfigProblems(t *testing.T) {
 		"trusted key":        {func(r *RemoteEnroll) { r.TrustedKeys = []string{"rsa:abc"} }, "controller.remote_enroll.trusted_keys[0]"},
 		"no trusted keys":    {func(r *RemoteEnroll) { r.TrustedKeys = nil }, "controller.remote_enroll.trusted_keys"},
 		"no package dir":     {func(r *RemoteEnroll) { r.PackageDir = "" }, "controller.remote_enroll.package_dir"},
-		"http callback":      {func(r *RemoteEnroll) { r.CallbackURL = "http://127.0.0.1:7404" }, "controller.remote_enroll.callback_url"},
-		"no callback":        {func(r *RemoteEnroll) { r.CallbackURL = "" }, "controller.remote_enroll.callback_url"},
+		"network":            {func(r *RemoteEnroll) { r.Targets[0].Network = "wan" }, "controller.remote_enroll.targets[0].network"},
+		"control listen":     {func(r *RemoteEnroll) { r.Targets[0].ControlListen = "7405" }, "controller.remote_enroll.targets[0].control_listen"},
+		"lan agent control":  {func(r *RemoteEnroll) { r.Targets[2].ControlListen = "edge.example:7406" }, "controller.remote_enroll.targets[2].control_listen"},
 		"concurrency":        {func(r *RemoteEnroll) { r.Concurrency = 1000 }, "controller.remote_enroll.concurrency"},
 	}
 	for name, tc := range cases {
@@ -101,6 +101,24 @@ func TestRemoteEnrollConfigProblems(t *testing.T) {
 				t.Fatalf("want problem at %s, got %v", tc.field, p)
 			}
 		})
+	}
+}
+
+// TestRetiredCallbackURLIsIgnored (card PD4): old files with
+// remote_enroll.callback_url still load; nothing needs it and targets
+// validate without it.
+func TestRetiredCallbackURLIsIgnored(t *testing.T) {
+	c := remoteConfig(t)
+	c.Controller.RemoteEnroll.LegacyCallbackURL = "http://not-even-https.example"
+	c.Controller.RemoteEnroll.Targets[0].Network = apiv1.RemoteElsewhere
+	c.Controller.RemoteEnroll.Targets[2].Network = apiv1.RemoteElsewhere
+	c.Controller.RemoteEnroll.Targets[2].ControlListen = "edge.example:7406"
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(c)
+	if _, err := Parse(b); err != nil {
+		t.Fatalf("a file with callback_url must still load: %v", err)
 	}
 }
 

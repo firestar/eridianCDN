@@ -148,7 +148,7 @@ func (m *module) cloudAccountOptions(ctx context.Context, c *mcpserver.Call, in 
 		imp.Warnings = append(imp.Warnings, "the stored credential is shared: accounts "+strings.Join(pv.SharedWith, ", ")+" get the same options")
 	}
 	if !next.PublicIP && opts.PublicIP {
-		imp.Warnings = append(imp.Warnings, "new servers get no public IPv4: the controller callback URL must be reachable from the subnet")
+		imp.Warnings = append(imp.Warnings, "new servers get no public IPv4: the controller dials them over SSH/WinRM, so it must be able to route to the subnet (VPN or peering)")
 	}
 	body := apiv1.CredentialOptionsUpdate{Schema: apiv1.SchemaCredentialOptionsUpdate}
 	body.Options, _ = json.Marshal(p)

@@ -312,7 +312,8 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
         <thead><tr><th>Port</th><th>Who connects</th></tr></thead>
         <tbody>
           <tr><td>7400</td><td>Operators: console and API. Loopback by default.</td></tr>
-          <tr><td>7404</td><td>Every node, to the control plane, over mutual TLS.</td></tr>
+          <tr><td>7404</td><td>LAN nodes that dial the controller, over mutual TLS (optional).</td></tr>
+          <tr><td>7405</td><td>The controller, dialing cloud and other-site servers. The controller needs no inbound port.</td></tr>
           <tr><td>7401</td><td>Other agents in the same share.</td></tr>
           <tr><td>7402</td><td>Clients: lookup requests.</td></tr>
           <tr><td>7403</td><td>Clients: content from an edge.</td></tr>

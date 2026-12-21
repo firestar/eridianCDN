@@ -39,19 +39,30 @@ export interface ReadinessCheck {
   detail?: string;
   fix?: string;
   config_key?: string;
+  setting_key?: string;
   doc?: string;
 }
 
-/** Controller readiness for provisioning (eridian.cloud_readiness/v1, v28; GET /cloud-providers "readiness"). */
+/** Where the controller's outbound connections come from (v37, card PD2). */
+export interface CloudEgress {
+  addresses: string[];
+  source: "setting" | "detected" | "none";
+  detected?: string;
+  detected_at?: string;
+  probe_url?: string;
+  error?: string;
+}
+
+/**
+ * Controller readiness for provisioning (eridian.cloud_readiness/v1; reworked v37, card PD2).
+ * The controller dials new servers (SSH/WinRM + control listener); nothing connects to it.
+ */
 export interface CloudReadiness {
   schema: string;
   ready: boolean;
-  callback_url?: string;
-  callback_set: boolean;
-  callback_reachability: "unset" | "public" | "private";
-  callback_reason?: string;
-  node_port: number;
-  packages: { os: string; arch: string; format: string; available: boolean }[];
+  egress: CloudEgress;
+  control_port: number;
+  packages: { os: string; arch: string; format: string; available: boolean; state?: string; source?: string; url?: string; sha256?: string; detail?: string }[];
   checks: ReadinessCheck[];
 }
 
@@ -358,6 +369,10 @@ export interface ProvisionRequest {
   max_attempts?: number;
   placement?: CloudPlacement;
   shares?: CloudShareAssignment[];
+  /** manual (default) or auto: the controller approves with the fingerprint it verified (v37, card PD2). */
+  approval?: "manual" | "auto";
+  /** Open 80/443 to everyone on edge servers (ACME http-01; v37). */
+  open_web?: boolean;
 }
 
 export interface CloudEstimate {
@@ -371,7 +386,7 @@ export interface CloudEstimate {
   per_server_usd_micros: number;
   monthly_usd_micros: number;
   note?: string;
-  /** Non-blocking problems, e.g. a callback URL clouds cannot reach (v28). */
+  /** Non-blocking problems, e.g. an unknown egress address or a network without public addresses (v28; v37). */
   warnings?: { code: string; message: string; field?: string }[];
   /** Above the controller's high-cost threshold: creating needs confirm_high_cost (v29). */
   high_cost?: boolean;
@@ -397,6 +412,8 @@ export interface CloudFirewallEntry {
   roles?: Role[];
   scope?: string;
   targets?: string[];
+  /** role (open to everyone), controller (SSH/WinRM + control listener from the egress address only) or web (v37). */
+  purpose?: "role" | "controller" | "web";
   note?: string;
 }
 
@@ -411,6 +428,9 @@ export type ServerState =
   | "pending"
   | "creating"
   | "booting"
+  | "connecting"
+  | "installing"
+  | "enrolling"
   | "enrolled"
   | "approved"
   | "rejected"
@@ -427,6 +447,17 @@ export interface CloudServer {
   state: ServerState;
   instance_id?: string;
   address?: string;
+  /** What the controller does with the server now (v37). */
+  step?: string;
+  /** ssh (Linux) or winrm (Windows): how the controller installs (v37). */
+  transport?: "ssh" | "winrm";
+  /** Pinned SSH host key / WinRM certificate and where it came from (v37). */
+  host_key?: string;
+  host_key_source?: "console_output" | "generated" | "first_use";
+  /** One-time bootstrap credential: active, revoked or revoke_failed (v37). */
+  bootstrap?: "active" | "revoked" | "revoke_failed";
+  control_address?: string;
+  reach_enrollment_id?: string;
   invitation_id?: string;
   boot_started_at?: string;
   node_id?: string;
@@ -453,6 +484,8 @@ export interface CloudProvision {
   quantity: number;
   name_prefix: string;
   roles: Role[];
+  approval?: "manual" | "auto";
+  open_web?: boolean;
   placement?: CloudPlacement;
   shares?: CloudShareAssignment[];
   estimate: CloudEstimate;

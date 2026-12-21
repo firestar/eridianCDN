@@ -55,13 +55,14 @@ type ZoneDeleteIn struct {
 
 // RouteTestIn tests one URL of a zone.
 type RouteTestIn struct {
-	ZoneID       string   `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
-	Path         string   `json:"path" jsonschema:"request path with optional query, e.g. /share/test/file.jpg?v=2"`
-	Method       string   `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
-	LookupNodeID string   `json:"lookup_node_id,omitempty" jsonschema:"ask this lookup of the zone (default: the first with a listener)"`
-	TraceOnly    bool     `json:"trace_only,omitempty" jsonschema:"ask the lookup only; do not follow the redirect to the edge"`
-	Simulate     string   `json:"simulate,omitempty" jsonschema:"answer as if this failure happened (only this traced request is affected); combined: the failures named in down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids at once"`
-	SimNodeIDs   []string `json:"simulate_node_ids,omitempty" jsonschema:"nodes the simulated failure applies to (default: the normal choice; not with combined)"`
+	ZoneID        string   `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
+	Path          string   `json:"path" jsonschema:"request path with optional query, e.g. /share/test/file.jpg?v=2"`
+	Method        string   `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
+	LookupNodeID  string   `json:"lookup_node_id,omitempty" jsonschema:"ask this lookup of the zone (default: the first with a listener)"`
+	TraceOnly     bool     `json:"trace_only,omitempty" jsonschema:"ask the lookup only; do not follow the redirect to the edge"`
+	ClientNetwork string   `json:"client_network,omitempty" jsonschema:"test as a client on this network: public (never sent to internal-only edges; such edges are rejected as internal_only) or internal; default: as the controller, usually internal"`
+	Simulate      string   `json:"simulate,omitempty" jsonschema:"answer as if this failure happened (only this traced request is affected); combined: the failures named in down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids at once"`
+	SimNodeIDs    []string `json:"simulate_node_ids,omitempty" jsonschema:"nodes the simulated failure applies to (default: the normal choice; not with combined)"`
 	// Combined failure sets (simulate=combined, implied when any is set).
 	DownSiteIDs      []string `json:"down_site_ids,omitempty" jsonschema:"combined: sites whose every edge is offline (site_...); only the zone's site and its fallback site matter"`
 	OfflineEdgeIDs   []string `json:"offline_edge_ids,omitempty" jsonschema:"combined: edges that answer no status probes (node_...)"`
@@ -96,12 +97,13 @@ type RoutePreviewIn struct {
 	ZoneID string   `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
 	Paths  []string `json:"paths" jsonschema:"request paths with optional query, replayed in order (1-100), e.g. /share/test/image-01.jpg"`
 	// Count repeats Paths cyclically up to this burst length.
-	Count        int      `json:"count,omitempty" jsonschema:"burst length: paths repeat in order until this many requests (default: one each; at most 100)"`
-	Strategy     string   `json:"strategy,omitempty" jsonschema:"replay under this strategy instead of the zone's own"`
-	Strategies   []string `json:"strategies,omitempty" jsonschema:"compare these strategies side by side (not with strategy)"`
-	CompareAll   bool     `json:"compare_all,omitempty" jsonschema:"compare every routing strategy (not with strategy or strategies)"`
-	DrainedEdges []string `json:"drained_node_ids,omitempty" jsonschema:"edges treated as draining for this preview only (node_...)"`
-	LookupNodeID string   `json:"lookup_node_id,omitempty" jsonschema:"replay on this lookup of the zone (default: the first with a listener)"`
+	Count         int      `json:"count,omitempty" jsonschema:"burst length: paths repeat in order until this many requests (default: one each; at most 100)"`
+	Strategy      string   `json:"strategy,omitempty" jsonschema:"replay under this strategy instead of the zone's own"`
+	Strategies    []string `json:"strategies,omitempty" jsonschema:"compare these strategies side by side (not with strategy)"`
+	CompareAll    bool     `json:"compare_all,omitempty" jsonschema:"compare every routing strategy (not with strategy or strategies)"`
+	DrainedEdges  []string `json:"drained_node_ids,omitempty" jsonschema:"edges treated as draining for this preview only (node_...)"`
+	LookupNodeID  string   `json:"lookup_node_id,omitempty" jsonschema:"replay on this lookup of the zone (default: the first with a listener)"`
+	ClientNetwork string   `json:"client_network,omitempty" jsonschema:"replay as a client on this network: public (never sent to internal-only edges) or internal; default: as the controller, usually internal"`
 	// Candidates keeps each step's candidate rows (metrics, reasons).
 	Candidates bool `json:"include_candidates,omitempty" jsonschema:"keep every step's candidate edges with metrics and rejection reasons (large); default: selections and totals only"`
 }
@@ -109,7 +111,7 @@ type RoutePreviewIn struct {
 // request builds the preview request.
 func (in *RoutePreviewIn) request() (apiv1.RoutePreviewRequest, error) {
 	req := apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest, Strategy: apiv1.RoutingStrategy(in.Strategy),
-		DrainedNodeIDs: in.DrainedEdges, LookupNodeID: in.LookupNodeID}
+		DrainedNodeIDs: in.DrainedEdges, LookupNodeID: in.LookupNodeID, ClientNetwork: apiv1.ClientNetwork(in.ClientNetwork)}
 	for _, s := range in.Strategies {
 		req.Strategies = append(req.Strategies, apiv1.RoutingStrategy(s))
 	}
@@ -142,6 +144,10 @@ var strategies = func() []string {
 	}
 	return out
 }()
+
+// clientNetworks are the route test and preview client networks (card
+// PD3 gap, contract v41).
+var clientNetworks = []string{string(apiv1.ClientNetworkPublic), string(apiv1.ClientNetworkInternal)}
 
 func (m *module) zones(r *mcpserver.Registry) {
 	g := mcpserver.GroupDelivery
@@ -187,13 +193,14 @@ func (m *module) zones(r *mcpserver.Registry) {
 			"(candidates, why each was rejected, the selected edge). simulate answers as if edges or lookups had failed without touching production; " +
 			"combined (implied by down_site_ids, offline_edge_ids, stale_edge_ids or offline_lookup_ids) applies several failures at once.",
 		Schema: schemas(enumOf("method", http.MethodGet, http.MethodHead), enumOf("simulate", string(apiv1.SimEdgeOffline),
-			string(apiv1.SimEdgeStale), string(apiv1.SimSiteUnavailable), string(apiv1.SimLookupOffline), string(apiv1.SimCombined)))},
+			string(apiv1.SimEdgeStale), string(apiv1.SimSiteUnavailable), string(apiv1.SimLookupOffline), string(apiv1.SimCombined)),
+			enumOf("client_network", clientNetworks...))},
 		func(ctx context.Context, c *mcpserver.Call, in RouteTestIn) (apiv1.RouteTest, error) {
 			if err := validID(in.ZoneID, apiv1.PrefixZone, "zone_id"); err != nil {
 				return apiv1.RouteTest{}, err
 			}
 			req := apiv1.RouteTestRequest{Schema: apiv1.SchemaRouteTestRequest, Path: in.Path, Method: in.Method,
-				LookupNodeID: in.LookupNodeID, TraceOnly: in.TraceOnly}
+				LookupNodeID: in.LookupNodeID, TraceOnly: in.TraceOnly, ClientNetwork: apiv1.ClientNetwork(in.ClientNetwork)}
 			sim, err := in.simulation()
 			if err != nil {
 				return apiv1.RouteTest{}, err
@@ -213,7 +220,7 @@ func (m *module) zones(r *mcpserver.Registry) {
 			"compare_all), optionally with edges drained for the preview only. Returns per strategy each request's status and selected " +
 			"edge and per-edge totals; include_candidates adds every candidate with its metrics and rejection reason. Read-only: the lookup " +
 			"computes on a private copy of its balancing state and no request reaches an edge.",
-		Schema: schemas(enumOf("strategy", strategies...), enumOf("strategies", strategies...))},
+		Schema: schemas(enumOf("strategy", strategies...), enumOf("strategies", strategies...), enumOf("client_network", clientNetworks...))},
 		func(ctx context.Context, c *mcpserver.Call, in RoutePreviewIn) (apiv1.RoutePreview, error) {
 			if err := validID(in.ZoneID, apiv1.PrefixZone, "zone_id"); err != nil {
 				return apiv1.RoutePreview{}, err

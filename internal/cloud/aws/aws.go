@@ -11,8 +11,13 @@
 //
 // Create launches one instance into the chosen subnet with the managed
 // security groups of its roles (eridian-nodes-agent/-lookup/-edge, created
-// or reused per VPC and never deleted), a gp3 encrypted boot disk,
-// tag-on-create and first-boot user data that enrolls the agent.
+// or reused per VPC and never deleted), the controller access group
+// eridian-nodes-control (SSH/WinRM and the node control listener from the
+// controller's egress addresses only, card PD2), a gp3 encrypted boot
+// disk, tag-on-create and first-boot user data that only lets the
+// controller in with a one-time credential. HostKeys reads the SSH host
+// key fingerprints the instance printed on its console
+// (ec2:GetConsoleOutput) so the controller pins them before connecting.
 //
 // Every call may be retried: RunInstances carries the engine's token as
 // its ClientToken, so a lost response or retry returns the same instance,
@@ -30,6 +35,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -210,8 +216,8 @@ func homeRegion(c Credential) string {
 var requiredActions = []string{
 	"ec2:DescribeRegions", "ec2:DescribeImages", "ec2:DescribeInstanceTypes", "ec2:DescribeInstanceTypeOfferings",
 	"ec2:DescribeSubnets", "ec2:DescribeRouteTables",
-	"ec2:DescribeSecurityGroups", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress",
-	"ec2:DescribeInstances", "ec2:RunInstances", "ec2:CreateTags", "ec2:TerminateInstances",
+	"ec2:DescribeSecurityGroups", "ec2:CreateSecurityGroup", "ec2:AuthorizeSecurityGroupIngress", "ec2:RevokeSecurityGroupIngress",
+	"ec2:DescribeInstances", "ec2:GetConsoleOutput", "ec2:RunInstances", "ec2:CreateTags", "ec2:TerminateInstances",
 	"ssm:GetParameters", "pricing:GetProducts",
 }
 
@@ -303,6 +309,21 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	groups, err := p.ensureGroups(ctx, k, req.Region, sub.VPC, req.Bootstrap.Roles)
 	if err != nil {
 		return cloud.Instance{}, err
+	}
+	// Card PD2: the controller's own access (admin port and control
+	// listener from its egress addresses only) and, when asked, 80/443
+	// on edges.
+	ctl, err := p.ensureControl(ctx, k, req.Region, sub.VPC, size.OS, req.Control)
+	if err != nil {
+		return cloud.Instance{}, err
+	}
+	groups = append(groups, ctl)
+	if req.Web && slices.Contains(req.Bootstrap.Roles, apiv1.RoleEdge) {
+		web, err := p.ensureWeb(ctx, k, req.Region, sub.VPC)
+		if err != nil {
+			return cloud.Instance{}, err
+		}
+		groups = append(groups, web)
 	}
 	v := url.Values{
 		"Action": {"RunInstances"}, "ClientToken": {req.Token}, "ImageId": {req.Image}, "InstanceType": {size.Type},
@@ -469,10 +490,14 @@ type xmlInstance struct {
 	PrivateIP   string `xml:"privateIpAddress"`
 	PublicIP    string `xml:"ipAddress"`
 	ClientToken string `xml:"clientToken"`
+	Platform    string `xml:"platform"` // "windows" for Windows instances
 }
 
 func (x xmlInstance) instance() cloud.Instance {
-	inst := cloud.Instance{ID: x.ID, Address: x.PublicIP}
+	inst := cloud.Instance{ID: x.ID, Address: x.PublicIP, Public: x.PublicIP != "", OS: "linux"}
+	if x.Platform == "windows" {
+		inst.OS = "windows"
+	}
 	if inst.Address == "" {
 		inst.Address = x.PrivateIP
 	}
@@ -539,4 +564,33 @@ func (p *Provider) image(ctx context.Context, k keys, region, id string) (xmlIma
 		return xmlImage{}, invalid("image", "aws: image %s in %s is %s, not available", id, region, st)
 	}
 	return out.Images[0], nil
+}
+
+// ---- console host keys (card PD2) ----
+
+var _ cloud.HostKeyReader = (*Provider)(nil)
+
+// HostKeys reads the instance's console output (ec2:GetConsoleOutput) and
+// returns the SSH host key fingerprints its first-boot script printed;
+// nil while it has not printed them (or the console is empty, as it is
+// for a few minutes after launch).
+func (p *Provider) HostKeys(ctx context.Context, cred cloud.Credential, region, id string) ([]string, error) {
+	_, k, err := parseCredential(cred)
+	if err != nil {
+		return nil, err
+	}
+	if !regionRe.MatchString(region) || !instanceIDRe.MatchString(id) {
+		return nil, invalid("instance_id", "aws: %q in %q is not an instance", id, region)
+	}
+	var out struct {
+		Output string `xml:"output"`
+	}
+	if err := p.c.query(ctx, k, "ec2", region, url.Values{"Action": {"GetConsoleOutput"}, "InstanceId": {id}}, &out); err != nil {
+		return nil, classifyAction(err, "ec2:GetConsoleOutput")
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out.Output))
+	if err != nil {
+		return nil, nil
+	}
+	return cloud.ParseHostKeys(string(raw)), nil
 }

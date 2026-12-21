@@ -9,10 +9,15 @@ database or message broker is needed.
 
 | Role | What it does | Default port |
 | --- | --- | --- |
-| `controller` | console, API, cluster CA, SQLite state | 7400 (console/API), 7404 (nodes, mutual TLS) |
+| `controller` | console, API, cluster CA, SQLite state | 7400 (console/API), 7404 (LAN nodes that dial it, mutual TLS; optional) |
 | `agent` | replicates shares with its peers | 7401 |
 | `lookup` | zone routing, `307` to an edge | 7402 |
 | `edge` | serves published content, cache, TLS | 7403 |
+
+The controller may sit on a private network with outbound access only:
+nothing needs to connect into it. LAN servers may dial it on 7404; cloud and
+other-site servers run a control listener (7405) and the controller dials
+them (Add server → "Elsewhere", or cloud provisioning over SSH/WinRM).
 
 Platforms: Linux amd64/arm64 (all roles, `.deb`/`.rpm`, systemd) and Windows
 x64 (node roles only, MSI).

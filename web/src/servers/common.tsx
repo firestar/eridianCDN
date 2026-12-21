@@ -190,6 +190,7 @@ export const filterKeys = [
   "role",
   "version",
   "os",
+  "reach",
 ] as const satisfies readonly (keyof FleetQuery)[];
 
 export function parseQuery(search: string): FleetQuery {

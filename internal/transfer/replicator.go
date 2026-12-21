@@ -92,8 +92,12 @@ type Replicator struct {
 	// promptly. Optional.
 	Nudge    func()
 	versions versionState
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Reverse carries the delivered peer link directions (card PD3):
+	// pulls from reversed peers go over the connections they opened, peers
+	// without a path are not polled. nil: every peer is dialed directly.
+	Reverse *Reverse
+	Log     *slog.Logger
+	Now     func() time.Time
 
 	once  sync.Once
 	ready chan struct{}
@@ -426,6 +430,7 @@ func (r *Replicator) Run(ctx context.Context) error {
 	r.st = st
 	r.client = newPeerClient(r.Creds, r.now)
 	r.client.links = &r.links
+	r.client.rev = r.Reverse
 	r.recv = &receiver{client: r.client, shares: r.Shares, now: r.now, minFree: r.MinFree, freeSpace: fs, stats: &r.stats,
 		limiters: r.limiters, attempts: r.linkAttempts, openPart: r.openPart, afterChunk: r.afterChunk, progress: &r.progress}
 	r.mu.Unlock()
@@ -629,7 +634,7 @@ func (r *Replicator) forget(ctx context.Context, self apiv1.NodeIdentity, receiv
 }
 
 func (r *Replicator) maybePoll(wctx context.Context, wg *sync.WaitGroup, sh apiv1.NodeShare, p apiv1.SharePeer, now time.Time) {
-	if p.Address == "" || r.linkDisabled(p.NodeID) { // disabled by link policy (card 42c)
+	if !r.client.reachable(p) || r.linkDisabled(p.NodeID) { // no path (card PD3) or disabled by link policy (card 42c)
 		return
 	}
 	key := sh.ShareID + "|" + p.NodeID

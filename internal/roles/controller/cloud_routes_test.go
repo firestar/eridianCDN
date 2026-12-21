@@ -13,6 +13,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/cloud/fake"
 	"eridian/internal/config"
 	"eridian/internal/enroll"
@@ -36,9 +37,16 @@ func TestCloudProvisioningThroughControllerRoutes(t *testing.T) {
 	}
 	fp := fake.New("s3cret-fake")
 	defer fp.Close()
-	cl := cloud.New(auth.Static(st), en, &config.Cloud{CallbackURL: "https://ctl.example.internal:7404",
+	// Card PD2: a private controller (no node listener) that dials the
+	// simulated servers; their first boot only lets it in.
+	ctl := cloudtest.NewController(t, dir, st, en)
+	fp.Boot = func(_ context.Context, inst fake.Instance) {
+		ctl.VMs.Boot(inst.Address, inst.OS, inst.UserData)
+		fp.SetState(inst.ID, cloud.InstanceRunning)
+	}
+	cl := cloud.New(auth.Static(st), en, &config.Cloud{EgressAddresses: []string{cloudtest.Egress},
 		Credentials: []config.CloudCredential{{Name: "fake-main", Provider: apiv1.CloudFake, File: credFile}}},
-		cloud.Options{Providers: []cloud.Provider{fp}, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, EnrollTimeout: time.Minute})
+		ctl.Options(cloud.Options{Providers: []cloud.Provider{fp}, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, EnrollTimeout: time.Minute}))
 	cctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() { _ = cl.Run(cctx) }()

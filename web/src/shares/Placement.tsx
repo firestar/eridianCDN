@@ -32,6 +32,7 @@ import {
   type MovementSummary,
 } from "./model";
 import type { ShareCtx } from "./ShareDetail";
+import { LinkWarnings } from "./LinkWarnings";
 import { PlacementWhatIf } from "./WhatIf";
 
 const zoneName = (z: { site_id: string; site_name?: string }) => z.site_name || (z.site_id ? z.site_id : "No site");
@@ -113,6 +114,7 @@ export function Placement({ ctx }: { ctx: ShareCtx }) {
         </Card>
       </div>
 
+      <LinkWarnings st={st} />
       <PlacementWhatIf ctx={ctx} onApply={(p) => setEditing({ initial: p })} />
       <Card title="Repair & eviction" level={3}>
         <div className="sh-lines">

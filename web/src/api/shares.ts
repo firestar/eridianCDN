@@ -147,6 +147,18 @@ export interface PlacementStatus {
   surplus: number;
   zones: PlacementZone[];
   generated_at: string;
+  /** Card PD3: sending/receiving members that cannot connect in either direction (at most 100; total counts all). */
+  link_warnings?: PlacementLinkWarning[];
+  link_warnings_total?: number;
+}
+
+/** api/v1 PlacementLinkWarning (card PD3). */
+export interface PlacementLinkWarning {
+  from_node_id: string;
+  from_name?: string;
+  to_node_id: string;
+  to_name?: string;
+  reason: string;
 }
 
 /** PG6: hypothetical receiving servers added to a site in a what-if. */

@@ -5,11 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
+	"eridian/internal/roles/agent"
 	"eridian/internal/store"
 )
 
@@ -28,9 +30,11 @@ func TestBuildOrderAndPrepare(t *testing.T) {
 		names = append(names, s.Name())
 	}
 	want := []string{"controller.store", "controller.auth", "controller.enroll", "controller.telemetry", "controller.link_policy", "controller.control", "controller.settings",
-		"controller.listen", "controller.tenancy", "controller.remote_enroll", // card ST5: listen settings load before the listeners bind
+		"controller.listen", "controller.reach_dialer", "controller.reach", // card PD1: controller-dialed nodes
+		"controller.tenancy", "controller.remote_enroll", // card ST5: listen settings load before the listeners bind
 		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.mcp", "controller.api", "controller.nodes",
-		"node.enroll", "node.control", "agent.inventory", "agent.shares", "agent.transfer", "agent.actions", "agent.settings", "agent.peer", "lookup.routing", "lookup.http", "edge.origins", "edge.http",
+		"node.enroll", "node.control", "agent.inventory", "agent.shares", "agent.reverse", "agent.transfer", "agent.actions", "agent.settings", "agent.peer", "lookup.routing", "lookup.http", "edge.origins", "edge.http",
+		"edge.https",    // card PD6: idle without edge.tls_listen until the console sets listen.edge_tls
 		"node.settings"} // card ST3: the node settings applier starts last
 	if len(names) != len(want) {
 		t.Fatalf("services %v, want %v", names, want)
@@ -99,5 +103,60 @@ func TestEdgeGetsAgentShares(t *testing.T) {
 		if got := strings.Contains(buf.String(), "edge runs without the agent role"); got != c.warn {
 			t.Errorf("roles %v: warning=%v, want %v", c.roles, got, c.warn)
 		}
+	}
+}
+
+// TestLookupOnlyPeerListener (card PD3 gap): a lookup-only node with
+// agent.listen opens the peer listener with the reversed-link service and
+// advertises its peer address; without agent.listen the slot is idle
+// (card PD3 gap 2) and nothing is advertised.
+func TestLookupOnlyPeerListener(t *testing.T) {
+	cfg := config.Example([]apiv1.Role{apiv1.RoleLookup})
+	cfg.DataDir = filepath.Join(t.TempDir(), "state")
+	cfg.Agent = &config.Agent{Listen: "127.0.0.1:7401", Advertise: "lookup.example.net:7401"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	names := func() []string {
+		svcs, err := Build(cfg, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, s := range svcs {
+			out = append(out, s.Name())
+		}
+		return out
+	}
+	got := names()
+	for _, w := range []string{"agent.reverse", "agent.peer", "lookup.routing"} {
+		if !slices.Contains(got, w) {
+			t.Errorf("lookup-only services %v lack %s", got, w)
+		}
+	}
+	if slices.Contains(got, "agent.transfer") || slices.Contains(got, "agent.inventory") {
+		t.Errorf("lookup-only node runs agent content services: %v", got)
+	}
+	if a := agent.PeerAddress(cfg); a != "lookup.example.net:7401" {
+		t.Errorf("peer address %q", a)
+	}
+	bad := *cfg
+	bad.Agent = &config.Agent{Advertise: "lookup.example.net:7401"}
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "agent.advertise") {
+		t.Errorf("advertise without listen: %v", err)
+	}
+	// Card PD3 gap 2: without agent.listen the slot still exists (idle,
+	// enabled from the console) but nothing is advertised.
+	cfg.Agent = nil
+	if got := names(); !slices.Contains(got, "agent.peer") || !slices.Contains(got, "agent.reverse") {
+		t.Errorf("lookup without agent.listen lacks the idle peer slot: %v", got)
+	}
+	if a := agent.PeerAddress(cfg); a != "" {
+		t.Errorf("peer address without listener %q", a)
+	}
+	// Agent nodes keep their own listener; no lookup peer slot.
+	both := config.Example([]apiv1.Role{apiv1.RoleAgent, apiv1.RoleLookup})
+	if agent.LookupPeerSlot(both) {
+		t.Error("agent+lookup node got the lookup peer slot")
 	}
 }

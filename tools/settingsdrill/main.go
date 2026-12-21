@@ -18,6 +18,13 @@
 //	settingsdrill verify-file
 //	    a release without runtime settings (downgrade) serves with the file:
 //	    login, approved server, remote MCP from the file's mcp.enabled
+//	settingsdrill callback-seed
+//	    (card PD6, on 1.0.2) the cluster document stores the old
+//	    cloud.callback_url and remote.callback_url settings
+//	settingsdrill callback-verify
+//	    (card PD6, after the upgrade) both keys are gone from the stored
+//	    and effective settings, nothing is suggested, and the document
+//	    can be changed again
 package main
 
 import (
@@ -76,6 +83,10 @@ func main() {
 		err = shadow()
 	case "verify-file":
 		err = verifyFile()
+	case "callback-seed":
+		err = callbackSeed()
+	case "callback-verify":
+		err = callbackVerify()
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -130,12 +141,14 @@ func writeConfig(basePath, out, aux string) error {
 	ctl["allow_origin_networks"] = []string{"10.20.0.0/16"}
 	ctl["origin_credentials"] = []any{map[string]any{"name": "media-ro"}}
 	ctl["cloud"] = map[string]any{
+		// Card PD2: the retired cloud callback_url still loads (ignored, not imported).
 		"callback_url": "https://127.0.0.1:7404", "concurrency": 6, "enroll_timeout": "45m",
 		"credentials": []any{map[string]any{"name": "aws-drill", "provider": "aws", "file": aws}},
 		"packages": []any{map[string]any{"os": "linux", "arch": "amd64", "url": "https://packages.example.invalid/eridian_1.0.1_amd64.deb",
 			"sha256": strings.Repeat("ab", 32)}},
 	}
 	ctl["remote_enroll"] = map[string]any{
+		// Card PD4: the retired callback_url still loads (ignored, not imported).
 		"callback_url": "https://127.0.0.1:7404", "concurrency": 3, "package_dir": filepath.Join(aux, "packages"),
 		"trusted_keys": []string{"ed25519:" + base64.StdEncoding.EncodeToString(pub)},
 		"credentials":  []any{map[string]any{"name": "ops-key", "kind": "ssh_key", "user": "deploy", "key_file": key}},
@@ -318,8 +331,8 @@ func nodeID() (string, error) {
 // value, so a new key cannot slip through unverified).
 var wantCluster = []string{
 	"origins.allow_networks", "origins.credentials",
-	"cloud.callback_url", "cloud.concurrency", "cloud.enroll_timeout", "cloud.packages",
-	"remote.callback_url", "remote.concurrency", "remote.package_dir", "remote.trusted_keys", "remote.targets",
+	"cloud.concurrency", "cloud.enroll_timeout", "cloud.packages",
+	"remote.concurrency", "remote.package_dir", "remote.trusted_keys", "remote.targets",
 	"acme.directory_url", "acme.email", "acme.accept_terms", "acme.ca_pem",
 	"smtp.host", "smtp.port", "smtp.security", "smtp.from", "smtp.username", "smtp.hello_name", "smtp.timeout", "smtp.ca_pem",
 	"mcp.enabled", "mcp.allowed_origins", "mcp.access_token_ttl", "mcp.refresh_token_ttl", "mcp.dynamic_registration", "mcp.clients",

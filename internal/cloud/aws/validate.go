@@ -130,7 +130,11 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 		{"ec2:AuthorizeSecurityGroupIngress", url.Values{"Action": {"AuthorizeSecurityGroupIngress"}, "GroupId": {group},
 			"IpPermissions.1.IpProtocol": {"tcp"}, "IpPermissions.1.FromPort": {"7401"}, "IpPermissions.1.ToPort": {"7401"},
 			"IpPermissions.1.IpRanges.1.CidrIp": {"0.0.0.0/0"}}},
+		{"ec2:RevokeSecurityGroupIngress", url.Values{"Action": {"RevokeSecurityGroupIngress"}, "GroupId": {group},
+			"IpPermissions.1.IpProtocol": {"tcp"}, "IpPermissions.1.FromPort": {"22"}, "IpPermissions.1.ToPort": {"22"},
+			"IpPermissions.1.IpRanges.1.CidrIp": {"192.0.2.1/32"}}},
 		{"ec2:DescribeInstances", url.Values{"Action": {"DescribeInstances"}}},
+		{"ec2:GetConsoleOutput", url.Values{"Action": {"GetConsoleOutput"}, "InstanceId": {"i-00000000000000000"}}},
 		{"ec2:RunInstances", run(true)},
 		{"ec2:TerminateInstances", url.Values{"Action": {"TerminateInstances"}, "InstanceId.1": {"i-00000000000000000"}}},
 	}

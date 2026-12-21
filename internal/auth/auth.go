@@ -90,6 +90,10 @@ type Service struct {
 	// trial is a public URL being tried (not yet confirmed): accepted next
 	// to the current origin so the operator can sign in on it and keep it.
 	trial atomic.Pointer[liveOrigin]
+	// consoleOrigins returns the extra console origins (setting
+	// console.origins, card PD4), e.g. a LAN http address next to an
+	// https public URL.
+	consoleOrigins atomic.Pointer[func() []string]
 }
 
 // New returns a Service over src.

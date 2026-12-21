@@ -51,7 +51,8 @@ config and `systemctl restart eridian`.
 The service runs as `eridian` with no capabilities, `NoNewPrivileges`, a
 read-only system (`ProtectSystem=strict`), private /tmp and devices, a syscall
 filter and restricted address families. It can write only `/var/lib/eridian`
-and `/srv/eridian`. For share roots elsewhere add a drop-in:
+and `/srv/eridian` (created by the package, owned by `eridian`; put share
+folders below it). For share roots elsewhere add a drop-in:
 
     sudo systemctl edit eridian
     # in the editor:

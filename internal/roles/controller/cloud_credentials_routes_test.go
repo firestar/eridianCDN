@@ -57,7 +57,7 @@ func TestStoredCredentialsThroughControllerRoutes(t *testing.T) {
 			p, _ := auth.PrincipalFrom(r.Context())
 			return a.Reauthenticate(r.Context(), p, pw, code, auth.Client(r))
 		}})
-	cl := cloud.New(auth.Static(st), en, &config.Cloud{CallbackURL: "https://ctl.example.internal:7404"},
+	cl := cloud.New(auth.Static(st), en, &config.Cloud{LegacyCallbackURL: "https://ctl.example.internal:7404"},
 		cloud.Options{Providers: []cloud.Provider{fp}, Secrets: sec, Poll: 20 * time.Millisecond, Logger: logger})
 	cctx, stop := context.WithCancel(ctx)
 	defer stop()

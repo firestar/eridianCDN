@@ -12,6 +12,7 @@ import { Field, InlineError, toApiError } from "../setup";
 import { Card, Kpi, KpiBand, Meter, StatusBadge } from "../ui";
 import { copiesSummary, formatBytes, percent, samePlacement } from "./model";
 import type { ShareCtx } from "./ShareDetail";
+import { LinkWarnings } from "./LinkWarnings";
 import {
   copiesLabel,
   extraTotal,
@@ -199,6 +200,7 @@ export function PlacementWhatIf({ ctx, onApply }: { ctx: ShareCtx; onApply: (p: 
 
         <InlineError error={error} />
         {sum && res ? <Figures sum={sum} logical={res.plan.logical_bytes} hypothetical={res.hypothetical_servers} /> : null}
+        {res ? <LinkWarnings st={res.plan} title="Members in this plan that cannot connect" /> : null}
         {res && res.plan.logical_bytes === 0 ? (
           <p className="muted small">No member has reported content yet, so byte figures are zero until one does. Copy counts still apply.</p>
         ) : null}

@@ -53,7 +53,8 @@ type Applier struct {
 	// Shutdown holds shutdown_timeout_seconds in effect (0: the file's).
 	Shutdown *atomic.Int64
 	// PeerAddress sets agent.advertise (control.Agent.SetPeerAddress);
-	// FilePeerAddress is the file's (restored when the key is unset).
+	// FilePeerAddress is the file's (restored when the key is unset). Once
+	// running, change it with SetFilePeerAddress (a moved peer listener).
 	PeerAddress     func(string)
 	FilePeerAddress string
 	// Edge targets.
@@ -74,6 +75,14 @@ type Applier struct {
 
 // Name implements lifecycle.Service.
 func (a *Applier) Name() string { return "node.settings" }
+
+// SetFilePeerAddress changes the peer address used while agent.advertise
+// is unset (the peer listener moved, card ST5 / PD3 gap 2).
+func (a *Applier) SetFilePeerAddress(addr string) {
+	a.mu.Lock()
+	a.FilePeerAddress = addr
+	a.mu.Unlock()
+}
 
 func (a *Applier) log() *slog.Logger {
 	if a.Log == nil {
@@ -158,7 +167,10 @@ func (a *Applier) apply(d *apiv1.NodeSettingsDelivery) {
 		if s, ok := d.String(apiv1.NodeKeyAdvertise); ok && s != "" {
 			a.PeerAddress(s)
 		} else {
-			a.PeerAddress(a.FilePeerAddress)
+			a.mu.Lock()
+			fp := a.FilePeerAddress
+			a.mu.Unlock()
+			a.PeerAddress(fp)
 		}
 	}
 	if a.Proxy != nil {
@@ -309,12 +321,12 @@ func Report(cfg *config.Config, certNames func() []string) *apiv1.NodeConfigRepo
 	if t := time.Duration(cfg.ShutdownTimeout); t > 0 && t != config.DefaultShutdownTimeout {
 		put(apiv1.NodeKeyShutdownTimeout, int64(t/time.Second))
 	}
+	if ag := cfg.Agent; ag != nil && ag.Advertise != "" && (cfg.Has(apiv1.RoleAgent) || cfg.Has(apiv1.RoleLookup)) {
+		put(apiv1.NodeKeyAdvertise, ag.Advertise) // card PD3 gap: lookup-only peer listener too
+	}
 	if ag := cfg.Agent; ag != nil && cfg.Has(apiv1.RoleAgent) {
 		if d := time.Duration(ag.ScanInterval); d > 0 && d != config.DefaultScanInterval {
 			put(apiv1.NodeKeyScanIntervalMins, apiv1.FileScanMinutes(d))
-		}
-		if ag.Advertise != "" {
-			put(apiv1.NodeKeyAdvertise, ag.Advertise)
 		}
 		if t := ag.Transfer; t != nil {
 			if t.Concurrency > 0 {

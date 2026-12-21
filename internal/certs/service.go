@@ -57,9 +57,12 @@ type Options struct {
 	// LiveACME returns the current ACME settings (card ST2 runtime
 	// settings; nil result: off). When set it replaces ACME.
 	LiveACME func() *ACME
-	// Acks lets issuance wait until edges have the HTTP-01 challenge.
+	// Acks lets issuance wait until edges have the HTTP-01 challenge. When
+	// it also implements EdgeLister, readiness names the edges.
 	Acks Acks
-	Now  func() time.Time
+	// DNS publishes DNS-01 records (card PD5); SetDNS sets it later.
+	DNS DNS
+	Now func() time.Time
 	// Tick is how often due renewals are checked (default 1m).
 	Tick time.Duration
 	// RetryBase and RetryMax bound the backoff after failed attempts
@@ -82,9 +85,9 @@ type Service struct {
 	log  *slog.Logger
 	seal *sealer
 	kick chan struct{}
-
-	mu   sync.Mutex
-	keys map[string]string // decrypted key PEM by record ID + fingerprint
+	mu     sync.Mutex
+	keys   map[string]string // decrypted key PEM by record ID + fingerprint
+	dnsSvc DNS
 }
 
 // New returns a Service over src.
@@ -336,6 +339,7 @@ func (s *Service) CreateCertificate(ctx context.Context, actor apiv1.Actor, req 
 	if err := req.Validate(); err != nil {
 		return apiv1.Certificate{}, err
 	}
+	req.NormalizeChallenges()
 	st, err := s.store()
 	if err != nil {
 		return apiv1.Certificate{}, err
@@ -346,6 +350,7 @@ func (s *Service) CreateCertificate(ctx context.Context, actor apiv1.Actor, req 
 	var m *material
 	if req.Source == apiv1.CertificateManaged {
 		c.Domains, c.State, c.Renewal = slices.Clone(req.Domains), apiv1.CertificatePending, &apiv1.CertificateRenewal{}
+		c.Challenges = slices.Clone(req.Challenges)
 	} else {
 		if req.CertificatePEM == "" {
 			return apiv1.Certificate{}, apiv1.NewError(apiv1.CodeInvalidArgument, "certificate_pem and private_key_pem required").WithField("certificate_pem")
@@ -364,6 +369,9 @@ func (s *Service) CreateCertificate(ctx context.Context, actor apiv1.Actor, req 
 			return err
 		}
 		if err := tenancy.CheckDomains(&tx.ReadTx, c.CustomerID, c.Domains); err != nil {
+			return err
+		}
+		if err := checkProviders(&tx.ReadTx, &c); err != nil {
 			return err
 		}
 		summary := "managed certificate added"
@@ -498,6 +506,9 @@ func (s *Service) mutate(ctx context.Context, actor apiv1.Actor, id string, expe
 			if err := checkUsers(&tx.ReadTx, &c); err != nil {
 				return err
 			}
+			if err := checkProviders(&tx.ReadTx, &c); err != nil {
+				return err
+			}
 		}
 		changed = true
 		_, err = tx.Update(apiv1.ResourceCertificate, id, cur.Revision, mustJSON(c), store.Change{Actor: actor, Summary: summary,
@@ -532,6 +543,8 @@ func (s *Service) UpdateCertificate(ctx context.Context, actor apiv1.Actor, id s
 	if err := req.Validate(); err != nil {
 		return apiv1.Certificate{}, err
 	}
+	req.NormalizeChallenges()
+	retry := false
 	var m *material
 	c, err := s.mutate(ctx, actor, id, expected, func(tx *store.Tx, c *apiv1.Certificate, now time.Time) (string, map[string]any, error) {
 		if c.Source != req.Source {
@@ -540,9 +553,18 @@ func (s *Service) UpdateCertificate(ctx context.Context, actor apiv1.Actor, id s
 		summary := "certificate updated"
 		c.Name, c.CustomerID = req.Name, req.CustomerID
 		if c.Source == apiv1.CertificateManaged {
+			if !slices.Equal(c.Challenges, req.Challenges) {
+				c.Challenges = slices.Clone(req.Challenges)
+				summary = "certificate challenges changed"
+				if c.Current == nil {
+					// Not issued yet: try the new challenges now instead
+					// of waiting out the backoff of the old ones.
+					c.Renewal.NextAttemptAt, retry = nil, true
+				}
+			}
 			if !slices.Equal(c.Domains, req.Domains) {
 				c.Domains = slices.Clone(req.Domains)
-				c.Renewal.Requested, c.Renewal.NextAttemptAt = true, nil
+				c.Renewal.Requested, c.Renewal.NextAttemptAt, retry = true, nil, true
 				summary = "certificate domains changed"
 			}
 			return summary, nil, nil
@@ -567,6 +589,9 @@ func (s *Service) UpdateCertificate(ctx context.Context, actor apiv1.Actor, id s
 		c.Previous, c.Current, c.Domains, c.State = c.Current, v, slices.Clone(v.DNSNames), apiv1.CertificateActive
 		return "certificate version installed", map[string]any{"previous_version": c.Previous.Version}, nil
 	})
+	if err == nil && retry {
+		s.Kick()
+	}
 	return c, err
 }
 
@@ -704,6 +729,9 @@ func (s *Service) ReadDelivery(r *store.ReadTx) (*Delivery, error) {
 		var ch challengeRecord
 		if err := json.Unmarshal(res.Data, &ch); err != nil {
 			return apiv1.Wrap(apiv1.CodeInternal, err, "decode challenge")
+		}
+		if ch.Type == apiv1.ChallengeDNS01 {
+			return nil // published in DNS, not by edges
 		}
 		d.chals[ch.Domain] = append(d.chals[ch.Domain], apiv1.NodeChallenge{Domain: ch.Domain, Token: ch.Token, KeyAuthorization: ch.KeyAuthorization})
 		return nil

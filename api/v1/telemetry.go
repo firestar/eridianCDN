@@ -268,9 +268,12 @@ type NodeTelemetry struct {
 	// time on the last report (positive: node clock ahead; includes
 	// one-way network delay). ClockSkewed: |offset| above the threshold.
 	// History never uses node timestamps.
-	ClockOffsetMs int64       `json:"clock_offset_ms"`
-	ClockSkewed   bool        `json:"clock_skewed"`
-	Points        []NodePoint `json:"points"`
+	ClockOffsetMs int64 `json:"clock_offset_ms"`
+	ClockSkewed   bool  `json:"clock_skewed"`
+	// Reach is the node's reach mode and last heartbeat per direction
+	// (card PD1, v36 addition); nil when the controller has no reach view.
+	Reach  *ReachSeen  `json:"reach,omitempty"`
+	Points []NodePoint `json:"points"`
 }
 
 // FleetTelemetry is the fleet-wide history (eridian.fleet_telemetry/v1).
@@ -288,6 +291,9 @@ type FleetTelemetry struct {
 	// Dropped counts reports refused because the collector was full
 	// (backpressure) since the controller started.
 	Dropped uint64 `json:"dropped"`
+	// Reach counts tracked nodes per reach mode with the newest heartbeat
+	// per direction (card PD1, v36 addition); nil: no reach view.
+	Reach *FleetReach `json:"reach,omitempty"`
 	// Sites summarize each site's nodes over the range (card 36), in site
 	// ID order; FleetSiteNone collects nodes without a site.
 	Sites []SiteTelemetry `json:"sites,omitempty"`

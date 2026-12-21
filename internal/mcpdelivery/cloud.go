@@ -88,6 +88,9 @@ type ProvisionIn struct {
 	MaxAttempts int                 `json:"max_attempts,omitempty" jsonschema:"attempts before the provision fails (default 3)"`
 	Placement   *PlacementIn        `json:"placement,omitempty"`
 	Shares      []ShareAssignmentIn `json:"shares,omitempty" jsonschema:"shares each new server joins once approved"`
+	// Approval and OpenWeb (card PD2).
+	Approval string `json:"approval,omitempty" jsonschema:"manual (default: nodes wait for an operator) or auto (the controller approves each node with the fingerprint it verified; delivery stays held)"`
+	OpenWeb  bool   `json:"open_web,omitempty" jsonschema:"open TCP 80/443 to everyone on edge servers (ACME http-01); needs the edge role"`
 	Confirm     string              `json:"confirm,omitempty"`
 	// ConfirmHighCost acknowledges an estimate above the controller's
 	// high-cost threshold; not part of the confirmation binding.
@@ -128,7 +131,9 @@ func (m *module) cloud(r *mcpserver.Registry) {
 		Permissions: []string{permClusterRead}, ReadOnly: true,
 		Description: "List cloud providers this build supports (with the names of configured credential references, never their contents) " +
 			"and connected cloud accounts with status, last access check, dependent servers and active provisions, plus the controller's " +
-			"provisioning readiness (callback URL and its reachability, node port, first-boot packages; a blocking check refuses every provision)."},
+			"provisioning readiness (the controller's egress address new servers open SSH/WinRM and their control listener to, the " +
+			"packages the controller copies to them with their verify state, the managed firewall; nothing connects to the controller; " +
+			"a blocking check refuses every provision)."},
 		func(ctx context.Context, c *mcpserver.Call, _ struct{}) (CloudOverview, error) {
 			var out CloudOverview
 			var pp apiv1.CloudProviderPage
@@ -192,16 +197,19 @@ func (m *module) cloud(r *mcpserver.Registry) {
 		Schema: schemas(confirmSchema, enumOf("action", "check", "disconnect", "reconnect", "delete"))}, m.accountAction)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provision", Title: "Provision cloud servers", Group: g,
 		Permissions: []string{permClusterEdit},
-		Description: "Create cloud servers that install Eridian and enroll (pending, delivery held, until an operator approves them). " +
+		Description: "Create cloud servers: the controller dials each new server over SSH (Linux) or WinRM (Windows) with a one-time " +
+			"credential, copies an Eridian package from its own store, installs it and enrolls the node over its control listener " +
+			"(nothing connects to the controller; nodes are pending with delivery held until approved, or approved at once with " +
+			"approval=auto). " +
 			"BILLABLE: without confirm returns the provider's monthly list-price estimate and a confirmation code and creates nothing; " +
 			"present the cost to the user and call again with the same arguments and confirm=<code> only after they approve. An estimate " +
 			"above the controller's high-cost threshold (impact.warnings says so) also needs confirm_high_cost=true, set only after the user " +
 			"explicitly accepted that amount. The preview also lists the inbound firewall the servers get (impact.summary lines " +
 			"'inbound firewall', estimate.firewall: security groups, NSG or firewall rules created or reused, ports and sources; " +
-			"'open to the internet' marks 0.0.0.0/0). Pick region, image and size from eridian_cloud_catalog. A confirmed call is idempotent: " +
-			"repeating it returns the same provision.",
+			"'open to the internet' marks 0.0.0.0/0; SSH/WinRM and the control listener open only to the controller's egress address). " +
+			"Pick region, image and size from eridian_cloud_catalog. A confirmed call is idempotent: repeating it returns the same provision.",
 		Schema: schemas(confirmSchema, enumOf("roles", string(apiv1.RoleAgent), string(apiv1.RoleEdge), string(apiv1.RoleLookup)),
-			shareRoleEnum)}, m.provision)
+			enumOf("approval", apiv1.CloudApprovalManual, apiv1.CloudApprovalAuto), shareRoleEnum)}, m.provision)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provisions", Title: "List cloud provisions", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true, Schema: mcpserver.PageSchema,
 		Description: "List provisioning requests (newest state, servers, estimate, errors), optionally of one account. Paginated."},
@@ -316,7 +324,8 @@ func (m *module) accountAction(ctx context.Context, c *mcpserver.Call, in CloudA
 
 func (in *ProvisionIn) request() apiv1.CloudProvisionRequest {
 	req := apiv1.CloudProvisionRequest{Schema: apiv1.SchemaCloudProvisionRequest, AccountID: in.AccountID, Region: in.Region, Image: in.Image,
-		Size: in.Size, Network: in.Network, DiskGiB: in.DiskGiB, Quantity: in.Quantity, NamePrefix: in.NamePrefix, MaxAttempts: in.MaxAttempts}
+		Size: in.Size, Network: in.Network, DiskGiB: in.DiskGiB, Quantity: in.Quantity, NamePrefix: in.NamePrefix, MaxAttempts: in.MaxAttempts,
+		Approval: in.Approval, OpenWeb: in.OpenWeb}
 	for _, r := range in.Roles {
 		req.Roles = append(req.Roles, apiv1.Role(r))
 	}
@@ -489,6 +498,9 @@ func firewallLines(fw *apiv1.CloudFirewallPlan) []string {
 			strings.Join(ports, ","), strings.Join(e.Sources, ", "))
 		if e.Public {
 			line += " (open to the internet)"
+		}
+		if e.Purpose == apiv1.FirewallPurposeController {
+			line += " (the controller's egress address only: SSH/WinRM and the node control listener)"
 		}
 		if e.Note != "" {
 			line += "; " + e.Note

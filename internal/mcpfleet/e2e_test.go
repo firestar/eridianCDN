@@ -20,22 +20,23 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	apiv1 "eridian/api/v1"
-	"eridian/internal/auth"
 	"eridian/internal/agentsettings"
+	"eridian/internal/auth"
 	"eridian/internal/certs"
-	"eridian/internal/config"
-	"eridian/internal/enroll/remote"
-	"eridian/internal/linkpolicy"
-	"eridian/internal/secrets"
 	"eridian/internal/clustersettings"
+	"eridian/internal/config"
 	"eridian/internal/control"
 	"eridian/internal/enroll"
+	"eridian/internal/enroll/remote"
 	"eridian/internal/fleet"
 	"eridian/internal/httpapi"
+	"eridian/internal/linkpolicy"
 	"eridian/internal/mcpfleet"
 	"eridian/internal/mcpserver"
 	"eridian/internal/ops"
 	"eridian/internal/publish"
+	"eridian/internal/reach"
+	"eridian/internal/secrets"
 	"eridian/internal/shares"
 	"eridian/internal/store"
 	"eridian/internal/telemetry"
@@ -148,6 +149,9 @@ func newFixture(t *testing.T) *fixture {
 	agentsettings.New(auth.Static(st), agentsettings.Options{Changed: ctl.Notify, Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds,
 		Config: ctl.NodeConfig}).Routes(api, a)
 	linkpolicy.New(auth.Static(st), linkpolicy.Options{Changed: ctl.Notify}).Routes(api, a)
+	// Card PD1: reach records and controller-dialed enrollments (no dialer:
+	// enrollments stay dialing).
+	reach.New(auth.Static(st), reach.Options{Enroll: f.en, Control: ctl, Changed: ctl.Notify}).Routes(api, a)
 	certs.New(auth.Static(st), certs.Options{}).Routes(api, a)
 	remote.New(auth.Static(st), f.en, &config.RemoteEnroll{Targets: []config.RemoteTarget{{Name: "edge-pre-1", Transport: apiv1.RemoteAgent,
 		Address: "127.0.0.1:9", HostKey: "SHA256:" + strings.Repeat("A", 43)}}}, remote.Options{Poll: time.Hour}).Routes(api, a)
@@ -394,7 +398,7 @@ func TestDiscoveryFollowsGrants(t *testing.T) {
 	writes := []string{"eridian_share_update", "eridian_share_pause", "eridian_share_member", "eridian_alert_acknowledge",
 		"eridian_job_control", "eridian_fleet_action", "eridian_settings_set", "eridian_settings_rollback",
 		"eridian_link_policy_change", "eridian_certificate_change", "eridian_remote_enrollment_change", "eridian_credential_change",
-		"eridian_listen_change"}
+		"eridian_listen_change", "eridian_reach_change", "eridian_reach_enrollment_change", "eridian_site_exposure", "eridian_dns_provider_change"}
 	rn, en := toolNames(t, reader), toolNames(t, editor)
 	for _, name := range mcpfleet.ToolNames {
 		write := slices.Contains(writes, name)

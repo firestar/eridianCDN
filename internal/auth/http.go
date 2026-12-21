@@ -84,11 +84,12 @@ func (s *Service) sessionToken(r *http.Request) string {
 	if c, err := r.Cookie(name); err == nil {
 		return c.Value
 	}
-	// While an https public URL is tried, a request via it whose Origin is
-	// absent and Host rewritten by a proxy picks the plain name: accept the
-	// Secure (__Host-) cookie too. Never the reverse (a plain cookie where
-	// Secure ones are required).
-	if name == CookieName && s.trial.Load() != nil {
+	// A plain-mode request may carry the Secure (__Host-) cookie while an
+	// https console address is in use or tried, e.g. via a proxy that
+	// rewrote Host (card PD4: modes are per request); browsers only store
+	// that cookie from a secure context, so it is accepted. Never the
+	// reverse (a plain cookie where Secure ones are required).
+	if name == CookieName && s.httpsOrigin() {
 		if c, err := r.Cookie(SecureCookieName); err == nil {
 			return c.Value
 		}

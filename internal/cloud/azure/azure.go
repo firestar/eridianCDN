@@ -405,11 +405,10 @@ var rolePorts = []struct {
 }{{apiv1.RoleAgent, 7401, "eridian-peer"}, {apiv1.RoleLookup, 7402, "eridian-lookup"}, {apiv1.RoleEdge, 7403, "eridian-edge"}}
 
 // RolePorts returns the inbound ports a server with roles needs (agent
-// when roles is empty).
+// when roles is empty; a lookup without the agent role also needs the
+// peer port, cloud.PortRoles).
 func RolePorts(roles []apiv1.Role) []int {
-	if len(roles) == 0 {
-		roles = []apiv1.Role{apiv1.RoleAgent}
-	}
+	roles = cloud.PortRoles(roles)
 	var out []int
 	for _, rp := range rolePorts {
 		if slices.Contains(roles, rp.role) {
@@ -420,12 +419,12 @@ func RolePorts(roles []apiv1.Role) []int {
 }
 
 // securityRules allow the roles' ports from anywhere (peers and clients
-// may be anywhere); everything else inbound from the internet stays
-// denied by Azure's default rules.
-func securityRules(roles []apiv1.Role) []any {
-	if len(roles) == 0 {
-		roles = []apiv1.Role{apiv1.RoleAgent}
-	}
+// may be anywhere), the controller's admin port and the node control
+// listener from its egress addresses only (card PD2), and 80/443 on edges
+// when web is set; everything else inbound from the internet stays denied
+// by Azure's default rules.
+func securityRules(roles []apiv1.Role, os string, ctl cloud.ControlAccess, web bool) []any {
+	roles = cloud.PortRoles(roles)
 	out := []any{}
 	for i, rp := range rolePorts {
 		if !slices.Contains(roles, rp.role) {
@@ -438,8 +437,34 @@ func securityRules(roles []apiv1.Role) []any {
 			"destinationPortRange": fmt.Sprint(rp.port),
 		}})
 	}
+	if len(ctl.Sources) > 0 {
+		ports := []string{}
+		for _, p := range ctl.Ports(os) {
+			ports = append(ports, fmt.Sprint(p))
+		}
+		out = append(out, map[string]any{"name": ControlRule, "properties": map[string]any{
+			"description": "Eridian controller: SSH/WinRM and the node control listener, from its egress addresses only",
+			"priority":    900, "direction": "Inbound", "access": "Allow", "protocol": "Tcp",
+			"sourceAddressPrefixes": slices.Clone(ctl.Sources), "sourcePortRange": "*", "destinationAddressPrefix": "*",
+			"destinationPortRanges": ports,
+		}})
+	}
+	if web && slices.Contains(roles, apiv1.RoleEdge) {
+		out = append(out, map[string]any{"name": WebRule, "properties": map[string]any{
+			"description": "Eridian edge HTTP/HTTPS (ACME http-01 and serving)",
+			"priority":    1100, "direction": "Inbound", "access": "Allow", "protocol": "Tcp",
+			"sourceAddressPrefix": "*", "sourcePortRange": "*", "destinationAddressPrefix": "*",
+			"destinationPortRanges": []string{"80", "443"},
+		}})
+	}
 	return out
 }
+
+// Security rule names of the controller's access and the web ports.
+const (
+	ControlRule = "eridian-controller"
+	WebRule     = "eridian-web"
+)
 
 // ---- Validate ----
 
@@ -831,6 +856,9 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 			return cloud.Instance{}, invalid("image", "azure: image %s needs its marketplace terms accepted first: %s", req.Image, TermsCommand(*im.plan))
 		}
 	}
+	if len(req.Control.Sources) == 0 {
+		return cloud.Instance{}, cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "azure: the controller's egress address is required to open SSH/WinRM to it"))
+	}
 	if err := s.checkSubnet(ctx, nw, req.Region); err != nil {
 		return cloud.Instance{}, err
 	}
@@ -912,7 +940,8 @@ func (s *session) checkSubnet(ctx context.Context, n networkRef, location string
 
 // windowsCommand runs the custom data script once (Azure writes custom
 // data to C:\AzureData\CustomData.bin but does not run it on Windows) and
-// deletes the file, so the token is not left on disk. It contains no
+// deletes the file, so the bootstrap password is not left on disk. It
+// contains no secret.
 // secret.
 const windowsCommand = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$p = 'C:\AzureData\CustomData.bin'; $s = [IO.File]::ReadAllText($p); Remove-Item -LiteralPath $p -Force; & ([scriptblock]::Create($s))"`
 
@@ -950,7 +979,7 @@ func (p *Provider) deploymentBody(s *session, name string, req cloud.CreateReque
 	resources := []any{map[string]any{
 		"type": "Microsoft.Network/networkSecurityGroups", "apiVersion": networkVersion, "name": name + "-nsg",
 		"location": req.Region, "tags": tags,
-		"properties": map[string]any{"securityRules": securityRules(req.Bootstrap.Roles)},
+		"properties": map[string]any{"securityRules": securityRules(req.Bootstrap.Roles, size.OS, req.Control, req.Web)},
 	}}
 	nicDeps := []string{nsgID}
 	if s.cred.publicIP() {
@@ -1143,7 +1172,12 @@ func (p *Provider) state(ctx context.Context, s *session, name string, d *deploy
 	var vm struct {
 		Properties struct {
 			ProvisioningState string `json:"provisioningState"`
-			InstanceView      struct {
+			StorageProfile    struct {
+				OSDisk struct {
+					OSType string `json:"osType"`
+				} `json:"osDisk"`
+			} `json:"storageProfile"`
+			InstanceView struct {
 				Statuses []struct {
 					Code string `json:"code"`
 				} `json:"statuses"`
@@ -1161,7 +1195,10 @@ func (p *Provider) state(ctx context.Context, s *session, name string, d *deploy
 	if err != nil {
 		return nil, err
 	}
-	inst := &cloud.Instance{ID: name, State: cloud.InstancePending}
+	inst := &cloud.Instance{ID: name, State: cloud.InstancePending, OS: "linux"}
+	if strings.EqualFold(vm.Properties.StorageProfile.OSDisk.OSType, "windows") {
+		inst.OS = "windows"
+	}
 	switch strings.ToLower(vm.Properties.ProvisioningState) {
 	case "failed":
 		inst.State = cloud.InstanceFailed
@@ -1179,13 +1216,14 @@ func (p *Provider) state(ctx context.Context, s *session, name string, d *deploy
 		}
 	}
 	if inst.State == cloud.InstanceRunning {
-		inst.Address = s.address(ctx, name)
+		inst.Address, inst.Public = s.address(ctx, name)
 	}
 	return inst, nil
 }
 
-// address reads the public IP, else the private one (best effort).
-func (s *session) address(ctx context.Context, name string) string {
+// address reads the public IP, else the private one (best effort), and
+// whether it is the public one.
+func (s *session) address(ctx context.Context, name string) (string, bool) {
 	if s.cred.publicIP() {
 		var pip struct {
 			Properties struct {
@@ -1193,7 +1231,7 @@ func (s *session) address(ctx context.Context, name string) string {
 			} `json:"properties"`
 		}
 		if _, err := s.do(ctx, http.MethodGet, s.rgPath()+pipType+name+"-ip", url.Values{"api-version": {networkVersion}}, nil, &pip); err == nil && pip.Properties.IPAddress != "" {
-			return pip.Properties.IPAddress
+			return pip.Properties.IPAddress, true
 		}
 	}
 	var nic struct {
@@ -1206,9 +1244,9 @@ func (s *session) address(ctx context.Context, name string) string {
 		} `json:"properties"`
 	}
 	if _, err := s.do(ctx, http.MethodGet, s.rgPath()+nicType+name+"-nic", url.Values{"api-version": {networkVersion}}, nil, &nic); err == nil && len(nic.Properties.IPConfigurations) > 0 {
-		return nic.Properties.IPConfigurations[0].Properties.PrivateIPAddress
+		return nic.Properties.IPConfigurations[0].Properties.PrivateIPAddress, false
 	}
-	return ""
+	return "", false
 }
 
 // Delete cancels the server's deployment if it is still running, then

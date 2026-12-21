@@ -69,7 +69,8 @@
 <thead><tr><th>Port</th><th>Config key</th><th>Who connects</th></tr></thead>
 <tbody>
 <tr><td>7400</td><td><code>controller.listen</code></td><td>Operators: console and API, HTTP, loopback by default.</td></tr>
-<tr><td>7404</td><td><code>controller.node_listen</code></td><td>Every node, over mutual TLS. Nodes only dial out.</td></tr>
+<tr><td>7404</td><td><code>controller.node_listen</code></td><td>LAN nodes that dial the controller, over mutual TLS. Optional: a private controller needs no inbound port.</td></tr>
+<tr><td>7405</td><td><code>control_listener.listen</code></td><td>The controller only: it dials cloud and other-site servers here (mutual TLS). Nothing dials the controller.</td></tr>
 <tr><td>7401</td><td><code>agent.listen</code></td><td>Other agents in the same share: peer transfers over mutual TLS.</td></tr>
 <tr><td>7402</td><td><code>lookup.listen</code></td><td>Clients: zone requests, answered with a 307 redirect.</td></tr>
 <tr><td>7403</td><td><code>edge.listen</code></td><td>Clients: content over HTTP. Forward 80 here.</td></tr>

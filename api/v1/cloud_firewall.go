@@ -80,7 +80,19 @@ type CloudFirewallEntry struct {
 	// (GCP network tags).
 	Targets []string `json:"targets,omitempty"`
 	Note    string   `json:"note,omitempty"`
+	// Purpose says why the rule exists (v37, card PD2): "role" (a node
+	// role's port, open to everyone), "controller" (SSH/WinRM and the
+	// node control listener, open only to the controller's egress
+	// addresses) or "web" (80/443 for edges). "" = role.
+	Purpose string `json:"purpose,omitempty"`
 }
+
+// Firewall rule purposes (CloudFirewallEntry.Purpose, v37).
+const (
+	FirewallPurposeRole       = "role"
+	FirewallPurposeController = "controller"
+	FirewallPurposeWeb        = "web"
+)
 
 // CloudFirewallPlan is the inbound firewall of a request.
 type CloudFirewallPlan struct {

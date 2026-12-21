@@ -20,22 +20,25 @@ type label struct {
 	City        string   `json:"city,omitempty"`
 	Latitude    *float64 `json:"latitude,omitempty"`
 	Longitude   *float64 `json:"longitude,omitempty"`
-	Revision    uint64   `json:"revision"`
+	// Exposure of a site's edges (card PD3; never set on groups).
+	Exposure apiv1.Exposure `json:"exposure,omitempty"`
+	Revision uint64         `json:"revision"`
 }
 
 // labelFields are the writable fields of a label.
 type labelFields struct {
 	name, desc, city string
 	lat, lon         *float64
+	exposure         apiv1.Exposure
 }
 
 func siteFields(r apiv1.SiteRequest) labelFields {
-	return labelFields{name: r.Name, desc: r.Description, city: r.City, lat: r.Latitude, lon: r.Longitude}
+	return labelFields{name: r.Name, desc: r.Description, city: r.City, lat: r.Latitude, lon: r.Longitude, exposure: r.Exposure}
 }
 
 func (l label) site() apiv1.Site {
 	return apiv1.Site{Schema: l.Schema, ID: l.ID, Name: l.Name, Description: l.Description, City: l.City,
-		Latitude: l.Latitude, Longitude: l.Longitude, Revision: l.Revision}
+		Latitude: l.Latitude, Longitude: l.Longitude, Exposure: l.Exposure, Revision: l.Revision}
 }
 
 func (l label) group() apiv1.Group {
@@ -101,7 +104,7 @@ func (s *Service) createLabel(ctx context.Context, k labelKind, actor apiv1.Acto
 		return label{}, err
 	}
 	l := label{Schema: k.schema, ID: apiv1.NewID(k.prefix), Name: f.name, Description: f.desc, City: f.city,
-		Latitude: f.lat, Longitude: f.lon, Revision: 1}
+		Latitude: f.lat, Longitude: f.lon, Exposure: f.exposure, Revision: 1}
 	name := f.name
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		_, err := tx.Create(k.kind, l.ID, mustJSON(l), store.Change{Actor: actor, Summary: string(k.kind) + " created",
@@ -175,7 +178,7 @@ func (s *Service) updateLabel(ctx context.Context, k labelKind, actor apiv1.Acto
 			return err
 		}
 		l.Name, l.Description, l.Revision = f.name, f.desc, l.Revision+1
-		l.City, l.Latitude, l.Longitude = f.city, f.lat, f.lon
+		l.City, l.Latitude, l.Longitude, l.Exposure = f.city, f.lat, f.lon, f.exposure
 		_, err = tx.Update(k.kind, id, expected, mustJSON(l), store.Change{Actor: actor, Summary: string(k.kind) + " updated",
 			EventData: mustJSON(map[string]any{"name": name})})
 		return err

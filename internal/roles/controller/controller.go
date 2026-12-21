@@ -18,6 +18,7 @@ import (
 	"time"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/acmedns"
 	"eridian/internal/agentsettings"
 	"eridian/internal/auth"
 	"eridian/internal/backup"
@@ -36,14 +37,15 @@ import (
 	"eridian/internal/fleet"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
+	"eridian/internal/linkpolicy"
 	"eridian/internal/listenctl"
 	"eridian/internal/listenslot"
-	"eridian/internal/linkpolicy"
 	"eridian/internal/mcpmodules"
 	"eridian/internal/mcpremote"
 	"eridian/internal/ops"
 	"eridian/internal/origincreds"
 	"eridian/internal/publish"
+	"eridian/internal/reach"
 	"eridian/internal/routing"
 	"eridian/internal/secrets"
 	"eridian/internal/setup"
@@ -109,6 +111,23 @@ type Extras struct {
 	// same name replaces the built-in (browser fixtures register fake
 	// providers as aws, azure and gcp so nothing reaches a real cloud).
 	CloudProviders []cloud.Provider
+	// CloudInstaller replaces the SSH/WinRM installer of new cloud servers
+	// (card PD2; browser fixtures bring simulated servers up in process).
+	CloudInstaller cloud.Installer
+	// CloudHTTPClient fetches packages and probes the egress address
+	// (fixtures: trusts their loopback package server).
+	CloudHTTPClient *http.Client
+	// ACMEDNSEndpoints point the DNS-01 provider adapters at mock APIs
+	// (card PD5 browser fixtures; zero: the public APIs).
+	ACMEDNSEndpoints acmedns.Endpoints
+}
+
+// cloudInstaller is ex's installer, else the SSH/WinRM one.
+func cloudInstaller(ex Extras, log *slog.Logger) cloud.Installer {
+	if ex.CloudInstaller != nil {
+		return ex.CloudInstaller
+	}
+	return &remote.CloudInstaller{Log: log.With("component", "cloud.install")}
 }
 
 // ServicesExtra is ServicesWith plus Extras.
@@ -149,12 +168,15 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	var lsvc *listenctl.Service
 	// Fleet telemetry and directional link health (card 35): bounded
 	// local history next to the database.
+	var ctlRef *control.Service // set once control is built below
 	tel := telemetry.New(telemetry.Options{Logger: log.With("component", "telemetry"),
 		Path: filepath.Join(filepath.Dir(store.Path(cfg.DataDir)), telemetry.FileName),
 		// ?share= on link lists (card 42c): the share's member nodes.
 		ShareMembers: func(ctx context.Context, share string) (map[string]bool, error) {
 			return ShareMemberSet(ctx, sh, share)
-		}})
+		},
+		// Reach mode and last heartbeat per direction (card PD1).
+		Reach: func(id string) apiv1.ReachSeen { return ctlRef.ReachSeen(id) }})
 	ctl := control.New(st, control.Options{Logger: log.With("component", "control"),
 		Usage: func(node, boot string, u []apiv1.ServiceUsage) { ten.Record(node, boot, u) },
 		// Members' restore/resolve outcomes settle share actions (card 24).
@@ -172,6 +194,12 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		AgentSettings: agentsettings.Read,
 		// Runtime settings document revision and node values (card ST1).
 		Settings: clustersettings.Read,
+		// Node reachability (card PD1): controller-dialed nodes, explicit
+		// addresses and per-node/group controller URLs.
+		Reach: reach.Read,
+		// Peer link directions (card PD3): direct links seen failing are
+		// reversed when the serving node can dial the puller.
+		LinkHealth: OpsLinks(tel),
 		// Controller listen addresses (card ST5): nodes learn the node
 		// listener URL first; heartbeats on a new listener count as
 		// reconnects and node listener trials are probed.
@@ -207,6 +235,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 				pub.NoteRefusedCredentials(ctx, refused)
 			}
 		}})
+	ctlRef = ctl
 	// Peer transport settings API with validation, history and rollback.
 	trn := transport.New(st, transport.Options{Logger: log.With("component", "transport"), Changed: ctl.Notify, Acks: ctl.TransportAcks})
 	// Link policies (card 42c); slow thresholds feed link health.
@@ -247,7 +276,12 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// Zone routes for lookup nodes (card 13).
 	// Route tests (card 17) sign lookup trace tokens with the cluster CA.
 	zr := routing.New(st, routing.Options{Logger: log.With("component", "routing"), Changed: ctl.Notify,
-		TraceSigner: func() (crypto.Signer, error) { return en.CA() }})
+		TraceSigner: func() (crypto.Signer, error) { return en.CA() },
+		// Card PD3: route tests and previews reach listeners at their
+		// explicit addresses (LAN first) before the heartbeat's guess.
+		Advertise: func(n apiv1.NodeIdentity, kind apiv1.NodeListenerKind) string {
+			return ctl.Reach(n.ID).Address(apiv1.ReachRole(kind))
+		}})
 	wiz := setup.New(st, setup.Options{Logger: log.With("component", "setup"), Enroll: en, Shares: sh, Local: local,
 		LocalInfo: LocalNodeInfo(cfg), NodeListen: cfg.Controller.NodeListen, PublicURL: cfg.Controller.PublicURL,
 		// Card ST5: node_listen and public_url in effect.
@@ -268,6 +302,13 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// with key validation and service usage; keys reach edges over mTLS.
 	oc = origincreds.New(st, sec, ctl, log.With("component", "origin_credentials"))
 	oc.Register()
+	// ACME DNS-01 (card PD5): DNS providers whose API secrets are stored
+	// credentials (kinds dns.<kind>); managed certificates pick dns-01 per
+	// domain. Only outbound calls: provider APIs and the zone's nameservers.
+	dnsp := acmedns.New(st, acmedns.Options{Logger: log.With("component", "acme_dns"), Secrets: sec, Changed: ctl.Notify,
+		Endpoints: ex.ACMEDNSEndpoints})
+	dnsp.Register()
+	crt.SetDNS(dnsp)
 	// Remote enrollment (card 22) reads live settings and stored
 	// credentials (card ST2).
 	rem := remote.New(st, en, cfg.Controller.RemoteEnroll, remote.Options{Logger: log.With("component", "remote_enroll"),
@@ -290,14 +331,27 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		Live: cset.Cloud,
 		Feed: &cloud.ReleaseFeed{Version: buildinfo.Get().Version, Logger: log.With("component", "cloud.release_feed"),
 			Base: func() string { return cset.StringValue("cloud.release_feed_url") },
-			Keys: func() []string { return cset.ListValue("cloud.release_keys") }}})
+			Keys: func() []string { return cset.ListValue("cloud.release_keys") }},
+		// Card PD2: no callback. The controller dials new servers over
+		// SSH/WinRM (the remote enrollment drivers), copies packages from
+		// its own store and enrolls them over their control listener
+		// (reach, attached below).
+		Installer:    cloudInstaller(ex, log),
+		HTTPClient:   ex.CloudHTTPClient,
+		ControllerCA: en.CAPin,
+		PackageDir:   filepath.Join(backup.ControllerDir(cfg.DataDir), "cloud", "packages"),
+		BootstrapDir: filepath.Join(backup.ControllerDir(cfg.DataDir), "cloud", "bootstrap")})
 	cset.Attach(sec, cl)
+	// Card PD4: extra console addresses (a LAN http one next to an https
+	// public URL) are trusted and pick each request's cookie mode.
+	a.SetConsoleOrigins(func() []string { return cset.ListValue("console.origins") })
 	// Job history, automation rules, alerts and notifications (card 37);
 	// email per the live SMTP settings (card ST2).
 	opsOpts := OpsOptions(cfg, ctl, tel, log)
 	opsOpts.LiveSMTP, opsOpts.Secrets = cset.SMTP, sec
-	// Card ST5: emails link the public URL in effect.
-	opsOpts.LiveConsoleURL = func() string { return lsvc.PublicURL() }
+	// Card ST5: emails link the public URL in effect; card PD4: or the
+	// configured link address (console.link_url), e.g. the LAN console.
+	opsOpts.LiveConsoleURL = func() string { return EmailLinkURL(cset.StringValue("console.link_url"), lsvc.PublicURL()) }
 	opsSvc = ops.New(st, opsOpts)
 	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
 	// routes are always mounted and gated by the live mcp.enabled setting,
@@ -323,7 +377,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		Dir: backup.ControllerDir(cfg.DataDir),
 		File: apiv1.ListenValues{Listen: cfg.Controller.Listen, NodeListen: cfg.Controller.NodeListen,
 			PublicURL: cfg.Controller.PublicURL},
-		API: apiSlot, Nodes: nodesSlot, Changed: ctl.Notify, Online: ctl.OnlineNodes,
+		// Card PD1: controller-dialed nodes never use the node listener.
+		API: apiSlot, Nodes: nodesSlot, Changed: ctl.Notify, Online: ctl.NodeListenerOnline,
 		// Nodes fetch the new controller URL at once ("retry reachable").
 		Wake: func(ctx context.Context) {
 			if _, err := ctl.RetryReachable(ctx, apiv1.Actor{Kind: apiv1.ActorSystem, ID: "listen_trial"}, nil); err != nil {
@@ -333,8 +388,30 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		// ST5 follow-up: a sample of servers probes node listener trials;
 		// the previous node listener stays open until every known server
 		// moved to the new one.
-		ProbePeers: ctl.ListenProbePeers, WakeNodes: ctl.WakeNodes, Known: ctl.KnownNodes,
+		ProbePeers: ctl.ListenProbePeers, WakeNodes: ctl.WakeNodes, Known: ctl.NodeListenerKnown,
+		// Card PD3: probes at the address each prober reaches the role at;
+		// peers that cannot reach the node are not asked.
+		Reach: func(id string) (apiv1.LinkEndpoint, []apiv1.ReachAddress, bool) {
+			e, ok := ctl.LinkEndpoint(id)
+			return e, ctl.Reach(id).Addresses, ok
+		},
 		Auth: a, PublicURL: []func(string){rm.SetPublicURL}})
+	// Node reachability (card PD1): the controller dials controller_dials
+	// nodes and serves the node routes over those connections, with or
+	// without its own node listener.
+	nodeHealth := httpapi.NewHealth(apiv1.RoleController)
+	nodeRoutes := NodeHandler(nodeHealth, en, ControlRoutes(ctl, en))
+	rd := &reach.Dialer{Cert: en.ControllerCertificate, Identify: en.IdentifyKey, OnShutdown: ctl.BeginShutdown,
+		Logger: log.With("component", "reach_dialer")}
+	rsvc := reach.New(st, reach.Options{Logger: log.With("component", "reach"), Enroll: en, Control: ctl, Dialer: rd,
+		Changed: ctl.Notify, Endpoint: lsvc.Endpoint})
+	rd.Seen, rd.Handler = rsvc.Seen, rsvc.NodeHandler(nodeRoutes)
+	// Card PD4: remote enrollment (ssh, winrm, remote agents) and the
+	// setup wizard's servers elsewhere enroll over connections the
+	// controller opens; nothing calls back. Card PD2: cloud servers too.
+	rem.SetReach(rsvc)
+	wiz.SetReach(rsvc)
+	cl.SetReach(CloudReach{rsvc})
 	// End open remote MCP event streams at once so they do not hold
 	// shutdown until the drain timeout (nil-safe when MCP is off).
 	api.Health, api.OnShutdown = health, rm.BeginShutdown
@@ -353,6 +430,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		cl.Routes(mux, a)
 		sec.Routes(mux, a)
 		crt.Routes(mux, a)
+		dnsp.Routes(mux, a)
 		tel.Routes(mux, a)
 		pub.RolloutRoutes(mux, a)
 		trn.Routes(mux, a)
@@ -363,6 +441,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		cset.Routes(mux, a)
 		// Listen addresses (card ST5).
 		lsvc.Routes(mux, a)
+		// Node reachability (card PD1).
+		rsvc.Routes(mux, a)
 		opsSvc.Routes(mux, a)
 	})
 	// Telemetry starts before (and stops after) the control stream feeding it;
@@ -370,7 +450,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// (card 37) evaluates both.
 	// Settings (card ST1) import file values once the store is open; the
 	// listen settings (card ST5) load before either listener binds.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, ten, rem, cl, crt, pub, opsSvc}
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc}
 	if rm != nil {
 		svcs = append(svcs, rm)
 	}
@@ -385,11 +465,10 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		return apiSlot.Run(ctx, lsvc.Effective().Listen)
 	}})
 	if nodes == nil {
-		log.Warn("controller.node_listen is not set: nodes cannot enroll or connect")
+		log.Warn("controller.node_listen is not set: only nodes the controller dials (controller_dials) can enroll and connect")
 		return svcs
 	}
-	nodeHealth := httpapi.NewHealth(apiv1.RoleController)
-	nodes.Handler = NodeHandler(nodeHealth, en, ControlRoutes(ctl, en))
+	nodes.Handler = nodeRoutes
 	nodes.Health, nodes.TLSConfig = nodeHealth, en.ServerTLSConfig()
 	// Answer held control polls at once so shutdown is not delayed.
 	nodes.OnShutdown = ctl.BeginShutdown
@@ -425,6 +504,15 @@ func NodeHandler(health *httpapi.Health, en *enroll.Service, routes ...func(*htt
 // authenticated per request by the enrollment service.
 func ControlRoutes(ctl *control.Service, en *enroll.Service) func(*http.ServeMux) {
 	return func(mux *http.ServeMux) { ctl.NodeRoutes(mux, en, enroll.NodeFrom) }
+}
+
+// EmailLinkURL is the console address notification emails link (card
+// PD4): the configured console.link_url, else the public URL in effect.
+func EmailLinkURL(linkURL, publicURL string) string {
+	if linkURL != "" {
+		return linkURL
+	}
+	return publicURL
 }
 
 // AuthOptions derives auth settings from the configuration: the bootstrap

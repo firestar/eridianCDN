@@ -2,7 +2,7 @@
 
 .rp-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.4fr) repeat(5, minmax(0, 1fr));
   gap: var(--sp-2) var(--sp-3);
   align-items: start;
 }
@@ -183,7 +183,7 @@
 
 @media (max-width: 1100px) {
   .rp-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 @media (max-width: 680px) {

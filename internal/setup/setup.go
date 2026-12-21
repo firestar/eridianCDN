@@ -18,6 +18,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -52,11 +53,36 @@ type Options struct {
 	Live func() (nodeListen, publicURL string)
 }
 
+// Reach is controller-dialed enrollment (reach.Service, card PD1): a
+// first server elsewhere joins over a connection the controller opens to
+// its control listener (card PD4).
+type Reach interface {
+	CreateEnrollment(ctx context.Context, actor apiv1.Actor, req apiv1.ReachEnroll) (apiv1.ReachEnrollment, error)
+	Enrollment(ctx context.Context, id string) (apiv1.ReachEnrollment, error)
+	CancelEnrollment(ctx context.Context, actor apiv1.Actor, id string) (apiv1.ReachEnrollment, error)
+}
+
 // Service implements the wizard on the controller.
 type Service struct {
 	src  auth.StoreSource
 	opts Options
 	log  *slog.Logger
+
+	mu    sync.Mutex
+	reach Reach
+}
+
+// SetReach attaches controller-dialed enrollment (built after the wizard).
+func (s *Service) SetReach(r Reach) {
+	s.mu.Lock()
+	s.reach = r
+	s.mu.Unlock()
+}
+
+func (s *Service) reachSvc() Reach {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reach
 }
 
 // New returns the wizard over src.
@@ -239,6 +265,10 @@ func (s *Service) Join(ctx context.Context, actor apiv1.Actor, expected uint64, 
 			"server %s (%s) already joined; approve it, or revoke it under Servers to join another", w.Node.Name, w.Node.ID).
 			WithDetail("node_id", w.Node.ID).WithDetail("reason", "server_joined")
 	}
+	if req.Location == apiv1.SetupElsewhere {
+		// Card PD4: no node listener needed; the controller dials.
+		return s.joinElsewhere(ctx, actor, w, req, host)
+	}
 	if !w.NodeListener {
 		return apiv1.SetupJoin{}, apiv1.NewError(apiv1.CodeFailedPrecondition,
 			"controller.node_listen is not configured, so no server can enroll; set it and restart the controller").
@@ -269,6 +299,7 @@ func (s *Service) Join(ctx context.Context, actor apiv1.Actor, expected uint64, 
 			return s.joinResult(ctx, c, host, "")
 		}
 	}
+	s.cancelReach(ctx, actor, w.Reach)
 	if w.Invitation != nil && w.Invitation.State == apiv1.InvitationActive {
 		if _, err := s.opts.Enroll.RevokeInvitation(ctx, actor, w.Invitation.ID); err != nil && apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
 			return apiv1.SetupJoin{}, err
@@ -283,7 +314,7 @@ func (s *Service) Join(ctx context.Context, actor apiv1.Actor, expected uint64, 
 		return apiv1.SetupJoin{}, err
 	}
 	c, err := s.write(ctx, actor, rev, "setup: join invitation issued", func(c *apiv1.Cluster, _ bool, _ time.Time) (bool, []apiv1.Event, error) {
-		c.Setup.Mode, c.Setup.InvitationID, c.Setup.NodeID = req.Mode, inv.ID, ""
+		c.Setup.Mode, c.Setup.InvitationID, c.Setup.NodeID, c.Setup.ReachEnrollmentID = req.Mode, inv.ID, "", ""
 		return true, []apiv1.Event{event("setup.join_started", actor, map[string]any{"mode": req.Mode, "invitation_id": inv.ID})}, nil
 	})
 	if err != nil {
@@ -331,6 +362,53 @@ func (s *Service) joinResult(ctx context.Context, _ apiv1.Cluster, host, token s
 		}
 	}
 	return out, nil
+}
+
+// joinElsewhere joins a first server off the controller's LAN (card
+// PD4): the controller dials the installed server's control listener and
+// it enrolls over that connection. No invitation is shown, no node
+// listener is needed and the server is never given a controller URL. A
+// previous unused invitation or dialing join is withdrawn.
+func (s *Service) joinElsewhere(ctx context.Context, actor apiv1.Actor, w apiv1.SetupWizard, req apiv1.SetupJoinRequest, host string) (apiv1.SetupJoin, error) {
+	rc := s.reachSvc()
+	if rc == nil {
+		return apiv1.SetupJoin{}, apiv1.NewError(apiv1.CodeFailedPrecondition, "this controller cannot dial servers").WithField("location")
+	}
+	if w.Invitation != nil && w.Invitation.State == apiv1.InvitationActive {
+		if _, err := s.opts.Enroll.RevokeInvitation(ctx, actor, w.Invitation.ID); err != nil && apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+			return apiv1.SetupJoin{}, err
+		}
+	}
+	s.cancelReach(ctx, actor, w.Reach)
+	re, err := rc.CreateEnrollment(ctx, actor, apiv1.ReachEnroll{Schema: apiv1.SchemaReachEnroll, Address: req.Address,
+		HostKey: req.HostKey, Name: req.Name, Public: req.Public})
+	if err != nil {
+		return apiv1.SetupJoin{}, err
+	}
+	c, err := s.write(ctx, actor, w.Revision, "setup: controller dials the first server", func(c *apiv1.Cluster, _ bool, _ time.Time) (bool, []apiv1.Event, error) {
+		c.Setup.Mode, c.Setup.InvitationID, c.Setup.NodeID, c.Setup.ReachEnrollmentID = apiv1.SetupInvitation, "", "", re.ID
+		return true, []apiv1.Event{event("setup.join_started", actor, map[string]any{"mode": apiv1.SetupInvitation,
+			"location": apiv1.SetupElsewhere, "reach_enrollment_id": re.ID, "address": re.Address})}, nil
+	})
+	if err != nil {
+		if _, cerr := rc.CancelEnrollment(context.WithoutCancel(ctx), actor, re.ID); cerr != nil {
+			s.log.Warn("could not cancel the unrecorded setup enrollment", "reach_enrollment", re.ID, "err", cerr)
+		}
+		return apiv1.SetupJoin{}, err
+	}
+	s.log.Info("setup: the controller dials the first server", "address", re.Address, "reach_enrollment", re.ID)
+	return s.joinResult(ctx, c, host, "")
+}
+
+// cancelReach stops a setup join the controller still dials.
+func (s *Service) cancelReach(ctx context.Context, actor apiv1.Actor, re *apiv1.ReachEnrollment) {
+	rc := s.reachSvc()
+	if re == nil || rc == nil || re.State != apiv1.ReachEnrollDialing {
+		return
+	}
+	if _, err := rc.CancelEnrollment(ctx, actor, re.ID); err != nil && apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+		s.log.Warn("could not cancel the previous setup enrollment", "reach_enrollment", re.ID, "err", err)
+	}
 }
 
 // CreateShare creates the first share and places it on the approved first
@@ -479,6 +557,18 @@ func (s *Service) Wizard(ctx context.Context, host string) (apiv1.SetupWizard, e
 	w.Completed = setup.CompletedAt != nil
 	w.ControllerURL = s.controllerURL(host)
 	w.LocalNode = s.localNode()
+	if pin, err := s.opts.Enroll.CAPin(); err == nil {
+		w.CAPin = pin
+	}
+	if rc := s.reachSvc(); setup.ReachEnrollmentID != "" && rc != nil {
+		re, err := rc.Enrollment(ctx, setup.ReachEnrollmentID)
+		if err != nil && apiv1.CodeOf(err) != apiv1.CodeNotFound {
+			return w, err
+		}
+		if err == nil {
+			w.Reach = &re
+		}
+	}
 	if setup.InvitationID != "" {
 		inv, err := s.opts.Enroll.GetInvitation(ctx, setup.InvitationID)
 		if err != nil && apiv1.CodeOf(err) != apiv1.CodeNotFound {
@@ -490,6 +580,9 @@ func (s *Service) Wizard(ctx context.Context, host string) (apiv1.SetupWizard, e
 		}
 	}
 	nodeID := setup.NodeID
+	if nodeID == "" && w.Reach != nil {
+		nodeID = w.Reach.NodeID
+	}
 	if nodeID == "" && w.Invitation != nil {
 		nodeID = w.Invitation.NodeID
 	}
@@ -551,6 +644,8 @@ func (s *Service) steps(w *apiv1.SetupWizard) {
 	case w.Node != nil:
 		detail[apiv1.StepJoin] = w.Node.Name + " (" + w.Node.ID + "): " + string(w.Node.Membership)
 		detail[apiv1.StepApprove] = "fingerprint " + w.Node.Fingerprint
+	case w.Reach != nil:
+		detail[apiv1.StepJoin] = "controller dials " + w.Reach.Address + ": " + string(w.Reach.State)
 	case w.Invitation != nil:
 		detail[apiv1.StepJoin] = "invitation " + w.Invitation.ID + " " + string(w.Invitation.State)
 	}

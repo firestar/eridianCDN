@@ -30,6 +30,8 @@ import { roleText } from "../shares/model";
 import { Card, ChoiceCard, ChoiceGroup, PageHeader, ReviewDialog, StatusBadge, Stepper } from "../ui";
 import { addServerLink, canEdit, inventoryLink, nodePath, normFingerprint, SERVERS, usePoll, when, type Labels } from "./common";
 import { InvitationList, RemoteJobRow, RemoteJobs, remoteStateText, remoteStateTone } from "./Enrollment";
+import { ReachEnrollPanel } from "./Reach";
+import { enrollStateText, reachApi, type ReachEnrollment } from "./reach";
 import { osName } from "./Inventory";
 import { Pairs } from "./parts";
 
@@ -50,7 +52,12 @@ const lifetimes: [number, string][] = [
 
 type ChoiceId = Mode | "cloud";
 const choices: { id: ChoiceId; eyebrow: string; title: string; help: string }[] = [
-  { id: "incoming", eyebrow: "Incoming", title: "Server → Eridian", help: "The agent checks in using a single-use invitation." },
+  {
+    id: "incoming",
+    eyebrow: "Install",
+    title: "Install a server",
+    help: "Run the install commands yourself. On the controller's LAN the server checks in with an invitation; elsewhere the controller dials it.",
+  },
   { id: "outgoing", eyebrow: "Outgoing", title: "Eridian → Server", help: "Eridian connects to a configured target: a preinstalled agent, or a remote install over SSH or WinRM." },
   { id: "cloud", eyebrow: "Cloud", title: "Provision new server", help: "AWS, Azure or Google Cloud · Review capacity and cost." },
 ];
@@ -81,7 +88,7 @@ export function AddServer({ session, labels, search, headingRef }: { session: Se
     <>
       <PageHeader
         ref={headingRef}
-        title={mode === "incoming" ? "Add server · Incoming" : mode === "outgoing" ? "Add server · Outgoing" : "Add server"}
+        title={mode === "incoming" ? "Add server · Install" : mode === "outgoing" ? "Add server · Outgoing" : "Add server"}
         back={mode ? { to: addServerLink(), label: "Add server" } : { to: SERVERS, label: "Servers" }}
         summary="Direction is relative to Eridian. New servers start with delivery disabled: approve the identity, then release when ready."
       />
@@ -120,6 +127,7 @@ export function AddServer({ session, labels, search, headingRef }: { session: Se
           )}
           <InvitationList edit={edit} />
           <RemoteJobs edit={edit} />
+          <ReachEnrollPanel edit={edit} labels={labels} />
         </div>
       )}
     </>
@@ -287,7 +295,7 @@ function Wizard({ mode, resumeNode, resumeJob, labels, setup }: { mode: Mode; re
 }
 
 function Proof({ node, mode, job }: { node: NodeIdentity; mode: Mode; job: RemoteEnrollment | null }) {
-  const how = mode === "incoming" ? "Invitation · Server → Eridian" : `${job ? (job.transport === "agent" ? "Preinstalled agent" : `${job.transport.toUpperCase()} install`) : "Outgoing"} · Eridian → Server`;
+  const how = mode === "incoming" ? "Installed by you" : `${job ? (job.transport === "agent" ? "Preinstalled agent" : `${job.transport.toUpperCase()} install`) : "Outgoing"} · Eridian → Server`;
   return (
     <div className="sv-proof">
       <b>
@@ -301,7 +309,194 @@ function Proof({ node, mode, job }: { node: NodeIdentity; mode: Mode; job: Remot
 
 // ---- step 1: connect ----
 
+type Where = "lan" | "elsewhere";
+
+/**
+ * Incoming servers (card PD4): ask where the server is first. On the
+ * controller's LAN it connects with an invitation as before; anywhere else
+ * it is installed with a control listener and the controller dials it, so
+ * it is never given a controller URL and nothing connects to the controller.
+ */
 function ConnectIncoming({ setup, onNode }: { setup: SetupWizard | null; onNode: (id: string) => void }) {
+  const [where, setWhere] = useState<Where>("lan");
+  return (
+    <div className="stack">
+      <Card title="Where is the server?">
+        <Field
+          label="Server location"
+          hint={
+            where === "lan"
+              ? "On the controller's network: the server connects to the controller with a one-use invitation."
+              : "Anywhere else (a cloud, another site): the controller connects to the server. The server never needs to reach the controller."
+          }
+        >
+          {(p) => (
+            <select {...p} value={where} onChange={(e) => setWhere(e.target.value as Where)}>
+              <option value="lan">On the controller's network (LAN)</option>
+              <option value="elsewhere">Elsewhere (cloud, another site)</option>
+            </select>
+          )}
+        </Field>
+      </Card>
+      {where === "lan" ? <ConnectInvitation setup={setup} onNode={onNode} /> : <ConnectElsewhere setup={setup} onNode={onNode} />}
+    </div>
+  );
+}
+
+const addrRe = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5})$/;
+const keyRe = /^sha256:[0-9a-f]{64}$/i;
+
+/** A server elsewhere: install with a control listener, then the controller dials it (reach enrollment). */
+function ConnectElsewhere({ setup, onNode }: { setup: SetupWizard | null; onNode: (id: string) => void }) {
+  const [platform, setPlatform] = useState<"linux" | "windows">("linux");
+  const [pin, setPin] = useState(setup?.ca_pin ?? "");
+  const [form, setForm] = useState({ address: "", host_key: "", name: "", public: true });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [enr, setEnr] = useState<ReachEnrollment | null>(null);
+
+  useEffect(() => {
+    if (pin) return;
+    const ctl = new AbortController();
+    reachApi.enrollments(ctl.signal).then((l) => !ctl.signal.aborted && setPin(l.ca_pin), () => undefined);
+    return () => ctl.abort();
+  }, [pin]);
+
+  const check = useCallback(() => {
+    if (!enr) return;
+    reachApi.enrollments().then(
+      (l) => {
+        const cur = l.items.find((x) => x.id === enr.id);
+        if (!cur) return;
+        setEnr(cur);
+        if (cur.state === "enrolled" && cur.node_id) onNode(cur.node_id);
+      },
+      () => undefined,
+    );
+  }, [enr, onNode]);
+  usePoll(check, 3_000, !!enr && enr.state === "dialing");
+
+  const commands = (setup?.commands ?? [])
+    .filter((c) => c.purpose === "enroll" && c.location === "elsewhere" && c.platform === platform)
+    .map((c) => ({ ...c, command: pin ? c.command.split("<cluster-ca-fingerprint>").join(pin) : c.command }));
+  const addrOK = addrRe.test(form.address.trim());
+  const keyOK = !form.host_key.trim() || keyRe.test(form.host_key.trim());
+
+  const start = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!addrOK || !keyOK) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setEnr(await reachApi.startEnrollment({ address: form.address.trim(), public: form.public, host_key: form.host_key.trim().toLowerCase(), name: form.name.trim(), group_ids: [] }));
+    } catch (err) {
+      setError(toApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancel = async () => {
+    if (!enr) return;
+    try {
+      setEnr(await reachApi.cancelEnrollment(enr.id));
+    } catch (err) {
+      setError(toApiError(err));
+    }
+  };
+
+  const status = enr ? (enr.state === "dialing" ? (enr.dial.last_error ? "Not reached yet" : "Dialing") : enrollStateText[enr.state]) : "Draft";
+  return (
+    <Card title="Eridian → Server" actions={<StatusBadge tone={enr ? (enr.state === "enrolled" ? "good" : enr.state === "dialing" ? "warn" : "muted") : "muted"}>{status}</StatusBadge>}>
+      <div className="sv-form">
+        <div className="sv-inner">
+          <div>
+            <h3>1. Install with a control listener</h3>
+            <p className="muted">
+              The server listens on port 7405 for this controller only (pinned to the cluster CA) and is never given the controller's address.
+              Let the controller reach that port; the controller needs no inbound port.
+            </p>
+          </div>
+          <Field label="Server operating system">
+            {(p) => (
+              <select {...p} value={platform} onChange={(e) => setPlatform(e.target.value as "linux" | "windows")}>
+                <option value="linux">Linux (.deb / .rpm)</option>
+                <option value="windows">Windows (MSI, PowerShell as Administrator)</option>
+              </select>
+            )}
+          </Field>
+          {commands.length ? (
+            <ol className="cmds" aria-label="Install commands for a server elsewhere">
+              {commands.map((c) => (
+                <CommandBlock key={c.id} cmd={c} />
+              ))}
+            </ol>
+          ) : (
+            <p className="muted">Loading commands…</p>
+          )}
+        </div>
+        {!enr || enr.state !== "dialing" ? (
+          <form className="sv-inner" onSubmit={start} aria-label="Dial and enroll the server">
+            <div>
+              <h3>2. Let the controller dial it</h3>
+              <p className="muted">The controller connects, hands over a one-use invitation and collects the server's key over that connection.</p>
+            </div>
+            <div className="sv-grid">
+              <Field label="Server address and control port" hint="host:port the controller dials, e.g. 203.0.113.9:7405." error={form.address && !addrOK ? "Use host:port, for example 203.0.113.9:7405." : undefined}>
+                {(p) => <input {...p} className="mono" required value={form.address} placeholder="203.0.113.9:7405" spellCheck={false} onChange={(e) => setForm({ ...form, address: e.target.value })} />}
+              </Field>
+              <Field label="Server key (recommended)" hint="From the identity command above. Only that key can enroll." error={keyOK ? undefined : "Use sha256:<64 hex>."}>
+                {(p) => <input {...p} className="mono" value={form.host_key} placeholder="sha256:…" spellCheck={false} onChange={(e) => setForm({ ...form, host_key: e.target.value })} />}
+              </Field>
+              <Field label="Name (optional)">{(p) => <input {...p} value={form.name} maxLength={128} onChange={(e) => setForm({ ...form, name: e.target.value })} />}</Field>
+            </div>
+            <label className="inline-check">
+              <input type="checkbox" checked={form.public} onChange={(e) => setForm({ ...form, public: e.target.checked })} /> The address is public (reached over the internet)
+            </label>
+            <InlineError error={error} />
+            {enr && enr.state !== "dialing" ? (
+              <p className="muted" role="status">
+                The last attempt was {enrollStateText[enr.state].toLowerCase()}. Start again when the server is ready.
+              </p>
+            ) : null}
+            <div className="actions">
+              <button type="submit" className="primary" disabled={busy || !addrOK || !keyOK}>
+                Dial and enroll
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="sv-inner" aria-label="Controller dialing">
+            <div className="row-between">
+              <h3>
+                Dialing <span className="mono">{enr.address}</span>
+              </h3>
+              <span className="muted">Until {when(enr.expires_at)}</span>
+            </div>
+            <p className="muted" role="status">
+              {enr.dial.last_error
+                ? `Last attempt: ${enr.dial.last_error}. The controller keeps trying; check the address, the server's service and that the controller can reach port ${enr.address.split(":").pop()}.`
+                : "This page continues by itself when the server enrolled. You can leave it; the controller keeps dialing."}
+            </p>
+            {enr.fingerprint ? (
+              <p className="muted">
+                Key seen: <span className="mono">{enr.fingerprint}</span>
+              </p>
+            ) : null}
+            <InlineError error={error} />
+            <div className="actions">
+              <button type="button" onClick={() => void cancel()}>
+                Stop dialing
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** A LAN server: a one-use invitation it uses to connect to the controller. */
+function ConnectInvitation({ setup, onNode }: { setup: SetupWizard | null; onNode: (id: string) => void }) {
   const [label, setLabel] = useState("");
   const [ttl, setTtl] = useState(3600);
   const [busy, setBusy] = useState(false);
@@ -358,7 +553,7 @@ function ConnectIncoming({ setup, onNode }: { setup: SetupWizard | null; onNode:
   };
 
   const commands = (setup?.commands ?? [])
-    .filter((c) => c.purpose === "enroll" && c.platform === platform)
+    .filter((c) => c.purpose === "enroll" && c.location !== "elsewhere" && c.platform === platform)
     .map((c) => ({ ...c, command: issued?.token ? c.command.split(TOKEN_PLACEHOLDER).join(issued.token) : c.command }));
   const waitingOpts: ComboOption[] = waiting.map((f) => ({ value: f.node.id, label: f.node.name, hint: `${f.node.hostname} · enrolled ${when(f.node.enrolled_at)}` }));
 
@@ -604,7 +799,7 @@ function ConnectOutgoing({ resumeJob, onNode }: { resumeJob: string; onNode: (id
                 ? job.state === "failed" || job.state === "canceled"
                   ? "Check the target and retry, or start again."
                   : ""
-                : "This page continues by itself when the agent calls back. You can leave it; the job keeps running."}
+                : "This page continues by itself when the server has enrolled. You can leave it; the job keeps running."}
             </p>
             {job.state === "failed" || job.state === "canceled" || job.state === "rejected" ? (
               <div className="actions">

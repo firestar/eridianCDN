@@ -1,12 +1,12 @@
 package routing
 
 import (
+	apiv1 "eridian/api/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
-	apiv1 "eridian/api/v1"
 )
 
 // TestLookupSimulation (card 29): a signed simulation fails edges for the

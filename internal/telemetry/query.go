@@ -118,6 +118,10 @@ func (s *Service) Node(id string, r apiv1.TelemetryRange) (apiv1.NodeTelemetry, 
 	}
 	out := apiv1.NodeTelemetry{Schema: apiv1.SchemaNodeTelemetry, NodeID: id, Range: r,
 		BucketSeconds: int(w / time.Second), Points: make([]apiv1.NodePoint, 0, to-from+1)}
+	if s.opts.Reach != nil {
+		r := s.opts.Reach(id)
+		out.Reach = &r
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ns := s.nodes[id]
@@ -151,6 +155,9 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 	out := apiv1.FleetTelemetry{Schema: apiv1.SchemaFleetTelemetry, Range: r, BucketSeconds: int(w / time.Second),
 		Points: make([]apiv1.NodePoint, 0, to-from+1), Dropped: s.dropped.Load()}
 	s.mu.Lock()
+	if s.opts.Reach != nil {
+		out.Reach = &apiv1.FleetReach{}
+	}
 	defer s.mu.Unlock()
 	out.Nodes = len(s.nodes)
 	// Per-site summaries (card 36).
@@ -178,6 +185,9 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 		}
 		if s.skewed(ns.offset) {
 			out.ClockSkewed++
+		}
+		if out.Reach != nil {
+			addReach(out.Reach, s.opts.Reach(ns.id))
 		}
 	}
 	for ep := from; ep <= to; ep++ {
@@ -269,6 +279,24 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 		countState(&out.LinkStates, s.healthLocked(ls, kindNode, now).State)
 	}
 	return out, nil
+}
+
+// addReach counts one node's reach into f, keeping the newest heartbeat
+// per direction.
+func addReach(f *apiv1.FleetReach, r apiv1.ReachSeen) {
+	if r.Mode == apiv1.ReachControllerDials {
+		f.ControllerDials++
+	} else {
+		f.NodeDials++
+	}
+	newer := func(dst **time.Time, t *time.Time) {
+		if t != nil && (*dst == nil || t.After(**dst)) {
+			v := t.UTC()
+			*dst = &v
+		}
+	}
+	newer(&f.LastNodeDialedAt, r.LastNodeDialedAt)
+	newer(&f.LastControllerDialedAt, r.LastControllerDialedAt)
 }
 
 func countState(c *apiv1.LinkCounts, st apiv1.LinkState) {

@@ -127,6 +127,38 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		httpapi.WriteJSON(w, http.StatusOK, st)
 		return nil
 	})))
+	// Card PD5: whether each managed certificate's domains can be
+	// validated with their challenges (HTTP-01: online edges and public
+	// port 80; DNS-01: the provider), and the same for a request not
+	// created yet (the Domains form).
+	mux.Handle("GET /api/v1/certificates/readiness", a.Require(auth.PermServiceRead, handler(func(w http.ResponseWriter, r *http.Request) error {
+		sc := auth.ScopeFrom(r.Context())
+		items, err := s.ListCertificates(r.Context(), "", 1000, func(c *apiv1.Certificate) bool {
+			return c.Source == apiv1.CertificateManaged && (sc.All() || sc.Has(c.CustomerID))
+		})
+		if err != nil {
+			return err
+		}
+		out := apiv1.CertificateReadinessList{Schema: apiv1.SchemaCertificateReadinessList, Items: []apiv1.CertificateReadiness{}}
+		for _, c := range items {
+			out.Items = append(out.Items, s.CertificateReadiness(r.Context(), c))
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, out)
+		return nil
+	})))
+	mux.Handle("POST /api/v1/certificates/readiness", a.Require(auth.PermServiceRead, handler(func(w http.ResponseWriter, r *http.Request) error {
+		var req apiv1.CertificateReadinessRequest
+		if err := readJSON(w, r, apiv1.SchemaCertificateReadinessRequest, &req); err != nil {
+			return err
+		}
+		if err := req.Validate(); err != nil {
+			return err
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		httpapi.WriteJSON(w, http.StatusOK, s.Readiness(r.Context(), req.Domains, req.Challenges))
+		return nil
+	})))
 	mux.Handle("POST /api/v1/certificates", a.Require(auth.PermServiceEdit, handler(func(w http.ResponseWriter, r *http.Request) error {
 		var req apiv1.CertificateRequest
 		if err := readJSON(w, r, apiv1.SchemaCertificateRequest, &req); err != nil {

@@ -37,7 +37,9 @@ func (p *fakeProxy) SetAllow(a []netip.Prefix, o bool) error {
 	p.allow, p.override = a, o
 	return nil
 }
-func (p *fakeProxy) SetStoredCredentials(ms []apiv1.OriginCredentialMaterial) { p.stored, p.setStored = ms, p.setStored+1 }
+func (p *fakeProxy) SetStoredCredentials(ms []apiv1.OriginCredentialMaterial) {
+	p.stored, p.setStored = ms, p.setStored+1
+}
 func (p *fakeProxy) FileCredential(n string) (apiv1.OriginKeys, error) {
 	return p.files[n], nil
 }
@@ -165,6 +167,7 @@ func TestRunAppliesOnChange(t *testing.T) {
 		}
 	}
 }
+
 // TestReport: the file's non-default node values are reported under
 // their catalog keys, legacy roots and file credentials by name only.
 func TestReport(t *testing.T) {

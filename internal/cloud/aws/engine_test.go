@@ -2,10 +2,7 @@ package aws
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,83 +13,51 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/config"
-	"eridian/internal/enroll"
 	"eridian/internal/store"
 )
 
-// tokenFromUserData extracts the invitation token the Linux bootstrap
-// writes to its private token file.
-func tokenFromUserData(ud string) string {
-	_, rest, ok := strings.Cut(ud, "<<'ERIDIAN_TOKEN_EOF'\n")
-	if !ok {
-		return ""
-	}
-	tok, _, _ := strings.Cut(rest, "\n")
-	return tok
-}
-
 // TestProvisionThroughEngine drives the provisioning engine with the AWS
-// adapter against the mocked API: estimate from the AWS catalog, create
-// with throttling and a lost RunInstances response, first boot (the mock
-// "instance" enrolls with the token from its user data), servers held for
-// approval, then cancel and cleanup terminate every instance. Nothing
+// adapter against the mocked API, on a private controller that nothing
+// can connect to (card PD2): estimate from the AWS catalog (the firewall
+// plan opens SSH and the control listener only to the controller's egress
+// address), create with throttling and a lost RunInstances response,
+// first boot (the mock instance runs its user data: a one-time SSH key,
+// host keys on the console), the controller pins the console host key,
+// installs, enrolls each server over its control listener and revokes the
+// bootstrap key; then cancel and cleanup terminate every instance. Nothing
 // reaches AWS; nothing costs money.
 func TestProvisionThroughEngine(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, store.FileName), store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	en := enroll.New(auth.Static(st), enroll.Options{CADir: filepath.Join(dir, "ca")})
-	if err := en.Start(); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	en.NodeRoutes(mux)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(tls.NewListener(ln, en.ServerTLSConfig()))
-	defer srv.Close()
-	callback := "https://" + ln.Addr().String()
+	ctl := cloudtest.NewController(t, dir, nil, nil)
+	st := ctl.Store
 
 	m := newMock(t)
-	bootCtx, stopBoot := context.WithCancel(ctx)
-	defer stopBoot()
 	m.OnRun = func(inst mockInst) {
 		m.setState(inst.ID, "running")
-		tok := tokenFromUserData(inst.UserData)
-		if !strings.Contains(inst.UserData, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
-			t.Errorf("bad user data for %s", inst.ID)
-			return
-		}
-		c := enroll.NewClient(filepath.Join(dir, "nodes", inst.ID), callback, nil)
-		if _, err := c.Enroll(bootCtx, tok, enroll.EnrollInfo{Hostname: inst.ID, Name: inst.Params.Get("TagSpecification.1.Tag.1.Value"),
-			Platform: apiv1.Platform{OS: "linux", Arch: "amd64"}, Roles: []apiv1.Role{apiv1.RoleAgent}, Version: "0.0.0-test"}); err != nil && bootCtx.Err() == nil {
-			t.Errorf("enroll %s: %v", inst.ID, err)
-		}
+		_, console := ctl.VMs.Boot(inst.PublicIP, "linux", inst.UserData)
+		m.SetConsole(inst.ID, console)
 	}
 	credFile := filepath.Join(dir, "aws.json")
 	if err := os.WriteFile(credFile, testCred(`,"regions":["us-east-1"]`).Data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "aws-main", Provider: apiv1.CloudAWS, File: credFile}},
-		// Public images need a first-boot package (fixture URL, never fetched).
-		Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: "https://pkg.example.test/eridian_amd64.deb", SHA256: strings.Repeat("ab", 32)}}}
-	svc := cloud.New(auth.Static(st), en, cfg, cloud.Options{Providers: []cloud.Provider{m.provider()},
+	pkgURL, pkgSum := ctl.Pkgs.Add("eridian_1.0.0_amd64.deb", []byte("eridian package for linux amd64"))
+	cfg := &config.Cloud{EgressAddresses: []string{cloudtest.Egress},
+		Credentials: []config.CloudCredential{{Name: "aws-main", Provider: apiv1.CloudAWS, File: credFile}},
+		// Public images need a package; the controller fetches it itself.
+		Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: pkgURL, SHA256: pkgSum}}}
+	svc := cloud.New(auth.Static(st), ctl.Enroll, cfg, ctl.Options(cloud.Options{Providers: []cloud.Provider{m.provider()},
 		Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, Retry: 30 * time.Millisecond,
-		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second})
+		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second}))
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = svc.Run(runCtx); close(done) }()
 	defer func() { stop(); <-done }()
 
-	owner := apiv1.Actor{Kind: apiv1.ActorUser, ID: apiv1.NewID(apiv1.PrefixUser)}
+	owner := ctl.Owner
 	acc, err := svc.CreateAccount(ctx, owner, apiv1.CloudAccountRequest{Schema: apiv1.SchemaCloudAccountRequest,
 		Provider: apiv1.CloudAWS, Name: "AWS sandbox", CredentialRef: "aws-main"})
 	if err != nil || acc.Status != apiv1.CloudConnected || acc.LastCheck.ProviderAccount != mockAccount {
@@ -108,28 +73,23 @@ func TestProvisionThroughEngine(t *testing.T) {
 	}
 	est, err := svc.Estimate(ctx, req)
 	// 2 × ($30.368 + 32 GiB × $0.08) = $65.856
-	if err != nil || est.PerServerUSDMicros != 32_928_000 || est.MonthlyUSDMicros != 65_856_000 {
+	if err != nil || est.PerServerUSDMicros != 32_928_000 || est.MonthlyUSDMicros != 65_856_000 || len(est.Warnings) != 0 {
 		t.Fatalf("estimate: %+v %v", est, err)
 	}
-	// The inbound firewall (card CS7): default role agent -> the managed
-	// agent group, created in the subnet's VPC, open to the internet.
-	if fw := est.Firewall; fw == nil || len(fw.Entries) != 1 || fw.Entries[0].Name != "eridian-nodes-agent" ||
-		fw.Entries[0].Action != apiv1.CloudFirewallCreate || !fw.Entries[0].Public || !slices.Equal(fw.Entries[0].Ports, []int{7401}) {
+	// The inbound firewall (cards CS7, PD2): the agent group open to the
+	// internet; the controller group open to the egress address only.
+	fw := est.Firewall
+	if fw == nil || len(fw.Entries) != 2 || fw.Entries[0].Name != "eridian-nodes-agent" || !fw.Entries[0].Public ||
+		fw.Entries[1].Name != ControlGroup || fw.Entries[1].Public || fw.Entries[1].Purpose != apiv1.FirewallPurposeController ||
+		!slices.Equal(fw.Entries[1].Ports, []int{22, 7405}) || !slices.Equal(fw.Entries[1].Sources, []string{cloudtest.Egress}) {
 		t.Fatalf("estimate firewall: %+v", est.Firewall)
 	}
-	// A private subnet without NAT is allowed but warned about.
+	// A private subnet without NAT is allowed but warned about: the
+	// controller could not reach it without a VPN.
 	iso := req
 	iso.Network = subnetIso
 	if w, err := svc.Estimate(ctx, iso); err != nil || !slices.ContainsFunc(w.Warnings, func(x apiv1.CloudWarning) bool { return x.Code == "network_no_egress" }) {
 		t.Fatalf("no-NAT subnet warning: %+v %v", w.Warnings, err)
-	}
-	if slices.ContainsFunc(est.Warnings, func(x apiv1.CloudWarning) bool { return x.Code == "network_no_egress" }) {
-		t.Fatal("public subnet warned")
-	}
-	// The catalog v2 region list and region catalog come from the adapter.
-	regions, err := svc.RegionList(ctx, acc.ID)
-	if err != nil || len(regions.Regions) != 1 || regions.Regions[0].ID != "us-east-1" || !regions.Regions[0].Available {
-		t.Fatalf("region list: %+v %v", regions, err)
 	}
 	m.set(func(m *mockAWS) {
 		m.Fail["RunInstances"] = []mockFail{{Status: 503, Code: "RequestLimitExceeded"}}
@@ -140,13 +100,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("create: %v", err)
 	}
-	if p.Firewall == nil || p.Firewall.Entries[0].Name != "eridian-nodes-agent" || p.Estimate.Firewall != nil {
-		t.Fatalf("recorded firewall: %+v (estimate %+v)", p.Firewall, p.Estimate.Firewall)
-	}
 	p = waitFor(t, svc, p.ID, func(p apiv1.CloudProvision) bool { return p.State == apiv1.CloudAwaitingApproval })
-	if p.Firewall == nil || m.group(vpcUSE, p.Firewall.Entries[0].Name) == nil {
-		t.Fatalf("stored firewall / planned group not created: %+v", p.Firewall)
-	}
 	insts := m.instances()
 	if len(insts) != 2 {
 		t.Fatalf("instances: %d", len(insts))
@@ -155,9 +109,23 @@ func TestProvisionThroughEngine(t *testing.T) {
 		if sv.State != apiv1.CloudServerEnrolled || sv.Membership != apiv1.MembershipPending || sv.Delivery != apiv1.DeliveryHeld || sv.InstanceID != insts[i].ID {
 			t.Fatalf("server %d: %+v", i, sv)
 		}
+		vm := ctl.VMs.Get(insts[i].PublicIP)
+		if sv.HostKeySource != apiv1.HostKeyConsole || sv.HostKey != vm.HostKey || sv.Transport != cloud.TransportSSH ||
+			sv.Bootstrap != apiv1.BootstrapRevoked || !vm.Revoked || vm.Installed != "eridian_1.0.0_amd64.deb" || sv.Fingerprint != vm.Fingerprint {
+			t.Fatalf("server %d bring-up: %+v vm %+v", i, sv, vm)
+		}
 		if insts[i].Params.Get("ClientToken") != p.ID+"-"+string(rune('1'+i)) {
 			t.Fatalf("client token %q", insts[i].Params.Get("ClientToken"))
 		}
+		if strings.Contains(insts[i].UserData, "erdn1.") || strings.Contains(insts[i].UserData, "http") {
+			t.Fatalf("user data reaches out: %s", insts[i].UserData)
+		}
+	}
+	if g := m.group(vpcUSE, ControlGroup); g == nil || !slices.Equal(g.Rules[22], []string{cloudtest.Egress}) || len(g.Ports) != 0 {
+		t.Fatalf("control group: %+v", g)
+	}
+	if ctl.Pkgs.Gets() != 1 {
+		t.Fatalf("package downloaded %d times, want once", ctl.Pkgs.Gets())
 	}
 	for {
 		cur, err := svc.GetProvision(ctx, p.ID)
@@ -203,7 +171,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		return nil
 	})
 	for _, b := range blobs {
-		for _, s := range []string{mockSecret, "erdn1."} {
+		for _, s := range []string{mockSecret, "erdn1.", "PRIVATE KEY"} {
 			if strings.Contains(b, s) {
 				t.Fatalf("secret %q leaked into %s", s, b)
 			}

@@ -10,6 +10,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 )
 
 const (
@@ -18,7 +19,6 @@ const (
 	imgWindows = "windows-cloud:windows-server-2022-dc-v20241112"
 	netUSC     = "us-central1:default"
 	testToken  = "cprv_0123456789abcdefghjkmnpqrs-1"
-	bootToken  = "erdn1.fixture-invitation-token-0001"
 )
 
 func linuxRequest(token string) cloud.CreateRequest {
@@ -26,8 +26,7 @@ func linuxRequest(token string) cloud.CreateRequest {
 		Size: "n2-standard-2@us-central1-a", Network: netUSC, DiskGiB: 20,
 		Tags: map[string]string{"eridian-provision": "cprv_0123456789abcdefghjkmnpqrs", "eridian-server": "use-cloud-1",
 			"eridian-account": "cacct_0123456789abcdefghjkmnpqrs"},
-		Bootstrap: cloud.Bootstrap{CallbackURL: "https://ctl.example.test:7404", Token: bootToken, NodeName: "use-cloud-1",
-			Roles: []apiv1.Role{apiv1.RoleAgent}}}
+		Bootstrap: cloudtest.Bootstrap("use-cloud-1", apiv1.RoleAgent), Control: cloudtest.Control}
 }
 
 var testTypes = map[string]any{"machine_types": []string{"e2-medium", "n2-standard-2", "t2a-standard-2"}}
@@ -251,13 +250,13 @@ func TestCreateRequestShape(t *testing.T) {
 	}
 	s := insts[0].Script
 	if !strings.HasPrefix(s, "#!/bin/sh\n# eridian:gce-startup") || !strings.Contains(s, "marker=/var/lib/eridian-bootstrap.done") ||
-		!strings.Contains(s, "# eridian:cloud-bootstrap") || !strings.Contains(s, "<<'ERIDIAN_TOKEN_EOF'\n"+bootToken+"\n") ||
+		!strings.Contains(s, "# eridian:cloud-bootstrap") || !strings.Contains(s, `from="`+cloudtest.Egress+`"`) || strings.Contains(s, "erdn1.") ||
 		!strings.HasSuffix(s, "exit \"$status\"\n") {
 		t.Fatalf("startup script:\n%s", s)
 	}
 	for _, l := range b.Labels {
-		if strings.Contains(l, "erdn1") {
-			t.Fatal("bootstrap token in labels")
+		if strings.Contains(l, "erdn1") || strings.Contains(l, "ssh-ed25519") {
+			t.Fatal("bootstrap credential in labels")
 		}
 	}
 
@@ -511,7 +510,7 @@ func TestNamesAndLabels(t *testing.T) {
 
 func TestStartupScriptsRejectBadBootstrap(t *testing.T) {
 	b := linuxRequest(testToken).Bootstrap
-	b.CallbackURL = "http://insecure.example"
+	b.Sources = nil
 	if _, err := linuxStartup(b); !cloud.IsPermanent(err) {
 		t.Fatalf("linux: %v", err)
 	}

@@ -128,6 +128,16 @@ type Options struct {
 	// node's remote address; ctx carries http.LocalAddrContextKey (card
 	// ST5 reconnect detection and node listener probes). Must not block.
 	Observed func(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.Heartbeat, remote string)
+	// Reach reads the node reachability records (card PD1,
+	// reach.Read) by node or group ID in the snapshot transaction:
+	// controller-dialed nodes learn their mode, per-node/group controller
+	// URLs replace Endpoint for those nodes and explicit addresses replace
+	// guesses from the connection source. nil: everything node_dials.
+	Reach func(r *store.ReadTx) (map[string]apiv1.NodeReach, error)
+	// LinkHealth lists the directional links' current health (card PD3,
+	// telemetry): a direct link seen failing is reversed for a while when
+	// the serving node can dial the puller. nil: reachability only.
+	LinkHealth func() ([]apiv1.LinkHealth, error)
 }
 
 // Service is the controller side of the control stream.
@@ -138,6 +148,9 @@ type Service struct {
 	now  func() time.Time
 	boot string
 
+	reachOnce sync.Once
+	reach     *reachState
+	links     linkFlips
 	ready     chan struct{}
 	startOnce sync.Once
 	started   time.Time
@@ -377,6 +390,7 @@ func (s *Service) Run(ctx context.Context) error {
 
 // step reconciles if the event log moved and evaluates liveness.
 func (s *Service) step(ctx context.Context) {
+	s.checkLinkHealth()
 	if err := s.reconcileIfChanged(ctx); err != nil && ctx.Err() == nil {
 		s.log.Warn("cluster snapshot reconcile failed; retrying", "err", err)
 	}
@@ -642,6 +656,14 @@ type clusterState struct {
 	uploads     map[string][]string
 	// endpoint is the controller node listener endpoint (card ST5).
 	endpoint *apiv1.ControllerEndpoint
+	// reach are the node reachability records (card PD1).
+	reach map[string]apiv1.NodeReach
+	// zones are the valid zone routes (card 13).
+	zones []apiv1.ZoneRoute
+	// endpoints are the nodes' reachability for peer links and failing
+	// the direct links (server -> puller) seen failing (card PD3).
+	endpoints map[string]apiv1.LinkEndpoint
+	failing   map[[2]string]bool
 }
 
 func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error) {
@@ -740,7 +762,6 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 		return cs, err
 	}
 	cs.services, cs.refused = publish.HoldRefusedCredentials(cs.services, cs.rollouts, expandRegistry(creds, cs.originCreds))
-	var zones []apiv1.ZoneRoute
 	err = listAll(r, apiv1.ResourceZone, func(res store.Resource) error {
 		var z apiv1.ZoneRoute
 		if err := json.Unmarshal(res.Data, &z); err != nil {
@@ -748,18 +769,25 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 		}
 		z.Revision = res.Revision
 		if z.Validate() == nil {
-			zones = append(zones, z)
+			cs.zones = append(cs.zones, z)
 		}
 		return nil
 	})
 	if err != nil {
 		return cs, err
 	}
+	cs.planRouting()
+	return cs, nil
+}
+
+// planRouting computes the zone routes' delivery from cs; reconcile runs
+// it again once the reach records (edge exposure, card PD3) are read.
+func (cs *clusterState) planRouting() {
 	svcs := make(map[string]apiv1.Service, len(cs.services))
 	for _, sv := range cs.services {
 		svcs[sv.ID] = sv
 	}
-	cs.routing = routing.Build(routing.Inputs{Routes: zones, Nodes: cs.nodes, Services: svcs, Shares: cs.shares,
+	cs.routing = routing.Build(routing.Inputs{Routes: cs.zones, Nodes: cs.nodes, Services: svcs, Shares: cs.shares,
 		Blocked: cs.blocked, Effective: cs.rollouts.Effective, Member: func(node, share string) bool {
 			for _, m := range cs.members[node] {
 				if m.ShareID == share {
@@ -767,8 +795,7 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 				}
 			}
 			return false
-		}})
-	return cs, nil
+		}, Internal: cs.internal})
 }
 
 // listAll pages through every live resource of kind.
@@ -847,8 +874,21 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 			snap.OriginCredentials = originRefs(snap.Services, cs.originCreds)
 		}
 		snap.CredentialUploads = cs.uploads[n.ID]
-		// Controller node listener URL (card ST5), once changed.
+		// Controller node listener URL (card ST5), once changed; per node
+		// or group controller URLs (card PD1) win.
 		snap.Controller = cs.endpoint
+		res := apiv1.ResolveReach(cs.reach, n.ID, n.GroupIDs)
+		if len(res.ControllerURLs) > 0 {
+			snap.Controller = &apiv1.ControllerEndpoint{URLs: res.ControllerURLs}
+		}
+		// Only once the controller has an address to dial: a node told
+		// controller_dials stops dialing itself, so a group-level mode on a
+		// node without a control address would strand it.
+		if res.Mode == apiv1.ReachControllerDials && res.Address(apiv1.ReachRoleControl) != "" {
+			snap.Reach = &apiv1.NodeReachDelivery{Mode: res.Mode}
+		}
+		// Reversed, impossible or re-addressed peer links (card PD3).
+		snap.PeerLinks = peerLinks(cs, n, snap.Shares, snap.Services, snap.Routes)
 	}
 	content, _ := json.Marshal(struct {
 		Node   apiv1.NodeIdentity `json:"node"`
@@ -879,8 +919,12 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		CredentialUploads []string                     `json:"credential_uploads,omitempty"`
 		// And the controller endpoint (card ST5).
 		Controller *apiv1.ControllerEndpoint `json:"controller,omitempty"`
+		// And the reach mode (card PD1).
+		Reach *apiv1.NodeReachDelivery `json:"reach,omitempty"`
+		// And peer links (card PD3).
+		PeerLinks []apiv1.PeerLink `json:"peer_links,omitempty"`
 	}{snap.Node, snap.Site, snap.Groups, snap.Shares, snap.Services, snap.Routes, snap.Certificates, snap.Challenges, snap.Transport, snap.Actions, snap.Agent,
-		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller})
+		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks})
 	sum := sha256.Sum256(content)
 	return snap, hex.EncodeToString(sum[:])
 }
@@ -1071,6 +1115,12 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 		if err == nil && s.opts.Endpoint != nil {
 			cs.endpoint = s.opts.Endpoint()
 		}
+		if err == nil {
+			cs.reach, err = s.readReach(r)
+			if err == nil && len(cs.reach) > 0 {
+				cs.planRouting() // node and group exposure (card PD3)
+			}
+		}
 		if err == nil && s.opts.AgentSettings != nil {
 			cs.agent, err = s.opts.AgentSettings(r)
 		}
@@ -1084,6 +1134,8 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	s.setReach(cs)
+	s.preparePeerLinks(&cs)
 	if s.opts.CredentialRefused != nil && len(cs.refused) > 0 {
 		s.opts.CredentialRefused(ctx, cs.refused)
 	}

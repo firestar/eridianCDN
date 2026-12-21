@@ -358,6 +358,15 @@ export function CopyBlockView({ block }: { block: CopyBlock }) {
 const readinessIcon: Record<ReadinessCheck["status"], string> = { ok: "✓", warning: "!", blocking: "✕" };
 const readinessWord: Record<ReadinessCheck["status"], string> = { ok: "OK", warning: "Warning", blocking: "Blocking" };
 
+/** Package states in readiness (card PD2): the controller downloads and verifies each package itself. */
+const packageStateText: Record<string, string> = {
+  verified: "verified in the controller's store",
+  reachable: "reachable; downloaded and verified on first use",
+  unreachable: "not reachable from the controller",
+  checking: "checking",
+  missing: "no package",
+};
+
 /** The controller's provisioning readiness as a checklist with how-to-fix text. */
 export function ReadinessList({ readiness, only }: { readiness: CloudReadiness; only?: ReadinessCheck["status"][] }) {
   const checks = only ? readiness.checks.filter((c) => only.includes(c.status)) : readiness.checks;
@@ -379,14 +388,14 @@ export function ReadinessList({ readiness, only }: { readiness: CloudReadiness; 
                 <strong>How to fix:</strong> {c.fix}
               </span>
             ) : null}
-            {c.status !== "ok" && (c.config_key || c.doc) ? (
+            {c.status !== "ok" && (c.setting_key || c.config_key || c.doc) ? (
               <span className="muted small">
-                {c.config_key ? (
+                {c.setting_key || c.config_key ? (
                   <>
-                    Setting <code>{c.config_key}</code>
+                    Setting <code>{c.setting_key || c.config_key}</code>
                   </>
                 ) : null}
-                {c.config_key && c.doc ? " · " : null}
+                {(c.setting_key || c.config_key) && c.doc ? " · " : null}
                 {c.doc ? (
                   <>
                     See <code>{c.doc}</code>
@@ -397,6 +406,22 @@ export function ReadinessList({ readiness, only }: { readiness: CloudReadiness; 
           </span>
         </li>
       ))}
+      {!only && readiness.packages.some((p) => p.state) ? (
+        <li className="readiness-packages">
+          <details>
+            <summary>Packages the controller copies to new servers</summary>
+            <ul className="small">
+              {readiness.packages.map((p) => (
+                <li key={`${p.os}/${p.arch}/${p.format}`}>
+                  {p.os} {p.arch} {p.format}: <strong>{packageStateText[p.state ?? "missing"] ?? p.state}</strong>
+                  {p.source ? <span className="muted"> ({p.source === "feed" ? "signed release feed" : "custom"})</span> : null}
+                  {p.detail ? <span className="muted"> — {p.detail}</span> : null}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </li>
+      ) : null}
     </ul>
   );
 }
@@ -597,7 +622,7 @@ export function AddCloudAccount({
             {readiness ? (
               <section className="stack-tight" aria-labelledby="cloud-ready-h">
                 <h5 id="cloud-ready-h">This controller</h5>
-                <p className="muted small">New servers must reach the controller to enroll. Fix warnings before provisioning; accounts can be added now.</p>
+                <p className="muted small">The controller dials new servers from its egress address and installs them; nothing connects to it. Fix warnings before provisioning; accounts can be added now.</p>
                 <ReadinessList readiness={readiness} />
               </section>
             ) : null}

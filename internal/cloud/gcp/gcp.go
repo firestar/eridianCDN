@@ -6,13 +6,17 @@
 // every public family of the supported OS projects, the project's own
 // images, typed image references, on-demand list prices from the Billing
 // Catalog SKUs, subnetworks, pd-balanced boot disks, labels, network tags
-// with Eridian-managed inbound firewall rules for the role ports, and a
-// startup script that enrolls the agent.
+// with Eridian-managed inbound firewall rules for the role ports and the
+// controller's access (SSH/WinRM and the node control listener from its
+// egress addresses only, card PD2), and a startup script that only lets
+// the controller in with a one-time credential. HostKeys reads the host
+// keys a new server printed on its serial console; ClearBootstrap removes
+// the startup script once the controller installed the server.
 //
 // Every call may be retried: the instance name derives from the engine's
 // token, so a lost insert response or a retry answers alreadyExists and the
-// existing instance is returned, and Find locates it by name. Firewall
-// rules have fixed names per network and role and are only ever created,
+// existing instance is returned, and Find locates it by name. Role
+// firewall rules have fixed names per network and are only ever created,
 // never changed or deleted. Tests run against a mocked API; this package
 // never creates anything by itself.
 package gcp
@@ -32,6 +36,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -65,8 +70,8 @@ type Credential struct {
 	// and moves it to the account's allowed_sizes.
 	MachineTypes []string `json:"machine_types,omitempty"`
 	// NoExternalIP creates instances without an ephemeral public address.
-	// The subnetwork then needs Cloud NAT (or another route to the
-	// controller and the package URLs) or the node cannot enroll.
+	// The controller then reaches the server only on its internal address
+	// (controller inside the VPC, or a VPN/interconnect routing to it).
 	NoExternalIP bool `json:"no_external_ip,omitempty"`
 }
 
@@ -292,14 +297,19 @@ func lastSegment(s string) string {
 // project (checked with testIamPermissions). Firewall rules: the rule is
 // looked up by its fixed name (firewalls.get) and created when missing
 // (firewalls.create plus networks.updatePolicy on the network); the
-// network is read from the subnetwork (subnetworks.get). Network tags on
-// the instance need instances.setTags.
+// controller access rule follows the egress addresses (firewalls.update,
+// card PD2); the network is read from the subnetwork (subnetworks.get).
+// Network tags on the instance need instances.setTags. The host keys a
+// new server prints are read from its serial console
+// (instances.getSerialPortOutput) and its startup script removed after
+// install (instances.setMetadata).
 var requiredPermissions = []string{
 	"compute.projects.get", "compute.zones.list", "compute.machineTypes.list", "compute.images.list",
 	"compute.images.get", "compute.images.getFromFamily", "compute.images.useReadOnly", "compute.subnetworks.list",
 	"compute.subnetworks.get", "compute.subnetworks.use", "compute.subnetworks.useExternalIp",
-	"compute.firewalls.get", "compute.firewalls.create", "compute.networks.updatePolicy",
+	"compute.firewalls.get", "compute.firewalls.create", "compute.firewalls.update", "compute.networks.updatePolicy",
 	"compute.instances.create", "compute.instances.get", "compute.instances.delete", "compute.instances.setMetadata",
+	"compute.instances.getSerialPortOutput",
 	"compute.instances.setLabels", "compute.instances.setTags", "compute.disks.create", "compute.disks.setLabels",
 	"compute.zoneOperations.get",
 }
@@ -647,7 +657,8 @@ type accessConfig struct {
 }
 
 type metadata struct {
-	Items []metadataItem `json:"items"`
+	Fingerprint string         `json:"fingerprint,omitempty"`
+	Items       []metadataItem `json:"items"`
 }
 
 type metadataItem struct {
@@ -713,16 +724,20 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	if req.Name != "" {
 		labels["eridian-name"] = labelValue(req.Name)
 	}
-	if err := p.ensureFirewall(ctx, a, netRegion, subnet, req.Bootstrap.Roles); err != nil {
+	if err := p.ensureFirewall(ctx, a, netRegion, subnet, req.Bootstrap.Roles, req.Control, req.Web); err != nil {
 		return cloud.Instance{}, err
 	}
 	nic := networkIface{Subnetwork: "regions/" + netRegion + "/subnetworks/" + subnet}
 	if !a.NoExternalIP {
 		nic.AccessConfigs = []accessConfig{{Type: "ONE_TO_ONE_NAT", Name: "External NAT"}}
 	}
+	tags := append(networkTags(req.Bootstrap.Roles), ControlTag)
+	if req.Web && slices.Contains(req.Bootstrap.Roles, apiv1.RoleEdge) {
+		tags = append(tags, WebTag)
+	}
 	body := insertBody{
 		Name: name, MachineType: "zones/" + req.Region + "/machineTypes/" + size.Type, Labels: labels,
-		Tags: &instanceTags{Items: networkTags(req.Bootstrap.Roles)},
+		Tags: &instanceTags{Items: tags},
 		Disks: []attachedDisk{{Boot: true, AutoDelete: true, InitializeParams: diskParams{
 			SourceImage: "projects/" + img.project + "/global/images/" + img.Name, DiskSizeGb: strconv.Itoa(req.DiskGiB),
 			DiskType: "zones/" + req.Region + "/diskTypes/" + diskType, Labels: labels}}},
@@ -801,12 +816,12 @@ func (p *Provider) wait(ctx context.Context, a *account, zone string, op operati
 	}
 	return op.err()
 }
-
 // gceInstance is the part of a Compute Engine instance the adapter reads.
 type gceInstance struct {
 	Name              string            `json:"name"`
 	Status            string            `json:"status"`
 	Labels            map[string]string `json:"labels"`
+	Metadata          metadata          `json:"metadata"`
 	NetworkInterfaces []struct {
 		NetworkIP     string `json:"networkIP"`
 		AccessConfigs []struct {
@@ -816,11 +831,16 @@ type gceInstance struct {
 }
 
 func (g gceInstance) instance() cloud.Instance {
-	inst := cloud.Instance{ID: g.Name}
+	inst := cloud.Instance{ID: g.Name, OS: "linux"}
+	for _, it := range g.Metadata.Items {
+		if it.Key == "windows-startup-script-ps1" {
+			inst.OS = "windows"
+		}
+	}
 	for _, n := range g.NetworkInterfaces {
 		for _, ac := range n.AccessConfigs {
 			if inst.Address == "" && ac.NatIP != "" {
-				inst.Address = ac.NatIP
+				inst.Address, inst.Public = ac.NatIP, true
 			}
 		}
 		if inst.Address == "" {

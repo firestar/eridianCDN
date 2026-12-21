@@ -51,6 +51,10 @@ type FleetCounts struct {
 	Stale          int `json:"stale"`
 	Offline        int `json:"offline"`
 	Unknown        int `json:"unknown"`
+	// NodeDials and ControllerDials count nodes by effective reach mode
+	// (card PD1, v36 addition).
+	NodeDials       int `json:"node_dials"`
+	ControllerDials int `json:"controller_dials"`
 }
 
 // FleetPage is GET /api/v1/fleet (eridian.fleet_page/v1). Items are sorted
@@ -82,6 +86,8 @@ type FleetQuery struct {
 	Role         Role
 	Version      string
 	OS           string
+	// Reach filters by effective reach mode (card PD1, v36 addition).
+	Reach ReachMode
 }
 
 // Validate checks FleetQuery values.
@@ -129,6 +135,9 @@ func (q *FleetQuery) Validate() error {
 	case "", "linux", "windows":
 	default:
 		return Errorf(CodeInvalidArgument, "unknown os %q", q.OS).WithField("os")
+	}
+	if q.Reach != "" && !q.Reach.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown reach mode %q", q.Reach).WithField("reach")
 	}
 	return nil
 }

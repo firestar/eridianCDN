@@ -1,0 +1,125 @@
+Dec 21 01:58:29 controller systemd[1]: Started privlab-controller.service - Eridian controller (PD6 lab: AWS adapter pointed at the mock EC2 API).
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.store
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.auth
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.enroll
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.telemetry
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.link_policy
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.control
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.settings
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.listen
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.reach_dialer
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.reach
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.tenancy
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.remote_enroll
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.cloud
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.certificates
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.rollouts
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.ops
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.mcp
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.api
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.991Z level=INFO msg=starting service=controller.nodes
+Dec 21 01:58:29 controller privlab[165]: time=2026-12-21T01:58:29.999Z level=INFO msg="applied store migration" version=1 name=initial
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.000Z level=INFO msg="applied store migration" version=2 name=auth
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.001Z level=INFO msg="applied store migration" version=3 name=enroll
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.001Z level=INFO msg="applied store migration" version=4 name=control
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.002Z level=INFO msg="applied store migration" version=5 name=tenancy
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.004Z level=INFO msg="applied store migration" version=6 name=team
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.005Z level=INFO msg="applied store migration" version=7 name=ops
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.006Z level=INFO msg="applied store migration" version=8 name=ops_peer_actions
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.007Z level=INFO msg="applied store migration" version=9 name=control_peer_sets
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.008Z level=INFO msg="applied store migration" version=10 name=api_credentials
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.009Z level=INFO msg="applied store migration" version=11 name=mcp_oauth
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.010Z level=INFO msg="applied store migration" version=12 name=control_origin_imports
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.010Z level=INFO msg="controller store open" path=/var/lib/eridian/controller/eridian.db schema_version=12
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.013Z level=INFO msg="cluster CA ready" component=enroll ca_fingerprint=sha256:0ed4f895c09d387745f4bc838e91a4d07437f66edc03bb7c9a811f70940e15ab dir=/var/lib/eridian/controller/ca
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.013Z level=INFO msg=listening listener=controller.api addr=[::]:7400
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.013Z level=INFO msg=listening listener=controller.nodes addr=[::]:7404
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.014Z level=INFO msg="remote MCP endpoint ready" component=mcp enabled=false resource=http://10.66.1.10:7400/mcp issuer=http://10.66.1.10:7400 dynamic_registration=true configured_clients=0
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.015Z level=INFO msg="control stream ready" component=control controller_boot=keI8aBYphJbM4mmo nodes=0
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.017Z level=INFO msg="settings changed" component=settings actor=import revision=1
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.017Z level=INFO msg="imported settings from the configuration file" component=settings keys="[acme.accept_terms acme.directory_url acme.email cloud.enroll_timeout cloud.packages]"
+Dec 21 01:58:30 controller privlab[165]: time=2026-12-21T01:58:30.021Z level=WARN msg="owner setup pending: read the single-use bootstrap token from the token file and open the setup page" token_file=/var/lib/eridian/controller/bootstrap-token setup_url=http://10.66.1.10:7400/setup expires_at=2026-12-22T01:58:30Z
+Dec 21 01:58:31 controller privlab[165]: time=2026-12-21T01:58:31.058Z level=INFO msg="owner account created; first-boot setup closed" user_id=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:58:31 controller privlab[165]: time=2026-12-21T01:58:31.065Z level=INFO msg="first-install setup finished" component=setup user_id=usr_7hx681eqdw7za8s0508exn8h8g skipped_servers=true
+Dec 21 01:58:31 controller privlab[165]: time=2026-12-21T01:58:31.068Z level=INFO msg="settings changed" component=settings actor=usr_7hx681eqdw7za8s0508exn8h8g revision=2
+Dec 21 01:58:31 controller privlab[165]: time=2026-12-21T01:58:31.712Z level=INFO msg="node enrolled; awaiting approval" component=enroll node_id=node_vy5barnf14qr1mp2wppm2d3b4w hostname=lan-1 fingerprint=sha256:2a3cbc5f0758f0f6956514cf3e8b1760e4175cba4a4e69600367bf98809ea20d
+Dec 21 01:58:31 controller privlab[165]: time=2026-12-21T01:58:31.727Z level=INFO msg="reach changed" component=reach id=node_vy5barnf14qr1mp2wppm2d3b4w mode=node_dials actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:58:36 controller privlab[165]: time=2026-12-21T01:58:36.855Z level=INFO msg="node settings imported from the configuration file" component=agent_settings node_id=node_vy5barnf14qr1mp2wppm2d3b4w set="[listen.agent listen.edge listen.lookup]"
+Dec 21 01:58:40 controller privlab[165]: time=2026-12-21T01:58:40.427Z level=INFO msg="node enrolled; awaiting approval" component=enroll node_id=node_q01fd559zemj4s35zwh6ssckg0 hostname=remote-1 fingerprint=sha256:a18f379f847fd268617b13846f8694931261c901e8761d050391b9f233892caa
+Dec 21 01:58:40 controller privlab[165]: time=2026-12-21T01:58:40.429Z level=INFO msg="reach changed" component=reach id=node_q01fd559zemj4s35zwh6ssckg0 mode=controller_dials actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:58:40 controller privlab[165]: time=2026-12-21T01:58:40.429Z level=INFO msg="server enrolled over a controller-opened connection; awaiting approval" component=reach node_id=node_q01fd559zemj4s35zwh6ssckg0 address=198.51.100.30:7405 fingerprint=sha256:a18f379f847fd268617b13846f8694931261c901e8761d050391b9f233892caa
+Dec 21 01:59:13 controller privlab[165]: time=2026-12-21T01:59:13.433Z level=INFO msg="node settings imported from the configuration file" component=agent_settings node_id=node_q01fd559zemj4s35zwh6ssckg0 set="[listen.agent listen.edge listen.lookup]"
+Dec 21 01:59:13 controller privlab[165]: time=2026-12-21T01:59:13.703Z level=INFO msg="cloud account allow-lists moved out of the credential" component=cloud account=cacct_8y4vs4v7cfdjbg5axt31s686h8 regions=us-east-1 sizes=0
+Dec 21 01:59:13 controller privlab[165]: time=2026-12-21T01:59:13.714Z level=WARN msg="detect controller egress address" component=cloud url=https://checkip.amazonaws.com err="https://checkip.amazonaws.com is unreachable from the controller"
+Dec 21 01:59:19 controller privlab[165]: time=2026-12-21T01:59:19.220Z level=INFO msg="package downloaded and verified" component=cloud url=https://198.51.100.10:8443/eridian_1.1.0_amd64.deb sha256=b617af4b0f14ad4164a3b5b8833c0d8e0722fb66810e656f40b8a926bc2edc8b bytes=11800676
+Dec 21 01:59:22 controller privlab[165]: time=2026-12-21T01:59:22.240Z level=INFO msg="node enrolled; awaiting approval" component=enroll node_id=node_p45v0s1d1t07jg80y3re2cbv08 hostname=vm-1 fingerprint=sha256:4f1a336b0a71c17dea47b46bb5a3855485dfefd1dea379d0546d890d0dc424ec
+Dec 21 01:59:22 controller privlab[165]: time=2026-12-21T01:59:22.241Z level=INFO msg="reach changed" component=reach id=node_p45v0s1d1t07jg80y3re2cbv08 mode=controller_dials actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:59:22 controller privlab[165]: time=2026-12-21T01:59:22.241Z level=INFO msg="server enrolled over a controller-opened connection; awaiting approval" component=reach node_id=node_p45v0s1d1t07jg80y3re2cbv08 address=198.51.100.21:7405 fingerprint=sha256:4f1a336b0a71c17dea47b46bb5a3855485dfefd1dea379d0546d890d0dc424ec
+Dec 21 01:59:25 controller privlab[165]: time=2026-12-21T01:59:25.173Z level=INFO msg="reach changed" component=reach id=node_p45v0s1d1t07jg80y3re2cbv08 mode=controller_dials actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:59:55 controller privlab[165]: time=2026-12-21T01:59:55.243Z level=INFO msg="node settings imported from the configuration file" component=agent_settings node_id=node_p45v0s1d1t07jg80y3re2cbv08 set="[listen.agent listen.edge]"
+Dec 21 01:59:55 controller privlab[165]: time=2026-12-21T01:59:55.961Z level=INFO msg="agent settings changed" component=agent_settings id=node_p45v0s1d1t07jg80y3re2cbv08 actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:59:56 controller privlab[165]: time=2026-12-21T01:59:56.970Z level=INFO msg="agent settings changed" component=agent_settings id=node_p45v0s1d1t07jg80y3re2cbv08 actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:59:57 controller privlab[165]: time=2026-12-21T01:59:57.979Z level=INFO msg="agent settings changed" component=agent_settings id=node_q01fd559zemj4s35zwh6ssckg0 actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 01:59:58 controller privlab[165]: time=2026-12-21T01:59:58.987Z level=INFO msg="agent settings changed" component=agent_settings id=node_vy5barnf14qr1mp2wppm2d3b4w actor=usr_7hx681eqdw7za8s0508exn8h8g
+Dec 21 02:00:00 controller privlab[165]: time=2026-12-21T02:00:00.271Z level=INFO msg="asking other servers to probe a node listener trial" component=listen node_id=node_p45v0s1d1t07jg80y3re2cbv08 peers="[node_vy5barnf14qr1mp2wppm2d3b4w node_q01fd559zemj4s35zwh6ssckg0]"
+Dec 21 02:00:00 controller privlab[165]: time=2026-12-21T02:00:00.272Z level=INFO msg="asking other servers to probe a node listener trial" component=listen node_id=node_q01fd559zemj4s35zwh6ssckg0 peers="[node_vy5barnf14qr1mp2wppm2d3b4w node_p45v0s1d1t07jg80y3re2cbv08]"
+Dec 21 02:00:02 controller privlab[165]: time=2026-12-21T02:00:02.014Z level=INFO msg="rollout completed" component=publish service_id=svc_a7p01sdpdgw37x0amsmz4kyvh8 rollout_id=rol_ehjwfd0cya25q7symkrek21ka4 stage=1 message="every stage applied"
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.329Z level=INFO msg="issuing certificate" component=certificates certificate=crt_mja4atgg3yvma93z5s6jc768jg domains="[example.test *.example.test *.edge.example.test]" renewal=false
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.338Z level=INFO msg="ACME DNS-01 record published" component=acme_dns provider=dnsp_zw32k8y6dd8hn4pfvzz5qe69mw record=_acme-challenge.example.test values=2
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.339Z level=INFO msg="ACME DNS-01 record visible at every nameserver" component=acme_dns record=_acme-challenge.example.test nameservers=1
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.340Z level=INFO msg="ACME DNS-01 record published" component=acme_dns provider=dnsp_zw32k8y6dd8hn4pfvzz5qe69mw record=_acme-challenge.edge.example.test values=1
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.340Z level=INFO msg="ACME DNS-01 record visible at every nameserver" component=acme_dns record=_acme-challenge.edge.example.test nameservers=1
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.346Z level=INFO msg="certificate installed" component=certificates certificate=crt_mja4atgg3yvma93z5s6jc768jg
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.347Z level=INFO msg="ACME DNS-01 record removed" component=acme_dns provider=dnsp_zw32k8y6dd8hn4pfvzz5qe69mw record=_acme-challenge.example.test
+Dec 21 02:00:26 controller privlab[165]: time=2026-12-21T02:00:26.348Z level=INFO msg="ACME DNS-01 record removed" component=acme_dns provider=dnsp_zw32k8y6dd8hn4pfvzz5qe69mw record=_acme-challenge.edge.example.test
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.970Z level=INFO msg="shutdown requested" cause="terminated signal received"
+Dec 21 02:00:27 controller systemd[1]: Stopping privlab-controller.service - Eridian controller (PD6 lab: AWS adapter pointed at the mock EC2 API)...
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.971Z level=INFO msg=stopped service=controller.nodes
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.971Z level=INFO msg=stopped service=controller.api
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.971Z level=INFO msg=stopped service=controller.mcp
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.971Z level=INFO msg=stopped service=controller.ops
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.971Z level=INFO msg=stopped service=controller.rollouts
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.971Z level=INFO msg=stopped service=controller.certificates
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.972Z level=INFO msg=stopped service=controller.cloud
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.972Z level=INFO msg=stopped service=controller.remote_enroll
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.973Z level=INFO msg=stopped service=controller.tenancy
+Dec 21 02:00:27 controller privlab[165]: time=2026-12-21T02:00:27.973Z level=INFO msg=stopped service=controller.reach
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.513Z level=INFO msg=stopped service=controller.reach_dialer
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.513Z level=INFO msg=stopped service=controller.listen
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.513Z level=INFO msg=stopped service=controller.settings
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.515Z level=INFO msg=stopped service=controller.control
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.515Z level=INFO msg=stopped service=controller.link_policy
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.517Z level=INFO msg=stopped service=controller.telemetry
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.517Z level=INFO msg=stopped service=controller.enroll
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.517Z level=INFO msg=stopped service=controller.auth
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.520Z level=INFO msg=stopped service=controller.store
+Dec 21 02:00:28 controller privlab[165]: time=2026-12-21T02:00:28.520Z level=INFO msg="shutdown complete" elapsed=550ms
+Dec 21 02:00:28 controller systemd[1]: privlab-controller.service: Deactivated successfully.
+Dec 21 02:00:28 controller systemd[1]: Stopped privlab-controller.service - Eridian controller (PD6 lab: AWS adapter pointed at the mock EC2 API).
+Dec 21 02:00:28 controller systemd[1]: privlab-controller.service: Consumed 2.164s CPU time, 78.1M memory peak.
+Dec 21 02:00:28 controller systemd[1]: Started privlab-controller.service - Eridian controller (PD6 lab: AWS adapter pointed at the mock EC2 API).
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.store
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.auth
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.enroll
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.telemetry
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.link_policy
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.control
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.settings
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.listen
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.reach_dialer
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.reach
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.tenancy
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.remote_enroll
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.801Z level=INFO msg=starting service=controller.cloud
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.802Z level=INFO msg=starting service=controller.certificates
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.802Z level=INFO msg=starting service=controller.rollouts
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.802Z level=INFO msg=starting service=controller.ops
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.802Z level=INFO msg=starting service=controller.mcp
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.802Z level=INFO msg=starting service=controller.api
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.802Z level=INFO msg=starting service=controller.nodes
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.805Z level=INFO msg="controller store open" path=/var/lib/eridian/controller/eridian.db schema_version=12
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.805Z level=INFO msg="cluster CA ready" component=enroll ca_fingerprint=sha256:0ed4f895c09d387745f4bc838e91a4d07437f66edc03bb7c9a811f70940e15ab dir=/var/lib/eridian/controller/ca
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.806Z level=INFO msg=listening listener=controller.nodes addr=[::]:7404
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.806Z level=INFO msg=listening listener=controller.api addr=[::]:7400
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.808Z level=INFO msg="remote MCP endpoint ready" component=mcp enabled=false resource=http://10.66.1.10:7400/mcp issuer=http://10.66.1.10:7400 dynamic_registration=true configured_clients=0
+Dec 21 02:00:28 controller privlab[226]: time=2026-12-21T02:00:28.814Z level=INFO msg="control stream ready" component=control controller_boot=Wzz7FNPe-u2NyRa- nodes=3

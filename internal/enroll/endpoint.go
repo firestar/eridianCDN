@@ -44,10 +44,14 @@ func (c *Client) candidatesLocked() []string {
 	return out
 }
 
-// baseLocked is the controller URL in use. Callers hold c.mu.
+// baseLocked is the controller URL in use (ReverseBase for a node that
+// only has controller-opened connections). Callers hold c.mu.
 func (c *Client) baseLocked() string {
 	cs := c.candidatesLocked()
 	if len(cs) == 0 {
+		if c.Reverse != nil {
+			return ReverseBase
+		}
 		return ""
 	}
 	return cs[c.urlIdx%len(cs)]

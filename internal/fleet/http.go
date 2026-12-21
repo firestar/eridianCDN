@@ -28,14 +28,14 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, want string, 
 
 // ParseQuery reads FleetQuery from URL parameters q, site, group, share,
 // membership, delivery, maintenance (true/false), connectivity, role,
-// version and os.
+// version, os and reach (node_dials/controller_dials).
 func ParseQuery(r *http.Request) (apiv1.FleetQuery, error) {
 	v := r.URL.Query()
 	q := apiv1.FleetQuery{
 		Q: v.Get("q"), SiteID: v.Get("site"), GroupID: v.Get("group"), ShareID: v.Get("share"),
 		Membership: apiv1.MembershipState(v.Get("membership")), Delivery: apiv1.DeliveryState(v.Get("delivery")),
 		Connectivity: apiv1.Connectivity(v.Get("connectivity")), Role: apiv1.Role(v.Get("role")),
-		Version: v.Get("version"), OS: v.Get("os"),
+		Version: v.Get("version"), OS: v.Get("os"), Reach: apiv1.ReachMode(v.Get("reach")),
 	}
 	if m := v.Get("maintenance"); m != "" {
 		b, err := strconv.ParseBool(m)
@@ -51,7 +51,7 @@ func ParseQuery(r *http.Request) (apiv1.FleetQuery, error) {
 // auth.Service.Protect; session + CSRF):
 //
 //	GET  /api/v1/fleet                     eridian.fleet_page/v1 (after, limit, q, site, group, share,
-//	                                       membership, delivery, maintenance, connectivity, role, version, os)
+//	                                       membership, delivery, maintenance, connectivity, role, version, os, reach)
 //	POST /api/v1/fleet/actions             eridian.fleet_action/v1 -> eridian.fleet_action_result/v1
 //	POST /api/v1/nodes/{id}/decommission   If-Match -> eridian.node/v1 (delivery must be held)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {

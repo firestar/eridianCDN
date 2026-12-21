@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -53,6 +54,11 @@ type State struct {
 	// later edit of the file wins again).
 	ControllerURLs []string `json:"controller_urls,omitempty"`
 	FileURL        string   `json:"file_url,omitempty"`
+	// ControllerDialed records the enrollment ran over a connection the
+	// controller opened (card PD1): the node then never dials the
+	// controller itself until an approved snapshot says node_dials, even
+	// when it also has a controller_url (hybrid node).
+	ControllerDialed bool `json:"controller_dialed,omitempty"`
 }
 
 // Client is the agent side of enrollment. It owns the node key and
@@ -68,7 +74,10 @@ type Client struct {
 	PendingPoll time.Duration // while awaiting approval
 	StatusPoll  time.Duration // approved: revocation/status check
 	MaxBackoff  time.Duration // cap for retrying unreachable controllers
-	IdlePoll    time.Duration // not enrolled or revoked: re-read identity from disk
+	// Reverse supplies controller-opened connections (card PD1; nil: the
+	// node always dials). Set before first use.
+	Reverse  ReverseDialer
+	IdlePoll time.Duration // not enrolled or revoked: re-read identity from disk
 
 	mu     sync.Mutex
 	loaded bool
@@ -82,6 +91,12 @@ type Client struct {
 	urlIdx int
 	// firstPin is the invitation's CA pin while no CA is stored yet.
 	firstPin string
+	// reverseHold > 0 forces controller-opened connections (reach
+	// invitation and enrollment over the controller's connection).
+	reverseHold atomic.Int32
+	// httpsProxies are host:port of https:// proxies chosen for the
+	// node's own dials (DialTLS dials them as proxies).
+	httpsProxies sync.Map
 }
 
 // NewClient returns a client for the identity in dir.
@@ -268,13 +283,7 @@ func (c *Client) TLSConfig() *tls.Config {
 		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if c.cert != nil && c.now().Before(c.cert.Leaf.NotAfter) {
-				return c.cert, nil
-			}
-			if c.self == nil {
-				return nil, errors.New("no node key")
-			}
-			return c.self, nil
+			return c.currentLocked()
 		},
 	}
 }
@@ -332,6 +341,7 @@ func (c *Client) transport() *http.Transport {
 			MaxIdleConns:        2,
 			Proxy:               http.ProxyFromEnvironment,
 		}
+		c.ApplyTransport(c.tr)
 	}
 	return c.tr
 }
@@ -356,6 +366,11 @@ func (c *Client) url(p string) (string, error) {
 // call sends a JSON request and decodes a JSON response or a typed error.
 // Transport failures come back as unavailable.
 func (c *Client) call(ctx context.Context, method, p string, body, out any) (int, error) {
+	return c.callAs(ctx, method, p, apiv1.SchemaEnrollment, body, out)
+}
+
+// callAs is call decoding a response of schema.
+func (c *Client) callAs(ctx context.Context, method, p, schema string, body, out any) (int, error) {
 	c.mu.Lock()
 	u, err := c.url(p)
 	base := c.baseLocked()
@@ -400,7 +415,7 @@ func (c *Client) call(ctx context.Context, method, p string, body, out any) (int
 		}
 		return resp.StatusCode, apiv1.Errorf(apiv1.CodeUnavailable, "controller answered HTTP %d", resp.StatusCode)
 	}
-	if err := apiv1.Decode(data, apiv1.SchemaEnrollment, out); err != nil {
+	if err := apiv1.Decode(data, schema, out); err != nil {
 		return resp.StatusCode, err
 	}
 	return resp.StatusCode, nil
@@ -420,6 +435,22 @@ type EnrollInfo struct {
 // lost response returns the same node. An existing enrollment is refused
 // unless it was revoked (then a fresh key is generated).
 func (c *Client) Enroll(ctx context.Context, token string, info EnrollInfo) (apiv1.Enrollment, error) {
+	return c.enroll(ctx, token, info, false)
+}
+
+// EnrollReverse is Enroll over connections the controller opened (card
+// PD1, reach.Enroller): every request uses them, and the stored state is
+// marked ControllerDialed so the node keeps to them afterwards.
+func (c *Client) EnrollReverse(ctx context.Context, token string, info EnrollInfo) (apiv1.Enrollment, error) {
+	if c.Reverse == nil {
+		return apiv1.Enrollment{}, apiv1.NewError(apiv1.CodeFailedPrecondition, "no control listener")
+	}
+	c.reverseHold.Add(1)
+	defer c.reverseHold.Add(-1)
+	return c.enroll(ctx, token, info, true)
+}
+
+func (c *Client) enroll(ctx context.Context, token string, info EnrollInfo, controllerDialed bool) (apiv1.Enrollment, error) {
 	tok, err := ParseToken(token)
 	if err != nil {
 		return apiv1.Enrollment{}, err
@@ -488,7 +519,7 @@ func (c *Client) Enroll(ctx context.Context, token string, info EnrollInfo) (api
 	}
 	c.ca = ca
 	base := c.ControllerURL
-	c.state = &State{NodeID: e.NodeID, ControllerURL: base, CAPin: tok.CAPin}
+	c.state = &State{NodeID: e.NodeID, ControllerURL: base, CAPin: tok.CAPin, ControllerDialed: controllerDialed}
 	if err := c.applyLocked(e); err != nil {
 		return apiv1.Enrollment{}, err
 	}

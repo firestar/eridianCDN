@@ -100,12 +100,11 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 			httpapi.WriteError(w, err)
 			return
 		}
-		hb.PeerAddress = ResolvePeerAddress(hb.PeerAddress, r.RemoteAddr)
-		for i := range hb.Listeners {
-			hb.Listeners[i].Address = ResolvePeerAddress(hb.Listeners[i].Address, r.RemoteAddr)
-		}
+		// Card PD1: explicit addresses win; bare ":port" ones are
+		// resolved against the source address and flagged as guessed.
+		s.applyReach(r.Context(), n.ID, &hb, r.RemoteAddr)
 		if s.opts.Observed != nil {
-			s.opts.Observed(r.Context(), n, hb, r.RemoteAddr)
+			s.opts.Observed(stripLocalAddr(r.Context()), n, hb, r.RemoteAddr)
 		}
 		resp, err := s.Exchange(r.Context(), n, hb)
 		if err != nil {

@@ -1,7 +1,13 @@
 package cloud_test
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -12,40 +18,6 @@ import (
 	"eridian/internal/config"
 )
 
-func TestClassifyCallback(t *testing.T) {
-	cases := []struct {
-		url, reach, reason string
-		port               int
-	}{
-		{"", apiv1.CallbackUnset, "", 7404},
-		{"https://ctl.example.com:7404", apiv1.CallbackPublic, "", 7404},
-		{"https://ctl.example.com", apiv1.CallbackPublic, "", 443},
-		{"https://203.0.113.10:7404", apiv1.CallbackPublic, "", 7404},
-		{"https://[2001:db8::1]:7404", apiv1.CallbackPublic, "", 7404},
-		{"https://127.0.0.1:7404", apiv1.CallbackPrivate, "loopback", 7404},
-		{"https://localhost:7404", apiv1.CallbackPrivate, "loopback", 7404},
-		{"https://[::1]:7404", apiv1.CallbackPrivate, "loopback", 7404},
-		{"https://10.1.2.3:7404", apiv1.CallbackPrivate, "private_network", 7404},
-		{"https://172.16.0.9:7404", apiv1.CallbackPrivate, "private_network", 7404},
-		{"https://192.168.1.20:9000", apiv1.CallbackPrivate, "private_network", 9000},
-		{"https://[fd00::5]:7404", apiv1.CallbackPrivate, "private_network", 7404},
-		{"https://169.254.10.1:7404", apiv1.CallbackPrivate, "link_local", 7404},
-		{"https://[fe80::1]:7404", apiv1.CallbackPrivate, "link_local", 7404},
-		{"https://100.64.1.1:7404", apiv1.CallbackPrivate, "shared_address", 7404},
-		{"https://nas.local:7404", apiv1.CallbackPrivate, "local_name", 7404},
-		{"https://ctl.example.internal:7404", apiv1.CallbackPrivate, "local_name", 7404},
-		{"https://router.home.arpa:7404", apiv1.CallbackPrivate, "local_name", 7404},
-		{"https://ctl.lan:7404", apiv1.CallbackPrivate, "local_name", 7404},
-		{"https://controller:7404", apiv1.CallbackPrivate, "single_label", 7404},
-	}
-	for _, c := range cases {
-		reach, reason, port := cloud.ClassifyCallback(c.url)
-		if reach != c.reach || reason != c.reason || port != c.port {
-			t.Errorf("%q: got %s/%s/%d, want %s/%s/%d", c.url, reach, reason, port, c.reach, c.reason, c.port)
-		}
-	}
-}
-
 func check(r apiv1.CloudReadiness, id string) apiv1.CloudReadinessCheck {
 	for _, c := range r.Checks {
 		if c.ID == id {
@@ -55,56 +27,161 @@ func check(r apiv1.CloudReadiness, id string) apiv1.CloudReadinessCheck {
 	return apiv1.CloudReadinessCheck{}
 }
 
+// TestReadiness (card PD2): no callback URL anywhere; readiness reports
+// the controller's egress address (setting or probe), the installer, the
+// packages and the firewall the controller dials through.
 func TestReadiness(t *testing.T) {
 	f := newFixture(t)
 	f.start()
-	// Loopback callback, no packages: ready (nothing blocks) with warnings.
 	r := f.svc.Readiness()
-	if r.Schema != apiv1.SchemaCloudReadiness || !r.Ready || !r.CallbackSet || r.CallbackReachability != apiv1.CallbackPrivate ||
-		r.CallbackReason != "loopback" || len(r.Packages) != 5 {
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "callback") || strings.Contains(string(b), "node_port") {
+		t.Fatalf("readiness still mentions a callback: %s", b)
+	}
+	if r.Schema != apiv1.SchemaCloudReadiness || !r.Ready || r.ControlPort != 7405 || len(r.Packages) != 5 ||
+		r.Egress.Source != apiv1.EgressSetting || len(r.Egress.Addresses) != 1 || r.Egress.Addresses[0] != "198.51.100.7/32" {
 		t.Fatalf("readiness: %+v", r)
 	}
-	if c := check(r, "callback_reachable"); c.Status != apiv1.ReadyWarning || c.ConfigKey != "controller.cloud.callback_url" || c.Fix == "" || !strings.Contains(c.Doc, "operator-guide.md") {
-		t.Fatalf("reachable: %+v", c)
+	if c := check(r, "egress"); c.Status != apiv1.ReadyOK || c.SettingKey != "cloud.egress_addresses" || !strings.Contains(c.Title, "198.51.100.7/32") {
+		t.Fatalf("egress: %+v", c)
 	}
-	if c := check(r, "node_port"); !strings.Contains(c.Title, "port") || r.NodePort == 0 {
-		t.Fatalf("node port: %+v %d", c, r.NodePort)
+	if c := check(r, "firewall"); c.Status != apiv1.ReadyOK || !strings.Contains(c.Detail, "7405 only to 198.51.100.7/32") || !strings.Contains(c.Detail, "Nothing needs to reach the controller") {
+		t.Fatalf("firewall: %+v", c)
 	}
-	if c := check(r, "packages"); c.Status != apiv1.ReadyWarning || !strings.Contains(c.Title, "No first-boot packages") {
+	if c := check(r, "packages"); c.Status != apiv1.ReadyWarning || !strings.Contains(c.Title, "no packages") {
 		t.Fatalf("packages: %+v", c)
 	}
+	if check(r, "installer").ID != "" {
+		t.Fatal("installer check on a controller with an installer")
+	}
 
-	// Unset callback blocks; a public one with every package is all ok.
-	unset := cloud.New(nil, f.en, &config.Cloud{}, cloud.Options{})
-	r = unset.Readiness()
-	if r.Ready || r.CallbackSet || check(r, "callback_url").Status != apiv1.ReadyBlocking {
-		t.Fatalf("unset: %+v", r)
+	// No installer or reach service: blocking.
+	bare := cloud.New(nil, f.en, &config.Cloud{EgressAddresses: []string{"203.0.113.9"}}, cloud.Options{})
+	if r := bare.Readiness(); r.Ready || check(r, "installer").Status != apiv1.ReadyBlocking {
+		t.Fatalf("bare: %+v", r)
 	}
-	sha := strings.Repeat("ab", 32)
-	full := cloud.New(nil, f.en, &config.Cloud{CallbackURL: "https://ctl.example.com:7404", Packages: []config.CloudPackage{
-		{OS: "linux", Arch: "amd64", URL: "https://pkg.example.com/e_amd64.deb", SHA256: sha},
-		{OS: "linux", Arch: "amd64", URL: "https://pkg.example.com/e_amd64.rpm", SHA256: sha},
-		{OS: "linux", Arch: "arm64", URL: "https://pkg.example.com/e_arm64.deb", SHA256: sha},
-		{OS: "linux", Arch: "arm64", URL: "https://pkg.example.com/e_arm64.rpm", SHA256: sha},
-		{OS: "windows", Arch: "amd64", URL: "https://pkg.example.com/e.msi", SHA256: sha},
-	}}, cloud.Options{})
-	r = full.Readiness()
-	for _, c := range r.Checks {
-		if c.Status != apiv1.ReadyOK {
-			t.Fatalf("full: %+v", c)
-		}
-	}
-	for _, p := range r.Packages {
-		if !p.Available {
-			t.Fatalf("package %+v", p)
-		}
+	// A private egress address only warns.
+	priv := cloud.New(nil, f.en, &config.Cloud{EgressAddresses: []string{"10.0.0.0/24"}}, f.opts)
+	if r := priv.Readiness(); !r.Ready || check(r, "egress").Status != apiv1.ReadyWarning {
+		t.Fatalf("private egress: %+v", check(r, "egress"))
 	}
 }
 
+// TestEgressDetection: without the setting the controller asks the probe
+// URL for its public address (outbound only); until it answers
+// provisioning is blocked, a broken probe says why.
+func TestEgressDetection(t *testing.T) {
+	f := newFixture(t)
+	answer := "203.0.113.50\n"
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, answer) }))
+	defer probe.Close()
+	svc := cloud.New(nil, f.en, &config.Cloud{EgressProbeURL: probe.URL}, f.opts)
+	e := svc.DetectEgress(context.Background())
+	if e.Source != apiv1.EgressDetected || len(e.Addresses) != 1 || e.Addresses[0] != "203.0.113.50/32" || e.DetectedAt == nil || e.ProbeURL != probe.URL {
+		t.Fatalf("detected: %+v", e)
+	}
+	if c := check(svc.Readiness(), "egress"); c.Status != apiv1.ReadyOK || c.SettingKey != "cloud.egress_probe_url" {
+		t.Fatalf("egress check: %+v", c)
+	}
+	answer = "<html>not an address</html>"
+	broken := cloud.New(nil, f.en, &config.Cloud{EgressProbeURL: probe.URL}, f.opts)
+	e = broken.DetectEgress(context.Background())
+	if e.Source != apiv1.EgressNone || !strings.Contains(e.Error, "did not answer with an IP address") {
+		t.Fatalf("broken probe: %+v", e)
+	}
+	r := broken.Readiness()
+	if c := check(r, "egress"); r.Ready || c.Status != apiv1.ReadyBlocking || !strings.Contains(c.Detail, "did not answer with an IP address") {
+		t.Fatalf("blocking egress: %+v", c)
+	}
+	// The setting wins over the probe; a probe that sees another address
+	// is pointed out.
+	answer = "203.0.113.60"
+	both := cloud.New(nil, f.en, &config.Cloud{EgressProbeURL: probe.URL, EgressAddresses: []string{"198.51.100.0/28"}}, f.opts)
+	both.DetectEgress(context.Background())
+	if r := both.Readiness(); r.Egress.Source != apiv1.EgressSetting || r.Egress.Detected != "203.0.113.60" || check(r, "egress").Status != apiv1.ReadyWarning {
+		t.Fatalf("setting and probe: %+v %+v", r.Egress, check(r, "egress"))
+	}
+	// Provisioning without any egress is refused before anything is
+	// created.
+	f.cfg.EgressAddresses = nil
+	f.start()
+	a := f.account("Sandbox", "fake-main")
+	req := request(a.ID, 1)
+	est, err := f.svc.Estimate(f.ctx, req)
+	if err != nil || len(est.Warnings) != 1 || est.Warnings[0].Code != "no_egress" {
+		t.Fatalf("estimate without egress: %+v %v", est.Warnings, err)
+	}
+	req.ConfirmMonthlyUSDMicros = est.MonthlyUSDMicros
+	_, _, err = f.svc.CreateProvision(f.ctx, f.owner, req)
+	var ae *apiv1.Error
+	if !errors.As(err, &ae) || ae.Details["reason"] != "no_egress" {
+		t.Fatalf("create without egress: %v", err)
+	}
+	if n := len(f.fp.Instances()); n != 0 {
+		t.Fatalf("%d instances launched without an egress address", n)
+	}
+}
+
+// TestPackageStore: readiness HEADs every package (reachable,
+// unreachable); the controller downloads a package itself, verifies its
+// sha256, keeps it (verified) and refuses a file whose hash differs.
+func TestPackageStore(t *testing.T) {
+	f := newFixture(t)
+	good := []byte("eridian amd64 deb")
+	url, sum := f.ctl.Pkgs.Add("eridian_1.0_amd64.deb", good)
+	badURL, _ := f.ctl.Pkgs.Add("eridian_1.0_arm64.deb", []byte("tampered"))
+	f.cfg.Packages = []config.CloudPackage{
+		{OS: "linux", Arch: "amd64", URL: url, SHA256: sum},
+		{OS: "linux", Arch: "arm64", URL: badURL, SHA256: strings.Repeat("ab", 32)},
+		{OS: "windows", Arch: "amd64", URL: f.ctl.Pkgs.URL("missing.msi"), SHA256: strings.Repeat("cd", 32)},
+	}
+	f.start()
+	f.svc.CheckPackages(context.Background())
+	state := func(os, arch, format string) apiv1.CloudPackageAvailability {
+		for _, p := range f.svc.Readiness().Packages {
+			if p.OS == os && p.Arch == arch && p.Format == format {
+				return p
+			}
+		}
+		return apiv1.CloudPackageAvailability{}
+	}
+	if p := state("linux", "amd64", "deb"); p.State != apiv1.PackageReachable || p.Source != "custom" || p.SHA256 != sum {
+		t.Fatalf("amd64 deb: %+v", p)
+	}
+	if p := state("windows", "amd64", "msi"); p.State != apiv1.PackageUnreachable || !strings.Contains(p.Detail, "404") {
+		t.Fatalf("msi: %+v", p)
+	}
+	if p := state("linux", "amd64", "rpm"); p.Available || p.State != apiv1.PackageMissing {
+		t.Fatalf("rpm: %+v", p)
+	}
+	if c := check(f.svc.Readiness(), "packages"); c.Status != apiv1.ReadyWarning || !strings.Contains(c.Detail, "windows amd64 msi") {
+		t.Fatalf("packages check: %+v", c)
+	}
+	lp, err := f.svc.FetchPackage(context.Background(), cloud.Package{OS: "linux", Arch: "amd64", Format: "deb", URL: url, SHA256: sum})
+	if err != nil || lp.SHA256 != "sha256:"+sum || lp.Name != "eridian_1.0_amd64.deb" {
+		t.Fatalf("fetch: %+v %v", lp, err)
+	}
+	if b, _ := os.ReadFile(lp.Path); string(b) != string(good) {
+		t.Fatalf("stored package %q", b)
+	}
+	gets := f.ctl.Pkgs.Gets()
+	if _, err := f.svc.FetchPackage(context.Background(), cloud.Package{OS: "linux", Arch: "amd64", Format: "deb", URL: url, SHA256: sum}); err != nil || f.ctl.Pkgs.Gets() != gets {
+		t.Fatalf("second fetch downloaded again (%v)", err)
+	}
+	if p := state("linux", "amd64", "deb"); p.State != apiv1.PackageVerified {
+		t.Fatalf("after fetch: %+v", p)
+	}
+	_, err = f.svc.FetchPackage(context.Background(), cloud.Package{OS: "linux", Arch: "arm64", Format: "deb", URL: badURL, SHA256: strings.Repeat("ab", 32)})
+	var ae *apiv1.Error
+	if !cloud.IsPermanent(err) || !errors.As(err, &ae) || ae.Details["reason"] != "package_checksum" {
+		t.Fatalf("tampered package: %v", err)
+	}
+	_ = time.Second
+}
+
 // TestProvisionNoPackagePrecondition: an image without Eridian and no
-// matching first-boot package is refused (no_package, field image) by the
-// estimate and by CreateProvision, and nothing is launched. A private
-// callback URL only warns.
+// matching package is refused (no_package, field image) by the estimate
+// and by CreateProvision, and nothing is launched.
 func TestProvisionNoPackagePrecondition(t *testing.T) {
 	f := newFixture(t)
 	f.fp.Set(func(p *fake.Provider) {
@@ -134,16 +211,13 @@ func TestProvisionNoPackagePrecondition(t *testing.T) {
 		t.Fatalf("refused provision queued jobs: %d %v", len(jobs), err)
 	}
 
-	// An Eridian image needs no package; the loopback callback warns.
+	// An Eridian image needs no package; nothing to warn about.
 	ok := request(a.ID, 1)
 	est, err := f.svc.Estimate(f.ctx, ok)
-	if err != nil || len(est.Warnings) != 1 || est.Warnings[0].Code != "private_callback_url" {
+	if err != nil || len(est.Warnings) != 0 {
 		t.Fatalf("eridian image estimate: %+v %v", est, err)
 	}
-	p := f.provision(ok)
-	if len(p.Estimate.Warnings) != 1 {
-		t.Fatalf("provision lost the warning: %+v", p.Estimate)
-	}
+	f.provision(ok)
 }
 
 // TestProvisionWithPackage: a matching package (any Linux format for the

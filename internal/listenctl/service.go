@@ -89,6 +89,11 @@ type Options struct {
 	// (control.Service.ListenProbePeers); a sample of them dials every
 	// node listener trial too (ST5 follow-up). nil: controller probe only.
 	ProbePeers func() []string
+	// Reach gives a node's reachability endpoint and explicit addresses
+	// (card PD3, control.Service): the controller probes trials at the
+	// address it reaches the role at, and only peers that can reach the
+	// node probe it. nil: the connection's source host, every peer.
+	Reach func(id string) (apiv1.LinkEndpoint, []apiv1.ReachAddress, bool)
 	// WakeNodes answers nodes' parked polls at once so probe requests go
 	// out (control.Service.WakeNodes, the "retry reachable" wake path).
 	WakeNodes func(ids []string)
@@ -1047,14 +1052,22 @@ func (s *Service) Observed(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		if s.hasPeerProbesLocked(k) || len(peers) == 0 {
 			continue
 		}
-		addr := probeAddr(r.To, phost)
-		if apiv1.ValidatePeerAddress(addr, false) != nil {
-			continue
-		}
-		for n2, i := range mrand.Perm(len(peers)) {
-			if n2 >= apiv1.ListenPeerSample {
+		// Card PD3: only peers that can reach the node probe it, each at
+		// the host it reaches the role at.
+		sampled := 0
+		for _, i := range mrand.Perm(len(peers)) {
+			if sampled >= apiv1.ListenPeerSample {
 				break
 			}
+			host, ok := s.probeHost(peers[i], n.ID, r.Key, phost)
+			if !ok {
+				continue
+			}
+			addr := probeAddr(r.To, host)
+			if apiv1.ValidatePeerAddress(addr, false) != nil {
+				continue
+			}
+			sampled++
 			id := strings.Replace(newID(), "lt_", apiv1.PrefixListenProbe+"_", 1)
 			s.peer[id] = &peerProbe{id: id, subject: k, target: n.ID, peer: peers[i], addr: addr,
 				state: apiv1.ListenProbePending, issued: now}
@@ -1074,7 +1087,13 @@ func (s *Service) Observed(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		}
 	}
 	for _, r := range probe {
-		addr := probeAddr(r.To, rhost)
+		// Card PD3: the controller probes at the address it reaches the
+		// role at (explicit LAN address first), else the source host.
+		host, _ := s.probeHost("", n.ID, r.Key, rhost)
+		if host == "" {
+			host = rhost
+		}
+		addr := probeAddr(r.To, host)
 		k := n.ID + "|" + r.Key + "|" + r.To
 		go func() {
 			pctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

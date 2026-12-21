@@ -28,6 +28,13 @@ func (a *Agent) SetPeerAddress(addr string) {
 	}
 }
 
+// CurrentPeerAddress is the peer address the next heartbeat carries.
+func (a *Agent) CurrentPeerAddress() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.PeerAddress
+}
+
 // nodeURL is the controller node listener URL of path (/node/v1/...).
 func (a *Agent) nodeURL(path string) (string, error) {
 	u, _, err := a.controllerURL()

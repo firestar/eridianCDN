@@ -108,6 +108,9 @@ export const serverStateText: Record<ServerState, string> = {
   pending: "Not created",
   creating: "Creating",
   booting: "Booting",
+  connecting: "Connecting",
+  installing: "Installing",
+  enrolling: "Enrolling",
   enrolled: "Awaiting approval",
   approved: "Approved",
   rejected: "Rejected",
@@ -118,29 +121,49 @@ export const serverStateText: Record<ServerState, string> = {
 export const serverTone = (s: ServerState) =>
   s === "approved" ? "good" : s === "failed" || s === "rejected" ? "bad" : s === "deleted" || s === "deleting" ? "muted" : "warn";
 
-/** Job progress steps of one server; done = steps completed. */
-export const SERVER_STEPS = ["Create instance", "Boot and enroll", "Approve identity", "Release delivery"] as const;
+/**
+ * Job progress steps of one server; done = steps completed. Card PD2: the controller dials the server
+ * (SSH/WinRM from its egress address), installs it and enrolls it over its control listener.
+ */
+export const SERVER_STEPS = ["Create instance", "Controller connects", "Install and enroll", "Approve identity", "Release delivery"] as const;
 
 export function serverProgress(sv: CloudServer): { done: number; failed: boolean; ended: boolean } {
   switch (sv.state) {
     case "pending":
-      return { done: 0, failed: false, ended: false };
     case "creating":
       return { done: 0, failed: false, ended: false };
     case "booting":
+    case "connecting":
       return { done: 1, failed: false, ended: false };
-    case "enrolled":
+    case "installing":
+    case "enrolling":
       return { done: 2, failed: false, ended: false };
+    case "enrolled":
+      return { done: 3, failed: false, ended: false };
     case "approved":
-      return { done: sv.delivery === "active" ? 4 : 3, failed: false, ended: sv.delivery === "active" };
+      return { done: sv.delivery === "active" ? 5 : 4, failed: false, ended: sv.delivery === "active" };
     case "failed":
-      return { done: sv.instance_id ? 1 : 0, failed: true, ended: true };
+      return { done: sv.host_key ? 2 : sv.instance_id ? 1 : 0, failed: true, ended: true };
     case "rejected":
-      return { done: 2, failed: true, ended: true };
+      return { done: 3, failed: true, ended: true };
     default:
       return { done: 0, failed: false, ended: true };
   }
 }
+
+/** How the pinned host identity was obtained (card PD2). */
+export const hostKeySourceText: Record<NonNullable<CloudServer["host_key_source"]>, string> = {
+  console_output: "from the server's console",
+  generated: "made by the controller",
+  first_use: "trusted on first use; compare it out of band",
+};
+
+/** State of the one-time bootstrap credential (card PD2). */
+export const bootstrapText: Record<NonNullable<CloudServer["bootstrap"]>, string> = {
+  active: "One-time access active",
+  revoked: "One-time access removed",
+  revoke_failed: "Removing one-time access failed",
+};
 
 // ---- job controls (the controller re-checks every one) ----
 
@@ -210,6 +233,10 @@ export interface ProvisionForm {
   siteId: string;
   groupIds: string[];
   shares: ShareRow[];
+  /** Approval policy (card PD2): manual (default) or auto with the verified fingerprint. */
+  approval: "manual" | "auto";
+  /** Open 80/443 to everyone on edges (ACME http-01). */
+  openWeb: boolean;
 }
 
 export const PREFIX_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -260,12 +287,14 @@ export function toRequest(f: ProvisionForm): ProvisionRequest {
     if (f.groupIds.length) r.placement.group_ids = f.groupIds;
   }
   if (f.shares.length) r.shares = f.shares.map((s) => ({ share_id: s.share_id, role: s.role, path: s.path }));
+  if (f.approval === "auto") r.approval = "auto";
+  if (f.openWeb && f.roles.includes("edge")) r.open_web = true;
   return r;
 }
 
-/** Stable key of what an estimate prices (an estimate is stale when this changes). */
+/** Stable key of what an estimate prices (an estimate is stale when this changes; roles and web change the firewall plan). */
 export const estimateKey = (r: ProvisionRequest) =>
-  [r.account_id, r.region, r.image, r.size, r.network, r.disk_gib, r.quantity].join("|");
+  [r.account_id, r.region, r.image, r.size, r.network, r.disk_gib, r.quantity, (r.roles ?? []).join(","), r.open_web ? "web" : ""].join("|");
 
 /** A fresh idempotency key: a retried submit returns the first provision. */
 export function newIdempotencyKey(): string {

@@ -157,6 +157,13 @@ func load(r *store.ReadTx) (doc stored, ok bool, err error) {
 	if doc.Current.Values == nil {
 		doc.Current.Values = map[string]json.RawMessage{}
 	}
+	// Keys a newer version retired (e.g. remote.callback_url, card PD4)
+	// are dropped so the document can be saved again.
+	for k := range doc.Current.Values {
+		if apiv1.RetiredSettingKeys[k] {
+			delete(doc.Current.Values, k)
+		}
+	}
 	return doc, true, nil
 }
 

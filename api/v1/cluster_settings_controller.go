@@ -32,9 +32,12 @@ var RemoteTargetCredentialKinds = map[string][]string{
 
 // Setting formats (SettingKey.Format).
 const (
-	SettingFormatPEM        = "pem"         // text: CERTIFICATE blocks
-	SettingFormatOrigin     = "origin"      // string_list: scheme://host[:port]
-	SettingFormatEd25519Key = "ed25519_key" // string_list: ed25519:<base64>
+	SettingFormatPEM    = "pem"    // text: CERTIFICATE blocks
+	SettingFormatOrigin = "origin" // string_list: scheme://host[:port]
+	// SettingFormatConsoleOrigin: string_list of console origins,
+	// http://host[:port] (LAN) or https://host[:port] (card PD4).
+	SettingFormatConsoleOrigin = "console_origin"
+	SettingFormatEd25519Key    = "ed25519_key" // string_list: ed25519:<base64>
 )
 
 // Default sizes of the ST2 value types.
@@ -58,6 +61,15 @@ func controllerSettingKeys() []SettingKey {
 		return SettingField{Name: name, Title: title, Type: SettingStringList, Required: req, MaxItems: max, MaxLen: maxLen}
 	}
 	return []SettingKey{
+		// ---- console addresses (card PD4) ----
+		ctl(SettingKey{Key: "console.origins", Section: "console", Title: "Console addresses",
+			Help: "Addresses people open the console at besides the public URL, e.g. http://10.0.0.5:7400 on the controller's network. " +
+				"Sign-in works at each: https addresses get Secure cookies, http addresses plain ones, chosen per request. " +
+				"State changes are accepted from these origins. Changing the list needs your password.",
+			Type: SettingStringList, Format: SettingFormatConsoleOrigin, Default: json.RawMessage(`[]`), MaxItems: 16, MaxLen: 255, Reauth: true}),
+		ctl(SettingKey{Key: "console.link_url", Section: "console", Title: "Address in email links",
+			Help: "Console base URL put into notification emails, e.g. the LAN address when the console is not public. Not set: the public URL.",
+			Type: SettingURL, Default: json.RawMessage(`""`), MaxLen: 512}),
 		// ---- origins ----
 		ctl(SettingKey{Key: "origins.credentials", Section: "origins", Title: "Origin credential owners",
 			Help: "Names proxy services may use as origin credential_ref and the customers allowed to use each. A name without customers is an " +
@@ -66,19 +78,32 @@ func controllerSettingKeys() []SettingKey {
 			Fields: []SettingField{str("name", "Name", true, 64), list("customers", "Customers", false, 256, 64)}}),
 
 		// ---- cloud ----
-		ctl(SettingKey{Key: "cloud.callback_url", Section: "cloud", Title: "Callback URL",
-			Help: "https URL of the controller node listener as new cloud servers reach it; their agents enroll through it. " +
-				"Suggested: the public URL's host with the node listener port. A private (RFC 1918) address only works when the servers share that network.",
-			Type: SettingURL, Default: json.RawMessage(`""`), MaxLen: 512, FileKey: "controller.cloud.callback_url"}),
+		// Card PD2: no callback URL. New servers never connect to the
+		// controller: it dials them (SSH or WinRM, then their control
+		// listener) from its egress address, which the managed firewall
+		// opens to.
+		ctl(SettingKey{Key: "cloud.egress_addresses", Section: "cloud", Title: "Controller egress addresses",
+			Help: "Public addresses (IP or CIDR) the controller's outbound connections come from. The managed firewall of new servers opens " +
+				"SSH/WinRM and the node control listener only to these. Empty: the address detected by the outbound probe is used.",
+			Type: SettingStringList, Default: json.RawMessage(`[]`), MaxItems: 8, MaxLen: 64}),
+		ctl(SettingKey{Key: "cloud.egress_probe_url", Section: "cloud", Title: "Egress probe URL",
+			Help: "An https service that answers a GET with the caller's public IP address as plain text. The controller asks it to detect its " +
+				"egress address; empty turns detection off (set the egress addresses instead).",
+			Type: SettingURL, Default: json.RawMessage(`"https://checkip.amazonaws.com"`), MaxLen: 512}),
+		ctl(SettingKey{Key: "cloud.reach_timeout", Section: "cloud", Title: "Reach timeout",
+			Help: "How long the controller keeps trying to open SSH/WinRM to a new server once it runs. A server it cannot reach in time fails " +
+				"at once with the reason and is deleted.",
+			Type: SettingDuration, Default: json.RawMessage(`"5m"`), Min: i64(60), Max: i64(3600)}),
 		ctl(SettingKey{Key: "cloud.enroll_timeout", Section: "cloud", Title: "Enroll timeout",
-			Help: "How long a new server may take to boot and enroll before the provision counts as failed.",
+			Help: "How long a new server may take to boot, install and enroll before the provision counts as failed.",
 			Type: SettingDuration, Default: json.RawMessage(`"30m"`), Min: i64(5 * 60), Max: i64(24 * 3600), FileKey: "controller.cloud.enroll_timeout"}),
 		ctl(SettingKey{Key: "cloud.concurrency", Section: "cloud", Title: "Provisions at once",
 			Help: "Provisioning jobs worked on at the same time. Changes resize the worker pool at once; running jobs finish.",
 			Type: SettingInt, Default: json.RawMessage(`4`), Min: i64(1), Max: i64(64), FileKey: "controller.cloud.concurrency"}),
 		ctl(SettingKey{Key: "cloud.packages", Section: "cloud", Title: "Custom packages",
-			Help: "Extra Eridian packages new servers may install on first boot (fetched over https, verified by sha256). " +
-				"Packages from the signed release feed for this controller's version are offered automatically; entries here take precedence.",
+			Help: "Extra Eridian packages for new servers. The controller downloads each (https), verifies its sha256 and copies it to the " +
+				"server over SSH/WinRM; servers never download anything. Packages from the signed release feed for this controller's version " +
+				"are offered automatically; entries here take precedence.",
 			Type: SettingObjectList, Default: json.RawMessage(`[]`), MaxItems: 12, FileKey: "controller.cloud.packages",
 			Fields: []SettingField{enum("os", "OS", true, "linux", "windows"), enum("arch", "Processor", true, "amd64", "arm64"),
 				str("url", "Package URL (https)", true, 1024), str("sha256", "SHA-256", true, 64)}}),
@@ -91,9 +116,9 @@ func controllerSettingKeys() []SettingKey {
 			Type: SettingStringList, Format: SettingFormatEd25519Key, Default: json.RawMessage(`[]`), MaxItems: 8, MaxLen: 128, Reauth: true}),
 
 		// ---- remote enrollment ----
-		ctl(SettingKey{Key: "remote.callback_url", Section: "remote", Title: "Callback URL",
-			Help: "https URL of the controller node listener as the targets reach it. Required for ssh and winrm targets.",
-			Type: SettingURL, Default: json.RawMessage(`""`), MaxLen: 512, FileKey: "controller.remote_enroll.callback_url"}),
+		// Card PD4: no callback URL. The controller is private and only
+		// dials out: installed servers open a control listener and enroll
+		// over the connection the controller opens to it.
 		ctl(SettingKey{Key: "remote.concurrency", Section: "remote", Title: "Enrollments at once",
 			Type: SettingInt, Default: json.RawMessage(`4`), Min: i64(1), Max: i64(64), FileKey: "controller.remote_enroll.concurrency"}),
 		ctl(SettingKey{Key: "remote.package_dir", Section: "remote", Title: "Package directory",
@@ -106,11 +131,14 @@ func controllerSettingKeys() []SettingKey {
 		ctl(SettingKey{Key: "remote.targets", Section: "remote", Title: "Targets",
 			Help: "The only hosts Eridian may enroll. host_key pins the identity: SHA256:<base64> OpenSSH fingerprint (ssh), sha256:<hex> of the " +
 				"WinRM certificate (winrm) or the agent's node key (agent). credential is a stored credential (scred_...) or, deprecated, a " +
-				"credential name from the configuration file.",
+				"credential name from the configuration file. network says where the host is: lan (the controller's network) or remote " +
+				"(elsewhere, e.g. a cloud). ssh and winrm hosts get a control listener (control_listen, default <address host>:7405) and enroll over " +
+				"the connection the controller opens to it; nothing connects to the controller.",
 			Type: SettingObjectList, Default: json.RawMessage(`[]`), MaxItems: 500, FileKey: "controller.remote_enroll.targets", Reauth: true,
 			Fields: []SettingField{
 				str("name", "Name", true, 63), enum("transport", "Transport", true, "agent", "ssh", "winrm"),
 				str("address", "Address (host:port)", true, 255), str("host_key", "Pinned host key", true, 128),
+				enum("network", "Network", false, "lan", "remote"), str("control_listen", "Control listener the controller dials (host:port)", false, 255),
 				{Name: "credential", Title: "Credential", Type: SettingString, MaxLen: 64,
 					SecretKinds: []string{CredentialKindRemoteSSHKey, CredentialKindRemoteSSHPass, CredentialKindRemoteWinRMBasic}},
 				str("user", "User (overrides the credential's)", false, 64),
@@ -155,8 +183,10 @@ func controllerSettingKeys() []SettingKey {
 
 		// ---- MCP ----
 		ctl(SettingKey{Key: "mcp.enabled", Section: "mcp", Title: "Remote MCP endpoint",
-			Help: "Serve /mcp and the OAuth authorization server. Needs an https public URL. Turning it off ends every MCP session, " +
-				"so it needs your password and cannot be done by an MCP client.",
+			Help: "Serve /mcp and the OAuth authorization server at the controller's https address (the public URL setting; a name on your own " +
+				"network is fine). AI clients that can reach that address use it, typically on the LAN; agents on a machine with the eridian " +
+				"binary can use `eridian mcp` over stdio instead. Nothing has to be public: an AI app hosted elsewhere only connects if you " +
+				"choose to expose the address to it. Turning it off ends every MCP session, so it needs your password and cannot be done by an MCP client.",
 			Type: SettingBool, Default: json.RawMessage(`false`), FileKey: "controller.mcp.enabled", Reauth: true}),
 		ctl(SettingKey{Key: "mcp.allowed_origins", Section: "mcp", Title: "Allowed browser origins",
 			Help: "Extra origins (https://host[:port]) that may call /mcp and the token endpoint; the public URL's origin is always allowed.",
@@ -200,6 +230,8 @@ type SettingsRemoteTarget struct {
 	Transport  string   `json:"transport"`
 	Address    string   `json:"address"`
 	HostKey    string   `json:"host_key"`
+	Network    string   `json:"network,omitempty"`        // lan (default) or remote (card PD4)
+	Control    string   `json:"control_listen,omitempty"` // control listener host:port (card PD4)
 	Credential string   `json:"credential,omitempty"`
 	User       string   `json:"user,omitempty"`
 	OS         string   `json:"os,omitempty"`
@@ -208,6 +240,12 @@ type SettingsRemoteTarget struct {
 	Roles      []string `json:"roles,omitempty"`
 	Become     string   `json:"become,omitempty"`
 }
+
+// RetiredSettingKeys are keys earlier versions stored that no longer
+// exist; they are dropped when the settings document is read so saving
+// it again is not refused. Card PD4 retired remote.callback_url and card
+// PD2 cloud.callback_url (the controller never needs a callback).
+var RetiredSettingKeys = map[string]bool{"remote.callback_url": true, "cloud.callback_url": true}
 
 // SchemaACMEStatus is GET /api/v1/certificates/acme (card ST2).
 const SchemaACMEStatus = "eridian.acme_status/v1"

@@ -59,6 +59,10 @@ type Options struct {
 	// ?share=): the IDs of the share's member nodes. nil: the filter is
 	// refused.
 	ShareMembers func(ctx context.Context, shareID string) (map[string]bool, error)
+	// Reach returns a node's reach mode and last heartbeat per direction
+	// (card PD1) for node and fleet queries. Called with the collector's
+	// lock held: must not call back into the collector. nil: omitted.
+	Reach func(nodeID string) apiv1.ReachSeen
 }
 
 func (o *Options) defaults() {

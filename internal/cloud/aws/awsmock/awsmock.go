@@ -86,6 +86,10 @@ type Inst struct {
 	ID, Region, State, Token, Reason string
 	Params                           url.Values
 	UserData                         string
+	// PublicIP is set for instances in a public subnet (or with
+	// AssociatePublicIpAddress); Platform is "windows" for Windows images;
+	// Console is what GetConsoleOutput returns (set with SetConsole).
+	PublicIP, Platform, Console string
 }
 
 // Fail is a queued failure answer.
@@ -102,6 +106,9 @@ type Group struct {
 	// Sources replaces the 0.0.0.0/0 + ::/0 ranges DescribeSecurityGroups
 	// reports for every port (an operator narrowed them).
 	Sources []string
+	// Rules are single-source rules by port (the controller access group,
+	// card PD2).
+	Rules map[int][]string
 }
 
 type subnet struct {
@@ -136,6 +143,9 @@ type Server struct {
 	OnRun     func(inst Inst)
 	PageSize  int
 	SigErrors int
+	// PublicIPFor, when set, picks the public address of the serial-th
+	// instance (the PD6 lab maps instances onto real VM containers).
+	PublicIPFor func(serial int) string
 
 	Regions    [][2]string // name, optInStatus
 	BulkTypes  int         // extra generated instance types offered in us-east-1
@@ -199,7 +209,7 @@ func Endpoint(base string) func(service, region string) string {
 
 // AddGroup adds a security group (Mu held or the mock not serving yet).
 func (m *Server) AddGroup(region, vpc, name string, ports []int) *Group {
-	g := &Group{ID: fmt.Sprintf("sg-0%015x", len(m.Groups)+1), Name: name, VPC: vpc, Region: region, Ports: ports, Tags: map[string]string{}}
+	g := &Group{ID: fmt.Sprintf("sg-0%015x", len(m.Groups)+1), Name: name, VPC: vpc, Region: region, Ports: ports, Tags: map[string]string{}, Rules: map[int][]string{}}
 	m.Groups[g.ID] = g
 	m.GroupOrder = append(m.GroupOrder, g.ID)
 	return g
@@ -508,7 +518,7 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 		case (action == "RunInstances" && form.Get("NetworkInterface.1.SubnetId") == "" && form.Get("SubnetId") == "") ||
 			(action == "CreateSecurityGroup" && form.Get("VpcId") == ""):
 			xmlErr(w, service, 400, "VPCIdNotSpecified", "No default VPC for this user")
-		case action == "AuthorizeSecurityGroupIngress" && !groupKnown:
+		case (action == "AuthorizeSecurityGroupIngress" || action == "RevokeSecurityGroupIngress") && !groupKnown:
 			xmlErr(w, service, 400, "InvalidGroup.NotFound", "The security group does not exist")
 		default:
 			xmlErr(w, service, 412, "DryRunOperation", "Request would have succeeded, but DryRun flag is set.")
@@ -637,6 +647,17 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 				}
 				fmt.Fprintf(&b, `<item><ipProtocol>tcp</ipProtocol><fromPort>%d</fromPort><toPort>%d</toPort>%s</item>`, p, p, ranges)
 			}
+			for _, p := range sortedPorts(g.Rules) {
+				ranges := ""
+				for _, s := range g.Rules[p] {
+					if strings.Contains(s, ":") {
+						ranges += `<ipv6Ranges><item><cidrIpv6>` + s + `</cidrIpv6></item></ipv6Ranges>`
+					} else {
+						ranges += `<ipRanges><item><cidrIp>` + s + `</cidrIp></item></ipRanges>`
+					}
+				}
+				fmt.Fprintf(&b, `<item><ipProtocol>tcp</ipProtocol><fromPort>%d</fromPort><toPort>%d</toPort>%s</item>`, p, p, ranges)
+			}
 			b.WriteString(`</ipPermissions></item>`)
 		}
 		m.Mu.Unlock()
@@ -662,9 +683,16 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 		m.Mu.Lock()
 		g := m.Groups[form.Get("GroupId")]
 		port, _ := strconv.Atoi(form.Get("IpPermissions.1.FromPort"))
-		dup := g != nil && containsInt(g.Ports, port)
-		if g != nil && !dup && form.Get("IpPermissions.1.IpRanges.1.CidrIp") == "0.0.0.0/0" && form.Get("IpPermissions.1.Ipv6Ranges.1.CidrIpv6") == "::/0" {
+		v4, v6 := form.Get("IpPermissions.1.IpRanges.1.CidrIp"), form.Get("IpPermissions.1.Ipv6Ranges.1.CidrIpv6")
+		public := v4 == "0.0.0.0/0" && v6 == "::/0"
+		src := v4 + v6
+		dup := g != nil && ((public && containsInt(g.Ports, port)) || (!public && contains(g.Rules[port], src)))
+		switch {
+		case g == nil || dup:
+		case public:
 			g.Ports = append(g.Ports, port)
+		default:
+			g.Rules[port] = append(g.Rules[port], src)
 		}
 		m.Mu.Unlock()
 		switch {
@@ -676,6 +704,46 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 			return
 		}
 		b.WriteString(`<AuthorizeSecurityGroupIngressResponse><return>true</return></AuthorizeSecurityGroupIngressResponse>`)
+	case "RevokeSecurityGroupIngress":
+		m.Mu.Lock()
+		g := m.Groups[form.Get("GroupId")]
+		port, _ := strconv.Atoi(form.Get("IpPermissions.1.FromPort"))
+		src := form.Get("IpPermissions.1.IpRanges.1.CidrIp") + form.Get("IpPermissions.1.Ipv6Ranges.1.CidrIpv6")
+		found := false
+		if g != nil {
+			keep := g.Rules[port][:0]
+			for _, s := range g.Rules[port] {
+				if s == src {
+					found = true
+					continue
+				}
+				keep = append(keep, s)
+			}
+			g.Rules[port] = keep
+		}
+		m.Mu.Unlock()
+		switch {
+		case g == nil:
+			xmlErr(w, service, 400, "InvalidGroup.NotFound", "The security group does not exist")
+			return
+		case !found:
+			xmlErr(w, service, 400, "InvalidPermission.NotFound", "The specified rule does not exist in this security group")
+			return
+		}
+		b.WriteString(`<RevokeSecurityGroupIngressResponse><return>true</return></RevokeSecurityGroupIngressResponse>`)
+	case "GetConsoleOutput":
+		m.Mu.Lock()
+		inst, ok := m.Insts[form.Get("InstanceId")]
+		out := ""
+		if ok {
+			out = base64.StdEncoding.EncodeToString([]byte(inst.Console))
+		}
+		m.Mu.Unlock()
+		if !ok {
+			xmlErr(w, service, 400, "InvalidInstanceID.NotFound", "The instance ID does not exist")
+			return
+		}
+		fmt.Fprintf(&b, `<GetConsoleOutputResponse><instanceId>%s</instanceId><output>%s</output></GetConsoleOutputResponse>`, inst.ID, out)
 	case "RunInstances":
 		if code, msg, ok := m.run(region, form); !ok {
 			status := 400
@@ -886,8 +954,35 @@ func instXML(i Inst) string {
 	if i.Reason != "" {
 		reason = "<stateReason><code>" + i.Reason + "</code></stateReason>"
 	}
-	return fmt.Sprintf(`<item><instanceId>%s</instanceId><instanceState><name>%s</name></instanceState>%s<privateIpAddress>10.0.1.%d</privateIpAddress><clientToken>%s</clientToken></item>`,
-		i.ID, i.State, reason, len(i.ID)%200+1, html.EscapeString(i.Token))
+	extra := ""
+	if i.PublicIP != "" {
+		extra += "<ipAddress>" + i.PublicIP + "</ipAddress>"
+	}
+	if i.Platform != "" {
+		extra += "<platform>" + i.Platform + "</platform>"
+	}
+	return fmt.Sprintf(`<item><instanceId>%s</instanceId><instanceState><name>%s</name></instanceState>%s<privateIpAddress>10.0.1.%d</privateIpAddress>%s<clientToken>%s</clientToken></item>`,
+		i.ID, i.State, reason, len(i.ID)%200+1, extra, html.EscapeString(i.Token))
+}
+
+// SetConsole sets what GetConsoleOutput returns for id.
+func (m *Server) SetConsole(id, text string) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	if inst, ok := m.Insts[id]; ok {
+		inst.Console = text
+	}
+}
+
+func sortedPorts(r map[int][]string) []int {
+	var out []int
+	for p, srcs := range r {
+		if len(srcs) > 0 {
+			out = append(out, p)
+		}
+	}
+	sort.Ints(out)
+	return out
 }
 
 // run implements RunInstances with ClientToken idempotency.
@@ -943,6 +1038,17 @@ func (m *Server) run(region string, form url.Values) (code, msg string, ok bool)
 	}
 	m.Serial++
 	inst := &Inst{ID: fmt.Sprintf("i-0%016x", m.Serial), Region: region, State: "pending", Token: token, Params: form, UserData: string(ud)}
+	if (sub.mapPublic && form.Get("NetworkInterface.1.AssociatePublicIpAddress") != "false") || form.Get("NetworkInterface.1.AssociatePublicIpAddress") == "true" {
+		inst.PublicIP = fmt.Sprintf("203.0.113.%d", m.Serial%250+1)
+		if m.PublicIPFor != nil {
+			inst.PublicIP = m.PublicIPFor(m.Serial)
+		}
+	}
+	for _, im := range images() {
+		if im.id == form.Get("ImageId") && im.platform == "windows" {
+			inst.Platform = "windows"
+		}
+	}
 	m.Insts[inst.ID] = inst
 	m.Order = append(m.Order, inst.ID)
 	m.ByToken[token] = inst.ID

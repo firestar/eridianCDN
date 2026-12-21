@@ -7,9 +7,10 @@ package main
 // exercises the adapters' real requests: security groups / NSGs / firewall
 // rules, DryRun probes, ARM templates and Compute payloads. Every provider
 // call is appended to <dir>/requests.jsonl with secrets redacted. An
-// instance "boots" like the fake Boot does: it parses the controller's
-// first-boot script from its user data / customData / startup script and
-// enrolls with the invitation token through the node listener.
+// instance "boots" like the fake Boot does (card PD2): its first-boot
+// script from the user data / customData / startup script sets up the
+// one-time credential on a simulated server the controller then dials
+// (AWS and GCP also print its host keys on the mocked console).
 
 import (
 	"bytes"
@@ -23,20 +24,18 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
-	apiv1 "eridian/api/v1"
 	"eridian/internal/cloud"
 	"eridian/internal/cloud/aws"
 	"eridian/internal/cloud/aws/awsmock"
 	"eridian/internal/cloud/azure"
 	"eridian/internal/cloud/azure/azuremock"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/cloud/gcp"
 	"eridian/internal/cloud/gcp/gcpmock"
-	"eridian/internal/enroll"
 )
 
 // mockAPIs is the three mocks, their loopback servers and the request log.
@@ -90,9 +89,8 @@ func rotateLegacyMock(dir string) {
 }
 
 // startMockAPIs serves the mocks on 127.0.0.1 and returns the real
-// adapters pointed at them. Instances boot by enrolling under
-// dir/nodes/<provider>/<instance>.
-func startMockAPIs(ctx context.Context, dir string) (*mockAPIs, error) {
+// adapters pointed at them. Instances boot as simulated servers in vms.
+func startMockAPIs(ctx context.Context, dir string, vms *cloudtest.VMs) (*mockAPIs, error) {
 	rl, err := openRequestLog(filepath.Join(dir, "requests.jsonl"))
 	if err != nil {
 		return nil, err
@@ -126,37 +124,46 @@ func startMockAPIs(ctx context.Context, dir string) (*mockAPIs, error) {
 		gcp.New(gcp.Options{Endpoint: gcpmock.Endpoint(m.URLs["gcp"]), HTTPClient: hc, Backoff: 100 * time.Millisecond,
 			OpPoll: 300 * time.Millisecond}),
 	}
-	boot := func(provider, id, script, arch string) {
+	boot := func(address, os, script string, console func(string)) {
 		go func() {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(2 * time.Second):
 			}
-			bootEnroll(ctx, dir, provider, id, script, arch)
+			_, out := vms.Boot(address, os, script)
+			if console != nil {
+				console(out)
+			}
 		}()
 	}
 	m.AWS.OnRun = func(inst awsmock.Inst) {
 		m.AWS.SetState(inst.ID, "running")
-		arch := "amd64"
-		if strings.HasPrefix(awsmock.ImageArch(inst.Params.Get("ImageId")), "arm64") {
-			arch = "arm64"
+		os := "linux"
+		if inst.Platform == "windows" {
+			os = "windows"
 		}
-		boot("aws", inst.ID, inst.UserData, arch)
+		addr := inst.PublicIP
+		if addr == "" {
+			addr = "10.0.1." + fmt.Sprint(len(inst.ID)%200+1)
+		}
+		boot(addr, os, inst.UserData, func(c string) { m.AWS.SetConsole(inst.ID, c) })
 	}
 	m.Azure.OnDeploy = func(d azuremock.Deployment) {
-		arch := "amd64"
-		if b, _ := json.Marshal(d.Body); bytes.Contains(bytes.ToLower(b), []byte("arm64")) {
-			arch = "arm64"
+		os := "linux"
+		if strings.Contains(d.CustomData, "# eridian:cloud-bootstrap") && strings.Contains(d.CustomData, "$ErrorActionPreference") {
+			os = "windows"
 		}
-		boot("azure", d.Name, d.CustomData, arch)
+		boot(m.Azure.PublicIP(d.Name+"-ip"), os, d.CustomData, nil)
 	}
 	m.GCP.OnInsert = func(inst gcpmock.Inst) {
-		arch := "amd64"
-		if len(inst.Body.Disks) > 0 && strings.Contains(inst.Body.Disks[0].InitializeParams.SourceImage, "arm64") {
-			arch = "arm64"
+		os := "linux"
+		for _, it := range inst.Body.Metadata.Items {
+			if it.Key == "windows-startup-script-ps1" {
+				os = "windows"
+			}
 		}
-		boot("gcp", inst.Name, inst.Script, arch)
+		boot(inst.NatIP, os, inst.Script, func(c string) { m.GCP.SetConsole(inst.Zone, inst.Name, c) })
 	}
 	return m, nil
 }
@@ -170,61 +177,6 @@ func (m *mockAPIs) Close() {
 	}
 	if m.Log != nil {
 		m.Log.Close()
-	}
-}
-
-// bootstrapInfo is what a first-boot script tells the instance.
-type bootstrapInfo struct {
-	URL, Token, Name, OS string
-	Roles                []apiv1.Role
-}
-
-var (
-	shVarRe    = regexp.MustCompile(`(?m)^(url|roles|name)='([^']*)'$`)
-	psVarRe    = regexp.MustCompile(`\$(url|roles|name) = '([^']*)'`)
-	psTokenRe  = regexp.MustCompile(`WriteAllText\(\$tok, '([^']*)'\)`)
-	shTokenTag = "<<'ERIDIAN_TOKEN_EOF'\n"
-)
-
-// parseBootstrap reads the controller's Linux shell or Windows PowerShell
-// first-boot script (cloud.LinuxUserData / WindowsUserData).
-func parseBootstrap(script string) (bootstrapInfo, bool) {
-	var b bootstrapInfo
-	vars := map[string]string{}
-	if _, rest, ok := strings.Cut(script, shTokenTag); ok {
-		b.OS = "linux"
-		b.Token, _, _ = strings.Cut(rest, "\n")
-		for _, m := range shVarRe.FindAllStringSubmatch(script, -1) {
-			vars[m[1]] = m[2]
-		}
-	} else if m := psTokenRe.FindStringSubmatch(script); m != nil {
-		b.OS = "windows"
-		b.Token = m[1]
-		for _, m := range psVarRe.FindAllStringSubmatch(script, -1) {
-			vars[m[1]] = m[2]
-		}
-	} else {
-		return b, false
-	}
-	b.URL, b.Name = vars["url"], vars["name"]
-	for _, r := range strings.Split(vars["roles"], ",") {
-		if r != "" {
-			b.Roles = append(b.Roles, apiv1.Role(r))
-		}
-	}
-	return b, b.URL != "" && b.Token != ""
-}
-
-func bootEnroll(ctx context.Context, dir, provider, id, script, arch string) {
-	b, ok := parseBootstrap(script)
-	if !ok {
-		log.Printf("%s %s: no first-boot script in the instance's user data", provider, id)
-		return
-	}
-	c := enroll.NewClient(filepath.Join(dir, "nodes", provider, id), b.URL, nil)
-	if _, err := c.Enroll(ctx, b.Token, enroll.EnrollInfo{Hostname: id, Name: b.Name,
-		Platform: apiv1.Platform{OS: b.OS, Arch: arch}, Roles: b.Roles, Version: "1.4.2"}); err != nil && ctx.Err() == nil {
-		log.Printf("%s %s: enroll: %v", provider, id, err)
 	}
 }
 
@@ -395,9 +347,9 @@ func azureAction(method, path string) string {
 var secretKeys = map[string]bool{"customdata": true, "adminpassword": true, "client_secret": true, "assertion": true,
 	"access_token": true, "private_key": true, "secret_access_key": true, "userdata": true, "password": true}
 
-// secretMarks mark values that carry a bootstrap token, a key or a
-// fixture secret wherever they appear.
-var secretMarks = []string{"erdn1.", "ERIDIAN_TOKEN_EOF", "PRIVATE KEY", awsmock.Secret, azuremock.Secret}
+// secretMarks mark values that carry a first-boot script (its one-time
+// credential, card PD2), a key or a fixture secret wherever they appear.
+var secretMarks = []string{"erdn1.", "eridian:cloud-bootstrap", "PRIVATE KEY", awsmock.Secret, azuremock.Secret}
 
 func redactString(key, s string) any {
 	if secretKeys[strings.ToLower(key)] {

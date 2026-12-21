@@ -207,6 +207,10 @@ func (a *App) cmdExample(args []string) int {
 	fs.Var(&rl, "role", "roles to include (repeatable or comma-separated)")
 	controllerURL := fs.String("controller-url", "", "https node-listener URL of the controller (node-only roles)")
 	listen := fs.String("listen", "", "controller console/API listen address, host:port")
+	// Card PD4: a node off the controller's LAN gets a control listener
+	// the controller dials, and no controller URL.
+	controlListen := fs.String("control-listen", "", "node control listener the controller dials, host:port (node-only roles)")
+	controllerCA := fs.String("controller-ca", "", "cluster CA fingerprint sha256:<hex> the control listener accepts")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return ExitUsage
 	}
@@ -214,6 +218,10 @@ func (a *App) cmdExample(args []string) int {
 		rl = roleList{apiv1.RoleController}
 	}
 	cfg := config.Example(rl)
+	if *controlListen != "" && cfg.Controller == nil {
+		cfg.ControllerURL = ""
+		cfg.ControlListener = &config.ControlListener{Listen: *controlListen, ControllerCA: *controllerCA}
+	}
 	if *controllerURL != "" && cfg.Controller == nil {
 		cfg.ControllerURL = *controllerURL
 	}

@@ -1,72 +1,66 @@
 package cloud
 
 import (
+	"encoding/base64"
 	"fmt"
-	"net/url"
+	"math/big"
 	"regexp"
 	"strings"
 
 	apiv1 "eridian/api/v1"
 )
 
-// packages returns the first-boot packages: the custom ones from the
-// settings (cloud.packages), then the signed release feed's for any
-// platform and format not already covered (card ST2).
+// packages returns the packages new servers may get: the custom ones
+// from the settings (cloud.packages), then the signed release feed's for
+// any platform and format not already covered (card ST2). The controller
+// downloads and verifies them itself (card PD2, PackageStore).
 func (s *Service) packages() []Package {
 	custom := s.conf().Packages
 	out := make([]Package, 0, len(custom)+5)
 	have := map[string]bool{}
 	for _, p := range custom {
-		out = append(out, Package{OS: p.OS, Arch: p.Arch, Format: p.Format(), URL: p.URL, SHA256: p.SHA256})
+		out = append(out, Package{OS: p.OS, Arch: p.Arch, Format: p.Format(), URL: p.URL, SHA256: p.SHA256, Source: "custom"})
 		have[p.OS+"/"+p.Arch+"/"+p.Format()] = true
 	}
 	for _, p := range s.opts.Feed.Packages() {
 		if !have[p.OS+"/"+p.Arch+"/"+p.Format] {
+			p.Source = "feed"
 			out = append(out, p)
 		}
 	}
 	return out
 }
 
-// First-boot scripts. They run once as root (cloud-init) or Administrator
-// (EC2Launch, cloudbase-init, GCE agent) and: install Eridian when the
-// image lacks it (a configured package, fetched over https and verified by
-// sha256), write a node configuration pointing at the controller when none
-// exists, enroll with the invitation token from a private file, delete the
-// token and start the service. The node arrives pending with delivery held.
-// The token appears only in the script itself, never on a command line or
-// in the bootstrap log.
+// First-boot scripts (card PD2). They run once as root (cloud-init, the
+// GCE agent) or Administrator (EC2Launch, the Azure agent) and only let
+// the controller in: a one-time SSH key for a bootstrap user (Linux) or a
+// local administrator with a WinRM HTTPS listener (Windows), accepted
+// from the controller's egress addresses only. They contact nothing and
+// download nothing: the controller dials the server, copies the package
+// and installs it, enrolls the node over the control listener it opens,
+// then removes the bootstrap user. The Linux script prints the SSH host
+// key fingerprints on the serial console so the controller can pin them
+// before it connects.
 
-// Install locations (packaging/linux, installer/windows/eridian.wxs).
+// BootstrapUser is the account the first-boot scripts create.
+const BootstrapUser = "eridian-bootstrap"
+
+// Bootstrap logs on the server.
 const (
-	linuxBin  = "/usr/bin/eridian"
-	linuxConf = "/etc/eridian/eridian.json"
-	// LinuxBootstrapLog is where the Linux script writes its progress.
-	LinuxBootstrapLog = "/var/log/eridian-bootstrap.log"
-	winBin            = `C:\Program Files\Eridian\eridian.exe`
-	winConf           = `C:\ProgramData\Eridian\eridian.json`
-	// WindowsBootstrapLog is where the Windows script writes its progress.
+	LinuxBootstrapLog   = "/var/log/eridian-bootstrap.log"
 	WindowsBootstrapLog = `C:\ProgramData\Eridian-bootstrap.log`
 )
 
-// tokenRe bounds what a token may contain so it can sit literally inside
-// a quoted heredoc or PowerShell string.
-var tokenRe = regexp.MustCompile(`^[A-Za-z0-9._:~+/=-]{16,1000}$`)
-
 var (
-	nodeNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-	sha256Re    = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	packageURLs = regexp.MustCompile(`^https://[^\s'"` + "`" + `$\\]+$`)
+	nodeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	userRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	pubKeyRe   = regexp.MustCompile(`^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/]+={0,2}( [A-Za-z0-9@._-]{1,64})?$`)
+	// passwordRe keeps the Windows password inside a PowerShell
+	// single-quoted string and the complexity rules.
+	passwordRe = regexp.MustCompile(`^[A-Za-z0-9!#%*+,.:=?@^_~-]{16,64}$`)
 )
 
-func checkBootstrap(b Bootstrap) error {
-	u, err := url.Parse(b.CallbackURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || strings.ContainsAny(b.CallbackURL, "'\"`$\\ \r\n") {
-		return Permanent(precondition("callback_url_missing", "controller.cloud.callback_url must be an https URL for new servers to enroll"))
-	}
-	if !tokenRe.MatchString(b.Token) {
-		return Permanent(apiv1.NewError(apiv1.CodeInternal, "bootstrap token has an unexpected format"))
-	}
+func checkBootstrap(b Bootstrap, windows bool) error {
 	if b.NodeName != "" && !nodeNameRe.MatchString(b.NodeName) {
 		return Permanent(apiv1.Errorf(apiv1.CodeInvalidArgument, "node name %q cannot be used in a bootstrap script", b.NodeName))
 	}
@@ -75,23 +69,24 @@ func checkBootstrap(b Bootstrap) error {
 			return Permanent(apiv1.Errorf(apiv1.CodeInvalidArgument, "role %q cannot be installed on a cloud server", r))
 		}
 	}
-	for _, p := range b.Packages {
-		if !packageURLs.MatchString(p.URL) || !sha256Re.MatchString(p.SHA256) {
-			return Permanent(apiv1.NewError(apiv1.CodeInvalidArgument, "controller.cloud.packages has an invalid entry"))
+	if len(b.Sources) == 0 {
+		return Permanent(precondition("no_egress", "the controller's egress address is unknown; the bootstrap credential would be accepted from nowhere"))
+	}
+	for _, src := range b.Sources {
+		if _, err := apiv1.ParseEgressAddress(src); err != nil {
+			return Permanent(err)
 		}
 	}
+	if windows {
+		if !userRe.MatchString(b.WinRMUser) || !passwordRe.MatchString(b.WinRMPassword) || len(b.WinRMCert) == 0 || b.WinRMKey == nil {
+			return Permanent(apiv1.NewError(apiv1.CodeInternal, "windows bootstrap credential is incomplete"))
+		}
+		return nil
+	}
+	if !userRe.MatchString(b.SSHUser) || !pubKeyRe.MatchString(b.SSHAuthorizedKey) {
+		return Permanent(apiv1.NewError(apiv1.CodeInternal, "linux bootstrap key is incomplete"))
+	}
 	return nil
-}
-
-func bootstrapRoles(roles []apiv1.Role) string {
-	if len(roles) == 0 {
-		return string(apiv1.RoleAgent)
-	}
-	parts := make([]string, len(roles))
-	for i, r := range roles {
-		parts[i] = string(r)
-	}
-	return strings.Join(parts, ",")
 }
 
 // shQuote quotes s for a POSIX shell.
@@ -103,86 +98,45 @@ func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + 
 // LinuxUserData renders the first-boot shell script for a Linux instance
 // (cloud-init runs a user-data script that starts with "#!").
 func LinuxUserData(b Bootstrap) (string, error) {
-	if err := checkBootstrap(b); err != nil {
+	if err := checkBootstrap(b, false); err != nil {
 		return "", err
 	}
-	var cases strings.Builder
-	for _, p := range b.Packages {
-		if p.OS != "linux" || (p.Format != "deb" && p.Format != "rpm") {
-			continue
-		}
-		fmt.Fprintf(&cases, "\t%s/%s) pkg_url=%s pkg_sha=%s ;;\n", p.Arch, p.Format, shQuote(p.URL), shQuote(p.SHA256))
-	}
+	from := strings.Join(b.Sources, ",")
 	var sb strings.Builder
-	sb.WriteString("#!/bin/sh\n# eridian:cloud-bootstrap (generated by the Eridian controller; runs once at first boot)\nset -eu\numask 077\n")
-	fmt.Fprintf(&sb, "url=%s\nroles=%s\nname=%s\nbin=%s\nconf=%s\n", shQuote(b.CallbackURL), shQuote(bootstrapRoles(b.Roles)),
-		shQuote(b.NodeName), shQuote(linuxBin), shQuote(linuxConf))
+	sb.WriteString("#!/bin/sh\n# eridian:cloud-bootstrap (generated by the Eridian controller; runs once at first boot)\n")
+	sb.WriteString("# Lets the controller in over SSH with a one-time key, from its egress addresses only.\n")
+	sb.WriteString("# Contacts nothing and downloads nothing; the controller removes this access after installing.\n")
+	sb.WriteString("set -eu\numask 022\n")
+	fmt.Fprintf(&sb, "user=%s\nname=%s\n", shQuote(b.SSHUser), shQuote(b.NodeName))
 	fmt.Fprintf(&sb, "exec >>%s 2>&1\n", shQuote(LinuxBootstrapLog))
 	sb.WriteString(`say() { echo "eridian bootstrap: $*"; }
-say "start $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-dir=$(mktemp -d /tmp/eridian-bootstrap.XXXXXXXX)
-trap 'rm -rf "$dir"' EXIT
-cat >"$dir/token" <<'ERIDIAN_TOKEN_EOF'
+say "start $(date -u +%Y-%m-%dT%H:%M:%SZ) for $name"
+if ! id "$user" >/dev/null 2>&1; then
+	useradd -m -s /bin/sh "$user" 2>/dev/null || adduser -D -s /bin/sh "$user"
+fi
+usermod -p '*' "$user" 2>/dev/null || true
+home=$(getent passwd "$user" | cut -d: -f6)
+install -d -m 0700 "$home/.ssh"
+cat >"$home/.ssh/authorized_keys" <<'ERIDIAN_KEY_EOF'
 `)
-	sb.WriteString(b.Token + "\nERIDIAN_TOKEN_EOF\n")
-	sb.WriteString(`case "$(uname -m)" in
-x86_64|amd64) arch=amd64 ;;
-aarch64|arm64) arch=arm64 ;;
-*) say "unsupported architecture $(uname -m)"; exit 64 ;;
-esac
-fetch() {
-	if command -v curl >/dev/null 2>&1; then
-		curl -fsSL --proto '=https' --retry 5 --retry-delay 5 -o "$2" "$1"
-	elif command -v wget >/dev/null 2>&1; then
-		wget -q --https-only --tries=5 -O "$2" "$1"
-	else
-		say "curl or wget is required to download Eridian"; return 1
-	fi
-}
-export ERIDIAN_ROLES="$roles" ERIDIAN_CONTROLLER_URL="$url" ERIDIAN_NO_START=1
-if [ ! -x "$bin" ]; then
-	if command -v dpkg >/dev/null 2>&1; then fmt=deb; else fmt=rpm; fi
-	pkg_url='' pkg_sha=''
-	case "$arch/$fmt" in
+	fmt.Fprintf(&sb, "from=\"%s\",no-agent-forwarding,no-port-forwarding,no-X11-forwarding %s\nERIDIAN_KEY_EOF\n", from, b.SSHAuthorizedKey)
+	sb.WriteString(`chmod 0600 "$home/.ssh/authorized_keys"
+chown -R "$user" "$home/.ssh"
+echo "$user ALL=(root) NOPASSWD: ALL" >/etc/sudoers.d/eridian-bootstrap
+chmod 0440 /etc/sudoers.d/eridian-bootstrap
+if command -v systemctl >/dev/null 2>&1; then
+	systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || true
+fi
+i=0
+while [ "$i" -lt 120 ] && ! ls /etc/ssh/ssh_host_*_key.pub >/dev/null 2>&1; do sleep 1; i=$((i+1)); done
+keys=$(for f in /etc/ssh/ssh_host_*_key.pub; do [ -f "$f" ] && ssh-keygen -l -E sha256 -f "$f" | awk '{print $2}'; done)
 `)
-	sb.WriteString(cases.String())
-	sb.WriteString(`	esac
-	if [ -z "$pkg_url" ]; then
-		say "Eridian is not installed and controller.cloud.packages has no linux $arch $fmt package"; exit 65
-	fi
-	say "installing $pkg_url"
-	fetch "$pkg_url" "$dir/eridian.$fmt" || { say "download failed"; exit 65; }
-	echo "$pkg_sha  $dir/eridian.$fmt" | sha256sum -c - >/dev/null || { say "package checksum mismatch"; exit 65; }
-	case "$fmt" in
-	deb) dpkg -i "$dir/eridian.deb" || { say "dpkg failed"; exit 65; } ;;
-	rpm) rpm -U --replacepkgs "$dir/eridian.rpm" || { say "rpm failed"; exit 65; } ;;
-	esac
-fi
-svc=''
-if id eridian >/dev/null 2>&1; then svc=eridian; fi
-if [ ! -e "$conf" ]; then
-	say "writing $conf"
-	"$bin" config example --role "$roles" --controller-url "$url" >"$dir/eridian.json"
-	install -d -m 0750 "$(dirname "$conf")"
-	install -m 0640 "$dir/eridian.json" "$conf"
-	if [ -n "$svc" ] && getent group "$svc" >/dev/null 2>&1; then chgrp "$svc" "$(dirname "$conf")" "$conf"; fi
-fi
-set -- enroll --config "$conf" --token-file "$dir/token"
-if [ -n "$name" ]; then set -- "$@" --name "$name"; fi
-status=0
-if [ -n "$svc" ] && command -v runuser >/dev/null 2>&1; then
-	chown -R "$svc" "$dir"
-	runuser -u "$svc" -- "$bin" "$@" || status=$?
-else
-	"$bin" "$@" || status=$?
-fi
-rm -f "$dir/token"
-[ "$status" -eq 0 ] || { say "enroll failed ($status)"; exit 66; }
-if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-	systemctl enable eridian.service >/dev/null 2>&1 || true
-	systemctl restart eridian.service || { say "eridian service failed to start"; exit 67; }
-fi
-say "enrolled; waiting for an operator to approve this node"
+	fmt.Fprintf(&sb, "report=$(printf '%%s\\n%%s\\n%%s\\n' %s \"$keys\" %s)\n", shQuote(HostKeysBegin), shQuote(HostKeysEnd))
+	sb.WriteString(`for c in /dev/ttyS0 /dev/ttyAMA0 /dev/console; do
+	[ -w "$c" ] && printf '%s\n' "$report" >"$c" 2>/dev/null || true
+done
+printf '%s\n' "$report"
+say "ready: waiting for the controller to connect"
 `)
 	return sb.String(), nil
 }
@@ -198,69 +152,111 @@ func WindowsUserData(b Bootstrap) (string, error) {
 	return "<powershell>\n" + s + "</powershell>\n", nil
 }
 
-// WindowsScript renders the first-boot PowerShell script.
+// rsaField is the big-endian value padded to n bytes (.NET RSAParameters
+// needs exact lengths).
+func rsaField(v *big.Int, n int) string {
+	b := v.Bytes()
+	if len(b) < n {
+		b = append(make([]byte, n-len(b)), b...)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// WindowsScript renders the first-boot PowerShell script: a local
+// administrator for the controller, the controller-made certificate and
+// key in the machine store, a WinRM HTTPS listener with Basic
+// authentication on 5986 and a firewall rule for the controller only.
 func WindowsScript(b Bootstrap) (string, error) {
-	if err := checkBootstrap(b); err != nil {
+	if err := checkBootstrap(b, true); err != nil {
 		return "", err
 	}
-	var pk strings.Builder
-	for _, p := range b.Packages {
-		if p.OS != "windows" || p.Format != "msi" {
-			continue
-		}
-		fmt.Fprintf(&pk, "$pkgs[%s] = @(%s, %s)\n", psQuote(p.Arch), psQuote(p.URL), psQuote(p.SHA256))
-	}
+	k := b.WinRMKey
+	k.Precompute()
+	n := (k.N.BitLen() + 7) / 8
+	h := (n + 1) / 2
 	var sb strings.Builder
 	sb.WriteString("# eridian:cloud-bootstrap (generated by the Eridian controller; runs once at first boot)\n")
+	sb.WriteString("# Lets the controller in over WinRM HTTPS (5986) from its egress addresses only. Contacts nothing,\n")
+	sb.WriteString("# downloads nothing; the controller removes this account and listener after installing.\n")
 	sb.WriteString("$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'\n")
-	fmt.Fprintf(&sb, "$url = %s; $roles = %s; $name = %s\n$bin = %s; $conf = %s; $log = %s\n",
-		psQuote(b.CallbackURL), psQuote(bootstrapRoles(b.Roles)), psQuote(b.NodeName), psQuote(winBin), psQuote(winConf), psQuote(WindowsBootstrapLog))
-	sb.WriteString("$pkgs = @{}\n")
-	sb.WriteString(pk.String())
+	fmt.Fprintf(&sb, "$user = %s; $pass = %s; $name = %s; $log = %s\n", psQuote(b.WinRMUser), psQuote(b.WinRMPassword), psQuote(b.NodeName), psQuote(WindowsBootstrapLog))
+	fmt.Fprintf(&sb, "$sources = @(%s)\n", psList(b.Sources))
+	fmt.Fprintf(&sb, "$cer = %s\n", psQuote(base64.StdEncoding.EncodeToString(b.WinRMCert)))
+	fmt.Fprintf(&sb, "$rp = @{ Modulus = %s; Exponent = %s; D = %s; P = %s; Q = %s; DP = %s; DQ = %s; InverseQ = %s }\n",
+		psQuote(rsaField(k.N, n)), psQuote(rsaField(big.NewInt(int64(k.E)), 3)), psQuote(rsaField(k.D, n)),
+		psQuote(rsaField(k.Primes[0], h)), psQuote(rsaField(k.Primes[1], h)), psQuote(rsaField(k.Precomputed.Dp, h)),
+		psQuote(rsaField(k.Precomputed.Dq, h)), psQuote(rsaField(k.Precomputed.Qinv, h)))
 	sb.WriteString(`function Say($m) { Add-Content -LiteralPath $log -Value ("eridian bootstrap: " + $m) }
-Say ("start " + (Get-Date).ToUniversalTime().ToString('s') + 'Z')
-$dir = Join-Path $env:ProgramData ('eridian-bootstrap-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $dir | Out-Null
-& icacls.exe $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-$tok = Join-Path $dir 'token'
-`)
-	fmt.Fprintf(&sb, "[IO.File]::WriteAllText($tok, %s)\n", psQuote(b.Token))
-	sb.WriteString(`try {
-	if (-not (Test-Path -LiteralPath $bin)) {
-		$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
-		if (-not $pkgs.ContainsKey($arch)) { throw "Eridian is not installed and controller.cloud.packages has no windows $arch package" }
-		$msi = Join-Path $dir 'eridian.msi'
-		Say ("installing " + $pkgs[$arch][0])
-		[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-		Invoke-WebRequest -UseBasicParsing -Uri $pkgs[$arch][0] -OutFile $msi
-		if ((Get-FileHash -Algorithm SHA256 -LiteralPath $msi).Hash.ToLower() -ne $pkgs[$arch][1]) { throw 'package checksum mismatch' }
-		$p = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList @('/i', ('"' + $msi + '"'), '/qn', '/norestart', ('ROLES=' + $roles), ('CONTROLLER_URL=' + $url), 'START_SERVICE=0')
-		if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ('msiexec failed with ' + $p.ExitCode) }
-	}
-	if (-not (Test-Path -LiteralPath $conf)) {
-		Say ("writing " + $conf)
-		New-Item -ItemType Directory -Force -Path (Split-Path -Parent $conf) | Out-Null
-		$c = & $bin config example --role $roles --controller-url $url | Out-String
-		if ($LASTEXITCODE -ne 0) { throw 'eridian config example failed' }
-		[IO.File]::WriteAllText($conf, $c)
-	}
-	$a = @('enroll', '--config', $conf, '--token-file', $tok)
-	if ($name) { $a += @('--name', $name) }
-	# Native stderr must not become a terminating error under 'Stop'.
-	$ErrorActionPreference = 'Continue'
-	& $bin @a 2>&1 | ForEach-Object { Say $_.ToString() }
-	$code = $LASTEXITCODE
-	$ErrorActionPreference = 'Stop'
-	if ($code -ne 0) { throw ('enroll failed (' + $code + ')') }
-	& $bin service start --config $conf | Out-Null
-	if ($LASTEXITCODE -ne 0) { throw 'eridian service failed to start' }
-	Say 'enrolled; waiting for an operator to approve this node'
+Say ("start " + (Get-Date).ToUniversalTime().ToString('s') + 'Z for ' + $name)
+try {
+	$sec = ConvertTo-SecureString $pass -AsPlainText -Force
+	if (Get-LocalUser -Name $user -ErrorAction SilentlyContinue) { Set-LocalUser -Name $user -Password $sec }
+	else { New-LocalUser -Name $user -Password $sec -PasswordNeverExpires -AccountNeverExpires -Description 'Eridian bootstrap (removed after install)' | Out-Null }
+	Add-LocalGroupMember -SID 'S-1-5-32-544' -Member $user -ErrorAction SilentlyContinue
+	New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name LocalAccountTokenFilterPolicy -Value 1 -PropertyType DWord -Force | Out-Null
+	$cp = New-Object Security.Cryptography.CspParameters 24
+	$cp.KeyContainerName = 'eridian-winrm-' + [guid]::NewGuid().ToString('N')
+	$cp.Flags = [Security.Cryptography.CspProviderFlags]::UseMachineKeyStore
+	$rsa = New-Object Security.Cryptography.RSACryptoServiceProvider -ArgumentList 2048, $cp
+	$p = New-Object Security.Cryptography.RSAParameters
+	foreach ($f in $rp.Keys) { $p.$f = [Convert]::FromBase64String($rp[$f]) }
+	$rsa.ImportParameters($p)
+	$cert = New-Object Security.Cryptography.X509Certificates.X509Certificate2 (,[Convert]::FromBase64String($cer))
+	$cert.PrivateKey = $rsa
+	$st = New-Object Security.Cryptography.X509Certificates.X509Store 'My', 'LocalMachine'
+	$st.Open('ReadWrite'); $st.Add($cert); $st.Close()
+	Enable-PSRemoting -SkipNetworkProfileCheck -Force | Out-Null
+	Get-ChildItem WSMan:\localhost\Listener | Where-Object { $_.Keys -contains 'Transport=HTTPS' } | Remove-Item -Recurse -Force
+	New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * -CertificateThumbPrint $cert.Thumbprint -Force | Out-Null
+	Set-Item -Path WSMan:\localhost\Service\Auth\Basic -Value $true
+	Remove-NetFirewallRule -Name 'eridian-bootstrap-winrm' -ErrorAction SilentlyContinue
+	New-NetFirewallRule -Name 'eridian-bootstrap-winrm' -DisplayName 'Eridian bootstrap (WinRM HTTPS from the controller)' -Direction Inbound -Protocol TCP -LocalPort 5986 -RemoteAddress $sources -Action Allow | Out-Null
+	Say 'ready: waiting for the controller to connect'
 } catch {
 	Say $_.ToString()
 	exit 1
-} finally {
-	Remove-Item -Recurse -Force -LiteralPath $dir -ErrorAction SilentlyContinue
 }
 `)
 	return sb.String(), nil
 }
+
+func psList(items []string) string {
+	q := make([]string, len(items))
+	for i, s := range items {
+		q[i] = psQuote(s)
+	}
+	return strings.Join(q, ", ")
+}
+
+// ParseHostKeys returns the fingerprints a Linux first-boot script
+// printed between HostKeysBegin and HostKeysEnd in console output (the
+// last complete block wins), nil if there is none yet.
+func ParseHostKeys(console string) []string {
+	var out []string
+	for {
+		_, rest, ok := strings.Cut(console, HostKeysBegin)
+		if !ok {
+			return out
+		}
+		block, after, ok := strings.Cut(rest, HostKeysEnd)
+		if !ok {
+			return out
+		}
+		var keys []string
+		for _, l := range strings.Split(block, "\n") {
+			l = strings.TrimSpace(strings.TrimRight(l, "\r"))
+			if hostKeyRe.MatchString(l) {
+				keys = append(keys, l)
+			}
+		}
+		if len(keys) > 0 {
+			out = keys
+		}
+		console = after
+	}
+}
+
+var hostKeyRe = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+
+// WinRMKeyBits is the size of the controller-made WinRM key.
+const WinRMKeyBits = 2048

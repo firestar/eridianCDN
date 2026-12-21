@@ -41,6 +41,11 @@ func Example(roles []apiv1.Role) *Config {
 			nodeRole = true
 		}
 	}
+	// Card PD3 gap 2: a lookup without the agent role opens the peer
+	// listener too, so LAN edges it cannot dial open reversed links to it.
+	if c.Lookup != nil && c.Agent == nil {
+		c.Agent = &Agent{Listen: ":7401"}
+	}
 	if nodeRole && c.Controller == nil {
 		c.ControllerURL = "https://eridian-controller.example.internal:7404"
 	}

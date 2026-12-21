@@ -5,7 +5,7 @@
 // balancing state: previews never move production counters or reach edges.
 
 import { api } from "../api/client";
-import { rejectText, STRATEGIES, type RejectReason, type RoutingStrategy } from "./api";
+import { rejectText, STRATEGIES, type ClientNetwork, type RejectReason, type RoutingStrategy } from "./api";
 
 export const PreviewSchemas = {
   request: "eridian.route_preview_request/v1",
@@ -21,6 +21,8 @@ export interface RoutePreviewRequest {
   paths: string[];
   drained_node_ids?: string[];
   lookup_node_id?: string;
+  /** Replay as a client on this network (card PD3 gap); omitted: as the controller. */
+  client_network?: ClientNetwork;
 }
 
 export interface RoutePreviewMetrics {
@@ -85,6 +87,8 @@ export interface RoutePreview {
   drained_node_ids?: string[];
   runs: RoutePreviewRun[];
   candidates_truncated?: boolean;
+  /** Network the lookup treated the burst's client as (card PD3 gap, contract v41). */
+  client_network?: ClientNetwork;
 }
 
 export async function previewRoute(zoneId: string, req: RoutePreviewRequest, signal?: AbortSignal): Promise<RoutePreview> {

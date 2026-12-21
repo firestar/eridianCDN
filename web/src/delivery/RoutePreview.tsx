@@ -12,7 +12,7 @@ import { Combobox } from "../components/Combobox";
 import type { Labels } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { Card } from "../ui";
-import { delivery, STRATEGIES, type RoutingStrategy, type ZoneRoute } from "./api";
+import { CLIENT_NETWORKS, delivery, STRATEGIES, type ClientNetwork, type RoutingStrategy, type ZoneRoute } from "./api";
 import type { DeliveryData } from "./DeliveryPage";
 import { MultiPick } from "./MultiPick";
 import {
@@ -64,6 +64,7 @@ async function zoneFiles(zone: ZoneRoute, start: string, signal: AbortSignal): P
 export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels; data: DeliveryData; initialZone: string }) {
   const [zoneId, setZoneId] = useState(initialZone);
   const [lookup, setLookup] = useState("");
+  const [clientNet, setClientNet] = useState<ClientNetwork | "">("");
   const [burst, setBurst] = useState<BurstKind>("hot");
   const [size, setSize] = useState<number>(25);
   const [custom, setCustom] = useState("");
@@ -129,7 +130,13 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
     setBusy(true);
     setError(null);
     try {
-      const res = await previewRoute(zone.id, { paths: ps, ...strategies(), ...(drain.length ? { drained_node_ids: drain } : {}), ...(lookup ? { lookup_node_id: lookup } : {}) });
+      const res = await previewRoute(zone.id, {
+        paths: ps,
+        ...strategies(),
+        ...(drain.length ? { drained_node_ids: drain } : {}),
+        ...(lookup ? { lookup_node_id: lookup } : {}),
+        ...(clientNet ? { client_network: clientNet } : {}),
+      });
       if (my !== seq.current) return;
       setResult(res);
       setPaths(ps);
@@ -251,6 +258,17 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
                   {(zone?.lookup_node_ids ?? []).map((id) => (
                     <option key={id} value={id}>
                       {lookupName(id)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Client network" hint={CLIENT_NETWORKS.find((c) => c.value === clientNet)?.hint} error={fieldError(error, "client_network")}>
+              {(p) => (
+                <select {...p} value={clientNet} onChange={(e) => setClientNet(e.target.value as ClientNetwork | "")}>
+                  {CLIENT_NETWORKS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
                     </option>
                   ))}
                 </select>

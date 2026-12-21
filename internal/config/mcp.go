@@ -122,6 +122,17 @@ func CheckOrigin(raw string) error {
 	return nil
 }
 
+// CheckConsoleOrigin validates a console origin (setting console.origins,
+// card PD4): scheme://host[:port] with http (a LAN address) or https.
+func CheckConsoleOrigin(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil ||
+		(u.Scheme != "http" && u.Scheme != "https") {
+		return fmt.Errorf("must be a console address such as http://10.0.0.5:7400 or https://console.example.com, got %q", raw)
+	}
+	return nil
+}
+
 // validateMCP checks controller.mcp.
 func (c *Config) validateMCP(ve *ValidationError) {
 	m := c.Controller.MCP

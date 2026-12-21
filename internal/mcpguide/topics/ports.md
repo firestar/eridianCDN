@@ -3,8 +3,8 @@ id: ports
 title: Ports and listeners
 category: architecture
 summary: Default ports per role, which config key sets each listener, what must be reachable from where, and forwarding 80/443.
-keywords: port, firewall, listener, 7400, 7401, 7402, 7403, 7404, 7405, 80, 443, forward, bind, network
-related: controller.listen, controller.node_listen, agent.listen, lookup.listen, edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, accept_enrollment.listen
+keywords: port, firewall, listener, 7400, 7401, 7402, 7403, 7404, 7405, 80, 443, forward, bind, network, private controller, control listener
+related: controller.listen, controller.node_listen, agent.listen, lookup.listen, edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, accept_enrollment.listen, control_listener
 sources: docs/operator-guide.md, internal/config/example.go, internal/config/config.go
 ---
 These are the ports `eridian config example` and the packages use. They are
@@ -14,12 +14,17 @@ configuration file.
 | Port | Config key | Protocol | Open to |
 | --- | --- | --- | --- |
 | 7400 | `controller.listen` | HTTP console and API | operators (loopback by default) |
-| 7404 | `controller.node_listen` | HTTPS, mutual TLS | every node |
-| 7405 | `accept_enrollment.listen` | HTTPS, mutual TLS | the controller (preinstalled agents only) |
-| 7401 | `agent.listen` | peer transfers, mutual TLS | share peers and lookups |
+| 7404 | `controller.node_listen` | HTTPS, mutual TLS | LAN nodes that dial the controller (`node_dials`); optional on a private controller |
+| 7405 | `control_listener.listen` | TLS, mutual, ALPN `eridian-reach/1` | the controller only (`controller_dials` nodes: cloud, other sites) |
+| 7405 | `accept_enrollment.listen` | HTTPS, mutual TLS | the controller (preinstalled LAN agents only) |
+| 7401 | `agent.listen` | peer transfers, mutual TLS; on lookups without the agent role, reversed links from edges | share peers, lookups and edges |
 | 7402 | `lookup.listen` | HTTP zone requests | clients |
 | 7403 | `edge.listen` | HTTP content | clients |
 | your choice | `edge.tls_listen`, `edge.quic_listen` (UDP), `lookup.tls_listen` | HTTPS, HTTP/3 | clients |
+A lookup without the agent role gets `agent.listen: :7401` too (config
+example, packages, cloud servers): edges it cannot dial open reversed links
+to it there. Without a file value, the console's per-server "Peer listener"
+setting (`listen.agent`) starts it.
 
 The service runs without capabilities and cannot bind ports below 1024.
 Forward at the firewall, for example 80→7403 and 443→`edge.tls_listen`
@@ -30,5 +35,8 @@ Rules checked by `eridian config validate`: every listener is `host:port`;
 two listeners may not bind the same port on overlapping interfaces (an empty
 host or `0.0.0.0` overlaps everything; port 0 never conflicts).
 
-Nodes only dial out to the controller on 7404; the controller carries no
-content, so size its bandwidth for control traffic only.
+The controller may be private: nothing needs to dial into it. LAN nodes may
+dial out to it on 7404; servers elsewhere run a control listener (7405) that
+only the controller's egress address may reach, and the controller dials
+them. The controller carries no content, so size its bandwidth for control
+traffic only.

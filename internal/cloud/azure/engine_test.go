@@ -2,10 +2,7 @@ package azure
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,86 +12,51 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/config"
-	"eridian/internal/enroll"
 	"eridian/internal/store"
 )
 
-// tokenFromUserData extracts the invitation token the Linux bootstrap
-// writes to its private token file.
-func tokenFromUserData(ud string) string {
-	_, rest, ok := strings.Cut(ud, "<<'ERIDIAN_TOKEN_EOF'\n")
-	if !ok {
-		return ""
-	}
-	tok, _, _ := strings.Cut(rest, "\n")
-	return tok
-}
-
 // TestProvisionThroughEngine drives the provisioning engine with the Azure
-// adapter against the mocked API: estimate from the Azure catalog (tiered
-// disk price), create with throttling, a lost deployment answer and an
-// expired token, first boot (the mock "VM" enrolls with the token from its
-// custom data once its deployment succeeds), servers held for approval,
-// then cancel and cleanup delete every resource. Nothing reaches Azure;
-// nothing costs money.
+// adapter against the mocked API, on a private controller nothing can
+// connect to (card PD2): estimate from the Azure catalog (tiered disk
+// price), create with throttling, a lost deployment answer and an expired
+// token, first boot (the mock VM runs its custom data: a one-time SSH key
+// for the controller's egress address), the controller dials it (Azure
+// has no readable console here: the host key is trusted on first use and
+// recorded), installs, enrolls the servers over their control listener
+// and revokes the bootstrap key; then cancel and cleanup delete every
+// resource. Nothing reaches Azure; nothing costs money.
 func TestProvisionThroughEngine(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	st, err := store.Open(ctx, filepath.Join(dir, store.FileName), store.Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	en := enroll.New(auth.Static(st), enroll.Options{CADir: filepath.Join(dir, "ca")})
-	if err := en.Start(); err != nil {
-		t.Fatal(err)
-	}
-	mux := http.NewServeMux()
-	en.NodeRoutes(mux)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{Handler: mux}
-	go srv.Serve(tls.NewListener(ln, en.ServerTLSConfig()))
-	defer srv.Close()
-	callback := "https://" + ln.Addr().String()
+	ctl := cloudtest.NewController(t, dir, nil, nil)
+	st := ctl.Store
 
 	m := newMock(t)
-	bootCtx, stopBoot := context.WithCancel(ctx)
-	defer stopBoot()
 	m.set(func(m *mockAzure) {
 		m.DeployPolls = 2
 		m.OnDeploy = func(d mockDeployment) {
-			tok := tokenFromUserData(d.CustomData)
-			if !strings.Contains(d.CustomData, "url='"+callback+"'") || !strings.HasPrefix(tok, "erdn1.") {
-				t.Errorf("bad custom data for %s", d.Name)
-				return
-			}
-			c := enroll.NewClient(filepath.Join(dir, "nodes", d.Name), callback, nil)
-			if _, err := c.Enroll(bootCtx, tok, enroll.EnrollInfo{Hostname: d.Name, Name: d.Tags["eridian-server"],
-				Platform: apiv1.Platform{OS: "linux", Arch: "amd64"}, Roles: []apiv1.Role{apiv1.RoleAgent}, Version: "0.0.0-test"}); err != nil && bootCtx.Err() == nil {
-				t.Errorf("enroll %s: %v", d.Name, err)
-			}
+			ctl.VMs.Boot(m.PublicIP(d.Name+"-ip"), "linux", d.CustomData)
 		}
 	})
 	credFile := filepath.Join(dir, "azure.json")
 	if err := os.WriteFile(credFile, testCred(`,"locations":["westeurope"]`).Data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Cloud{CallbackURL: callback, Credentials: []config.CloudCredential{{Name: "azure-main", Provider: apiv1.CloudAzure, File: credFile}},
-		// Public images need a first-boot package (fixture URL, never fetched).
-		Packages: []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: "https://pkg.example.test/eridian_amd64.deb", SHA256: strings.Repeat("ab", 32)}}}
-	svc := cloud.New(auth.Static(st), en, cfg, cloud.Options{Providers: []cloud.Provider{m.provider()},
+	pkgURL, pkgSum := ctl.Pkgs.Add("eridian_1.0.0_amd64.deb", []byte("eridian package for linux amd64"))
+	cfg := &config.Cloud{EgressAddresses: []string{cloudtest.Egress},
+		Credentials: []config.CloudCredential{{Name: "azure-main", Provider: apiv1.CloudAzure, File: credFile}},
+		Packages:    []config.CloudPackage{{OS: "linux", Arch: "amd64", URL: pkgURL, SHA256: pkgSum}}}
+	svc := cloud.New(auth.Static(st), ctl.Enroll, cfg, ctl.Options(cloud.Options{Providers: []cloud.Provider{m.provider()},
 		Lease: 3 * time.Second, Poll: 20 * time.Millisecond, BootPoll: 20 * time.Millisecond, Retry: 30 * time.Millisecond,
-		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second})
+		CallTimeout: 10 * time.Second, EnrollTimeout: 20 * time.Second}))
 	runCtx, stop := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() { _ = svc.Run(runCtx); close(done) }()
 	defer func() { stop(); <-done }()
 
-	owner := apiv1.Actor{Kind: apiv1.ActorUser, ID: apiv1.NewID(apiv1.PrefixUser)}
+	owner := ctl.Owner
 	acc, err := svc.CreateAccount(ctx, owner, apiv1.CloudAccountRequest{Schema: apiv1.SchemaCloudAccountRequest,
 		Provider: apiv1.CloudAzure, Name: "Eridian Dev Subscription", CredentialRef: "azure-main"})
 	if err != nil || acc.Status != apiv1.CloudConnected || acc.LastCheck.ProviderAccount != mockSub {
@@ -143,6 +105,10 @@ func TestProvisionThroughEngine(t *testing.T) {
 		if d := m.deployment(want); d == nil || d.Tags["eridian-provision"] != p.ID || d.Tags["eridian-account"] != acc.ID {
 			t.Fatalf("deployment tags: %+v", d)
 		}
+		vm := ctl.VMs.Get(sv.Address)
+		if vm == nil || sv.HostKeySource != apiv1.HostKeyFirstUse || sv.HostKey != vm.HostKey || sv.Bootstrap != apiv1.BootstrapRevoked || !vm.Revoked {
+			t.Fatalf("server %d bring-up: %+v", i, sv)
+		}
 	}
 	for {
 		cur, err := svc.GetProvision(ctx, p.ID)
@@ -186,7 +152,7 @@ func TestProvisionThroughEngine(t *testing.T) {
 		return nil
 	})
 	for _, b := range blobs {
-		for _, s := range []string{mockSecret, mockAccess, "erdn1."} {
+		for _, s := range []string{mockSecret, mockAccess, "erdn1.", "PRIVATE KEY", cloudtest.Password} {
 			if strings.Contains(b, s) {
 				t.Fatalf("secret %q leaked into %s", s, b)
 			}

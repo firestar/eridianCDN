@@ -24,6 +24,9 @@ type Inputs struct {
 	// receives Services as they are. Route fields follow Services; edges
 	// are listed only when their own spec delivers the service.
 	Effective func(sv apiv1.Service, nodeID string) (apiv1.Service, bool)
+	// Internal reports edges whose exposure is internal (card PD3); nil:
+	// every edge is public.
+	Internal func(nodeID string) bool
 }
 
 // Plan is what every node's snapshot gets from zone routing: lookups their
@@ -108,7 +111,8 @@ func Build(in Inputs) *Plan {
 				continue
 			}
 			taken[host] = true
-			e := apiv1.RouteEdge{NodeID: n.ID, SiteID: n.SiteID, Host: host, Address: n.PeerAddress, State: edgeState(n)}
+			e := apiv1.RouteEdge{NodeID: n.ID, SiteID: n.SiteID, Host: host, Address: n.PeerAddress, State: edgeState(n),
+				Internal: in.Internal != nil && in.Internal(n.ID)}
 			if inSite {
 				local = append(local, e)
 			} else {

@@ -324,3 +324,45 @@ func TestConcurrentUpdates(t *testing.T) {
 	}
 	t.Logf("%d stale writes rejected", mismatches.Load())
 }
+
+// TestRecreate: Recreate creates a new ID, refuses a live one and revives
+// a deleted one with the next revision (history stays one chain).
+func TestRecreate(t *testing.T) {
+	ctx := context.Background()
+	s := openT(t, dbPath(t), Options{})
+	k, id := apiv1.ResourceNodeReach, "node_a"
+	recreate := func(doc string) (rev apiv1.Revision, err error) {
+		err = s.Update(ctx, func(tx *Tx) (err error) {
+			rev, err = tx.Recreate(k, id, []byte(doc), Change{Actor: userActor, Summary: "set"})
+			return err
+		})
+		return rev, err
+	}
+	if rev, err := recreate(`{"v":1}`); err != nil || rev.Number != 1 {
+		t.Fatalf("first: %+v %v", rev, err)
+	}
+	_, err := recreate(`{"v":2}`)
+	wantCode(t, err, apiv1.CodeAlreadyExists)
+	if err := s.Update(ctx, func(tx *Tx) error {
+		_, err := tx.Delete(k, id, 1, Change{Actor: userActor, Summary: "reset"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := recreate(`{"v":3}`)
+	if err != nil || rev.Number != 3 || rev.Parent != 2 {
+		t.Fatalf("revive: %+v %v", rev, err)
+	}
+	cur, err := s.Get(ctx, k, id)
+	if err != nil || cur.Revision != 3 || string(cur.Data) != `{"v":3}` {
+		t.Fatalf("after revive: %+v %v", cur, err)
+	}
+	var hist []apiv1.Revision
+	s.View(ctx, func(r *ReadTx) (err error) {
+		hist, err = r.History(k, id)
+		return err
+	})
+	if len(hist) != 3 {
+		t.Fatalf("history %+v", hist)
+	}
+}

@@ -31,10 +31,12 @@ type fixture struct {
 	dir   string
 	st    *store.Store
 	en    *enroll.Service
-	url   string // node listener (callback URL)
+	url   string // node listener (LAN agents enroll through it; fakeReach simulates controller-opened connections over it)
 	owner apiv1.Actor
 	cfg   *config.RemoteEnroll
 	svc   *Service
+	reach *fakeReach
+	caPin string
 
 	signKey ed25519.PrivateKey
 }
@@ -63,6 +65,10 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { srv.Close() })
 	f.url = "https://" + ln.Addr().String()
 	f.owner = apiv1.Actor{Kind: apiv1.ActorUser, ID: apiv1.NewID(apiv1.PrefixUser)}
+	f.reach = newFakeReach(f)
+	if f.caPin, err = f.en.CAPin(); err != nil {
+		t.Fatal(err)
+	}
 
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	f.signKey = priv
@@ -71,7 +77,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.cfg = &config.RemoteEnroll{
-		CallbackURL: f.url, PackageDir: pkgDir,
+		PackageDir:  pkgDir,
 		TrustedKeys: []string{"ed25519:" + base64.StdEncoding.EncodeToString(pub)},
 	}
 	return f
@@ -83,6 +89,7 @@ func (f *fixture) start() {
 	f.svc = New(auth.Static(f.st), f.en, f.cfg, Options{
 		Lease: 3 * time.Second, Poll: 20 * time.Millisecond, CallbackWait: 5 * time.Second, Retry: 50 * time.Millisecond,
 	})
+	f.svc.SetReach(f.reach)
 	ctx, cancel := context.WithCancel(f.ctx)
 	done := make(chan struct{})
 	go func() { _ = f.svc.Run(ctx); close(done) }()

@@ -12,6 +12,7 @@ import {
   type NodeIdentity,
   type Session,
   type SetupCommand,
+  type SetupLocation,
   type SetupMode,
   type SetupStepId,
   type SetupWizard,
@@ -632,33 +633,56 @@ function ClusterStep({ c }: { c: Ctx }) {
 function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; commands: SetupCommand[] } | null; onToken: (t: { token: string; commands: SetupCommand[] } | null) => void }) {
   const { w } = c;
   const [mode, setMode] = useState<SetupMode>(w.cluster?.setup.mode ?? (w.local_node.available ? "single_host" : "invitation"));
+  // Card PD4: a server on the controller's LAN gets an invitation; one
+  // elsewhere is installed with a control listener and the controller
+  // dials it (no controller URL, no node listener needed).
+  const [where, setWhere] = useState<SetupLocation>(w.cluster?.setup.reach_enrollment_id ? "elsewhere" : "lan");
   const [ttl, setTtl] = useState(3600);
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState<Platform>("linux");
   const [ctlUrl, setCtlUrl] = useState(w.controller_url ?? "");
+  const [away, setAway] = useState({ address: "", host_key: "", public: true });
   const revoked = w.node && !["pending", "approved"].includes(w.node.membership) ? w.node : undefined;
+  const elsewhere = mode === "invitation" && where === "elsewhere";
+  const addrOK = /^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+):([0-9]{1,5})$/.test(away.address.trim());
+  const keyOK = !away.host_key.trim() || /^sha256:[0-9a-f]{64}$/i.test(away.host_key.trim());
 
   const start = async () => {
-    const res = await c.run(() =>
-      api.joinFirstServer(mode === "single_host" ? { mode, ...(name.trim() ? { name: name.trim() } : {}) } : { mode, expires_in: ttl }, w.revision),
-    );
+    const req =
+      mode === "single_host"
+        ? { mode, ...(name.trim() ? { name: name.trim() } : {}) }
+        : elsewhere
+          ? {
+              mode,
+              location: "elsewhere" as const,
+              address: away.address.trim(),
+              public: away.public,
+              ...(away.host_key.trim() ? { host_key: away.host_key.trim().toLowerCase() } : {}),
+              ...(name.trim() ? { name: name.trim() } : {}),
+            }
+          : { mode, expires_in: ttl };
+    const res = await c.run(() => api.joinFirstServer(req, w.revision));
     if (!res) return;
     onToken(res.token ? { token: res.token, commands: res.commands ?? [] } : null);
     c.setWizard(res.wizard);
   };
   const withUrl = (cmd: string) => (w.controller_url && ctlUrl && ctlUrl !== w.controller_url ? cmd.split(w.controller_url).join(ctlUrl) : cmd);
   const inv = w.invitation;
+  const reach = w.reach_enrollment;
   const waiting = inv && inv.state === "active" && w.cluster?.setup.mode === "invitation";
+  const dialing = reach && reach.state === "dialing" && !w.node;
+  const awayCommands = w.commands.filter((x) => x.purpose === "enroll" && x.location === "elsewhere" && x.platform === platform);
 
   return (
     <div className="stack">
       {!w.node_listener ? (
         <p className="notice notice-bad" role="alert">
-          <strong>No node listener.</strong> Set the node listener (for example <code>0.0.0.0:7404</code>) in{" "}
+          <strong>No node listener.</strong> Servers on the controller's network connect to it, so set it (for example{" "}
+          <code>0.0.0.0:7404</code>) in{" "}
           <a href="/settings#listen" onClick={linkHandler("/settings#listen")}>
             Settings › Listen addresses
           </a>{" "}
-          (applies without a restart); until then no server can enroll. You can still finish setup without servers.
+          (applies without a restart). A server elsewhere needs none: the controller dials it. You can also finish setup without servers.
         </p>
       ) : null}
       {revoked ? (
@@ -681,9 +705,9 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
             onSelect={() => setMode("single_host")}
           />
           <ChoiceCard
-            eyebrow="Incoming"
+            eyebrow="Install"
             title="Another server"
-            description="Create a single-use invitation and run the enrollment command on that server. It connects to Eridian."
+            description="Install Eridian on another server. On the controller's network it joins with an invitation; elsewhere the controller dials it."
             selected={mode === "invitation"}
             onSelect={() => setMode("invitation")}
           />
@@ -695,6 +719,23 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
         </Field>
       ) : null}
       {!token && mode === "invitation" ? (
+        <Field
+          label="Where is the server?"
+          hint={
+            where === "lan"
+              ? "On the controller's network: the server connects to the controller with a one-use invitation."
+              : "Anywhere else (a cloud, another site): the server runs a control listener and the controller connects to it. It is never given the controller's address."
+          }
+        >
+          {(p) => (
+            <select {...p} value={where} onChange={(e) => setWhere(e.target.value as SetupLocation)}>
+              <option value="lan">On the controller's network (LAN)</option>
+              <option value="elsewhere">Elsewhere (cloud, another site)</option>
+            </select>
+          )}
+        </Field>
+      ) : null}
+      {!token && mode === "invitation" && !elsewhere ? (
         <Field label="Invitation lifetime">
           {(p) => (
             <select {...p} value={ttl} onChange={(e) => setTtl(Number(e.target.value))}>
@@ -707,7 +748,39 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
           )}
         </Field>
       ) : null}
-      {inv && !token && mode === "invitation" && w.cluster?.setup.mode === "invitation" ? (
+      {!token && elsewhere ? (
+        <div className="stack">
+          <Field label="Server platform">
+            {(p) => (
+              <select {...p} value={platform} onChange={(e) => setPlatform(e.target.value as Platform)}>
+                <option value="linux">Linux (.deb / .rpm)</option>
+                <option value="windows">Windows (MSI, PowerShell as Administrator)</option>
+              </select>
+            )}
+          </Field>
+          <ol className="cmds" aria-label="Install commands for a server elsewhere">
+            {awayCommands.map((x) => (
+              <CommandBlock key={x.id} cmd={x} />
+            ))}
+          </ol>
+          <p className="field-hint">Let the controller reach port 7405 on the server. The controller itself needs no inbound port.</p>
+          <Field
+            label="Server address and control port"
+            hint="host:port the controller dials, e.g. 203.0.113.9:7405."
+            error={away.address && !addrOK ? "Use host:port, for example 203.0.113.9:7405." : undefined}
+          >
+            {(p) => <input {...p} className="mono" value={away.address} placeholder="203.0.113.9:7405" spellCheck={false} onChange={(e) => setAway({ ...away, address: e.target.value })} />}
+          </Field>
+          <Field label="Server key (recommended)" hint="From the identity command above. Only that key can enroll." error={keyOK ? undefined : "Use sha256:<64 hex>."}>
+            {(p) => <input {...p} className="mono" value={away.host_key} placeholder="sha256:…" spellCheck={false} onChange={(e) => setAway({ ...away, host_key: e.target.value })} />}
+          </Field>
+          <Field label="Server name (optional)">{(p) => <input {...p} value={name} onChange={(e) => setName(e.target.value)} maxLength={128} />}</Field>
+          <label className="inline-check">
+            <input type="checkbox" checked={away.public} onChange={(e) => setAway({ ...away, public: e.target.checked })} /> The address is public (reached over the internet)
+          </label>
+        </div>
+      ) : null}
+      {inv && !token && mode === "invitation" && !elsewhere && w.cluster?.setup.mode === "invitation" ? (
         <p className="notice" role="status">
           Invitation {inv.id} is <strong>{inv.state}</strong>
           {inv.state === "active" ? ` until ${new Date(inv.expires_at).toLocaleString()}` : ""}. Its token is shown only once; if you no
@@ -716,8 +789,19 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
       ) : null}
       {!token ? (
         <div className="actions">
-          <button type="button" className="primary" disabled={c.busy || !c.owner || !w.node_listener || (mode === "single_host" && !w.local_node.available)} onClick={start}>
-            {mode === "single_host" ? "Enroll this host" : inv ? "Issue a new invitation" : "Create invitation"}
+          <button
+            type="button"
+            className="primary"
+            disabled={
+              c.busy ||
+              !c.owner ||
+              (mode === "single_host" && (!w.node_listener || !w.local_node.available)) ||
+              (mode === "invitation" && !elsewhere && !w.node_listener) ||
+              (elsewhere && (!addrOK || !keyOK))
+            }
+            onClick={start}
+          >
+            {mode === "single_host" ? "Enroll this host" : elsewhere ? (dialing ? "Dial again" : "Dial and enroll") : inv ? "Issue a new invitation" : "Create invitation"}
           </button>
         </div>
       ) : (
@@ -730,7 +814,7 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
               </div>
             )}
           </Field>
-          <Field label="Controller address servers connect to" hint="The controller's node listener as the new server can reach it.">
+          <Field label="Controller address servers connect to" hint="The controller's node listener as the new server on its network reaches it.">
             {(p) => <input {...p} className="mono" value={ctlUrl} onChange={(e) => setCtlUrl(e.target.value)} spellCheck={false} />}
           </Field>
           <Field label="Server platform">
@@ -743,7 +827,7 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
           </Field>
           <ol className="cmds" aria-label="Enrollment commands">
             {token.commands
-              .filter((x) => x.platform === platform)
+              .filter((x) => x.platform === platform && x.location !== "elsewhere")
               .map((x) => (
                 <CommandBlock key={x.id} cmd={{ ...x, command: withUrl(x.command) }} />
               ))}
@@ -758,6 +842,16 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
       {waiting ? (
         <p className="waiting" role="status">
           <span className="spinner" aria-hidden="true" /> Waiting for the server to enroll. This page updates by itself.
+        </p>
+      ) : null}
+      {dialing ? (
+        <p className="waiting" role="status">
+          <span className="spinner" aria-hidden="true" /> The controller dials <span className="mono">{reach.address}</span>
+          {reach.dial.last_error ? ` (last attempt: ${reach.dial.last_error})` : ""}. This page updates by itself once the server enrolled.
+        </p>
+      ) : reach && !w.node && reach.state !== "enrolled" ? (
+        <p className="notice" role="status">
+          Dialing {reach.address} {reach.state}. Check the server and dial again.
         </p>
       ) : null}
     </div>
@@ -1102,6 +1196,8 @@ export function SetupPage({
     !!w &&
     !w.completed &&
     ((w.current === "join" && w.invitation?.state === "active" && w.cluster?.setup.mode === "invitation") ||
+      // Card PD4: the controller dials a server elsewhere.
+      (w.current === "join" && w.reach_enrollment?.state === "dialing") ||
       (w.current !== "share" && !!w.member && (w.member.status?.state ?? "pending") === "pending"));
   useEffect(() => {
     if (!pending) return;

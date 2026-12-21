@@ -16,10 +16,12 @@ import { linkHandler } from "../router";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { Card, StatusBadge } from "../ui";
 import {
+  CLIENT_NETWORKS,
   delivery,
   rejectText,
   SCENARIOS,
   STRATEGIES,
+  type ClientNetwork,
   type DeliveryService,
   type RouteCandidate,
   type RouteFiles,
@@ -70,6 +72,7 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
   const [path, setPath] = useState(initialPath || "/");
   const [url, setUrl] = useState("");
   const [scenario, setScenario] = useState<SimScenario | "">("");
+  const [clientNet, setClientNet] = useState<ClientNetwork | "">("");
   const [failNodes, setFailNodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
@@ -132,7 +135,7 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
     const z = hit?.zone ?? zone;
     if (!z) return;
     const p = slash(hit?.path ?? path);
-    await send(z.id, p, { method, ...(lookup ? { lookupNodeId: lookup } : {}), ...(simulate ? { simulate } : {}) });
+    await send(z.id, p, { method, ...(lookup ? { lookupNodeId: lookup } : {}), ...(simulate ? { simulate } : {}), ...(clientNet ? { clientNetwork: clientNet } : {}) });
   };
   /** Runs one test; Send again repeats the last one and the cache tally counts it. */
   const send = async (zid: string, p: string, opts: RouteTestOptions) => {
@@ -157,7 +160,12 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
       if (!zone || !result) return;
       const lid = result.lookup.node_id || lookup;
       delivery
-        .testRoute(zone.id, slash(path), { traceOnly: true, ...(lid ? { lookupNodeId: lid } : {}), ...(simulate && scenario !== "lookup_offline" ? { simulate } : {}) })
+        .testRoute(zone.id, slash(path), {
+          traceOnly: true,
+          ...(lid ? { lookupNodeId: lid } : {}),
+          ...(simulate && scenario !== "lookup_offline" ? { simulate } : {}),
+          ...(lastReq?.opts.clientNetwork ? { clientNetwork: lastReq.opts.clientNetwork } : {}),
+        })
         .then(
           (r) => {
             setLiveTrace(r.trace ?? null);
@@ -201,7 +209,7 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
             <Field label="Request URL" error={urlError || fieldError(error, "path")}>
               {(p) => <input {...p} type="url" value={url} spellCheck={false} placeholder="http://zone.cdn.example.com/path/to/file" onChange={(e) => typeUrl(e.target.value)} />}
             </Field>
-            <div className="dl-test-row">
+            <div className="dl-test-row dl-test-row-4">
               <Field label="Zone">
                 {(p) => (
                   <Combobox
@@ -230,6 +238,17 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
                     {SCENARIOS.map((s) => (
                       <option key={s.value} value={s.value}>
                         {s.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field label="Client network" hint={CLIENT_NETWORKS.find((c) => c.value === clientNet)?.hint} error={fieldError(error, "client_network")}>
+                {(p) => (
+                  <select {...p} value={clientNet} onChange={(e) => setClientNet(e.target.value as ClientNetwork | "")}>
+                    {CLIENT_NETWORKS.map((c) => (
+                      <option key={c.value} value={c.value}>
+                        {c.label}
                       </option>
                     ))}
                   </select>
@@ -421,6 +440,7 @@ function Result({
             { label: "Zone", value: zone ? `${siteName} · ${zone.hostname}` : "—" },
             zone && { label: "Lookup servers", value: zone.lookup_node_ids.map(lookupName).join(", ") || "None configured", tone: zone.lookup_node_ids.length ? undefined : "warn" },
             zone && { label: "Fallback zone", value: zone.fallback_site_id ? labels.siteName(zone.fallback_site_id) : "None" },
+            r.client_network ? { label: "Client network", value: r.client_network === "public" ? "Public (internet): internal-only edges refused" : "Internal (private network)" } : null,
             r.skipped_lookups?.length ? { label: "Not answering", value: r.skipped_lookups.map(lookupName).join(", "), tone: "bad" as const } : null,
             {
               label: "Answered by",

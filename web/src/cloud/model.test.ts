@@ -96,6 +96,8 @@ const form = (over: Partial<ProvisionForm> = {}): ProvisionForm => ({
   siteId: "",
   groupIds: [],
   shares: [],
+  approval: "manual",
+  openWeb: false,
   ...over,
 });
 
@@ -198,12 +200,16 @@ describe("job controls", () => {
     expect(canRemoveServer(p, server({ state: "deleted" }))).toBe(false);
   });
 
-  it("tracks per-server progress through approval and delivery hold", () => {
+  it("tracks per-server progress: the controller connects, installs and enrolls, then approval and delivery hold (PD2)", () => {
     expect(serverProgress(server({ state: "booting" })).done).toBe(1);
-    expect(serverProgress(server({ state: "enrolled" })).done).toBe(2);
-    expect(serverProgress(server({ state: "approved", delivery: "held" }))).toEqual({ done: 3, failed: false, ended: false });
-    expect(serverProgress(server({ state: "approved", delivery: "active" })).done).toBe(4);
+    expect(serverProgress(server({ state: "connecting" })).done).toBe(1);
+    expect(serverProgress(server({ state: "installing" })).done).toBe(2);
+    expect(serverProgress(server({ state: "enrolling" })).done).toBe(2);
+    expect(serverProgress(server({ state: "enrolled" })).done).toBe(3);
+    expect(serverProgress(server({ state: "approved", delivery: "held" }))).toEqual({ done: 4, failed: false, ended: false });
+    expect(serverProgress(server({ state: "approved", delivery: "active" })).done).toBe(5);
     expect(serverProgress(server({ state: "failed", instance_id: "i-1" }))).toEqual({ done: 1, failed: true, ended: true });
+    expect(serverProgress(server({ state: "failed", instance_id: "i-1", host_key: "SHA256:x" }))).toEqual({ done: 2, failed: true, ended: true });
     expect(needsApproval(server({ state: "enrolled", membership: "pending", node_id: "node_1", fingerprint: "sha256:ab" }))).toBe(true);
     expect(needsApproval(server({ state: "approved", membership: "approved", node_id: "node_1", fingerprint: "x" }))).toBe(false);
   });

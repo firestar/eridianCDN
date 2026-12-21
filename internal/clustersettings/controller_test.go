@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ func controllerFixture(t *testing.T) (*Service, *config.Config) {
 	dyn := false
 	cfg := &config.Config{Controller: &config.Controller{
 		PublicURL: "https://ctl.example.com", NodeListen: "0.0.0.0:7404",
-		Cloud: &config.Cloud{CallbackURL: "https://ctl.example.com:7404", Concurrency: 6, EnrollTimeout: config.Duration(45 * time.Minute),
+		Cloud: &config.Cloud{LegacyCallbackURL: "https://ctl.example.com:7404", Concurrency: 6, EnrollTimeout: config.Duration(45 * time.Minute),
 			Credentials: []config.CloudCredential{{Name: "aws-file", Provider: apiv1.CloudAWS, File: "/etc/eridian/aws.json"}}},
 		SMTP:              &config.SMTP{Host: "smtp.example.com", From: "Eridian <alerts@example.com>", Username: "eridian", PasswordFile: pw},
 		MCP:               &config.MCP{Enabled: true, DynamicRegistration: &dyn, Clients: []config.MCPClient{{ID: "agent-one", Name: "Agent", RedirectURIs: []string{"http://127.0.0.1:9/cb"}}}},
@@ -59,8 +60,10 @@ func TestControllerProjectionImportAndLiveApply(t *testing.T) {
 	if v.Current.UpdatedBy != apiv1.SettingsImportUpdater || string(v.Current.Values["cloud.enroll_timeout"]) != `"45m"` {
 		t.Fatalf("imported %+v", v.Current)
 	}
-	if string(v.Suggested["cloud.callback_url"]) != `"https://ctl.example.com:7404"` {
-		t.Fatalf("suggested %s", v.Suggested)
+	// The retired cloud callback URL is neither imported nor suggested
+	// (card PD2).
+	if _, ok := v.Current.Values["cloud.callback_url"]; ok || len(v.Suggested) != 0 {
+		t.Fatalf("callback url imported %s or suggested %s", v.Current.Values["cloud.callback_url"], v.Suggested)
 	}
 	m := s.SMTP()
 	if m == nil || m.Host != "smtp.example.com" || m.PasswordFile == "" || m.PasswordRef != "" {
@@ -93,24 +96,24 @@ func TestControllerProjectionImportAndLiveApply(t *testing.T) {
 }
 
 // TestControllerCrossChecks: the configuration validators run on the
-// proposed values and name setting keys; private callbacks warn.
+// proposed values and name setting keys; private egress addresses warn.
 func TestControllerCrossChecks(t *testing.T) {
 	ctx := context.Background()
 	s, _ := controllerFixture(t)
 	target := `[{"name":"sfo-07","transport":"ssh","address":"10.0.0.7:22","host_key":"SHA256:` + strings.Repeat("A", 43) + `","credential":"deploy","package":"eridian_1.0.0_amd64.deb"}]`
 	val, err := s.Validate(ctx, doc(map[string]string{
-		"remote.targets":        target,
-		"cloud.callback_url":    `"https://10.0.0.5:7404"`,
-		"smtp.host":             `"smtp.example.com"`,
-		"smtp.from":             `"not an address"`,
-		"mcp.access_token_ttl":  `"12h"`,
-		"mcp.refresh_token_ttl": `"2h"`,
-		"cloud.release_keys":    `["ed25519:bad"]`,
+		"remote.targets":         target,
+		"cloud.egress_addresses": `["10.0.0.5", "not-an-ip"]`,
+		"smtp.host":              `"smtp.example.com"`,
+		"smtp.from":              `"not an address"`,
+		"mcp.access_token_ttl":   `"12h"`,
+		"mcp.refresh_token_ttl":  `"2h"`,
+		"cloud.release_keys":     `["ed25519:bad"]`,
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"values.remote.package_dir", "values.remote.trusted_keys", "values.remote.callback_url",
+	want := []string{"values.remote.package_dir", "values.remote.trusted_keys",
 		"values.remote.targets[0].credential", "values.smtp.from", "values.mcp.refresh_token_ttl", "values.cloud.release_keys[0]"}
 	for _, f := range want {
 		found := false
@@ -121,7 +124,10 @@ func TestControllerCrossChecks(t *testing.T) {
 			t.Errorf("no error on %s: %+v", f, val.Errors)
 		}
 	}
-	if val.Valid || len(val.Warnings) == 0 || val.Warnings[0].Field != "values.cloud.callback_url" {
+	if !slices.ContainsFunc(val.Errors, func(e apiv1.SettingsProblem) bool { return e.Field == "values.cloud.egress_addresses[1]" }) {
+		t.Errorf("no error on the bad egress address: %+v", val.Errors)
+	}
+	if val.Valid || len(val.Warnings) == 0 || val.Warnings[0].Field != "values.cloud.egress_addresses[0]" {
 		t.Fatalf("warnings %+v", val.Warnings)
 	}
 	// Bad shapes are refused by type before the cross-check.
@@ -133,7 +139,7 @@ func TestControllerCrossChecks(t *testing.T) {
 	// A stored credential that does not exist is refused on write.
 	ok := strings.Replace(target, `"deploy"`, `"`+apiv1.NewID(apiv1.PrefixStoredCredential)+`"`, 1)
 	_, err = s.Put(ctx, owner, 0, doc(map[string]string{"remote.targets": ok, "remote.package_dir": `"/srv/pkg"`,
-		"remote.trusted_keys": `["ed25519:` + strings.Repeat("A", 43) + `="]`, "remote.callback_url": `"https://ctl.example.com:7404"`}))
+		"remote.trusted_keys": `["ed25519:` + strings.Repeat("A", 43) + `="]`}))
 	if apiv1.CodeOf(err) != apiv1.CodeInvalidArgument || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("missing stored credential: %v", err)
 	}

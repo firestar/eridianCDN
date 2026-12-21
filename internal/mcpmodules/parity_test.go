@@ -51,12 +51,22 @@ var settingsRoutes = map[string]string{
 	"GET /api/v1/settings/file-credentials":         "eridian_credentials",
 	"POST /api/v1/settings/file-credentials/import": "eridian_credential_change", // import_file
 	// controller listen addresses (internal/listenctl, card ST5)
-	"GET /api/v1/settings/listen":           "eridian_listen",
-	"POST /api/v1/settings/listen/validate": "eridian_listen_change", // preview
-	"POST /api/v1/settings/listen":          "eridian_listen_change",
-	"POST /api/v1/settings/listen/confirm":  "eridian_listen_change",
-	"POST /api/v1/settings/listen/revert":   "eridian_listen_change",
+	"GET /api/v1/settings/listen":                 "eridian_listen",
+	"POST /api/v1/settings/listen/validate":       "eridian_listen_change", // preview
+	"POST /api/v1/settings/listen":                "eridian_listen_change",
+	"POST /api/v1/settings/listen/confirm":        "eridian_listen_change",
+	"POST /api/v1/settings/listen/revert":         "eridian_listen_change",
 	"POST /api/v1/settings/listen/close-previous": "eridian_listen_change", // ST5 follow-up
+	// node reachability (internal/reach, card PD1)
+	"GET /api/v1/reach":                     "eridian_reach",
+	"GET /api/v1/nodes/{id}/reach":          "eridian_reach",
+	"GET /api/v1/groups/{id}/reach":         "eridian_reach",
+	"/api/v1/nodes/{id}/reach":              "eridian_reach_change", // PUT, DELETE
+	"/api/v1/groups/{id}/reach":             "eridian_reach_change", // PUT, DELETE
+	"GET /api/v1/reach/enrollments":         "eridian_reach_enrollments",
+	"GET /api/v1/reach/enrollments/{id}":    "eridian_reach_enrollments",
+	"POST /api/v1/reach/enrollments":        "eridian_reach_enrollment_change",
+	"DELETE /api/v1/reach/enrollments/{id}": "eridian_reach_enrollment_change",
 	// node settings (internal/agentsettings, cards 42b + ST3)
 	"GET /api/v1/agent-settings":          "eridian_settings_get",
 	"/api/v1/groups/{id}/agent-settings":  "eridian_settings_set", // GET, POST .../validate, PUT
@@ -96,6 +106,16 @@ var settingsRoutes = map[string]string{
 	"DELETE /api/v1/certificates/{id}":        "eridian_certificate_change",
 	"POST /api/v1/certificates/{id}/renew":    "eridian_certificate_change",
 	"POST /api/v1/certificates/{id}/rollback": "eridian_certificate_change",
+	// ACME challenge readiness and DNS-01 providers (card PD5)
+	"GET /api/v1/certificates/readiness":   "eridian_certificate_readiness",
+	"POST /api/v1/certificates/readiness":  "eridian_certificate_readiness",
+	"GET /api/v1/dns-provider-kinds":       "eridian_dns_providers",
+	"GET /api/v1/dns-providers":            "eridian_dns_providers",
+	"GET /api/v1/dns-providers/{id}":       "eridian_dns_providers",
+	"POST /api/v1/dns-providers":           "eridian_dns_provider_change",
+	"PUT /api/v1/dns-providers/{id}":       "eridian_dns_provider_change",
+	"DELETE /api/v1/dns-providers/{id}":    "eridian_dns_provider_change",
+	"POST /api/v1/dns-providers/{id}/test": "eridian_dns_provider_change",
 	// remote enrollment (internal/enroll/remote, card 22)
 	"GET /api/v1/remote-targets":            "eridian_remote_enrollments",
 	"POST /api/v1/remote-enrollments":       "eridian_remote_enrollment_change",
@@ -129,6 +149,8 @@ var settingsPrefixes = []string{
 	"/api/v1/transport", "/api/v1/ops/settings", "/api/v1/link-policies", "/api/v1/certificates", "/api/v1/remote-targets",
 	"/api/v1/remote-enrollments", "/api/v1/credential-kinds", "/api/v1/credentials", "/api/v1/origin-credentials",
 	"/api/v1/cloud-settings", "/api/v1/cloud-accounts/{id}/settings",
+	"/api/v1/reach", "/api/v1/nodes/{id}/reach", "/api/v1/groups/{id}/reach",
+	"/api/v1/dns-providers", "/api/v1/dns-provider-kinds",
 }
 
 var routeLit = regexp.MustCompile(`^(?:(GET|PUT|POST|PATCH|DELETE) )?(/api/v1/[^ ]*)$`)
@@ -318,6 +340,13 @@ var bootstrapKeys = map[string]string{
 	// Preinstalled agents waiting for remote enrollment have no controller
 	// connection yet.
 	"accept_enrollment.listen": "pre-enrollment listener", "accept_enrollment.controller_ca": "controller CA a pre-enrollment trusts",
+	// Card PD1: the node control listener must exist before the controller
+	// can reach the node; its reach mode and addresses are API-managed
+	// (eridian_reach_change).
+	"control_listener.listen": "node control listener the controller dials", "control_listener.controller_ca": "controller CA a not yet enrolled node trusts",
+	// Cards PD4/PD2: retired; still parsed so old files load, then ignored.
+	"controller.remote_enroll.callback_url": "retired, ignored",
+	"controller.cloud.callback_url":         "retired, ignored",
 }
 
 // TestNoFileOnlySettings: every configuration-file key is bootstrap, the

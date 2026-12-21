@@ -1,25 +1,29 @@
 // Command cloudfixture starts an isolated controller for browser testing
 // the cloud accounts and provisioning console (card 34). The controller is
-// the real one (controller.ServicesExtra); only the provider adapters are
-// replaced: fake providers registered as aws, azure and gcp offer
-// provider-shaped catalogs and prices, and each "instance" boots by
-// enrolling a real agent identity through the mutual-TLS node listener
-// with its bootstrap invitation. Nothing leaves 127.0.0.1 and nothing
-// costs money.
+// the real one (controller.ServicesExtra) and private (card PD2): it has no
+// node listener, so nothing can connect to it. Only the provider adapters
+// and the SSH/WinRM installer are replaced: fake providers registered as
+// aws, azure and gcp offer provider-shaped catalogs and prices, and each
+// "instance" boots by running its first-boot script on a simulated server
+// (internal/cloud/cloudtest) that the controller dials with the one-time
+// credential, installs from its package store (served on 127.0.0.1) and
+// enrolls over the server's control listener. Nothing leaves 127.0.0.1
+// and nothing costs money.
 //
 // Behaviour by server name prefix, for exercising the job controls:
 //
-//	flaky-*  first generation fails before enrolling (provision fails; Retry recreates and succeeds)
-//	slow-*   boots after 2 minutes (time to Cancel; cleanup deletes the instance)
-//	other    enrolls after about 3 seconds
+//	flaky-*        first generation fails before it runs (provision fails; Retry recreates and succeeds)
+//	slow-*         boots after 2 minutes (time to Cancel; cleanup deletes the instance)
+//	unreachable-*  the controller cannot reach it (fails after cloud.reach_timeout and is deleted)
+//	mitm-*         presents a host key other than the one on its console (fails, audited)
+//	other          runs after about 3 seconds
 //
 //	go run ./tools/cloudfixture -dir .fixture/cloud
 //
-// Readiness (v28): -packages all (default; every first-boot package
-// configured, fake URLs) or none (only Eridian images may provision, the
-// seed provision is skipped); -no-callback leaves
-// controller.cloud.callback_url unset (blocking banner; no seed). The node
-// listener is on loopback, so the private-callback warning always shows.
+// Readiness: -packages all (default; every package served by the fixture,
+// verified by sha256) or none (only Eridian images may provision, the
+// seed provision is skipped); -egress sets cloud.egress_addresses (empty:
+// unknown, a blocking banner; no seed).
 // Console credentials whose secret contains "limited" authenticate but
 // miss permissions (GCP: a disabled API with an enable link); "unverified"
 // pass with permissions listed as not verified; "connectfail" passes
@@ -30,10 +34,10 @@
 // 127.0.0.1 (internal/cloud/*/…mock, the adapters' own test mocks): a
 // create sends the real security group / NSG / firewall requests, DryRun
 // probes and ARM / Compute payloads; each call is recorded, secrets
-// redacted, in <dir>/requests.jsonl. Instances boot by parsing the
-// controller's first-boot script and enrolling. Console-entered
-// credentials must then be the mocks' fixture identities; the fake-only
-// secret keywords above do not apply. No seed provision is created.
+// redacted, in <dir>/requests.jsonl. Instances boot as simulated servers
+// from the controller's first-boot script. Console-entered credentials
+// must then be the mocks' fixture identities; the fake-only secret
+// keywords above do not apply. No seed provision is created.
 //
 //	go run ./tools/cloudfixture -dir .fixture/cloud-mock -mock-apis
 //
@@ -62,26 +66,27 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/cloud"
+	"eridian/internal/cloud/cloudtest"
 	"eridian/internal/cloud/fake"
 	"eridian/internal/config"
-	"eridian/internal/enroll"
 	"eridian/internal/lifecycle"
 	"eridian/internal/roles/controller"
 )
 
 var (
 	dir      = flag.String("dir", ".fixture/cloud", "fixture directory (wiped first)")
-	listen   = flag.String("listen", "127.0.0.1:7490", "console/API listener")
-	nodeAddr = flag.String("node-listen", "127.0.0.1:7494", "node listener")
+	listen   = flag.String("listen", "127.0.0.1:7490", "console/API listener (the controller has no node listener)")
 	email    = flag.String("email", "owner@cloud.test", "owner email")
 	password = flag.String("password", "cloud-fixture-password", "owner password (fixture only)")
 	pkgMode  = flag.String("packages", "all", "first-boot packages: all or none")
 	largeN   = flag.Int("large-catalog", 0, "AWS, Azure and GCP offer a catalog v2 (fake.Regional) with this many sizes per region, unavailable regions and every curated image family (0: provider-shaped v1 catalogs)")
 	priceLag = flag.Duration("price-delay", 4*time.Second, "with -large-catalog: how long the first price load takes (sizes show price loading meanwhile)")
-	noCB     = flag.Bool("no-callback", false, "leave controller.cloud.callback_url unset")
+	egress   = flag.String("egress", cloudtest.Egress, "controller egress addresses (comma separated) for cloud.egress_addresses; empty: unknown")
 	mockAPI  = flag.Bool("mock-apis", false, "real AWS/Azure/GCP adapters against in-process mock provider APIs on 127.0.0.1 (request log: <dir>/requests.jsonl)")
 )
 
+// fixtureVMs are the simulated cloud servers (card PD2).
+var fixtureVMs *cloudtest.VMs
 // Fake credential secrets (fixture only; never real keys).
 const (
 	awsSecret   = "fixture-aws-secret-0001"
@@ -117,26 +122,28 @@ func main() {
 	if *mockAPI {
 		creds = mockCredentials(abs)
 	}
-	nodeURL := "https://" + *nodeAddr
+	// The package store's sources: real files the controller downloads
+	// from 127.0.0.1 and verifies (servers never download anything).
+	tb := &fixtureTB{dir: abs}
+	pkgs := cloudtest.NewPackages(tb)
+	vms := cloudtest.NewVMs(tb, filepath.Join(abs, "vms"), "")
+	fixtureVMs = vms
+	defer vms.Stop()
 	cloudCfg := map[string]any{"enroll_timeout": "5m", "credentials": creds}
-	if !*noCB {
-		cloudCfg["callback_url"] = nodeURL
-	}
 	if *pkgMode == "all" {
-		sha := strings.Repeat("0f", 32) // fixture only: never downloaded
-		cloudCfg["packages"] = []map[string]string{
-			{"os": "linux", "arch": "amd64", "url": "https://pkg.fixture.invalid/eridian_amd64.deb", "sha256": sha},
-			{"os": "linux", "arch": "amd64", "url": "https://pkg.fixture.invalid/eridian_amd64.rpm", "sha256": sha},
-			{"os": "linux", "arch": "arm64", "url": "https://pkg.fixture.invalid/eridian_arm64.deb", "sha256": sha},
-			{"os": "linux", "arch": "arm64", "url": "https://pkg.fixture.invalid/eridian_arm64.rpm", "sha256": sha},
-			{"os": "windows", "arch": "amd64", "url": "https://pkg.fixture.invalid/eridian_amd64.msi", "sha256": sha},
+		var list []map[string]string
+		for _, p := range []struct{ os, arch, name string }{{"linux", "amd64", "eridian_1.4.2_amd64.deb"}, {"linux", "amd64", "eridian-1.4.2-1.x86_64.rpm"},
+			{"linux", "arm64", "eridian_1.4.2_arm64.deb"}, {"linux", "arm64", "eridian-1.4.2-1.aarch64.rpm"}, {"windows", "amd64", "Eridian-Node-1.4.2-x64.msi"}} {
+			u, sum := pkgs.Add(p.name, []byte("fixture package "+p.name))
+			list = append(list, map[string]string{"os": p.os, "arch": p.arch, "url": u, "sha256": sum})
 		}
+		cloudCfg["packages"] = list
 	}
 	cfgDoc := map[string]any{
 		"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": data,
 		"log": map[string]string{"level": "warn"},
 		"controller": map[string]any{
-			"listen": *listen, "node_listen": *nodeAddr, "public_url": "http://" + *listen,
+			"listen": *listen, "public_url": "http://" + *listen,
 			"cloud": cloudCfg,
 		},
 	}
@@ -194,14 +201,14 @@ func main() {
 		if *largeN > 0 {
 			log.Fatal("-mock-apis and -large-catalog cannot be combined")
 		}
-		mocks, err := startMockAPIs(ctx, abs)
+		mocks, err := startMockAPIs(ctx, abs, vms)
 		must(err)
 		defer mocks.Close()
 		extra = mocks.Providers()
 		log.Printf("mock provider APIs: aws %s  azure %s  gcp %s  requests: %s", mocks.URLs["aws"], mocks.URLs["azure"], mocks.URLs["gcp"], mocks.Log.Path)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	svcs := controller.ServicesExtra(cfg, logger, controller.Extras{CloudProviders: extra})
+	svcs := controller.ServicesExtra(cfg, logger, controller.Extras{CloudProviders: extra, CloudInstaller: vms, CloudHTTPClient: pkgs.Client()})
 	done := make(chan error, 1)
 	go func() {
 		done <- (&lifecycle.Group{Logger: logger, ShutdownTimeout: 10 * time.Second}).Run(ctx, svcs...)
@@ -217,6 +224,9 @@ func main() {
 		Email: *email, DisplayName: "Cloud Owner", Password: *password}, &sess)
 	c.csrf = sess.CSRFToken
 	finishSetup(c)
+	if *egress != "" {
+		setEgress(c, strings.Split(*egress, ","))
+	}
 
 	var sites []apiv1.Site
 	for _, s := range []string{"SFO", "FRA", "SIN", "NYC", "LON"} {
@@ -260,7 +270,7 @@ func main() {
 	// One finished provision so AWS Sandbox has dependents: two SFO edges
 	// placed in SFO/edge with web-assets; one approved, one awaiting (v1
 	// catalogs only: the large catalog has other IDs).
-	if !*noCB && *pkgMode == "all" && *largeN == 0 && !*mockAPI {
+	if *egress != "" && *pkgMode == "all" && *largeN == 0 && !*mockAPI {
 		seed(c, aws.ID, sites[0].ID, groups[0].ID, shares[0].ID)
 	}
 
@@ -438,18 +448,28 @@ func configure(p *fake.Provider, name apiv1.CloudProvider, offer apiv1.CloudCata
 		if live, _ := find(p, inst.ID); !live {
 			return // deleted (canceled) before it booted
 		}
-		p.SetState(inst.ID, cloud.InstanceRunning)
 		arch := "amd64"
 		for _, img := range offer.Images {
 			if img.ID == inst.Request.Image && img.Arch != "" {
 				arch = img.Arch
 			}
 		}
-		c := enroll.NewClient(filepath.Join(dir, "nodes", string(name), inst.ID), b.CallbackURL, nil)
-		if _, err := c.Enroll(ctx, b.Token, enroll.EnrollInfo{Hostname: inst.ID, Name: b.NodeName,
-			Platform: apiv1.Platform{OS: "linux", Arch: arch}, Roles: b.Roles, Version: "1.4.2"}); err != nil && ctx.Err() == nil {
-			log.Printf("%s %s: enroll: %v", name, inst.ID, err)
+		// Card PD2: the first-boot script only lets the controller in; the
+		// simulated server answers its SSH/WinRM dial.
+		_, console := fixtureVMs.Boot(inst.Address, inst.OS, inst.UserData)
+		fixtureVMs.Set(inst.Address, func(v *cloudtest.VM) {
+			v.Arch = arch
+			switch {
+			case strings.HasPrefix(b.NodeName, "unreachable"):
+				v.Unreachable = true
+			case strings.HasPrefix(b.NodeName, "mitm"):
+				v.PresentKey = "SHA256:" + strings.Repeat("M", 43)
+			}
+		})
+		if keys := cloud.ParseHostKeys(console); len(keys) > 0 {
+			p.SetHostKeys(inst.ID, keys)
 		}
+		p.SetState(inst.ID, cloud.InstanceRunning)
 	}
 	return p
 }
@@ -837,6 +857,32 @@ func waitHealthy(base string) {
 	log.Fatal("controller did not become healthy")
 }
 
+// fixtureTB lets the cloudtest harness run outside a test: logs go to
+// the fixture log, fatal errors end the fixture.
+type fixtureTB struct{ dir string }
+
+func (fixtureTB) Helper()                           {}
+func (fixtureTB) Cleanup(func())                    {}
+func (fixtureTB) Fatalf(format string, args ...any) { log.Fatalf(format, args...) }
+func (fixtureTB) Logf(string, ...any)               {}
+func (t *fixtureTB) TempDir() string {
+	d, err := os.MkdirTemp(t.dir, "tmp-")
+	must(err)
+	return d
+}
+
+// setEgress sets cloud.egress_addresses (card PD2: the controller's
+// public egress address the new servers' firewall opens to).
+func setEgress(c *client, addrs []string) {
+	var s apiv1.Settings
+	c.mustDo("GET", "/api/v1/settings/cluster", nil, &s)
+	doc := s.Current
+	if doc.Values == nil {
+		doc.Values = map[string]json.RawMessage{}
+	}
+	doc.Values["cloud.egress_addresses"], _ = json.Marshal(addrs)
+	must(c.do("PUT", "/api/v1/settings/cluster", doc, nil, map[string]string{"If-Match": apiv1.ETag(doc.Revision)}))
+}
 func must(err error) {
 	if err != nil {
 		log.Fatal(err)

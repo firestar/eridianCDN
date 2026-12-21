@@ -187,3 +187,57 @@ func TestPlacementPolicyAndStatus(t *testing.T) {
 		t.Fatalf("what-if changed the share: %+v", got)
 	}
 }
+
+// reachReports adds node reachability to fakeReports (card PD3).
+type reachReports struct {
+	fakeReports
+	ends map[string]apiv1.LinkEndpoint
+}
+
+func (r reachReports) LinkEndpoint(id string) (apiv1.LinkEndpoint, bool) {
+	e, ok := r.ends[id]
+	return e, ok
+}
+
+// TestPlacementLinkWarnings: a sender and a receiver that cannot dial
+// each other in either direction are warned about in placement and
+// what-if; reversible pairs are not.
+func TestPlacementLinkWarnings(t *testing.T) {
+	f := newFixture(t)
+	rr := reachReports{fakeReports: f.reports, ends: map[string]apiv1.LinkEndpoint{}}
+	f.svc = New(f.svc.src, Options{Reports: rr})
+	site := f.site("lan")
+	sh := f.share("web")
+	lan := f.sited("lan-src", site.ID, apiv1.MembershipApproved)
+	cloud := f.sited("cloud-recv", site.ID, apiv1.MembershipApproved)
+	dark := f.sited("cloud-no-listener", site.ID, apiv1.MembershipApproved)
+	for _, x := range []struct {
+		n    apiv1.NodeIdentity
+		role apiv1.ShareRole
+	}{{lan, apiv1.ShareSendOnly}, {cloud, apiv1.ShareReceiveOnly}, {dark, apiv1.ShareReceiveOnly}} {
+		if _, err := f.put(sh, x.n, x.role, "/srv/web", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rr.ends[lan.ID] = apiv1.LinkEndpoint{NodeID: lan.ID, OnLAN: true, LAN: "10.0.0.1:7401"}
+	rr.ends[cloud.ID] = apiv1.LinkEndpoint{NodeID: cloud.ID, Public: "203.0.113.1:7401"}
+	rr.ends[dark.ID] = apiv1.LinkEndpoint{NodeID: dark.ID}
+	st, err := f.svc.Placement(f.ctx, sh.ID, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.LinkWarningsTotal != 1 || len(st.LinkWarnings) != 1 {
+		t.Fatalf("warnings %+v", st.LinkWarnings)
+	}
+	w := st.LinkWarnings[0]
+	if w.FromNodeID != lan.ID || w.ToNodeID != dark.ID || w.Reason == "" || w.ToName != "cloud-no-listener" {
+		t.Errorf("warning %+v", w)
+	}
+	wi, err := f.svc.PlacementWhatIf(f.ctx, sh.ID, apiv1.PlacementWhatIfRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wi.Plan.LinkWarningsTotal != 1 {
+		t.Errorf("what-if warnings %+v", wi.Plan.LinkWarnings)
+	}
+}

@@ -156,10 +156,11 @@ func requireConnected(a apiv1.CloudAccount) error {
 
 // Estimate prices a request without writing anything. It refuses what
 // CreateProvision would refuse about the request itself (an image that
-// needs a first-boot package nobody configured, a size whose price is not
-// known yet) and carries warnings that do not block (a callback URL
-// clouds cannot reach). It reads the per-region v2 catalog (card CS6), so
-// typed image references are resolved through the provider.
+// needs a package the controller does not have, a size whose price is
+// not known yet) and carries warnings that do not block (an unknown
+// egress address, a network without public addresses). It reads the
+// per-region v2 catalog (card CS6), so typed image references are
+// resolved through the provider.
 func (s *Service) Estimate(ctx context.Context, req apiv1.CloudProvisionRequest) (apiv1.CloudEstimate, error) {
 	if err := req.Validate(); err != nil {
 		return apiv1.CloudEstimate{}, err
@@ -190,18 +191,22 @@ func (s *Service) Estimate(ctx context.Context, req apiv1.CloudProvisionRequest)
 		return apiv1.CloudEstimate{}, err
 	}
 	e.Warnings = s.warnings()
-	// An adapter marks a network whose servers cannot reach the internet
-	// (a private subnet without NAT) with Reason no_egress: warn, the
-	// servers would never reach the controller unless it is private too.
+	// An adapter marks a network without a route to the internet (a
+	// private subnet without NAT) with Reason no_egress: its servers get
+	// no public address, so the controller reaches them only over a VPN or
+	// peering that routes to it (card PD2).
 	if n, ok := findOption(c.Networks, req.Network); ok && n.Reason == apiv1.NetworkNoEgress {
 		e.Warnings = append(e.Warnings, apiv1.CloudWarning{Code: "network_no_egress",
-			Message: fmt.Sprintf("network %s: %s", n.ID, cmp.Or(n.Detail, "has no route to the internet; the servers may never enroll"))})
+			Message: fmt.Sprintf("network %s: %s; its servers get no public address and the controller can reach them only over a VPN or peering",
+				n.ID, cmp.Or(n.Detail, "has no route to the internet"))})
 	}
 	e.HighCostThresholdUSDMicros = ss.set.HighCostThresholdUSDMicros
 	e.HighCost = e.MonthlyUSDMicros > ss.set.HighCostThresholdUSDMicros
 	// The inbound rules the adapter will create or reuse (card CS7):
-	// operators see which ports open to which sources before paying.
-	e.Firewall = planFirewall(ctx, ss.p, ss.cred, req)
+	// operators see which ports open to which sources before paying. The
+	// controller's own access opens to its egress addresses only (PD2).
+	img, _ := findOption(c.Images, req.Image)
+	e.Firewall = planFirewall(ctx, ss.p, ss.cred, req, img.OS, ControlAccess{Sources: s.Egress().Addresses, ControlPort: s.controlPort()})
 	return e, nil
 }
 
@@ -232,13 +237,18 @@ func (s *Service) checkPackage(c apiv1.CloudCatalog, req apiv1.CloudProvisionReq
 
 // warnings are the non-blocking problems of every request.
 func (s *Service) warnings() []apiv1.CloudWarning {
-	cb := s.conf().CallbackURL
-	reach, reason, _ := ClassifyCallback(cb)
-	if reach != apiv1.CallbackPrivate {
-		return nil
+	var out []apiv1.CloudWarning
+	if e := s.Egress(); len(e.Addresses) == 0 {
+		msg := "the controller's egress address is not known yet; provisioning detects it again or refuses (set cloud.egress_addresses)"
+		if e.Error != "" {
+			msg = "the controller's egress address is unknown (" + e.Error + "); set cloud.egress_addresses or fix cloud.egress_probe_url"
+		}
+		out = append(out, apiv1.CloudWarning{Code: "no_egress", Message: msg})
 	}
-	return []apiv1.CloudWarning{{Code: "private_callback_url",
-		Message: fmt.Sprintf("the callback URL (setting cloud.callback_url, %s) is %s; the new servers may never enroll", hostOf(cb), reasonText[reason])}}
+	if err := s.requireInstaller(); err != nil {
+		out = append(out, apiv1.CloudWarning{Code: "no_installer", Message: errorMessage(err)})
+	}
+	return out
 }
 
 // ---- idempotency ----
@@ -316,8 +326,13 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 			"confirm_monthly_usd_micros is required: review POST /api/v1/cloud-provisions/estimate and repeat its monthly_usd_micros").
 			WithField("confirm_monthly_usd_micros")
 	}
-	if s.conf().CallbackURL == "" {
-		return p, false, precondition("no_callback_url", "the callback URL (setting cloud.callback_url) is not set; new servers could not enroll")
+	// Card PD2: the controller dials new servers itself; it needs its
+	// installer and the egress address the servers' firewall opens to.
+	if err := s.requireInstaller(); err != nil {
+		return p, false, err
+	}
+	if _, err := s.egressSources(ctx); err != nil {
+		return p, false, err
 	}
 	if needsSetup(req.Placement, req.Shares) && s.opts.Setup == nil {
 		return p, false, precondition("no_node_setup", "this controller cannot place new servers or assign shares on enrollment")
@@ -374,6 +389,7 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 		p = apiv1.CloudProvision{Schema: apiv1.SchemaCloudProvision, ID: id, AccountID: a.ID, Provider: a.Provider,
 			Region: req.Region, Image: req.Image, Size: req.Size, Network: req.Network, DiskGiB: req.DiskGiB,
 			Quantity: req.Quantity, NamePrefix: req.Prefix(), Roles: req.ServerRoles(), Estimate: reviewed, Firewall: est.Firewall,
+			Approval: req.ApprovalPolicy(), OpenWeb: req.OpenWeb,
 			State: apiv1.CloudQueued, Step: "queued", MaxAttempts: req.Attempts(), JobID: job.ID,
 			IdempotencyKey: req.IdempotencyKey, CreatedBy: actor.ID, CreatedAt: now, UpdatedAt: now}
 		if !req.Placement.Empty() {

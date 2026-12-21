@@ -24,12 +24,16 @@ func TestEstimateCarriesFirewallPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	fw := est.Firewall
-	if fw == nil || len(fw.Entries) != 2 || fw.Lifetime != apiv1.FirewallKept || fw.Validate() != nil {
+	if fw == nil || len(fw.Entries) != 3 || fw.Lifetime != apiv1.FirewallKept || fw.Validate() != nil {
 		t.Fatalf("firewall: %+v", fw)
 	}
 	if fw.Entries[0].Name != "eridian-nodes-agent" || fw.Entries[1].Name != "eridian-nodes-edge" ||
 		fw.Entries[1].Ports[0] != 7403 || !fw.Entries[0].Public || fw.Entries[0].Action != apiv1.CloudFirewallCreate {
 		t.Fatalf("entries: %+v", fw.Entries)
+	}
+	// Card PD2: SSH and the control listener only from the controller.
+	if c := fw.Entries[2]; c.Purpose != apiv1.FirewallPurposeController || c.Public || len(c.Sources) != 1 || c.Sources[0] != "198.51.100.7/32" {
+		t.Fatalf("control entry: %+v", c)
 	}
 	// An existing rule is reused with its (narrowed) sources.
 	f.fp.Set(func(p *fake.Provider) { p.FirewallExisting = map[string][]string{"eridian-nodes-edge": {"192.0.2.0/24"}} })
@@ -53,7 +57,7 @@ func TestEstimateCarriesFirewallPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Firewall == nil || len(p.Firewall.Entries) != 2 || p.Estimate.Firewall != nil {
+	if p.Firewall == nil || len(p.Firewall.Entries) != 3 || p.Estimate.Firewall != nil {
 		t.Fatalf("recorded: %+v / %+v", p.Firewall, p.Estimate.Firewall)
 	}
 	got, err := f.svc.GetProvision(f.ctx, p.ID)

@@ -8,6 +8,10 @@
     msiexec /i Eridian-Node.msi /qn /l*v install.log ^
       ROLES=agent,edge CONTROLLER_URL=https://ctl.example.internal:7404 ^
       ENROLL_TOKEN_FILE=C:\temp\invite.txt
+  Off the controller's LAN (card PD4: the controller is private and dials out only), replace CONTROLLER_URL
+  with a control listener the controller dials, and enroll from the console (Add server, elsewhere):
+    msiexec /i Eridian-Node.msi /qn /l*v install.log ^
+      ROLES=agent CONTROL_LISTEN=:7405 CONTROLLER_CA=sha256:<cluster CA fingerprint>
   Optional: INSTALLFOLDER, DATADIR, AGENT_LISTEN, LOOKUP_LISTEN, EDGE_LISTEN, SERVICE_ACCOUNT, START_SERVICE=0.
   ENROLL_TOKEN (hidden from the log) works too but prefer ENROLL_TOKEN_FILE: command lines are visible to admins.
   Repair keeps the configuration and identity. Uninstall removes the service and program files and keeps
@@ -27,7 +31,9 @@
 
     <!-- Public properties. Secure="yes" passes them from the client to the elevated server side.
          Hidden="yes" adds ENROLL_TOKEN to MsiHiddenProperties so verbose logs show it as asterisks. -->
-    <Property Id="ROLES" Value="agent" Secure="yes" />
+    <Property Id="CONTROLLER_URL" Secure="yes" />
+    <Property Id="CONTROL_LISTEN" Secure="yes" />
+    <Property Id="CONTROLLER_CA" Secure="yes" />
     <Property Id="CONTROLLER_URL" Secure="yes" />
     <Property Id="ENROLL_TOKEN" Hidden="yes" Secure="yes" />
     <Property Id="ENROLL_TOKEN_FILE" Secure="yes" />
@@ -70,7 +76,7 @@
     <CustomAction Id="ErdConfigureCommit" FileRef="eridian_exe" Execute="commit" Impersonate="no" Return="ignore"
                   ExeCommand="configure --config &quot;[DATADIR]eridian.json&quot; --commit-created" />
     <CustomAction Id="ErdConfigure" FileRef="eridian_exe" Execute="deferred" Impersonate="no" Return="check"
-                  ExeCommand="configure --config &quot;[DATADIR]eridian.json&quot; --data-dir &quot;[DATADIR].&quot; --roles &quot;[ROLES]&quot; --controller-url &quot;[CONTROLLER_URL]&quot; --agent-listen &quot;[AGENT_LISTEN]&quot; --lookup-listen &quot;[LOOKUP_LISTEN]&quot; --edge-listen &quot;[EDGE_LISTEN]&quot;" />
+                  ExeCommand="configure --config &quot;[DATADIR]eridian.json&quot; --data-dir &quot;[DATADIR].&quot; --roles &quot;[ROLES]&quot; --controller-url &quot;[CONTROLLER_URL]&quot; --control-listen &quot;[CONTROL_LISTEN]&quot; --controller-ca &quot;[CONTROLLER_CA]&quot; --agent-listen &quot;[AGENT_LISTEN]&quot; --lookup-listen &quot;[LOOKUP_LISTEN]&quot; --edge-listen &quot;[EDGE_LISTEN]&quot;" />
     <CustomAction Id="ErdServiceRollback" FileRef="eridian_exe" Execute="rollback" Impersonate="no" Return="ignore"
                   ExeCommand="service uninstall" />
     <CustomAction Id="ErdService" FileRef="eridian_exe" Execute="deferred" Impersonate="no" Return="check"
@@ -121,8 +127,8 @@
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
           <!-- ROLES is rebuilt from the check boxes on Next (UI sequence actions ran before this dialog). -->
           <Publish Property="ROLES" Value="[ROLE_AGENT][ROLE_LOOKUP][ROLE_EDGE]" Order="1" />
-          <Publish Event="SpawnDialog" Value="NodeSetupErrDlg" Order="2" Condition="NOT (ROLE_AGENT OR ROLE_LOOKUP OR ROLE_EDGE) OR NOT CONTROLLER_URL" />
-          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="(ROLE_AGENT OR ROLE_LOOKUP OR ROLE_EDGE) AND CONTROLLER_URL" />
+          <Publish Event="SpawnDialog" Value="NodeSetupErrDlg" Order="2" Condition="NOT (ROLE_AGENT OR ROLE_LOOKUP OR ROLE_EDGE) OR NOT (CONTROLLER_URL OR CONTROL_LISTEN)" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="3" Condition="(ROLE_AGENT OR ROLE_LOOKUP OR ROLE_EDGE) AND (CONTROLLER_URL OR CONTROL_LISTEN)" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
           <Publish Event="SpawnDialog" Value="CancelDlg" />

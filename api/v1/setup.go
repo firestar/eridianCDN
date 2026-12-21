@@ -29,12 +29,32 @@ const (
 // Valid reports whether m is a known mode.
 func (m SetupMode) Valid() bool { return m == SetupSingleHost || m == SetupInvitation }
 
+// SetupLocation is where a joining server is relative to the controller
+// (card PD4). The controller is private and only dials out.
+type SetupLocation string
+
+const (
+	// SetupOnLAN: on the controller's network; the server connects to the
+	// controller's node listener with an invitation (default).
+	SetupOnLAN SetupLocation = "lan"
+	// SetupElsewhere: anywhere else. The server is installed with a
+	// control listener and the controller dials it; it never dials the
+	// controller and is never given a controller URL.
+	SetupElsewhere SetupLocation = "elsewhere"
+)
+
+// Valid reports whether l is a known location ("" means lan).
+func (l SetupLocation) Valid() bool { return l == "" || l == SetupOnLAN || l == SetupElsewhere }
+
 // ClusterSetup is the wizard's persisted progress.
 type ClusterSetup struct {
 	Mode         SetupMode `json:"mode,omitempty"`
 	InvitationID string    `json:"invitation_id,omitempty"` // latest join invitation
-	NodeID       string    `json:"node_id,omitempty"`       // first server
-	ShareID      string    `json:"share_id,omitempty"`      // first share
+	// ReachEnrollmentID is the latest controller-dialed join (rch_...,
+	// location elsewhere, card PD4).
+	ReachEnrollmentID string `json:"reach_enrollment_id,omitempty"`
+	NodeID            string `json:"node_id,omitempty"`  // first server
+	ShareID           string `json:"share_id,omitempty"` // first share
 	// SkippedServers: setup was finished without a first server and share.
 	SkippedServers bool       `json:"skipped_servers,omitempty"`
 	CompletedAt    *time.Time `json:"completed_at,omitempty"`
@@ -85,6 +105,7 @@ func (c *Cluster) Validate() error {
 	for f, v := range map[string][2]string{
 		"setup.invitation_id": {s.InvitationID, PrefixInvite}, "setup.node_id": {s.NodeID, PrefixNode},
 		"setup.share_id": {s.ShareID, PrefixShare}, "setup.completed_by": {s.CompletedBy, PrefixUser},
+		"setup.reach_enrollment_id": {s.ReachEnrollmentID, PrefixReachEnrollment},
 	} {
 		if v[0] != "" {
 			if err := ValidateID(v[0], v[1]); err != nil {
@@ -123,6 +144,15 @@ type SetupJoinRequest struct {
 	Name string `json:"name,omitempty"`
 	// ExpiresIn is the invitation lifetime in seconds (default 3600).
 	ExpiresIn int64 `json:"expires_in,omitempty"`
+	// Location (card PD4, invitation mode): lan (default) issues an
+	// invitation; elsewhere has the controller dial Address, the
+	// installed server's control listener (host:port), optionally pinned
+	// to HostKey (`eridian identity`), recorded as a public address when
+	// Public. Elsewhere needs no node listener and no controller URL.
+	Location SetupLocation `json:"location,omitempty"`
+	Address  string        `json:"address,omitempty"`
+	HostKey  string        `json:"host_key,omitempty"`
+	Public   bool          `json:"public,omitempty"`
 }
 
 // Validate checks SetupJoinRequest.
@@ -137,6 +167,20 @@ func (r *SetupJoinRequest) Validate() error {
 		if err := validateLabel(r.Name); err != nil {
 			return err.(*Error).WithField("name")
 		}
+	}
+	if !r.Location.Valid() {
+		return Errorf(CodeInvalidArgument, "location must be %s or %s", SetupOnLAN, SetupElsewhere).WithField("location")
+	}
+	if r.Location == SetupElsewhere {
+		if r.Mode != SetupInvitation {
+			return NewError(CodeInvalidArgument, "a server elsewhere joins in invitation mode").WithField("mode")
+		}
+		req := ReachEnroll{Schema: SchemaReachEnroll, Address: r.Address, HostKey: r.HostKey, Name: r.Name, Public: r.Public}
+		if err := req.Validate(); err != nil {
+			return err
+		}
+	} else if r.Address != "" || r.HostKey != "" || r.Public {
+		return NewError(CodeInvalidArgument, "address, host_key and public are for a server elsewhere").WithField("address")
 	}
 	inv := InvitationRequest{Schema: SchemaInvitationRequest, ExpiresIn: r.ExpiresIn}
 	return inv.Validate()
@@ -214,8 +258,13 @@ type SetupCommand struct {
 	ID       string `json:"id"`
 	Purpose  string `json:"purpose"`  // enroll | validate | recovery
 	Platform string `json:"platform"` // linux | windows | any
-	Title    string `json:"title"`
-	Command  string `json:"command"`
+	// Location says which servers an enroll command is for (card PD4):
+	// lan (connects to the controller with an invitation) or elsewhere
+	// (control listener the controller dials; never a controller URL).
+	// Empty: any server.
+	Location SetupLocation `json:"location,omitempty"`
+	Title    string        `json:"title"`
+	Command  string        `json:"command"`
 }
 
 // SetupTokenPlaceholder stands for the invitation token in commands of a
@@ -242,14 +291,19 @@ type SetupWizard struct {
 	Revision uint64   `json:"revision"`
 	// NodeListener is false when controller.node_listen is unset: no node
 	// can enroll until it is configured.
-	NodeListener  bool           `json:"node_listener"`
-	ControllerURL string         `json:"controller_url,omitempty"` // for node configs
-	LocalNode     SetupLocalNode `json:"local_node"`
-	Invitation    *Invitation    `json:"invitation,omitempty"` // never carries the token here
-	Node          *NodeIdentity  `json:"node,omitempty"`
-	Share         *Share         `json:"share,omitempty"`
-	Member        *ShareMember   `json:"member,omitempty"`
-	Commands      []SetupCommand `json:"commands"`
+	NodeListener  bool   `json:"node_listener"`
+	ControllerURL string `json:"controller_url,omitempty"` // for LAN node configs only
+	// CAPin is the cluster CA fingerprint a server elsewhere pins in its
+	// control listener (card PD4).
+	CAPin      string         `json:"ca_pin,omitempty"`
+	LocalNode  SetupLocalNode `json:"local_node"`
+	Invitation *Invitation    `json:"invitation,omitempty"` // never carries the token here
+	// Reach is the controller-dialed join of a server elsewhere (card PD4).
+	Reach    *ReachEnrollment `json:"reach_enrollment,omitempty"`
+	Node     *NodeIdentity    `json:"node,omitempty"`
+	Share    *Share           `json:"share,omitempty"`
+	Member   *ShareMember     `json:"member,omitempty"`
+	Commands []SetupCommand   `json:"commands"`
 }
 
 // SetupJoin answers POST /api/v1/setup/join (eridian.setup_join/v1). For

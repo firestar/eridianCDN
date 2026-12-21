@@ -176,12 +176,13 @@ func i64(v int64) *int64 { return &v }
 // SettingSections are the console sections in order.
 func SettingSections() []SettingSection {
 	return append([]SettingSection{
+		{ID: "console", Title: "Console addresses", Description: "Addresses the console is opened at (a LAN http address next to an https public URL) and the address email links use."},
 		{ID: "origins", Title: "Origins", Description: "Which networks proxy origins may reach, and which customers may use each origin credential name."},
 		{ID: "cloud", Title: "Cloud provisioning", Description: "How servers created in cloud accounts find this controller and which Eridian packages they install."},
-		{ID: "remote", Title: "Remote enrollment", Description: "Hosts Eridian may install and enroll over SSH or WinRM, or push an invitation to; package trust."},
+		{ID: "remote", Title: "Remote enrollment", Description: "Hosts Eridian may install and enroll over SSH or WinRM, or push an invitation to; package trust. The controller dials them; nothing connects back."},
 		{ID: "acme", Title: "Managed certificates (ACME)", Description: "The ACME CA the controller orders managed certificates from. Off while no directory URL is set."},
 		{ID: "smtp", Title: "Email (SMTP)", Description: "Outgoing mail for alert and automation notifications. Off while no host is set."},
-		{ID: "mcp", Title: "Remote MCP", Description: "The /mcp endpoint for AI agents and its OAuth authorization server. Changes apply without a restart."},
+		{ID: "mcp", Title: "Remote MCP", Description: "The /mcp endpoint for AI agents on your network (or over stdio) and its OAuth authorization server. Changes apply without a restart."},
 		{ID: "agents", Title: "Agents", Description: "Per-server agent settings; group defaults and server overrides (agent settings)."},
 	}, NodeSettingSections()...)
 }
@@ -357,6 +358,14 @@ func (d *SettingsDocument) Problems(keys []SettingKey) (errs, warns []SettingsPr
 	}
 	sort.Strings(names)
 	for _, n := range names {
+		// A client holding a document from before the upgrade may still
+		// send a retired key (card PD6): it is dropped with a warning,
+		// never refused.
+		if RetiredSettingKeys[n] {
+			delete(d.Values, n)
+			warns = append(warns, SettingsProblem{"values." + n, "retired setting, ignored: the controller never needs a callback URL"})
+			continue
+		}
 		k, ok := idx[n]
 		if !ok || k.Scope != d.Scope {
 			errs = append(errs, SettingsProblem{"values." + n, "unknown setting"})
@@ -479,8 +488,8 @@ type Settings struct {
 	Imported []string       `json:"imported"`
 	Counts   SettingsCounts `json:"counts"`
 	Nodes    []SettingsNode `json:"nodes"`
-	// Suggested are values the console offers for unset keys (card ST2):
-	// callback URLs from the public URL's host and the node listener port.
+	// Suggested are values the console offers for unset keys (card ST2).
+	// Empty since the callback URLs were retired (cards PD2, PD4).
 	Suggested map[string]json.RawMessage `json:"suggested,omitempty"`
 }
 

@@ -139,15 +139,16 @@ func (l *Lookup) preview(w http.ResponseWriter, r *http.Request, self, digest st
 		unavailable(w, "lookup is starting")
 		return
 	}
-	out := l.replay(r.Context(), requestHost(r.Host), self, req)
+	out := l.replay(r.Context(), requestHost(r.Host), self, r.RemoteAddr, req)
 	w.Header().Set("Cache-Control", "no-store")
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
-// replay runs req's burst for host under each strategy.
-func (l *Lookup) replay(ctx context.Context, host, self string, req apiv1.RoutePreviewRequest) apiv1.RoutePreview {
+// replay runs req's burst for host under each strategy; the client is
+// on req's network, else on remote's (the controller's address).
+func (l *Lookup) replay(ctx context.Context, host, self, remote string, req apiv1.RoutePreviewRequest) apiv1.RoutePreview {
 	out := apiv1.RoutePreview{Schema: apiv1.SchemaRoutePreview, LookupNodeID: self, GeneratedAt: l.now().UTC(),
-		DrainedNodeIDs: req.DrainedNodeIDs, Runs: []apiv1.RoutePreviewRun{}}
+		DrainedNodeIDs: req.DrainedNodeIDs, Runs: []apiv1.RoutePreviewRun{}, ClientNetwork: apiv1.ClientNetworkOf(req.ClientNetwork, remote)}
 	if snap, ok := l.Snapshots.Snapshot(); ok {
 		out.SnapshotRevision = snap.Revision
 	}
@@ -207,7 +208,7 @@ func (l *Lookup) replayOne(ctx context.Context, host, p string, pv *previewRun, 
 	}
 	r.Host = host
 	pv.metrics = map[string]*apiv1.RoutePreviewMetrics{}
-	tr := &traceRec{t: apiv1.RouteTrace{Schema: apiv1.SchemaRouteTrace}, pv: pv}
+	tr := &traceRec{t: apiv1.RouteTrace{Schema: apiv1.SchemaRouteTrace}, pv: pv, client: out.ClientNetwork}
 	tw := &traceWriter{w: &discardWriter{h: http.Header{}}}
 	l.answer(tw, r, tr)
 	if out.ZoneID == "" && tr.t.RouteID != "" {
@@ -255,13 +256,13 @@ func (s *Service) PreviewRoute(ctx context.Context, id string, req apiv1.RoutePr
 		}
 	}
 	wire := apiv1.RoutePreviewRequest{Schema: apiv1.SchemaRoutePreviewRequest, Strategies: req.RunStrategies(z.Strategy),
-		Paths: req.Paths, DrainedNodeIDs: req.DrainedNodeIDs}
+		Paths: req.Paths, DrainedNodeIDs: req.DrainedNodeIDs, ClientNetwork: req.ClientNetwork}
 	body, err := json.Marshal(wire)
 	if err != nil {
 		return apiv1.RoutePreview{}, apiv1.Wrap(apiv1.CodeInternal, err, "encode preview")
 	}
 	ln := nodes[pickLookup(z, nodes, req.LookupNodeID, nil)]
-	addr := apiv1.ListenerAddress(ln.Listeners, apiv1.NodeListenerLookupHTTP)
+	addr := s.listener(ln, apiv1.NodeListenerLookupHTTP)
 	if addr == "" {
 		return apiv1.RoutePreview{}, apiv1.NewError(apiv1.CodeUnavailable, "no lookup of this zone has reported its listener address")
 	}
@@ -295,6 +296,11 @@ func (s *Service) PreviewRoute(ctx context.Context, id string, req apiv1.RoutePr
 	}
 	var out apiv1.RoutePreview
 	if res.StatusCode == http.StatusOK && apiv1.Decode(rb, apiv1.SchemaRoutePreview, &out) == nil {
+		if req.ClientNetwork != "" && out.ClientNetwork != req.ClientNetwork {
+			// Never present an address-based decision as the asked network's.
+			return apiv1.RoutePreview{}, apiv1.Errorf(apiv1.CodeFailedPrecondition,
+				"lookup %s does not support a client network; upgrade it or preview without one", ln.Name).WithField("client_network")
+		}
 		out.ZoneID, out.ServiceID, out.RouteStrategy, out.LookupName = z.ID, z.ServiceID, z.Strategy, ln.Name
 		return out, nil
 	}

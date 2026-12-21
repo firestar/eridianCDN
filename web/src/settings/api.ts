@@ -118,7 +118,7 @@ export interface Settings {
   imported: string[];
   counts: Record<NodeState, number>;
   nodes: SettingsNode[];
-  /** Values the console offers for unset keys (callback URLs). */
+  /** Values the console offers for unset keys (none since callback URLs were retired, PD2/PD4). */
   suggested?: Record<string, JsonValue>;
 }
 
