@@ -38,7 +38,10 @@ export interface DnsProvider {
   ttl?: number;
   last_test?: { at: string; ok: boolean; message?: string; zones?: Record<string, string> };
   created_at: string;
+  /** Managed certificates and zone routes (managed DNS, v41) using the provider. */
   used_by: number;
+  /** The zone routes among used_by (v41). */
+  used_by_zones?: number;
   revision: number;
 }
 

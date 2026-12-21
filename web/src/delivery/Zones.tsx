@@ -21,7 +21,9 @@ import type { DeliveryData } from "./DeliveryPage";
 import { MultiPick } from "./MultiPick";
 import { useEdges } from "./ServiceForm";
 import { useResolutions } from "./Services";
-import { lookupState, serviceHref, ZONES, zoneTestHref } from "./serviceModel";
+import { lookupState, serviceHref, ZONES, zoneDnsHref, zoneTestHref } from "./serviceModel";
+import { dnsFormOf, dnsOfForm, useDnsProviders, useZoneDnsStatuses, ZoneDnsCell, ZoneDnsSection, ZoneDnsView, type DnsForm } from "./ZoneDns";
+import { dnsRollup, dnsSettingText } from "./zoneDns";
 
 const MAX_LOOKUPS = 16;
 
@@ -64,14 +66,28 @@ interface Row {
   zone?: ZoneRoute;
 }
 
-type Editing = { zone: ZoneRoute } | { serviceId: string; siteId: string };
+type Editing = { zone: ZoneRoute; dns?: boolean } | { serviceId: string; siteId: string };
 
-export function ZonesView({ session, labels, data, serviceId = "" }: { session: Session; labels: Labels; data: DeliveryData; serviceId?: string }) {
+export function ZonesView({
+  session,
+  labels,
+  data,
+  serviceId = "",
+  dnsZoneId = "",
+}: {
+  session: Session;
+  labels: Labels;
+  data: DeliveryData;
+  serviceId?: string;
+  /** ?dns=<zone>: show that zone's DNS records instead of the list. */
+  dnsZoneId?: string;
+}) {
   const edit = canEdit(session);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [checking, setChecking] = useState<ZoneRoute | null>(null);
   const lookups = useLookups("*");
   const edges = useEdges();
+  const dns = useZoneDnsStatuses(data.zones);
   const svc = data.services.find((s) => s.id === serviceId);
   // ?service=… narrows the table to one service's zones.
   const shown = serviceId ? data.zones.filter((z) => z.service_id === serviceId) : data.zones;
@@ -139,29 +155,42 @@ export function ZonesView({ session, labels, data, serviceId = "" }: { session: 
         if (!r.zone) return <span className="muted">—</span>;
         const ids = r.zone.lookup_node_ids;
         const st = lookupState(ids.length, healthy(r.zone));
+        // Strategy and fallback sit under the lookups that apply them: the DNS column needs the room.
         return (
-          <span className="dl-lookups">
-            <span>{ids.map((id) => lookupById.get(id)?.node.name ?? id).join(", ") || "—"}</span>
-            {st.text ? <StatusBadge tone={st.tone}>{st.text}</StatusBadge> : null}
-          </span>
+          <div className="dl-zone dl-lookup-cell">
+            <span className="dl-lookups">
+              <span>
+                {ids.length
+                  ? ids.map((id, i) => (
+                      <span key={id} className="dl-nowrap">
+                        {lookupById.get(id)?.node.name ?? id}
+                        {i < ids.length - 1 ? ", " : ""}
+                      </span>
+                    ))
+                  : "—"}
+              </span>
+              {st.text ? <StatusBadge tone={st.tone}>{st.text}</StatusBadge> : null}
+            </span>
+            <small>
+              {strategyLabel(r.zone.strategy)} · {r.zone.fallback_site_id ? `fallback ${labels.siteName(r.zone.fallback_site_id)}` : "local only"}
+            </small>
+          </div>
         );
       },
     },
-    { id: "strategy", header: "Strategy", optional: true, cell: (r) => (r.zone ? strategyLabel(r.zone.strategy) : <span className="muted">—</span>) },
-    {
-      id: "fallback",
-      header: "Fallback",
-      optional: true,
-      cell: (r) => (r.zone ? (r.zone.fallback_site_id ? labels.siteName(r.zone.fallback_site_id) : "Local only") : <span className="muted">—</span>),
-    },
     {
       id: "ready",
-      header: "Ready replicas",
+      header: "Ready",
       cell: (r) => {
         const n = r.service ? ready(r.service.id, r.siteId) : null;
         if (n === null) return <span className="muted">—</span>;
         return n ? n : <StatusBadge tone="warn">0</StatusBadge>;
       },
+    },
+    {
+      id: "dns",
+      header: "DNS",
+      cell: (r) => (r.zone ? <ZoneDnsCell zone={r.zone} status={dns.byZone[r.zone.id]} error={dns.errors[r.zone.id]} /> : <span className="muted">—</span>),
     },
     {
       id: "actions",
@@ -186,6 +215,9 @@ export function ZonesView({ session, labels, data, serviceId = "" }: { session: 
             <button type="button" className="small-btn" onClick={() => setChecking(z)} aria-label={`Check the lookups of ${name}`}>
               Check
             </button>
+            <a className="button small-btn" href={zoneDnsHref(z.id, serviceId)} onClick={linkHandler(zoneDnsHref(z.id, serviceId))} aria-label={`DNS records of ${name}`}>
+              DNS
+            </a>
             {edit ? (
               <button type="button" className="small-btn" onClick={() => setEditing({ zone: z })} aria-label={`Edit zone ${name}`}>
                 Edit
@@ -200,6 +232,39 @@ export function ZonesView({ session, labels, data, serviceId = "" }: { session: 
   const suspended = svc ? res[svc.id]?.suspended : undefined;
   const shareTo = svc && svc.origin.kind !== "proxy" && svc.origin.share_id ? sharePath(svc.origin.share_id, "placement") : "";
   const serviceTo = svc ? serviceHref(svc.id) : "";
+  const dialog = editing ? (
+    <ZoneDialog
+      key={"zone" in editing ? editing.zone.id : `new-${editing.serviceId}-${editing.siteId}`}
+      labels={labels}
+      data={data}
+      {...("zone" in editing ? { existing: editing.zone, focusDns: !!editing.dns } : { preset: editing })}
+      onClose={() => setEditing(null)}
+    />
+  ) : null;
+  if (dnsZoneId) {
+    // ?dns=<zone> shows one zone's DNS records instead of the list (alerts link here).
+    const z = data.zones.find((x) => x.id === dnsZoneId);
+    const listHref = serviceId ? serviceHref(serviceId, "zones") : `${ZONES}#zones`;
+    return (
+      <div className="stack wide">
+        <a className="page-back" href={listHref} onClick={linkHandler(listHref)}>
+          <span aria-hidden="true">← </span>
+          Zone routing
+        </a>
+        {z ? (
+          <ZoneDnsView key={z.id} zone={z} siteName={labels.siteName(z.site_id)} edit={edit} onEdit={() => setEditing({ zone: z, dns: true })} onStatus={dns.put} />
+        ) : data.loaded ? (
+          <Card title="DNS records" level={3}>
+            <Empty title="Zone not found">The zone route was deleted, or the link is out of date.</Empty>
+          </Card>
+        ) : (
+          <Loading label="Loading zone" />
+        )}
+        {dialog}
+      </div>
+    );
+  }
+  const rollup = dnsRollup(shown, dns.byZone);
   return (
     <div className="stack wide">
       {data.services.length ? (
@@ -249,11 +314,14 @@ export function ZonesView({ session, labels, data, serviceId = "" }: { session: 
         meta={data.loaded ? (serviceId ? `${shown.length} of ${data.zones.length} routed` : `${data.zones.length} routed`) : undefined}
         flush
         actions={
-          edit && data.services.length ? (
-            <button type="button" className="primary" onClick={() => setEditing({ serviceId, siteId: "" })}>
-              + Add zone route
-            </button>
-          ) : undefined
+          <>
+            {rollup ? <span className="muted small zd-rollup">{rollup}</span> : null}
+            {edit && data.services.length ? (
+              <button type="button" className="primary" onClick={() => setEditing({ serviceId, siteId: "" })}>
+                + Add zone route
+              </button>
+            ) : null}
+          </>
         }
       >
         {!data.loaded ? (
@@ -289,15 +357,7 @@ export function ZonesView({ session, labels, data, serviceId = "" }: { session: 
           />
         )}
       </Card>
-      {editing ? (
-        <ZoneDialog
-          key={"zone" in editing ? editing.zone.id : `new-${editing.serviceId}-${editing.siteId}`}
-          labels={labels}
-          data={data}
-          {...("zone" in editing ? { existing: editing.zone } : { preset: editing })}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
+      {dialog}
       <Dialog
         open={!!checking}
         title={checking ? `Lookup redundancy · ${checking.hostname}` : "Lookup redundancy"}
@@ -421,12 +481,15 @@ function ZoneDialog({
   data,
   existing,
   preset,
+  focusDns,
   onClose,
 }: {
   labels: Labels;
   data: DeliveryData;
   existing?: ZoneRoute;
   preset?: { serviceId: string; siteId: string };
+  /** Opened from the DNS records view: focus starts in the DNS section. */
+  focusDns?: boolean | undefined;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -442,6 +505,10 @@ function ZoneDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const lookups = useLookups(site);
+  const [dns, setDns] = useState<DnsForm>(() => dnsFormOf(existing?.dns));
+  const dnsProviders = useDnsProviders();
+  const dnsReq = dnsOfForm(dns);
+  const providerName = (id: string) => dnsProviders.providers?.find((p) => p.id === id)?.name ?? id;
   const [siteSeen, setSiteSeen] = useState(site);
   if (site !== siteSeen) {
     // Lookup hosts belong to the site: changing it clears them.
@@ -457,6 +524,8 @@ function ZoneDialog({
     lookup_node_ids: ids,
     strategy,
     ...(fallback ? { fallback_site_id: fallback } : {}),
+    // Turning DNS management off is sent explicitly; a zone that never had it sends nothing.
+    ...(dnsReq ? { dns: dnsReq } : existing?.dns ? { dns: null } : {}),
   };
   const done = (title: string) => {
     toast({ tone: "good", title });
@@ -512,9 +581,39 @@ function ZoneDialog({
     { label: "Lookup servers", after: names(ids), before: existing ? names(existing.lookup_node_ids) : undefined, changed: !existing || existing.lookup_node_ids.join() !== ids.join() },
     { label: "Strategy", after: strategyLabel(strategy), before: existing ? strategyLabel(existing.strategy) : undefined, changed: existing?.strategy !== strategy },
     { label: "Fallback", after: fb(fallback), before: existing ? fb(existing.fallback_site_id) : undefined, changed: (existing?.fallback_site_id ?? "") !== fallback },
+    {
+      label: "DNS records",
+      after: dnsSettingText(dnsReq, providerName),
+      before: existing ? dnsSettingText(existing.dns, providerName) : undefined,
+      changed: existing ? dnsSettingText(existing.dns, providerName) !== dnsSettingText(dnsReq, providerName) : !!dnsReq,
+    },
   ];
   const changes: ReviewChange[] = all.filter((c) => c.changed).map(({ changed: _c, ...c }) => c);
 
+  const lookupImpact =
+    ids.length > 1
+      ? `Lookup servers pick up the route with their next snapshot.${dnsReq ? "" : " Point the zone hostname at them in DNS."}`
+      : ids.length
+        ? "Single lookup server: the zone hostname fails when it is down."
+        : "No lookup server: the zone hostname will not answer.";
+  const dnsImpact = dnsReq
+    ? `Eridian keeps this zone's DNS records correct through ${providerName(dnsReq.provider_id)}. ${
+        dnsReq.adopt ? "Records that already exist for these names are replaced." : "Records that already exist with other values are left alone and reported as conflicts."
+      }`
+    : existing?.dns
+      ? "DNS management stops: the records Eridian created for this zone are removed from DNS."
+      : "";
+  const impact = (
+    <>
+      {lookupImpact}
+      {dnsImpact ? (
+        <>
+          <br />
+          {dnsImpact}
+        </>
+      ) : null}
+    </>
+  );
   return (
     <>
       <Dialog
@@ -565,7 +664,7 @@ function ZoneDialog({
             {(p) => <Combobox id={p.id} value={site} onChange={setSite} placeholder="Search sites…" options={siteOpts} />}
           </Field>
           <Field label="Zone hostname" hint="DNS name pointed at the lookup servers, e.g. sfo.cdn.example.com." error={fe("hostname")}>
-            {(p) => <input {...p} value={hostname} required maxLength={253} spellCheck={false} data-autofocus="" onChange={(e) => setHostname(e.target.value)} />}
+            {(p) => <input {...p} value={hostname} required maxLength={253} spellCheck={false} {...(focusDns ? {} : { "data-autofocus": "" })} onChange={(e) => setHostname(e.target.value)} />}
           </Field>
           <Field label="Edge domain" hint="Clients are redirected to <edge name>.<edge domain>." error={fe("edge_domain")}>
             {(p) => <input {...p} value={edgeDomain} required spellCheck={false} onChange={(e) => setEdgeDomain(e.target.value)} />}
@@ -613,19 +712,24 @@ function ZoneDialog({
         {site && ids.length < 2 ? (
           <p className="tone-warn dl-warn">{ids.length ? "Single lookup server · Add a second for redundancy" : "No lookup server assigned · The zone hostname will not answer"}</p>
         ) : null}
+        <ZoneDnsSection
+          value={dns}
+          onChange={setDns}
+          routing={{ hostname, edgeDomain, siteId: site, fallbackSiteId: fallback, lookupIds: ids }}
+          lookups={lookups.nodes}
+          existing={existing}
+          providers={dnsProviders.providers}
+          providersError={dnsProviders.error}
+          error={error}
+          autoFocus={focusDns}
+        />
         <InlineError error={error} />
       </Dialog>
       <ReviewDialog
         open={review}
         title={`Route ${labels.siteName(site)} · ${req.hostname}`}
         changes={changes}
-        impact={
-          ids.length > 1
-            ? "Lookup servers pick up the route with their next snapshot. Point the zone hostname at them in DNS."
-            : ids.length
-              ? "Single lookup server: the zone hostname fails when it is down."
-              : "No lookup server: the zone hostname will not answer."
-        }
+        impact={impact}
         confirmLabel={existing ? "Save zone" : "Create zone"}
         busy={busy}
         error={error?.message}

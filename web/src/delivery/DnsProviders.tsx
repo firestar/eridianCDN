@@ -23,6 +23,7 @@ import {
   type DnsProviderSettings,
 } from "./acmeDns";
 import { splitList } from "./api";
+import { usedByText } from "./zoneDns";
 
 export function DnsProvidersPanel({ providers, kinds, edit, onChanged }: { providers: DnsProvider[]; kinds: DnsKindList | null; edit: boolean; onChanged: () => void }) {
   const head = useId();
@@ -34,7 +35,8 @@ export function DnsProvidersPanel({ providers, kinds, edit, onChanged }: { provi
       </h3>
       <p className="muted small">
         DNS-01 proves a domain by publishing a TXT record at <span className="mono">_acme-challenge.&lt;domain&gt;</span> through the provider's API.
-        Nothing has to reach this controller or the edges, and wildcards work. The API secret is a stored credential, never shown again.
+        Nothing has to reach this controller or the edges, and wildcards work. Zones can also keep their address records correct through a provider (Zones › Zone
+        routing › DNS). The API secret is a stored credential, never shown again.
       </p>
       {providers.length === 0 ? <Empty title="No DNS providers">Add one to validate domains over DNS-01.</Empty> : null}
       {providers.length ? (
@@ -73,7 +75,7 @@ function ProviderRow({ p, kindTitle, edit, onChanged }: { p: DnsProvider; kindTi
           {t ? <span className={`badge ${t.ok ? "badge-good" : "badge-bad"}`}>{t.ok ? "test passed" : "test failed"}</span> : <span className="badge badge-warn">not tested</span>}
           <div className="mono small">{p.zones.join(", ")}</div>
           <div className="muted small">
-            Credential <span className="mono">{p.auth_ref}</span> · used by {p.used_by} certificate{p.used_by === 1 ? "" : "s"}
+            Credential <span className="mono">{p.auth_ref}</span> · <span className={p.used_by_zones ? "dnsp-used" : undefined}>{usedByText(p)}</span>
             {p.nameservers?.length ? ` · checks ${p.nameservers.join(", ")}` : " · checks the zone's nameservers"}
           </div>
           {t ? (
@@ -90,7 +92,7 @@ function ProviderRow({ p, kindTitle, edit, onChanged }: { p: DnsProvider; kindTi
             <ConfirmButton
               label="Delete"
               name={`Delete ${p.name}`}
-              message={p.used_by ? "Certificates use it for DNS-01; the controller refuses." : `Delete ${p.name}? Its stored credential stays.`}
+              message={p.used_by ? `In use (${usedByText(p).replace("used by ", "")}); the controller refuses.` : `Delete ${p.name}? Its stored credential stays.`}
               disabled={busy}
               onConfirm={() => act(() => acmeDns.remove(p))}
             />

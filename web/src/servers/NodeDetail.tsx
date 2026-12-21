@@ -11,7 +11,9 @@ import type { EnrollmentDirection, NodeHealth, NodeIdentity, NodeServicePlacemen
 import { can } from "../access";
 import { Combobox } from "../components/Combobox";
 import { ErrorState, Loading } from "../components/States";
+import { delivery, type ZoneRoute } from "../delivery/api";
 import { serviceHref } from "../delivery/serviceModel";
+import { renamedHosts } from "../delivery/zoneDns";
 import { net, type NodePoint } from "../network/api";
 import { NodeActionsPanel } from "../ops/NodeActions";
 import { auditHref, newNodeRuleHref, nodeAlertsHref } from "../ops/model";
@@ -19,7 +21,7 @@ import { linkHandler } from "../router";
 import { Field, InlineError, toApiError } from "../setup";
 import { NodeCatchup } from "../shares/Catchup";
 import { roleText } from "../shares/model";
-import { Card, DataTable, Meter, PageHeader, ReviewDialog, StatusBadge, type Column, type ReviewChange, type Tone } from "../ui";
+import { Card, DataTable, Dialog, Meter, PageHeader, ReviewDialog, StatusBadge, type Column, type ReviewChange, type Tone } from "../ui";
 import { AgentSettingsPanel } from "./AgentSettings";
 import { NodeSettingsPanel } from "./NodeSettings";
 import { ago, canEdit, inventoryLink, NodeStatusBadges, nodeStatus, normFingerprint, SERVERS, usePoll, when, type Labels } from "./common";
@@ -79,6 +81,7 @@ export function NodeDetail({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [act, setAct] = useState<Act | null>(null);
+  const [renaming, setRenaming] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -125,7 +128,7 @@ export function NodeDetail({
     });
     return () => ctl.abort();
   }, [load, id]);
-  usePoll(() => void load(), 10_000, !busy && act === null);
+  usePoll(() => void load(), 10_000, !busy && act === null && !renaming);
 
   // Inventory filters come back only as a query string (never a URL).
   const back = `${SERVERS}${from.startsWith("?") ? from : ""}#inventory`;
@@ -162,6 +165,9 @@ export function NodeDetail({
         actions={
           n && edit && live ? (
             <>
+              <button type="button" disabled={busy} onClick={() => setRenaming(true)}>
+                Rename
+              </button>
               {n.membership === "approved" && n.delivery !== "active" ? (
                 <button type="button" className="primary" disabled={busy} onClick={() => open("release")}>
                   Release for delivery
@@ -248,10 +254,119 @@ export function NodeDetail({
         </div>
       ) : null}
       {d && act ? <ActDialog act={act} d={d} busy={busy} error={opError} run={run} onClose={() => setAct(null)} /> : null}
+      {d && renaming ? (
+        <RenameDialog
+          n={d.node}
+          onClose={() => setRenaming(false)}
+          onStale={() => void load()}
+          onRenamed={(node) => {
+            setRenaming(false);
+            setOpError(null);
+            setNotice(`Renamed to ${node.name}.`);
+            void load();
+          }}
+        />
+      ) : null}
     </>
   );
 }
 
+/**
+ * Renames a server (PUT /api/v1/nodes/{id}/name, checked against the
+ * revision shown). An edge's host name under each zone's edge domain is
+ * derived from its name, so the dialog says which host names change first.
+ */
+function RenameDialog({ n, onRenamed, onStale, onClose }: { n: NodeIdentity; onRenamed: (node: NodeIdentity) => void; onStale: () => void; onClose: () => void }) {
+  const [name, setName] = useState(n.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [zones, setZones] = useState<ZoneRoute[]>([]);
+  const isEdge = n.roles.includes("edge");
+  useEffect(() => {
+    if (!isEdge) return;
+    const ctl = new AbortController();
+    // Without cluster.read on zones the warning is simply not shown.
+    delivery.zones(ctl.signal).then((z) => !ctl.signal.aborted && setZones(z), () => undefined);
+    return () => ctl.abort();
+  }, [isEdge]);
+  const next = name.trim();
+  const hosts = renamedHosts(n, next, zones);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      onRenamed(await api.renameNode(n.id, n.revision, next));
+    } catch (err) {
+      const ae = toApiError(err);
+      setError(ae);
+      if (ae.code === "revision_mismatch") onStale();
+    } finally {
+      setBusy(false);
+    }
+  };
+  // A clash with another server's name or edge label belongs to the field.
+  const nameError = !error
+    ? undefined
+    : error.code === "already_exists"
+      ? `Another server is already named “${next}” or uses that edge label. Choose a different name.`
+      : error.field === "name"
+        ? error.message
+        : undefined;
+  return (
+    <Dialog
+      open
+      title={`Rename ${n.name}`}
+      onClose={onClose}
+      dismissible={!busy}
+      footer={
+        <>
+          <button type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" form="node-rename-form" className="primary" disabled={busy || !next || next === n.name}>
+            {busy ? "Renaming…" : "Rename"}
+          </button>
+        </>
+      }
+    >
+      <form id="node-rename-form" className="stack" onSubmit={(e) => void submit(e)} aria-label={`Rename ${n.name}`}>
+        <Field label="Name" hint="1–128 characters on one line. No other server may have this name. The host name stays as the server reported it." error={nameError}>
+          {(p) => (
+            <input
+              {...p}
+              value={name}
+              required
+              maxLength={128}
+              spellCheck={false}
+              autoComplete="off"
+              data-autofocus=""
+              onChange={(e) => {
+                setName(e.target.value);
+                setError(null);
+              }}
+            />
+          )}
+        </Field>
+      </form>
+      {hosts.length ? (
+        <div className="sv-rename-warn" role="status">
+          <p className="tone-warn">This server is an edge that zones route to. Renaming it changes its edge host name:</p>
+          <ul>
+            {hosts.map((h) => (
+              <li key={h.domain}>
+                <span className="mono">{h.from || "no host name"}</span> → <span className="mono">{h.to || "no host name"}</span>
+                <span className="muted small"> · {h.managed ? "Eridian updates the DNS record" : "update the DNS record yourself"}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">Lookups redirect clients to the new name from their next snapshot; certificates must cover it.</p>
+        </div>
+      ) : null}
+      {error && !nameError ? <InlineError error={error} /> : null}
+    </Dialog>
+  );
+}
 type Run = (what: string, fn: () => Promise<unknown>) => Promise<void>;
 
 /** Reviews one state change: what it does, what it touches, an audited reason. */

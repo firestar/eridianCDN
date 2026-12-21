@@ -34,6 +34,7 @@ export const Schemas = {
   nodeAssignment: "eridian.node_assignment/v1",
   nodeMaintenance: "eridian.node_maintenance/v1",
   nodeDelivery: "eridian.node_delivery/v1",
+  nodeRename: "eridian.node_rename/v1",
   nodeHealth: "eridian.node_health/v1",
   remoteEnrollment: "eridian.remote_enrollment/v1",
   remoteEnrollmentRequest: "eridian.remote_enrollment_request/v1",
