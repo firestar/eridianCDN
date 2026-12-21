@@ -60,12 +60,12 @@ func (h *HandlerController) Call(ctx context.Context, r Request, out any) error 
 		}
 	}
 	var body io.Reader = http.NoBody
-	if r.Body != nil {
-		b, err := json.Marshal(r.Body)
-		if err != nil {
-			return apiv1.Wrap(apiv1.CodeInternal, err, "encode request")
-		}
-		body = bytes.NewReader(b)
+	enc, ctype, err := r.encode()
+	if err != nil {
+		return err
+	}
+	if enc != nil {
+		body = enc
 	}
 	u := url.URL{Path: r.Path, RawQuery: r.Query.Encode()}
 	if dec, err := url.PathUnescape(r.Path); err == nil {
@@ -81,8 +81,9 @@ func (h *HandlerController) Call(ctx context.Context, r Request, out any) error 
 	if req.RemoteAddr == "" {
 		req.RemoteAddr = "in-process:0"
 	}
-	if r.Body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	r.addHeaders(req)
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
 	}
 	if r.IfMatch != "" {
 		req.Header.Set("If-Match", r.IfMatch)

@@ -291,6 +291,10 @@ type ControlResponse struct {
 	// addresses (ST5 follow-up); only to agents advertising
 	// CapabilityListenProbe.
 	ListenProbes []ListenProbeRequest `json:"listen_probes,omitempty"`
+	// ShareFileOps are share file uploads and deletes (contract v45) this
+	// member executes; only to agents advertising CapabilityShareFiles.
+	// Each stays until the agent claims it (content fetch or result).
+	ShareFileOps []ShareFileOp `json:"share_file_ops,omitempty"`
 }
 
 // Validate checks ControlResponse invariants.
@@ -324,6 +328,9 @@ func (c *ControlResponse) Validate() error {
 		if err := validateListenProbes(c.ListenProbes); err != nil {
 			return err
 		}
+	}
+	if err := validateShareFileOps(c.ShareFileOps); err != nil {
+		return err
 	}
 	return nil
 }

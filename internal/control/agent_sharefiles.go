@@ -1,0 +1,147 @@
+package control
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"time"
+
+	apiv1 "eridian/api/v1"
+)
+
+// Node side of share file operations (contract v45): the control response
+// lists them; each runs once in the background: an upload pulls its bytes
+// from the controller's node listener (over the same transport as the
+// control stream, so controller-dialed nodes use the controller's
+// connections) and hands them to ShareFileOps, which writes and verifies;
+// the outcome is posted back.
+
+// ShareFileHandler executes one share file operation. For uploads body
+// streams exactly op.Size bytes and sha returns the controller's SHA-256
+// (hex) once body hit EOF ("" if the stream broke); for deletes both are
+// nil. It returns the outcome (ID and schema are filled in by the agent).
+type ShareFileHandler func(ctx context.Context, op apiv1.ShareFileOp, body io.Reader, sha func() string) apiv1.ShareFileOpResult
+
+// fileOpIdle aborts a content stream that delivers nothing for this long.
+var fileOpIdle = time.Minute
+
+// runShareFileOps starts the operations not seen before.
+func (a *Agent) runShareFileOps(ctx context.Context, ops []apiv1.ShareFileOp) {
+	if a.ShareFileOps == nil || len(ops) == 0 {
+		return
+	}
+	a.mu.Lock()
+	if a.fileOpsSeen == nil {
+		a.fileOpsSeen = map[string]time.Time{}
+	}
+	now := a.now()
+	for id, at := range a.fileOpsSeen {
+		if now.Sub(at) > time.Hour {
+			delete(a.fileOpsSeen, id)
+		}
+	}
+	var start []apiv1.ShareFileOp
+	for _, op := range ops {
+		if _, ok := a.fileOpsSeen[op.ID]; ok {
+			continue
+		}
+		a.fileOpsSeen[op.ID] = now
+		start = append(start, op)
+	}
+	run := a.runCtx
+	a.mu.Unlock()
+	// The exchange's context ends with the exchange; operations run on
+	// Run's (or, outside Run, detached from the exchange).
+	if run == nil {
+		run = context.WithoutCancel(ctx)
+	}
+	for _, op := range start {
+		go a.runShareFileOp(run, op)
+	}
+}
+
+func (a *Agent) runShareFileOp(ctx context.Context, op apiv1.ShareFileOp) {
+	log := a.Logger.With("op", op.ID, "share", op.ShareID, "path", op.Path, "kind", op.Kind)
+	var res apiv1.ShareFileOpResult
+	if op.Kind == apiv1.ShareFileOpUpload {
+		res = a.uploadShareFile(ctx, op)
+	} else {
+		res = a.ShareFileOps(ctx, op, nil, nil)
+	}
+	res.Schema, res.ID = apiv1.SchemaShareFileOpResult, op.ID
+	res.Message = cleanText(res.Message)
+	if len(res.Message) > 1024 {
+		res.Message = res.Message[:1024]
+	}
+	if res.Code != "" {
+		log.Warn("share file operation failed", "code", res.Code, "message", res.Message)
+	} else {
+		log.Info("share file operation done", "size", res.Size, "sha256", res.SHA256)
+	}
+	if err := a.post(ctx, apiv1.ShareFileOpResultPath(op.ID), res, nil, ""); err != nil {
+		log.Warn("could not report the share file operation", "err", err)
+	}
+}
+
+// uploadShareFile fetches the content and runs the handler on it.
+func (a *Agent) uploadShareFile(ctx context.Context, op apiv1.ShareFileOp) apiv1.ShareFileOpResult {
+	fail := func(err error) apiv1.ShareFileOpResult {
+		return apiv1.ShareFileOpResult{Code: apiv1.CodeOf(err), Message: err.Error()}
+	}
+	u, err := a.nodeURL(apiv1.ShareFileOpContentPath(op.ID))
+	if err != nil {
+		return fail(err)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(rctx, http.MethodGet, u, nil)
+	if err != nil {
+		return fail(err)
+	}
+	res, err := (&http.Client{Transport: a.transport()}).Do(req)
+	if err != nil {
+		return fail(apiv1.Wrap(apiv1.CodeUnavailable, err, "fetch upload from the controller"))
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		return fail(apiv1.Errorf(apiv1.CodeUnavailable, "controller answered HTTP %d fetching the upload: %s", res.StatusCode, cleanText(string(b))))
+	}
+	body := &idleReader{r: res.Body, cancel: cancel, idle: fileOpIdle}
+	body.arm()
+	defer body.stop()
+	sha := func() string {
+		if !body.eof {
+			return ""
+		}
+		return res.Trailer.Get(apiv1.HeaderShareFileSHA256)
+	}
+	return a.ShareFileOps(ctx, op, body, sha)
+}
+
+// idleReader cancels the request when no bytes arrive for idle.
+type idleReader struct {
+	r      io.Reader
+	cancel context.CancelFunc
+	idle   time.Duration
+	t      *time.Timer
+	eof    bool
+}
+
+func (r *idleReader) arm() { r.t = time.AfterFunc(r.idle, r.cancel) }
+func (r *idleReader) stop() {
+	if r.t != nil {
+		r.t.Stop()
+	}
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.t.Reset(r.idle)
+	}
+	if err == io.EOF {
+		r.eof = true
+	}
+	return n, err
+}

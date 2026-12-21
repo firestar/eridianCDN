@@ -118,6 +118,8 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 	})))
 	// Stored origin credentials for edges (card ST3).
 	s.nodeOriginRoutes(mux, na, from)
+	// Share file uploads and deletes (contract v45).
+	s.nodeShareFileRoutes(mux, na, from)
 }
 
 // ResolvePeerAddress fills in the host of a bare ":port" peer address

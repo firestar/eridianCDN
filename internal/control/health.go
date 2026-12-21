@@ -100,6 +100,7 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	ns.peerMode, ns.modeKnown = pm, true
 	ns.nodeActions = hb.HasCapability(apiv1.CapabilityNodeActions)
 	ns.listenProbe = hb.HasCapability(apiv1.CapabilityListenProbe)
+	ns.shareFiles = hb.HasCapability(apiv1.CapabilityShareFiles)
 	ns.shares = make(map[string]apiv1.ShareReport, len(hb.Shares))
 	for _, r := range hb.Shares {
 		ns.shares[r.ShareID] = r
@@ -269,10 +270,19 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		return ps
 	}
 	lprobes := probes()
+	// Share file operations (contract v45) for agents that run them.
+	fileOps := func() []apiv1.ShareFileOp {
+		if !hb.HasCapability(apiv1.CapabilityShareFiles) {
+			return nil
+		}
+		return s.fops.pending(n.ID)
+	}
+	fops := fileOps()
 	// Hold the poll only while the agent is current (snapshot and peer
-	// sets), has no probe to run and knows this boot (an agent that has
-	// not seen this controller learns of the restart at once).
-	if snap.Revision == hb.AppliedRevision && len(peers) == 0 && len(lprobes) == 0 && hb.ControllerBoot == s.boot && wait > 0 {
+	// sets), has no probe or file operation to run and knows this boot (an
+	// agent that has not seen this controller learns of the restart at
+	// once).
+	if snap.Revision == hb.AppliedRevision && len(peers) == 0 && len(lprobes) == 0 && len(fops) == 0 && hb.ControllerBoot == s.boot && wait > 0 {
 		t := time.NewTimer(wait)
 		select {
 		case <-wake:
@@ -288,12 +298,12 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		snap = s.nodes[n.ID].snap
 		peers = s.peerUpdatesLocked(snap, hb.PeerSets)
 		s.mu.Unlock()
-		lprobes = probes()
+		lprobes, fops = probes(), fileOps()
 	}
 	resp := apiv1.ControlResponse{
 		Schema: apiv1.SchemaControl, NodeID: n.ID, ControllerBoot: s.boot, Time: s.now(),
 		Revision: snap.Revision, HeartbeatSeconds: int(s.opts.Heartbeat / time.Second),
-		StaleAfterSeconds: int(s.opts.StaleAfter / time.Second), PeerSets: peers, ListenProbes: lprobes,
+		StaleAfterSeconds: int(s.opts.StaleAfter / time.Second), PeerSets: peers, ListenProbes: lprobes, ShareFileOps: fops,
 	}
 	if resp.HeartbeatSeconds < 1 {
 		resp.HeartbeatSeconds = 1

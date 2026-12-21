@@ -36,6 +36,12 @@ type Options struct {
 	// console stalled transfers; telemetry.Service.ShareMovedAt). nil:
 	// stalled counts are left out.
 	MovedAt func(nodeID, shareID string) (time.Time, bool)
+	// FileOps runs share file uploads and deletes on members (contract
+	// v45, control.Service). nil: the file routes answer unavailable.
+	FileOps FileOps
+	// UploadLimit is the live cluster setting shares.upload_max_bytes
+	// (nil or <= 0: apiv1.DefaultShareUploadMaxBytes).
+	UploadLimit func() int64
 }
 
 // Service manages shares and memberships on the controller. Every write is

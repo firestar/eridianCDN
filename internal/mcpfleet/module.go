@@ -82,6 +82,7 @@ func Module(o Options) mcpserver.Module {
 		m.nodeRename(r)           // card W4
 		m.shareLifecycle(r)       // card W4
 		m.notifications(r)        // card W4
+		m.shareFiles(r)           // contract v45
 	}
 }
 
@@ -103,8 +104,8 @@ var ToolNames = append([]string{
 	"eridian_fleet_health", "eridian_node_actions", "eridian_config_retry_reachable", "eridian_events",
 	"eridian_fleet_action",
 	"eridian_settings_get", "eridian_settings_validate", "eridian_settings_set", "eridian_settings_history", "eridian_settings_rollback",
-}, append(append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness"),
-	W4ToolNames...)...)
+}, append(append(append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness"),
+	W4ToolNames...), ShareFileToolNames...)...)
 
 // W4ToolNames are the tools added by card W4 outside resources(), in
 // registration order.

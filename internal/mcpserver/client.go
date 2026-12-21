@@ -44,6 +44,12 @@ type Request struct {
 	Anonymous bool
 	// IfMatch sets the If-Match header (optimistic concurrency writes).
 	IfMatch string
+	// Raw, when set instead of Body, is sent as is (application/octet-stream
+	// with Content-Length; share file uploads, contract v45).
+	Raw []byte
+	// Header adds request headers (If-None-Match, X-Eridian-*); it never
+	// overrides Authorization, Content-Type or If-Match.
+	Header http.Header
 }
 
 // Endpoint describes where a Controller sends requests. It never holds
@@ -224,21 +230,18 @@ func (c *Client) Call(ctx context.Context, r Request, out any) error {
 	u.Path, _ = url.PathUnescape(raw) // checkPath proved it unescapes
 	u.RawPath = raw
 	u.RawQuery = r.Query.Encode()
-	var body io.Reader
-	if r.Body != nil {
-		b, err := json.Marshal(r.Body)
-		if err != nil {
-			return apiv1.Wrap(apiv1.CodeInternal, err, "encode request")
-		}
-		body = bytes.NewReader(b)
+	body, ctype, err := r.encode()
+	if err != nil {
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return apiv1.Wrap(apiv1.CodeInternal, err, "build request")
 	}
+	r.addHeaders(req)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
 	}
 	if r.IfMatch != "" {
 		req.Header.Set("If-Match", r.IfMatch)
@@ -375,3 +378,32 @@ func Get(ctx context.Context, c Controller, p string, q url.Values, out any) err
 
 // String describes the client without the credential.
 func (c *Client) String() string { return fmt.Sprintf("eridian controller %s", c.endpoint.URL) }
+
+// encode returns the request body and its content type (nil, "": none).
+func (r Request) encode() (io.Reader, string, error) {
+	switch {
+	case r.Raw != nil:
+		return bytes.NewReader(r.Raw), "application/octet-stream", nil
+	case r.Body != nil:
+		b, err := json.Marshal(r.Body)
+		if err != nil {
+			return nil, "", apiv1.Wrap(apiv1.CodeInternal, err, "encode request")
+		}
+		return bytes.NewReader(b), "application/json", nil
+	}
+	return nil, "", nil
+}
+
+// addHeaders copies r.Header onto req (the caller sets the protected
+// headers afterwards, so these never override them).
+func (r Request) addHeaders(req *http.Request) {
+	for k, vs := range r.Header {
+		switch http.CanonicalHeaderKey(k) {
+		case "Authorization", "Content-Type", "If-Match", "Content-Length", "Host", "Cookie":
+			continue
+		}
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+}
