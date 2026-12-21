@@ -16,6 +16,20 @@
   Settings > Cloud provisioning, not to a configuration file.
 - Windows images stay unavailable until the Windows MSI is published.
 
+## Every region by default
+
+- AWS, Azure and GCP accounts now see every region, location or zone the
+  provider offers. AWS opt-in regions that are not enabled in your AWS account
+  still show as unavailable.
+- The add-account forms no longer ask for regions, locations or zones. A list
+  saved inside an existing credential is ignored, so you never need to
+  re-enter keys to change it.
+- The only limit is the account's optional Allowed regions setting, which you
+  can edit at any time without touching the keys.
+- On upgrade, an Allowed regions list that an earlier version copied from the
+  credential, and that nobody changed since, is cleared once (audited as
+  `cloud_account.legacy_regions_released`). Lists you set yourself are kept.
+
 ## Packages
 
 - Linux amd64 / arm64: `.deb`, `.rpm` and `.tar.gz`.
