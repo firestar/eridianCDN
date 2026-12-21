@@ -59,7 +59,6 @@
     {"file": "eridian-1.1.0-1.aarch64.rpm", "platform": "rpm", "arch": "aarch64", "size_bytes": 10820453, "sha256": "27d3468a2b3132da5b70a45b320a3fe198bdd2870e236fafa4d3eb0cb30adae5"},
     {"file": "eridian-1.1.0-linux-amd64.tar.gz", "platform": "linux", "arch": "amd64", "size_bytes": 11800206, "sha256": "e36cbc7f5e58e5186edf0349643f492d0b6575001acb015f3e3d124d183ec9dc"},
     {"file": "eridian-1.1.0-linux-arm64.tar.gz", "platform": "linux", "arch": "arm64", "size_bytes": 10814875, "sha256": "ef504a8c6ae3d661df20c396dd05a7e4517f160c93c7bcb2d14fa075c39ad7c9"},
-    {"file": "Eridian-Node-1.1.0-x64.msi", "platform": "windows", "arch": "x64", "size_bytes": "TBD", "sha256": "TBD"},
     {"file": "eridian-1.1.0-windows-amd64.zip", "platform": "windows", "arch": "amd64", "size_bytes": 12068396, "sha256": "a343b09e0979ffde95d24b3d4f3274bd1c89a7c2811d222cc3410aa882210fbb"}
   ]
 }
@@ -78,7 +77,7 @@
     <button type="button" role="tab" id="tab-deb" data-os="deb" aria-controls="deb" aria-selected="true">Debian / Ubuntu<small>.deb</small></button>
     <button type="button" role="tab" id="tab-rpm" data-os="rpm" aria-controls="rpm" aria-selected="false" tabindex="-1">RHEL / Fedora family<small>.rpm</small></button>
     <button type="button" role="tab" id="tab-linux" data-os="linux" aria-controls="linux" aria-selected="false" tabindex="-1">Other Linux<small>.tar.gz</small></button>
-    <button type="button" role="tab" id="tab-windows" data-os="windows" aria-controls="windows" aria-selected="false" tabindex="-1">Windows<small>.msi and .zip</small></button>
+    <button type="button" role="tab" id="tab-windows" data-os="windows" aria-controls="windows" aria-selected="false" tabindex="-1">Windows<small>.zip</small></button>
   </div>
 
   <!-- Debian / Ubuntu -->
@@ -223,37 +222,35 @@ eridian config validate --config eridian.json</code></pre></div></li>
   <div class="panel" role="tabpanel" id="windows" aria-labelledby="tab-windows" tabindex="0">
     <h3>Windows (x64)</h3>
     <div class="note" id="windows-controller">
-      <p><strong>The controller is not packaged for Windows.</strong> The Windows installer sets up a server node only (agent, lookup and edge roles). Run the control plane on a Linux host, then enroll Windows servers into it.</p>
+      <p><strong>The controller is not packaged for Windows.</strong> On Windows, Eridian runs as a server node only (agent, lookup and edge roles). Run the control plane on a Linux host, then enroll Windows servers into it.</p>
     </div>
     <div class="table-wrap"><table class="stack">
       <thead><tr><th>File</th><th>Contents</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
-        <tr data-file="Eridian-Node-1.1.0-x64.msi"><td class="file" data-th="File"><a href="1.1.0/Eridian-Node-1.1.0-x64.msi" download>Eridian-Node-1.1.0-x64.msi</a></td><td data-th="Contents">Server node installer and Windows service</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.0/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.0/Eridian-Node-1.1.0-x64.msi.sig">.sig</a></td></tr>
-        <tr data-file="eridian-1.1.0-windows-amd64.zip"><td class="file" data-th="File"><a href="1.1.0/eridian-1.1.0-windows-amd64.zip" download>eridian-1.1.0-windows-amd64.zip</a></td><td data-th="Contents">Command line only</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.0/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.0/eridian-1.1.0-windows-amd64.zip.sig">.sig</a></td></tr>
+        <tr data-file="eridian-1.1.0-windows-amd64.zip"><td class="file" data-th="File"><a href="1.1.0/eridian-1.1.0-windows-amd64.zip" download>eridian-1.1.0-windows-amd64.zip</a></td><td data-th="Contents"><code>eridian.exe</code>: server node, Windows service and command line</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.0/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.0/eridian-1.1.0-windows-amd64.zip.sig">.sig</a></td></tr>
       </tbody>
     </table></div>
     <div class="paths">
       <div class="path node">
-        <h3>Server node (MSI)</h3>
-        <p class="muted small">Open the MSI for a wizard that asks for the roles, the controller address and an invitation token. Or install unattended from PowerShell as Administrator:</p>
+        <h3>Server node (zip)</h3>
+        <p class="muted small">In PowerShell as Administrator. Create an invitation in the console first; it gives you the token. The Windows MSI installer will return in a later release.</p>
         <ol>
-          <li><p>Install as an agent without starting the service.</p>
-            <div class="cmd"><pre><code>msiexec /i Eridian-Node-1.1.0-x64.msi /qn /l*v install.log ROLES=agent CONTROLLER_URL=https://&lt;controller&gt;:7404 START_SERVICE=0</code></pre></div></li>
+          <li><p>Unpack the program into Program Files.</p>
+            <div class="cmd"><pre><code>Expand-Archive .\eridian-1.1.0-windows-amd64.zip -DestinationPath 'C:\Program Files\Eridian'</code></pre></div></li>
+          <li><p>Write the node configuration and point it at the control plane.</p>
+            <div class="cmd"><pre><code>&amp; 'C:\Program Files\Eridian\eridian.exe' configure --roles agent --controller-url https://&lt;controller&gt;:7404</code></pre></div></li>
           <li><p>Enroll with the invitation token.</p>
             <div class="cmd"><pre><code>$env:ERIDIAN_ENROLL_TOKEN='&lt;invitation token&gt;'; &amp; 'C:\Program Files\Eridian\eridian.exe' enroll; Remove-Item Env:ERIDIAN_ENROLL_TOKEN</code></pre></div></li>
-          <li><p>Start the service. The node collects its certificate once you approve it in the console.</p>
-            <div class="cmd"><pre><code>&amp; 'C:\Program Files\Eridian\eridian.exe' service start</code></pre></div></li>
+          <li><p>Register and start the Windows service. The node collects its certificate once you approve it in the console.</p>
+            <div class="cmd"><pre><code>&amp; 'C:\Program Files\Eridian\eridian.exe' service install --start</code></pre></div></li>
         </ol>
-        <p class="small muted">To do it in one step, keep the token in a file and pass it to the installer:</p>
-        <div class="cmd"><pre><code>msiexec /i Eridian-Node-1.1.0-x64.msi /qn /l*v install.log ROLES=agent,edge ^
-  CONTROLLER_URL=https://&lt;controller&gt;:7404 ENROLL_TOKEN_FILE=C:\temp\invite.txt</code></pre></div>
-        <p class="small muted">The installer registers the Windows service <code>EridianNode</code>. Configuration is in <code>%ProgramData%\Eridian\eridian.json</code> and the log in <code>%ProgramData%\Eridian\logs\eridian.log</code>.</p>
+        <p class="small muted"><code>--roles</code> takes a comma list of <code>agent</code>, <code>lookup</code> and <code>edge</code>. The service is <code>EridianNode</code>; configuration is in <code>%ProgramData%\Eridian\eridian.json</code> and the log in <code>%ProgramData%\Eridian\logs\eridian.log</code>.</p>
       </div>
       <div class="path">
-        <h3>Command line (zip)</h3>
-        <p class="muted small">The <code>eridian.exe</code> program without the installer or the service.</p>
+        <h3>Command line only</h3>
+        <p class="muted small">The same <code>eridian.exe</code>, without the service.</p>
         <ol>
-          <li><p>Unpack the archive in PowerShell.</p>
+          <li><p>Unpack the archive.</p>
             <div class="cmd"><pre><code>Expand-Archive .\eridian-1.1.0-windows-amd64.zip -DestinationPath .\eridian</code></pre></div></li>
           <li><p>Check that it runs.</p>
             <div class="cmd"><pre><code>.\eridian\eridian.exe version</code></pre></div></li>
@@ -272,7 +269,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
       <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.0/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
       <p class="small muted" style="margin-top:10px">Each file you downloaded must be reported as <code>OK</code>. On Windows, print the digest and compare it with the line in SHA256SUMS:</p>
-      <div class="cmd"><pre><code>(Get-FileHash .\Eridian-Node-1.1.0-x64.msi -Algorithm SHA256).Hash.ToLower()</code></pre></div>
+      <div class="cmd"><pre><code>(Get-FileHash .\eridian-1.1.0-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()</code></pre></div>
     </div>
     <div>
       <h3>Signatures</h3>
@@ -301,7 +298,7 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
     <div>
       <ul class="req">
         <li><strong>Control plane:</strong> Linux on x86-64 or ARM64. The <code>.deb</code> and <code>.rpm</code> packages need systemd.</li>
-        <li><strong>Server nodes:</strong> Linux on x86-64 or ARM64, or Windows x64 through the MSI.</li>
+        <li><strong>Server nodes:</strong> Linux on x86-64 or ARM64, or Windows x64 (Windows service from the zip).</li>
         <li><strong>Not needed:</strong> Docker, a Node runtime, an external database or a message broker.</li>
         <li><strong>Disk:</strong> room for your shares and their retained versions, plus 256 MiB that replication always leaves free.</li>
         <li><strong>Privileges:</strong> the Linux service runs as the <code>eridian</code> user and binds no privileged ports.</li>

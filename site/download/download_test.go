@@ -107,7 +107,7 @@ func TestFilesSignedAndDigested(t *testing.T) {
 	if d.Version != version || d.Base != absBase {
 		t.Errorf("release-data version/base = %q %q", d.Version, d.Base)
 	}
-	if len(d.Files) < 8 {
+	if len(d.Files) < 7 { // 2 deb, 2 rpm, 2 tar.gz, windows zip (the MSI only when built)
 		t.Fatalf("only %d files in release-data", len(d.Files))
 	}
 	linked := map[string]bool{}
@@ -161,7 +161,7 @@ func TestFilesSignedAndDigested(t *testing.T) {
 			t.Errorf("no link to %s", want)
 		}
 	}
-	for _, f := range []string{"eridian_1.1.0_amd64.deb", "eridian_1.1.0_arm64.deb", "Eridian-Node-1.1.0-x64.msi", "eridian-1.1.0-windows-amd64.zip"} {
+	for _, f := range []string{"eridian_1.1.0_amd64.deb", "eridian_1.1.0_arm64.deb", "eridian-1.1.0-windows-amd64.zip"} {
 		if !inData[f] {
 			t.Errorf("release-data lacks %s", f)
 		}
