@@ -314,6 +314,7 @@ func TestInternalServersStayOutOfPublicDNS(t *testing.T) {
 		}
 	}
 }
+
 // TestConflictAdoptAndOff: records with other values Eridian did not
 // write are conflicts (alert, left alone) until the operator adopts one
 // record or the zone adopts all; equal values are adopted silently. DNS
