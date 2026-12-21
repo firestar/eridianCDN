@@ -162,3 +162,63 @@ func (a *azureDNS) Remove(ctx context.Context, z zoneRef, name string, values []
 	}
 	return a.put(ctx, z, name, rest, ttl)
 }
+
+// azAddrSet is an A or AAAA record set.
+type azAddrSet struct {
+	Properties struct {
+		TTL         int               `json:"TTL"`
+		ARecords    []azAddr          `json:"ARecords,omitempty"`
+		AAAARecords []azAddr          `json:"AAAARecords,omitempty"`
+		Metadata    map[string]string `json:"metadata,omitempty"`
+	} `json:"properties"`
+}
+
+type azAddr struct {
+	IPv4 string `json:"ipv4Address,omitempty"`
+	IPv6 string `json:"ipv6Address,omitempty"`
+}
+
+func (a *azureDNS) typeURL(z zoneRef, name, typ string) string {
+	return a.zonePath(z.Name) + "/" + typ + "/" + url.PathEscape(relName(name, z.Name))
+}
+
+// Records returns the addresses of name's typ record set.
+func (a *azureDNS) Records(ctx context.Context, z zoneRef, name, typ string) ([]string, error) {
+	var s azAddrSet
+	if err := a.do(ctx, http.MethodGet, a.typeURL(z, name, typ), nil, &s); err != nil {
+		if statusOf(err) == 404 {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []string
+	for _, r := range s.Properties.ARecords {
+		out = append(out, r.IPv4)
+	}
+	for _, r := range s.Properties.AAAARecords {
+		out = append(out, r.IPv6)
+	}
+	return out, nil
+}
+
+// SetRecords PUTs name's typ record set with values (metadata
+// eridian=managed), or deletes it when values is empty.
+func (a *azureDNS) SetRecords(ctx context.Context, z zoneRef, name, typ string, values []string, ttl int) error {
+	if len(values) == 0 {
+		if err := a.do(ctx, http.MethodDelete, a.typeURL(z, name, typ), nil, nil); err != nil && statusOf(err) != 404 {
+			return err
+		}
+		return nil
+	}
+	var s azAddrSet
+	s.Properties.TTL = ttl
+	s.Properties.Metadata = map[string]string{"eridian": "managed"}
+	for _, v := range values {
+		if typ == "AAAA" {
+			s.Properties.AAAARecords = append(s.Properties.AAAARecords, azAddr{IPv6: v})
+		} else {
+			s.Properties.ARecords = append(s.Properties.ARecords, azAddr{IPv4: v})
+		}
+	}
+	return a.do(ctx, http.MethodPut, a.typeURL(z, name, typ), s, nil)
+}

@@ -61,6 +61,19 @@ type zoneAPI interface {
 	Remove(ctx context.Context, z zoneRef, name string, values []string) error
 }
 
+// addressAPI reads and replaces whole address record sets (A, AAAA) in
+// one provider account (managed zone DNS records, v41). Records returns
+// the values of name's typ set (none when it does not exist); SetRecords
+// replaces the set with values (empty: delete the set).
+type addressAPI interface {
+	Records(ctx context.Context, z zoneRef, name, typ string) ([]string, error)
+	SetRecords(ctx context.Context, z zoneRef, name, typ string, values []string, ttl int) error
+}
+
+// managedComment marks records Eridian created where the provider keeps
+// a comment (Cloudflare) or a change comment (Route 53).
+const managedComment = "eridian-managed"
+
 // env is what adapters share.
 type env struct {
 	hc   *http.Client

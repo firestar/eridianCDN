@@ -159,19 +159,49 @@ type gRRSet struct {
 }
 
 func (g *googleDNS) current(ctx context.Context, z zoneRef, name string) (*gRRSet, error) {
+	return g.currentType(ctx, z, name, "TXT")
+}
+
+func (g *googleDNS) currentType(ctx context.Context, z zoneRef, name, typ string) (*gRRSet, error) {
 	var out struct {
 		RRSets []gRRSet `json:"rrsets"`
 	}
-	q := url.Values{"name": {fqdn(name)}, "type": {"TXT"}}
+	q := url.Values{"name": {fqdn(name)}, "type": {typ}}
 	if err := g.do(ctx, http.MethodGet, "/managedZones/"+url.PathEscape(z.ID)+"/rrsets?"+q.Encode(), nil, &out); err != nil {
 		return nil, err
 	}
 	for _, s := range out.RRSets {
-		if strings.EqualFold(s.Name, fqdn(name)) && s.Type == "TXT" {
+		if strings.EqualFold(s.Name, fqdn(name)) && s.Type == typ {
 			return &s, nil
 		}
 	}
 	return nil, nil
+}
+
+// Records returns the values of name's typ record set.
+func (g *googleDNS) Records(ctx context.Context, z zoneRef, name, typ string) ([]string, error) {
+	cur, err := g.currentType(ctx, z, name, typ)
+	if err != nil || cur == nil {
+		return nil, err
+	}
+	return cur.RRDatas, nil
+}
+
+// SetRecords replaces name's typ record set in one change (deletion of
+// the current set, addition of values; none when values is empty).
+func (g *googleDNS) SetRecords(ctx context.Context, z zoneRef, name, typ string, values []string, ttl int) error {
+	cur, err := g.currentType(ctx, z, name, typ)
+	if err != nil {
+		return err
+	}
+	var add *gRRSet
+	if len(values) > 0 {
+		add = &gRRSet{Name: fqdn(name), Type: typ, TTL: ttl, RRDatas: values}
+	}
+	if cur == nil && add == nil {
+		return nil
+	}
+	return g.change(ctx, z, cur, add)
 }
 
 func (g *googleDNS) change(ctx context.Context, z zoneRef, del *gRRSet, add *gRRSet) error {
