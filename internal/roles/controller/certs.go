@@ -15,6 +15,10 @@ import (
 	"eridian/internal/enroll"
 )
 
+// caWait bounds how long certificate key decryption waits for the cluster
+// CA at startup.
+const caWait = 30 * time.Second
+
 // CertOptions wires the certificate service (card 27): writes rebuild
 // snapshots, private keys are encrypted with a key derived from the
 // cluster CA, issuance waits for edges to acknowledge challenges, and
@@ -25,6 +29,14 @@ func CertOptions(cfg *config.Config, ctl *control.Service, en *enroll.Service, l
 	lg := log.With("component", "certificates")
 	opts := certs.Options{Logger: lg, Changed: ctl.Notify, Acks: ctl,
 		Key: func() ([]byte, error) {
+			// The first snapshot is built while the cluster CA may still be
+			// loading. Wait for it (bounded) rather than building edge
+			// snapshots without their certificates: edges would drop them
+			// and refuse every TLS handshake until the next rebuild.
+			select {
+			case <-en.Ready():
+			case <-time.After(caWait):
+			}
 			ca, err := en.CA()
 			if err != nil {
 				return nil, err

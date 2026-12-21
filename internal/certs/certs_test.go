@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +272,33 @@ func TestImportedVersionsAndRollback(t *testing.T) {
 	f.st.View(f.ctx, func(r *store.ReadTx) error { d, err = other.ReadDelivery(r); return err })
 	if certs, _ := d.For([]apiv1.NodeService{{Domains: sv.Domains, TLS: sv.TLS}}); len(certs) != 0 {
 		t.Fatal("key opened with the wrong encryption key")
+	}
+
+	// A key that cannot be opened yet because the controller is still
+	// starting (the CA loads after the store) is left out of this build,
+	// and a rebuild is scheduled so edges get the certificate shortly after
+	// instead of at the next unrelated change (1.1.6 restart outage).
+	defer func(d time.Duration) { deliveryRetry = d }(deliveryRetry)
+	deliveryRetry = 20 * time.Millisecond
+	var calls, notes atomic.Int32
+	starting := New(auth.Static(f.st), Options{Changed: func() { notes.Add(1) }, Key: func() ([]byte, error) {
+		if calls.Add(1) == 1 {
+			return nil, apiv1.NewError(apiv1.CodeUnavailable, "controller is starting")
+		}
+		return testKey, nil
+	}})
+	f.st.View(f.ctx, func(r *store.ReadTx) error { d, err = starting.ReadDelivery(r); return err })
+	if certs, _ := d.For([]apiv1.NodeService{{Domains: sv.Domains, TLS: sv.TLS}}); len(certs) != 0 {
+		t.Fatal("delivered without a key")
+	}
+	for end := time.Now().Add(2 * time.Second); notes.Load() == 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	}
+	if notes.Load() != 1 {
+		t.Fatalf("rebuilds scheduled: %d", notes.Load())
+	}
+	f.st.View(f.ctx, func(r *store.ReadTx) error { d, err = starting.ReadDelivery(r); return err })
+	if certs, _ := d.For([]apiv1.NodeService{{Domains: sv.Domains, TLS: sv.TLS}}); len(certs) != 1 {
+		t.Fatalf("rebuild after the CA loaded still lacks the certificate: %v", certs)
 	}
 }
 

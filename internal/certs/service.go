@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -80,14 +81,33 @@ type Options struct {
 // issuance and renewal, and the TLS material delivered in snapshots. It
 // implements lifecycle.Service ("controller.certificates").
 type Service struct {
-	src  auth.StoreSource
-	opts Options
-	log  *slog.Logger
-	seal *sealer
-	kick chan struct{}
+	src    auth.StoreSource
+	opts   Options
+	log    *slog.Logger
+	seal   *sealer
+	kick   chan struct{}
 	mu     sync.Mutex
 	keys   map[string]string // decrypted key PEM by record ID + fingerprint
 	dnsSvc DNS
+	// retrying is set while a delivery rebuild is scheduled.
+	retrying atomic.Bool
+}
+
+// deliveryRetry is the delay before snapshots are built again after a
+// certificate key could not be opened for a transient reason (a variable
+// for tests).
+var deliveryRetry = 5 * time.Second
+
+// retryDelivery schedules one snapshot rebuild (Options.Changed) after
+// deliveryRetry; repeated calls before it runs share it.
+func (s *Service) retryDelivery() {
+	if s.opts.Changed == nil || !s.retrying.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(deliveryRetry, func() {
+		s.retrying.Store(false)
+		s.opts.Changed()
+	})
 }
 
 // New returns a Service over src.
@@ -716,6 +736,12 @@ func (s *Service) ReadDelivery(r *store.ReadTx) (*Delivery, error) {
 		key, err := s.openKey(kr.ID, rec)
 		if err != nil {
 			s.log.Error("certificate key cannot be decrypted; not delivered", "certificate", c.ID, "err", err)
+			if apiv1.CodeOf(err) == apiv1.CodeUnavailable {
+				// Transient (the CA is still loading): build again shortly so
+				// edges do not stay without the certificate until the next
+				// unrelated change.
+				s.retryDelivery()
+			}
 			return nil
 		}
 		d.certs[c.ID] = apiv1.NodeCertificate{CertificateID: c.ID, Version: c.Current.Version, Fingerprint: c.Current.Fingerprint,
