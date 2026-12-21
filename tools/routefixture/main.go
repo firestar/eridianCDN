@@ -22,6 +22,12 @@
 //
 //	go run ./tools/routefixture -dir .fixture/route -proxy -dns
 //
+// With -cachesync the proxy service syncs its cache between edges (v42):
+// an extra edge without the agent role shows the draft preview warning and
+// a background loop fills and reads objects so the sync counters move.
+//
+//	go run ./tools/routefixture -dir .fixture/route -cachesync
+//
 // It prints the console URL and owner credentials, then runs until killed.
 package main
 
@@ -40,6 +46,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -56,14 +63,15 @@ import (
 )
 
 var (
-	dir      = flag.String("dir", ".fixture/route", "fixture directory (wiped first)")
-	host     = flag.String("host", "127.0.0.1", "listen host for every listener")
-	base     = flag.Int("port", 7490, "first port; the fixture uses 16 consecutive ports")
-	email    = flag.String("email", "owner@route.test", "owner email")
-	password = flag.String("password", "route-fixture-password", "owner password (fixture only)")
-	publish  = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
-	proxy    = flag.Bool("proxy", false, "also run a local HTTP origin and publish proxy service \"media\" (media.route.test, edge cache 60s) to SFO and LAX; allows 127.0.0.0/8 origins")
-	dnsFlag  = flag.Bool("dns", false, "also manage zone DNS records through a mock DNS provider (zone route.test; implies -publish): node public addresses, two DNS providers and one conflicting record")
+	dir       = flag.String("dir", ".fixture/route", "fixture directory (wiped first)")
+	host      = flag.String("host", "127.0.0.1", "listen host for every listener")
+	base      = flag.Int("port", 7490, "first port; the fixture uses 16 consecutive ports")
+	email     = flag.String("email", "owner@route.test", "owner email")
+	password  = flag.String("password", "route-fixture-password", "owner password (fixture only)")
+	publish   = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
+	proxy     = flag.Bool("proxy", false, "also run a local HTTP origin and publish proxy service \"media\" (media.route.test, edge cache 60s) to SFO and LAX; allows 127.0.0.0/8 origins")
+	dnsFlag   = flag.Bool("dns", false, "also manage zone DNS records through a mock DNS provider (zone route.test; implies -publish): node public addresses, two DNS providers and one conflicting record")
+	cacheSync = flag.Bool("cachesync", false, "also turn cache sync (push on fill) on for the proxy service (implies -proxy), add lax-edge-02 without the agent role and keep the edges filling and reading objects so the sync counters move")
 )
 
 type node struct {
@@ -77,6 +85,9 @@ type node struct {
 
 func main() {
 	flag.Parse()
+	if *cacheSync {
+		*proxy = true
+	}
 	log.SetFlags(log.Ltime)
 	abs, err := filepath.Abs(*dir)
 	must(err)
@@ -107,17 +118,24 @@ func main() {
 		{name: "sfo-lookup-01", site: "SFO", roles: []string{"lookup"}},
 		{name: "sfo-lookup-02", site: "SFO", roles: []string{"lookup"}},
 	}
+	if *cacheSync {
+		// No agent role, so no peer listener: the draft preview warns that
+		// this edge takes no part in cache sync. Appended: the lookups keep
+		// their indexes.
+		nodes = append(nodes, &node{name: "lax-edge-02", site: "LAX", roles: []string{"edge"}, release: true})
+	}
 	listens := map[string]string{}
 	for _, n := range nodes {
 		n.data = filepath.Join(abs, n.name)
 		cfg := map[string]any{"schema": "eridian.config/v1", "roles": n.roles, "data_dir": n.data,
 			"log": map[string]string{"level": "warn"}, "controller_url": "https://" + nodeAddr, "shutdown_timeout": "5s"}
-		if n.shareRole != "" {
+		if slices.Contains(n.roles, "agent") {
 			cfg["agent"] = map[string]any{"listen": next(), "scan_interval": "10s"}
-			listens[n.name] = next()
+		}
+		listens[n.name] = next()
+		if slices.Contains(n.roles, "edge") {
 			cfg["edge"] = map[string]any{"listen": listens[n.name], "allow_origin_networks": originNets}
 		} else {
-			listens[n.name] = next()
 			cfg["lookup"] = map[string]any{"listen": listens[n.name]}
 		}
 		n.cfg = filepath.Join(abs, n.name+".json")
@@ -245,7 +263,7 @@ func main() {
 	if mock != nil {
 		for i, n := range nodes {
 			role := apiv1.ReachRoleEdgeHTTP
-			if n.shareRole == "" {
+			if !slices.Contains(n.roles, "edge") {
 				role = apiv1.ReachRoleLookupHTTP
 			}
 			must(c.do("PUT", "/api/v1/nodes/"+n.id+"/reach", apiv1.NodeReachRequest{Schema: apiv1.SchemaNodeReachRequest,
@@ -272,9 +290,14 @@ func main() {
 	if *proxy {
 		originAddr := next()
 		startOrigin(originAddr)
+		cache := &apiv1.CachePolicy{DefaultTTLSeconds: 60}
+		if *cacheSync {
+			// The origin's max-age is 60 s: sync entries with 30 s left.
+			cache.Sync = &apiv1.CacheSync{Mode: apiv1.CacheSyncPush, MinTTLSeconds: 30}
+		}
 		var sv apiv1.Service
 		c.mustDo("POST", "/api/v1/services", apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: "media", Domains: []string{"media.route.test"},
-			Listeners: []apiv1.ListenerKind{apiv1.ListenerHTTP}, Cache: &apiv1.CachePolicy{DefaultTTLSeconds: 60},
+			Listeners: []apiv1.ListenerKind{apiv1.ListenerHTTP}, Cache: cache,
 			Origin: apiv1.ServiceOrigin{Kind: apiv1.OriginProxy, Endpoints: []apiv1.OriginEndpoint{
 				{Name: "local-origin", Kind: apiv1.EndpointUpstream, URL: "http://" + originAddr}}},
 			Targets: apiv1.ServiceTargets{SiteIDs: []string{sites["SFO"].ID, sites["LAX"].ID}}}, &sv)
@@ -312,6 +335,10 @@ func main() {
 	fmt.Printf("  share web-assets: source %s (replicas fill in within ~30s)\n  logs: %s/*.log\n", src, abs)
 	if mock != nil {
 		fmt.Printf("  dns: mock provider APIs %s (zones route.test, example.net); sfo-edge-02.cdn.route.test A 198.51.100.7 is a conflict\n", mock.Endpoints().Cloudflare)
+	}
+	if *cacheSync {
+		fmt.Printf("  cache sync: media pushes fills between its edges; sfo-edge-01 and lax-edge-01 fill and read /sync/object-N.txt every few seconds\n")
+		go syncTraffic(ctx, [2]string{listens["sfo-edge-01"], listens["lax-edge-01"]})
 	}
 	<-ctx.Done()
 	wg.Wait()
@@ -436,3 +463,40 @@ type tb struct{}
 func (tb) Helper()           {}
 func (tb) Cleanup(func())    {}
 func (tb) Fatal(args ...any) { log.Fatal(args...) }
+
+// syncTraffic keeps the cache sync counters moving (-cachesync): every
+// few seconds one edge fills a new object from the origin (it announces
+// the fill to its peers) and, once the other edge pulled it, that edge
+// serves it twice from the synced entry (peer hits). The filling edge
+// alternates. sfo-edge-02 is a peer too but its delivery is held, so
+// announcements to it count as dropped.
+func syncTraffic(ctx context.Context, edges [2]string) {
+	hc := &http.Client{Timeout: 10 * time.Second}
+	get := func(addr, path string) {
+		req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+path, nil)
+		req.Host = "media.route.test"
+		res, err := hc.Do(req)
+		if err != nil {
+			return
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	wait := func(d time.Duration) bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(d):
+			return true
+		}
+	}
+	for i := 0; wait(4 * time.Second); i++ {
+		path := fmt.Sprintf("/sync/object-%04d.txt", i)
+		get(edges[i%2], path)
+		if !wait(2 * time.Second) {
+			return
+		}
+		get(edges[(i+1)%2], path)
+		get(edges[(i+1)%2], path)
+	}
+}
