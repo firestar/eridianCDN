@@ -81,7 +81,7 @@ cd .. &amp;&amp; go build -trimpath -o dist/eridian ./cmd/eridian</code></pre>
 <h2 id="install">3. Install or run</h2>
 <h3>Path A · Linux package (production)</h3>
 <p>Get the package for your distribution from the <a href="../download/index.html#packages">download page</a> and <a href="../download/index.html#verify">verify it</a>. Then, in the directory you saved it to:</p>
-<pre><code>sudo apt install ./eridian_1.1.9_amd64.deb           # or: sudo dnf install ./eridian-1.1.9-1.x86_64.rpm
+<pre><code>sudo apt install ./eridian_1.1.10_amd64.deb           # or: sudo dnf install ./eridian-1.1.10-1.x86_64.rpm
 sudo cat /var/lib/eridian/controller/bootstrap-token # one-time owner token (root only)
 eridian setup-url                                    # e.g. http://127.0.0.1:7400/</code></pre>
 <p>The package installs the <code>eridian</code> systemd service, with its configuration in <code>/etc/eridian/eridian.json</code>. The console listens on <code>127.0.0.1:7400</code>. From your workstation, run <code>ssh -L 7400:127.0.0.1:7400 user@host</code> and open <code>http://127.0.0.1:7400/</code>.</p>
