@@ -211,14 +211,18 @@ type api struct {
 	csrf string
 }
 
+// call sends body as JSON, or as is when it is []byte (file uploads).
 func (a *api) call(method, path string, body any, hdr map[string]string) (int, []byte, http.Header, error) {
 	var rd io.Reader
-	if body != nil {
+	raw, isRaw := body.([]byte)
+	if isRaw {
+		rd = bytes.NewReader(raw)
+	} else if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, a.base+path, rd)
-	if body != nil {
+	if body != nil && !isRaw {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if a.csrf != "" {
@@ -645,6 +649,35 @@ func TestInstallToDeliveryMilestone(t *testing.T) {
 	rec.step("replicated", "share %s read_write on node-a, receive_only on node-b; big.bin (%d bytes, %s) and site/index.html identical on node-b in %.1fs",
 		sh.ID, len(big), sum(big), time.Since(replStart).Seconds())
 
+	// ---- Upload through the controller (contract v45) -------------------
+	// The controller streams the file to the writing member (node-a, the
+	// only one whose role sends changes) over its control link; node-a's
+	// inventory picks it up at once and replication copies it to node-b.
+	// A delete replicates the same way.
+	note := []byte("uploaded through the controller\n")
+	noteSum := sha256.Sum256(note)
+	uploadStart := time.Now()
+	var up apiv1.ShareFileUpload
+	a.must(201, "PUT", "/api/v1/shares/"+sh.ID+"/files/uploads/note.txt", note, &up, nil)
+	if up.MemberNodeID != ids[nodeA] || up.Size != int64(len(note)) || up.SHA256 != hex.EncodeToString(noteSum[:]) || up.Replaced {
+		t.Fatalf("upload: %+v", up)
+	}
+	if b, _ := os.ReadFile(filepath.Join(nodeA.share, "uploads", "note.txt")); !bytes.Equal(b, note) {
+		t.Fatalf("node-a copy %q", b)
+	}
+	waitFor(t, "uploaded file on node-b", 60*time.Second, func() (bool, string) {
+		b, err := os.ReadFile(filepath.Join(nodeB.share, "uploads", "note.txt"))
+		return bytes.Equal(b, note), fmt.Sprint(err)
+	})
+	rec.metric("upload_replication_seconds", time.Since(uploadStart).Seconds())
+	var del apiv1.ShareFileDelete
+	a.must(200, "DELETE", "/api/v1/shares/"+sh.ID+"/files/uploads/note.txt", nil, &del, nil)
+	waitFor(t, "deletion on node-b", 60*time.Second, func() (bool, string) {
+		_, err := os.Stat(filepath.Join(nodeB.share, "uploads", "note.txt"))
+		return os.IsNotExist(err), fmt.Sprint(err)
+	})
+	rec.step("uploaded", "PUT /api/v1/shares/%s/files/uploads/note.txt wrote %d bytes on node-a (sha256 %s), replicated to node-b; DELETE replicated too (%.1fs)",
+		sh.ID, len(note), up.SHA256, time.Since(uploadStart).Seconds())
 	// ---- Publication -----------------------------------------------------
 	const zoneHost, edgeDomain = "sfo.cdn.example.test", "cdn.example.test"
 	var sv apiv1.Service

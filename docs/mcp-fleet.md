@@ -9,7 +9,8 @@ instance with its own clock (tests). `mcpfleet.ToolNames` lists the tools.
 
 Every tool calls the controller's own `/api/v1/` routes as the
 credential's owner; nothing is simulated and no content flows through the
-MCP server.
+MCP server, except the small files `eridian_share_file_upload` carries
+(base64, at most 8 MiB, sent as the raw body of the upload route).
 
 ## Tools
 
@@ -68,6 +69,8 @@ listed (`eridian_discover` says which permission is missing).
 | `eridian_share_change` | `POST /api/v1/shares`, `DELETE /api/v1/shares/{id}` (If-Match), `POST /api/v1/shares/{id}/assignments`, `GET .../members` | card W4: `create` (name, description, optional policy), `delete` (refused while memberships remain), `assign` (`assign` [{node_id, role, path, paused}] + `remove` [node IDs], all-or-nothing). The preview classifies each node (create, replace, unchanged, remove, not_member) and binds the share and membership revisions; delete, replace and remove are disruptive. |
 | `eridian_share_actions` | `GET /api/v1/shares/{id}/actions[/{action}]` | card W4: restore/resolve requests newest first, or one by `action_id`. |
 | `eridian_share_action` | `GET .../members/{node}`, `POST /api/v1/shares/{id}/actions` | card W4: ask a receiving member to `restore` a retained version (`version_id`) or `resolve` a conflict (`conflict_id`, `resolution` keep_both/keep_current/keep_copy); always disruptive (the result replicates to every member). |
+| `eridian_share_file_upload` | `GET /api/v1/shares/{id}/files?path=`, `PUT /api/v1/shares/{id}/files/{path...}` | contract v45: write one file (`content_base64`, ≤ 8 MiB decoded; `member`, `no_replace`, `mtime`) on a writing member; the controller streams it over the member's control link and replication copies it. The preview reports whether members already hold the path and binds the content by its SHA-256 (sent as `X-Eridian-Sha256` on apply); replacing an existing file is disruptive. Result: `eridian.share_file_upload/v1`. |
+| `eridian_share_file_delete` | `GET .../files?path=`, `DELETE /api/v1/shares/{id}/files/{path...}` | contract v45: delete one file on a writing member; the deletion replicates (always disruptive). Result: `eridian.share_file_delete/v1`. |
 | `eridian_notifications` | `GET /api/v1/notifications` | card W4: the credential owner's inbox (`unread` filter, `before` cursor) with the unread count. |
 | `eridian_notifications_mark_read` | `POST /api/v1/notifications/read` | card W4: mark `ids` or `all` read (direct write, own inbox only; needs `cluster.edit` like every MCP write although the API allows readers). |
 | `eridian_ops_test_email` | `POST /api/v1/ops/test-email` | card W4: queue a test email to the owner's address; returns the job (`failed_precondition` without SMTP). |
