@@ -28,6 +28,15 @@
 //
 //	go run ./tools/routefixture -dir .fixture/route -cachesync
 //
+// With -cacheshare the proxy service saves its cache to the share
+// "media-cache" (v43): sfo-edge-01 and lax-edge-01 are writing members,
+// sfo-edge-02 receives only and lax-edge-02 (edge without the agent role)
+// is no member, so the draft preview shows cache.share warnings. A
+// background loop fills objects on one edge and reads them on the other
+// once the share replicated them, so the share counters move.
+//
+//	go run ./tools/routefixture -dir .fixture/route -cacheshare
+//
 // It prints the console URL and owner credentials, then runs until killed.
 package main
 
@@ -63,15 +72,16 @@ import (
 )
 
 var (
-	dir       = flag.String("dir", ".fixture/route", "fixture directory (wiped first)")
-	host      = flag.String("host", "127.0.0.1", "listen host for every listener")
-	base      = flag.Int("port", 7490, "first port; the fixture uses 16 consecutive ports")
-	email     = flag.String("email", "owner@route.test", "owner email")
-	password  = flag.String("password", "route-fixture-password", "owner password (fixture only)")
-	publish   = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
-	proxy     = flag.Bool("proxy", false, "also run a local HTTP origin and publish proxy service \"media\" (media.route.test, edge cache 60s) to SFO and LAX; allows 127.0.0.0/8 origins")
-	dnsFlag   = flag.Bool("dns", false, "also manage zone DNS records through a mock DNS provider (zone route.test; implies -publish): node public addresses, two DNS providers and one conflicting record")
-	cacheSync = flag.Bool("cachesync", false, "also turn cache sync (push on fill) on for the proxy service (implies -proxy), add lax-edge-02 without the agent role and keep the edges filling and reading objects so the sync counters move")
+	dir        = flag.String("dir", ".fixture/route", "fixture directory (wiped first)")
+	host       = flag.String("host", "127.0.0.1", "listen host for every listener")
+	base       = flag.Int("port", 7490, "first port; the fixture uses 16 consecutive ports")
+	email      = flag.String("email", "owner@route.test", "owner email")
+	password   = flag.String("password", "route-fixture-password", "owner password (fixture only)")
+	publish    = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
+	proxy      = flag.Bool("proxy", false, "also run a local HTTP origin and publish proxy service \"media\" (media.route.test, edge cache 60s) to SFO and LAX; allows 127.0.0.0/8 origins")
+	dnsFlag    = flag.Bool("dns", false, "also manage zone DNS records through a mock DNS provider (zone route.test; implies -publish): node public addresses, two DNS providers and one conflicting record")
+	cacheSync  = flag.Bool("cachesync", false, "also turn cache sync (push on fill) on for the proxy service (implies -proxy), add lax-edge-02 without the agent role and keep the edges filling and reading objects so the sync counters move")
+	cacheShare = flag.Bool("cacheshare", false, "also save the proxy service's cache to share \"media-cache\" (implies -proxy; origin max-age 600 s): two writing member edges, one receive-only, lax-edge-02 not a member, and a loop that fills objects on one edge and reads them from the share on the other")
 )
 
 type node struct {
@@ -85,7 +95,7 @@ type node struct {
 
 func main() {
 	flag.Parse()
-	if *cacheSync {
+	if *cacheSync || *cacheShare {
 		*proxy = true
 	}
 	log.SetFlags(log.Ltime)
@@ -118,7 +128,7 @@ func main() {
 		{name: "sfo-lookup-01", site: "SFO", roles: []string{"lookup"}},
 		{name: "sfo-lookup-02", site: "SFO", roles: []string{"lookup"}},
 	}
-	if *cacheSync {
+	if *cacheSync || *cacheShare {
 		// No agent role, so no peer listener: the draft preview warns that
 		// this edge takes no part in cache sync. Appended: the lookups keep
 		// their indexes.
@@ -289,11 +299,33 @@ func main() {
 	}
 	if *proxy {
 		originAddr := next()
-		startOrigin(originAddr)
+		maxAge := 60
+		if *cacheShare {
+			// Long enough for a fill to replicate through the share and still be fresh.
+			maxAge = 600
+		}
+		startOrigin(originAddr, maxAge)
 		cache := &apiv1.CachePolicy{DefaultTTLSeconds: 60}
 		if *cacheSync {
 			// The origin's max-age is 60 s: sync entries with 30 s left.
 			cache.Sync = &apiv1.CacheSync{Mode: apiv1.CacheSyncPush, MinTTLSeconds: 30}
+		}
+		if *cacheShare {
+			var cs apiv1.Share
+			c.mustDo("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "media-cache",
+				Description: "Edge cache of the media service"}, &cs)
+			for _, n := range nodes {
+				if n.shareRole == "" {
+					continue // lookups and lax-edge-02 (no agent role) are no members
+				}
+				role := apiv1.ShareReadWrite
+				if n.name == "sfo-edge-02" {
+					role = apiv1.ShareReceiveOnly // reads the share, never writes: a preview warning
+				}
+				c.mustDo("PUT", "/api/v1/shares/"+cs.ID+"/members/"+n.id, apiv1.ShareMemberRequest{Schema: apiv1.SchemaShareMemberRequest,
+					Role: role, Path: filepath.Join(abs, n.name+"-cache")}, nil)
+			}
+			cache.Share = &apiv1.CacheShare{ShareID: cs.ID}
 		}
 		var sv apiv1.Service
 		c.mustDo("POST", "/api/v1/services", apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: "media", Domains: []string{"media.route.test"},
@@ -339,6 +371,10 @@ func main() {
 	if *cacheSync {
 		fmt.Printf("  cache sync: media pushes fills between its edges; sfo-edge-01 and lax-edge-01 fill and read /sync/object-N.txt every few seconds\n")
 		go syncTraffic(ctx, [2]string{listens["sfo-edge-01"], listens["lax-edge-01"]})
+	}
+	if *cacheShare {
+		fmt.Printf("  cache to share: media saves fills to share media-cache; sfo-edge-01 and lax-edge-01 fill /share/object-N.txt and read each other's objects from the share ~40 s later\n")
+		go shareTraffic(ctx, [2]string{listens["sfo-edge-01"], listens["lax-edge-01"]})
 	}
 	<-ctx.Done()
 	wg.Wait()
@@ -433,9 +469,9 @@ func must(err error) {
 }
 
 // startOrigin serves a tiny upstream for the proxy service (-proxy): every
-// path answers a small text body with an ETag and max-age=60, so edges
+// path answers a small text body with an ETag and max-age=maxAge, so edges
 // cache it (X-Cache MISS, then HIT) and revalidate after a purge.
-func startOrigin(addr string) {
+func startOrigin(addr string, maxAge int) {
 	var hits sync.Map
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" {
@@ -445,7 +481,7 @@ func startOrigin(addr string) {
 		n, _ := hits.LoadOrStore(r.URL.Path, new(atomic.Int64))
 		body := fmt.Sprintf("origin copy of %s (origin request %d)\n", r.URL.Path, n.(*atomic.Int64).Add(1))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", maxAge))
 		w.Header().Set("ETag", fmt.Sprintf("%q", "v1-"+r.URL.Path))
 		io.WriteString(w, body)
 	})
@@ -498,5 +534,38 @@ func syncTraffic(ctx context.Context, edges [2]string) {
 		}
 		get(edges[(i+1)%2], path)
 		get(edges[(i+1)%2], path)
+	}
+}
+
+// shareTraffic keeps the cache to share counters moving (-cacheshare):
+// every few seconds one edge fills a new object from the origin and
+// writes it into the share; about 40 s later, once the share replicated
+// it, the other edge reads it twice (a miss served from its share copy,
+// then a share hit). The filling edge alternates.
+func shareTraffic(ctx context.Context, edges [2]string) {
+	hc := &http.Client{Timeout: 10 * time.Second}
+	get := func(addr, path string) {
+		req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+addr+path, nil)
+		req.Host = "media.route.test"
+		res, err := hc.Do(req)
+		if err != nil {
+			return
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	const lag = 8 // rounds of 5 s
+	for i := 0; ; i++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
+		get(edges[i%2], fmt.Sprintf("/share/object-%04d.txt", i))
+		if j := i - lag; j >= 0 {
+			path := fmt.Sprintf("/share/object-%04d.txt", j)
+			get(edges[(j+1)%2], path)
+			get(edges[(j+1)%2], path)
+		}
 	}
 }
