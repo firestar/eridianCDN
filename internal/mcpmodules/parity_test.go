@@ -29,6 +29,21 @@ import (
 
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
+	// automation, fleet health, audit log (1.1.4 W5)
+	"GET /api/v1/automation/rules":                   "eridian_automation_rules",
+	"GET /api/v1/automation/rules/{id}":              "eridian_automation_rules",
+	"POST /api/v1/automation/rules":                  "eridian_automation_rule_change",
+	"PUT /api/v1/automation/rules/{id}":              "eridian_automation_rule_change",
+	"DELETE /api/v1/automation/rules/{id}":           "eridian_automation_rule_change",
+	"POST /api/v1/automation/rules/{id}/dry-run":     "eridian_automation_rules",
+	"POST /api/v1/automation/dry-run":                "eridian_automation_rules",
+	"GET /api/v1/automation/approvals":               "eridian_automation_approvals",
+	"POST /api/v1/automation/approvals/{id}/approve": "eridian_automation_approval_change",
+	"POST /api/v1/automation/approvals/{id}/reject":  "eridian_automation_approval_change",
+	"GET /api/v1/node-health":                        "eridian_fleet_health",
+	"GET /api/v1/nodes/{id}/actions":                 "eridian_node_actions",
+	"POST /api/v1/config/retry-reachable":            "eridian_config_retry_reachable",
+	"GET /api/v1/events":                             "eridian_events",
 	// cluster runtime settings (internal/clustersettings)
 	"GET /api/v1/settings/catalog":                  "eridian_settings_get",
 	"GET /api/v1/settings/cluster":                  "eridian_settings_get",
@@ -340,24 +355,10 @@ var knownGaps = map[string]string{
 	"GET /api/v1/telemetry/events":     "telemetry events tool",
 	"GET /api/v1/telemetry/site-links": "site-link list (eridian_telemetry reads one pair)",
 	// ops
-	"GET /api/v1/notifications":                      "ops notifications tool",
-	"POST /api/v1/notifications/read":                "ops notifications tool",
-	"POST /api/v1/ops/test-email":                    "ops test email tool",
-	"GET /api/v1/automation/rules":                   "automation rules: no tool planned yet",
-	"GET /api/v1/automation/rules/{id}":              "automation rules: no tool planned yet",
-	"POST /api/v1/automation/rules":                  "automation rules: no tool planned yet",
-	"PUT /api/v1/automation/rules/{id}":              "automation rules: no tool planned yet",
-	"DELETE /api/v1/automation/rules/{id}":           "automation rules: no tool planned yet",
-	"POST /api/v1/automation/rules/{id}/dry-run":     "automation rules: no tool planned yet",
-	"POST /api/v1/automation/dry-run":                "automation rules: no tool planned yet",
-	"GET /api/v1/automation/approvals":               "automation approvals: no tool planned yet",
-	"POST /api/v1/automation/approvals/{id}/approve": "automation approvals: no tool planned yet",
-	"POST /api/v1/automation/approvals/{id}/reject":  "automation approvals: no tool planned yet",
+	"GET /api/v1/notifications":       "ops notifications tool",
+	"POST /api/v1/notifications/read": "ops notifications tool",
+	"POST /api/v1/ops/test-email":     "ops test email tool",
 	// servers
-	"GET /api/v1/node-health":             "fleet-wide health list (eridian_node_get reads one node): no tool planned yet",
-	"GET /api/v1/nodes/{id}/actions":      "node action history: no tool planned yet",
-	"POST /api/v1/config/retry-reachable": "config retry: no tool planned yet",
-	"GET /api/v1/events":                  "audit log: no tool planned yet",
 }
 
 func servedTools() map[string]mcpserver.ToolDoc {
