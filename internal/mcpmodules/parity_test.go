@@ -29,7 +29,11 @@ import (
 
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
-	"GET /api/v1/telemetry/site-links": "eridian_transfer_list", // sites: true
+	// managed zone DNS records (v41, 1.1.4 W1)
+	"GET /api/v1/zones/{id}/dns":        "eridian_zone_dns",
+	"POST /api/v1/zones/{id}/dns/sync":  "eridian_zone_dns_change",
+	"POST /api/v1/zones/{id}/dns/adopt": "eridian_zone_dns_change",
+	"GET /api/v1/telemetry/site-links":  "eridian_transfer_list", // sites: true
 	// sites, groups, shares, invitations, rename, notifications, telemetry, delivery (1.1.4 W4)
 	"GET /api/v1/sites":                          "eridian_sites",
 	"GET /api/v1/sites/{id}":                     "eridian_sites",

@@ -138,6 +138,10 @@ type Options struct {
 	// telemetry): a direct link seen failing is reversed for a while when
 	// the serving node can dial the puller. nil: reachability only.
 	LinkHealth func() ([]apiv1.LinkHealth, error)
+	// Rebuilt is called after every rebuild that read a new event-log
+	// position (any committed write: zones, nodes, reach records, ...);
+	// it must not block (v41: dnsrecords.Service.Kick). nil: ignored.
+	Rebuilt func()
 }
 
 // Service is the controller side of the control stream.
@@ -1246,8 +1250,12 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 		ns.wake = make(chan struct{})
 	}
 	s.mu.Unlock()
+	prevSeq := s.lastSeq
 	s.lastSeq = cs.seq
 	s.builtSeq.Store(cs.seq)
+	if s.opts.Rebuilt != nil && cs.seq != prevSeq {
+		s.opts.Rebuilt()
+	}
 	if len(changed) > 0 {
 		s.log.Debug("cluster snapshots updated", "nodes", len(changed))
 	}

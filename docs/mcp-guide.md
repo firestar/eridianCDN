@@ -15,13 +15,13 @@ Source: `internal/mcpguide/tools.go` (module `mcpguide.Tools`),
 | --- | --- | --- |
 | (always) | core (`mcpserver.Core`) | `eridian_identity`, `eridian_status`, `eridian_discover` |
 | 1 | `mcpfleet.Tools` | 67 fleet, health, node action, configuration retry, audit, share (create, delete, assign, restore/resolve actions), replication, file version, catch-up, telemetry (histories, live service/share rates, latency events), alert, notification, test email, automation, job, settings (every settings document, history, rollback), settings-resource (link policies, certificates, ACME DNS providers, remote enrollments, stored credentials, sites, groups), enrollment invitation, server rename, certificate challenge readiness, listen, reachability and site exposure tools ([mcp-fleet.md](mcp-fleet.md)) |
-| 2 | `mcpdelivery.Tools` | 37 service (incl. proxy origins, drift reconcile, purge history), publish, rollout preview, zone, zone files, route test/preview, customer, cloud and origin credential tools ([mcp-delivery.md](mcp-delivery.md)) |
+| 2 | `mcpdelivery.Tools` | 39 service (incl. proxy origins, drift reconcile, purge history), publish, rollout preview, zone, zone files, zone DNS, route test/preview, customer, cloud and origin credential tools ([mcp-delivery.md](mcp-delivery.md)) |
 | 3 | `mcpguide.Tools` | `eridian_help`, `eridian_config_check`, `eridian://guide/…` resources |
 
 `eridian mcp stdio` (`internal/cli/mcp.go`) and the controller's `/mcp`
 (`internal/roles/controller/controller.go` → `mcpremote.Options.Modules`)
 both call `mcpmodules.All()`. The guide is last because it writes a page for
-every tool registered before it. 109 tools in total; anonymous tools
+every tool registered before it. 111 tools in total; anonymous tools
 (core and guide) work without a valid credential.
 
 ## `eridian_help`

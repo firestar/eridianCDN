@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -191,6 +192,9 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s is %s", id, n.Membership).WithField(field)
 		}
 	}
+	if err := checkDNS(r, z); err != nil {
+		return err
+	}
 	prefixes := map[string]string{} // service ID -> path prefix
 	return listAll(r, apiv1.ResourceZone, func(res store.Resource) error {
 		o, err := decodeRoute(res)
@@ -222,10 +226,35 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 		return nil
 	})
 }
-
 func eventData(z apiv1.ZoneRoute) json.RawMessage {
 	return mustJSON(map[string]any{"service_id": z.ServiceID, "site_id": z.SiteID, "hostname": z.Hostname,
-		"lookup_node_ids": z.LookupNodeIDs, "strategy": z.Strategy, "fallback_site_id": z.FallbackSiteID})
+		"lookup_node_ids": z.LookupNodeIDs, "strategy": z.Strategy, "fallback_site_id": z.FallbackSiteID, "dns": z.DNS})
+}
+
+// checkDNS verifies managed DNS (v41): the DNS provider exists and its
+// zones cover the zone hostname and the edge domain.
+func checkDNS(r *store.ReadTx, z *apiv1.ZoneRoute) error {
+	if z.DNS == nil {
+		return nil
+	}
+	res, err := r.Get(apiv1.ResourceDNSProvider, z.DNS.ProviderID)
+	if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+		return apiv1.Errorf(apiv1.CodeInvalidArgument, "DNS provider %s does not exist", z.DNS.ProviderID).WithField("dns.provider_id")
+	}
+	if err != nil {
+		return err
+	}
+	var p apiv1.DNSProvider
+	if err := json.Unmarshal(res.Data, &p); err != nil {
+		return apiv1.Wrap(apiv1.CodeInternal, err, "decode dns provider")
+	}
+	for _, name := range []string{z.Hostname, z.EdgeDomain} {
+		if apiv1.ZoneFor(p.Zones, name) == "" {
+			return apiv1.Errorf(apiv1.CodeInvalidArgument, "%s is in none of DNS provider %s's zones (%s)", name, p.Name,
+				strings.Join(p.Zones, ", ")).WithField("dns.provider_id")
+		}
+	}
+	return nil
 }
 
 // CreateRoute adds a zone route.

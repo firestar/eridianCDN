@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"math/rand/v2"
 	"strings"
 
 	apiv1 "eridian/api/v1"
@@ -59,6 +60,29 @@ func (r *rfc2136) Add(ctx context.Context, z zoneRef, name string, values []stri
 
 func (r *rfc2136) Remove(ctx context.Context, z zoneRef, name string, values []string) error {
 	if err := sendUpdate(ctx, r.env.dial, r.server, z.Name, r.keyName, r.alg, r.secret, r.ops(name, values, 0, true), r.env.now()); err != nil {
+		return fmt.Errorf("rfc2136: %w", err)
+	}
+	return nil
+}
+
+// Records asks the primary (over TCP) for name's typ records.
+func (r *rfc2136) Records(ctx context.Context, z zoneRef, name, typ string) ([]string, error) {
+	out, err := queryAddr(ctx, r.env.dial, r.server, name, typ)
+	if err != nil {
+		return nil, fmt.Errorf("rfc2136: %w", err)
+	}
+	return out, nil
+}
+
+// SetRecords sends one signed update that deletes name's typ RRset and
+// adds values (none: the RRset is only deleted).
+func (r *rfc2136) SetRecords(ctx context.Context, z zoneRef, name, typ string, values []string, ttl int) error {
+	id := uint16(rand.Uint32())
+	msg, err := buildAddrUpdate(id, z.Name, name, typ, values, ttl)
+	if err != nil {
+		return fmt.Errorf("rfc2136: %w", err)
+	}
+	if err := sendSigned(ctx, r.env.dial, r.server, r.keyName, r.alg, r.secret, id, msg, r.env.now()); err != nil {
 		return fmt.Errorf("rfc2136: %w", err)
 	}
 	return nil

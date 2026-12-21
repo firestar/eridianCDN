@@ -197,8 +197,13 @@ func (r *ZoneDNSAdopt) Validate() error {
 	return nil
 }
 
-// Alert kinds raised by the zone DNS reconciler (ops inbox).
+// Alert kinds raised by the zone DNS reconciler (ops inbox): the alerts'
+// condition; their source is AlertSourceZoneDNS, their subject the zone
+// and their key "<kind>:<zone ID>".
 const (
 	AlertZoneDNSConflict = "zone_dns_conflict"
 	AlertZoneDNSError    = "zone_dns_error"
 )
+
+// AlertSourceZoneDNS is the Alert.Source of zone DNS alerts.
+const AlertSourceZoneDNS = "zone_dns"

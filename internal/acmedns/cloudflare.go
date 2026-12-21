@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -80,13 +81,70 @@ type cfRecord struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
 	TTL     int    `json:"ttl,omitempty"`
+	Proxied *bool  `json:"proxied,omitempty"`
+	Comment string `json:"comment,omitempty"`
 }
 
 func (c *cloudflare) list(ctx context.Context, z zoneRef, name string) ([]cfRecord, error) {
+	return c.listType(ctx, z, name, "TXT")
+}
+
+func (c *cloudflare) listType(ctx context.Context, z zoneRef, name, typ string) ([]cfRecord, error) {
 	var rs []cfRecord
-	q := url.Values{"type": {"TXT"}, "name": {strings.TrimSuffix(name, ".")}, "per_page": {"100"}}
+	q := url.Values{"type": {typ}, "name": {strings.TrimSuffix(name, ".")}, "per_page": {"100"}}
 	err := c.do(ctx, http.MethodGet, "/zones/"+url.PathEscape(z.ID)+"/dns_records?"+q.Encode(), nil, &rs)
 	return rs, err
+}
+
+// Records returns the contents of name's typ records.
+func (c *cloudflare) Records(ctx context.Context, z zoneRef, name, typ string) ([]string, error) {
+	rs, err := c.listType(ctx, z, name, typ)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range rs {
+		if strings.EqualFold(r.Type, typ) {
+			out = append(out, r.Content)
+		}
+	}
+	return out, nil
+}
+
+// SetRecords makes name's typ records hold exactly values: one record per
+// value, created DNS-only (proxied false) with the comment
+// "eridian-managed"; records with other values are deleted.
+func (c *cloudflare) SetRecords(ctx context.Context, z zoneRef, name, typ string, values []string, ttl int) error {
+	have, err := c.listType(ctx, z, name, typ)
+	if err != nil {
+		return err
+	}
+	base := "/zones/" + url.PathEscape(z.ID) + "/dns_records"
+	kept := map[string]bool{}
+	for _, r := range have {
+		if !strings.EqualFold(r.Type, typ) {
+			continue
+		}
+		if slices.Contains(values, r.Content) && !kept[r.Content] {
+			kept[r.Content] = true
+			continue
+		}
+		if err := c.do(ctx, http.MethodDelete, base+"/"+url.PathEscape(r.ID), nil, nil); err != nil && statusOf(err) != 404 {
+			return err
+		}
+	}
+	proxied := false
+	for _, v := range values {
+		if kept[v] {
+			continue
+		}
+		rec := cfRecord{Type: typ, Name: strings.TrimSuffix(name, "."), Content: v, TTL: ttl, Proxied: &proxied, Comment: managedComment}
+		if err := c.do(ctx, http.MethodPost, base, rec, nil); err != nil {
+			return err
+		}
+		kept[v] = true
+	}
+	return nil
 }
 
 func (c *cloudflare) Add(ctx context.Context, z zoneRef, name string, values []string, ttl int) error {

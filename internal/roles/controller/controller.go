@@ -32,6 +32,7 @@ import (
 	"eridian/internal/config"
 	"eridian/internal/console"
 	"eridian/internal/control"
+	"eridian/internal/dnsrecords"
 	"eridian/internal/enroll"
 	"eridian/internal/enroll/remote"
 	"eridian/internal/fleet"
@@ -161,6 +162,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	var opsSvc *ops.Service
 	var pub *publish.Service
 	var cset *clustersettings.Service
+	// Managed zone DNS records (v41).
+	var zdns *dnsrecords.Service
 	// Card ST3: node settings import and stored origin credentials.
 	var ags *agentsettings.Service
 	var oc *origincreds.Service
@@ -197,6 +200,12 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		// Node reachability (card PD1): controller-dialed nodes, explicit
 		// addresses and per-node/group controller URLs.
 		Reach: reach.Read,
+		// Managed zone DNS records (v41) follow every committed change.
+		Rebuilt: func() {
+			if zdns != nil {
+				zdns.Kick()
+			}
+		},
 		// Peer link directions (card PD3): direct links seen failing are
 		// reversed when the serving node can dial the puller.
 		LinkHealth: OpsLinks(tel),
@@ -359,6 +368,10 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// configured link address (console.link_url), e.g. the LAN console.
 	opsOpts.LiveConsoleURL = func() string { return EmailLinkURL(cset.StringValue("console.link_url"), lsvc.PublicURL()) }
 	opsSvc = ops.New(st, opsOpts)
+	// Managed zone DNS records (v41): zones with dns set get their address
+	// records written through the DNS provider (outbound only); conflicts
+	// and provider errors are ops alerts.
+	zdns = dnsrecords.New(st, dnsrecords.Options{Logger: log.With("component", "zone_dns"), DNS: dnsp, Alerts: opsSvc, Reach: reach.Read})
 	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
 	// routes are always mounted and gated by the live mcp.enabled setting,
 	// so turning MCP on or off needs no restart.
@@ -437,6 +450,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		sec.Routes(mux, a)
 		crt.Routes(mux, a)
 		dnsp.Routes(mux, a)
+		// Managed zone DNS records (v41).
+		zdns.Routes(mux, a)
 		tel.Routes(mux, a)
 		pub.RolloutRoutes(mux, a)
 		trn.Routes(mux, a)
@@ -456,7 +471,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// (card 37) evaluates both.
 	// Settings (card ST1) import file values once the store is open; the
 	// listen settings (card ST5) load before either listener binds.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc}
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns}
 	if rm != nil {
 		svcs = append(svcs, rm)
 	}

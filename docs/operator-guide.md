@@ -193,6 +193,22 @@ lookups) and cover it with the service's certificate.
 
 Lookups answer GET/HEAD with a `307` to a healthy edge, `no-store`.
 
+**Let Eridian manage the zone's records (v41).** Set **DNS** on the zone
+(console Zones, API `dns` on the zone route, MCP `eridian_zone_save` `dns`)
+to a DNS provider whose zones cover the zone host name and edge domain (the
+same providers DNS-01 uses). The controller then keeps the A (and AAAA,
+unless families is IPv4 only) records of the zone host name (→ the lookups)
+and of each edge host of the site and fallback site (→ that edge), using the
+public addresses of the servers' reachability records. It changes only
+records it created: a name that already has other values shows as a
+**conflict** (ops alert) until you turn on **adopt** for the zone or adopt
+that one record (`POST /api/v1/zones/{id}/dns/adopt`, MCP
+`eridian_zone_dns_change action=adopt`). Records of removed servers, of a
+zone whose DNS setting is cleared, or of a deleted zone are deleted again.
+Status per record: `GET /api/v1/zones/{id}/dns` (MCP `eridian_zone_dns`);
+checks run on every change and every 5 minutes, `…/dns/sync` runs one now.
+A DNS provider used by a zone cannot be deleted.
+
 Certificates (console Delivery → certificates; contract in architecture.md
 "Domains, certificates and listeners"):
 

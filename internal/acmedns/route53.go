@@ -101,14 +101,18 @@ type r53Set struct {
 }
 
 func (r *route53) current(ctx context.Context, z zoneRef, name string) (*r53Set, error) {
+	return r.currentType(ctx, z, name, "TXT")
+}
+
+func (r *route53) currentType(ctx context.Context, z zoneRef, name, typ string) (*r53Set, error) {
 	var out struct {
 		Sets []r53Set `xml:"ResourceRecordSets>ResourceRecordSet"`
 	}
-	if err := r.do(ctx, http.MethodGet, "/hostedzone/"+z.ID+"/rrset", url.Values{"name": {fqdn(name)}, "type": {"TXT"}, "maxitems": {"1"}}, nil, &out); err != nil {
+	if err := r.do(ctx, http.MethodGet, "/hostedzone/"+z.ID+"/rrset", url.Values{"name": {fqdn(name)}, "type": {typ}, "maxitems": {"1"}}, nil, &out); err != nil {
 		return nil, err
 	}
 	for _, s := range out.Sets {
-		if strings.EqualFold(fqdn(s.Name), fqdn(name)) && s.Type == "TXT" {
+		if strings.EqualFold(fqdn(s.Name), fqdn(name)) && s.Type == typ {
 			return &s, nil
 		}
 	}
@@ -116,10 +120,14 @@ func (r *route53) current(ctx context.Context, z zoneRef, name string) (*r53Set,
 }
 
 func (r *route53) change(ctx context.Context, z zoneRef, action string, set r53Set) error {
+	typ, comment := set.Type, "Eridian managed zone DNS"
+	if typ == "" || typ == "TXT" {
+		typ, comment = "TXT", "Eridian ACME DNS-01"
+	}
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ChangeResourceRecordSetsRequest xmlns="https://route53.amazonaws.com/doc/2013-04-01/">`)
-	b.WriteString(`<ChangeBatch><Comment>Eridian ACME DNS-01</Comment><Changes><Change><Action>` + action + `</Action><ResourceRecordSet>`)
-	b.WriteString("<Name>" + xmlText(fqdn(set.Name)) + "</Name><Type>TXT</Type><TTL>" + strconv.Itoa(set.TTL) + "</TTL><ResourceRecords>")
+	b.WriteString(`<ChangeBatch><Comment>` + comment + `</Comment><Changes><Change><Action>` + action + `</Action><ResourceRecordSet>`)
+	b.WriteString("<Name>" + xmlText(fqdn(set.Name)) + "</Name><Type>" + typ + "</Type><TTL>" + strconv.Itoa(set.TTL) + "</TTL><ResourceRecords>")
 	for _, v := range set.Values {
 		b.WriteString("<ResourceRecord><Value>" + xmlText(v) + "</Value></ResourceRecord>")
 	}
@@ -152,6 +160,28 @@ func xmlText(s string) string {
 	var b strings.Builder
 	_ = xml.EscapeText(&b, []byte(s))
 	return b.String()
+}
+
+// Records returns the values of name's typ record set.
+func (r *route53) Records(ctx context.Context, z zoneRef, name, typ string) ([]string, error) {
+	cur, err := r.currentType(ctx, z, name, typ)
+	if err != nil || cur == nil {
+		return nil, err
+	}
+	return cur.Values, nil
+}
+
+// SetRecords UPSERTs name's typ set with values, or DELETEs it (with its
+// current values, as Route 53 requires) when values is empty.
+func (r *route53) SetRecords(ctx context.Context, z zoneRef, name, typ string, values []string, ttl int) error {
+	if len(values) == 0 {
+		cur, err := r.currentType(ctx, z, name, typ)
+		if err != nil || cur == nil {
+			return err
+		}
+		return r.change(ctx, z, "DELETE", *cur)
+	}
+	return r.change(ctx, z, "UPSERT", r53Set{Name: name, Type: typ, TTL: ttl, Values: values})
 }
 
 func (r *route53) Add(ctx context.Context, z zoneRef, name string, values []string, ttl int) error {

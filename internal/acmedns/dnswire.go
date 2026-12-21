@@ -13,6 +13,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -162,6 +163,134 @@ func buildUpdate(id uint16, zone string, ops []UpdateOp) ([]byte, error) {
 	return b.Finish()
 }
 
+// addrType maps "A"/"AAAA" to the DNS type.
+func addrType(typ string) (dnsmessage.Type, error) {
+	switch typ {
+	case "A":
+		return dnsmessage.TypeA, nil
+	case "AAAA":
+		return dnsmessage.TypeAAAA, nil
+	}
+	return 0, fmt.Errorf("unsupported record type %q", typ)
+}
+
+// buildAddrUpdate builds an UPDATE message for zone that replaces name's
+// typ RRset: delete the RRset (class ANY, RFC 2136 2.5.2), then add one
+// record per value.
+func buildAddrUpdate(id uint16, zone, name, typ string, values []string, ttl int) ([]byte, error) {
+	t, err := addrType(typ)
+	if err != nil {
+		return nil, err
+	}
+	zn, err := dnsmessage.NewName(fqdn(zone))
+	if err != nil {
+		return nil, err
+	}
+	n, err := dnsmessage.NewName(fqdn(name))
+	if err != nil {
+		return nil, err
+	}
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id, OpCode: opUpdate})
+	if err := b.StartQuestions(); err != nil {
+		return nil, err
+	}
+	if err := b.Question(dnsmessage.Question{Name: zn, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET}); err != nil {
+		return nil, err
+	}
+	if err := b.StartAuthorities(); err != nil {
+		return nil, err
+	}
+	if err := b.UnknownResource(dnsmessage.ResourceHeader{Name: n, Type: t, Class: classANY}, dnsmessage.UnknownResource{Type: t}); err != nil {
+		return nil, err
+	}
+	h := dnsmessage.ResourceHeader{Name: n, Class: dnsmessage.ClassINET, TTL: uint32(ttl)}
+	for _, v := range values {
+		ip, err := netip.ParseAddr(v)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an IP address", v)
+		}
+		switch {
+		case t == dnsmessage.TypeA && ip.Is4():
+			err = b.AResource(h, dnsmessage.AResource{A: ip.As4()})
+		case t == dnsmessage.TypeAAAA && ip.Is6() && !ip.Is4In6():
+			err = b.AAAAResource(h, dnsmessage.AAAAResource{AAAA: ip.As16()})
+		default:
+			err = fmt.Errorf("%s is not a %s value", v, typ)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return b.Finish()
+}
+
+// queryAddr asks server over TCP for name's typ records ("A"/"AAAA").
+// NXDOMAIN and no data return none.
+func queryAddr(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), server, name, typ string) ([]string, error) {
+	t, err := addrType(typ)
+	if err != nil {
+		return nil, err
+	}
+	n, err := dnsmessage.NewName(fqdn(name))
+	if err != nil {
+		return nil, err
+	}
+	id := uint16(rand.Uint32())
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id})
+	_ = b.StartQuestions()
+	_ = b.Question(dnsmessage.Question{Name: n, Type: t, Class: dnsmessage.ClassINET})
+	msg, err := b.Finish()
+	if err != nil {
+		return nil, err
+	}
+	resp, err := exchangeTCP(ctx, dial, server, msg)
+	if err != nil {
+		return nil, fmt.Errorf("query %s: %w", server, err)
+	}
+	var p dnsmessage.Parser
+	h, err := p.Start(resp)
+	if err != nil || h.ID != id {
+		return nil, fmt.Errorf("%s: malformed reply", server)
+	}
+	if h.RCode == dnsmessage.RCodeNameError {
+		return nil, nil
+	}
+	if h.RCode != dnsmessage.RCodeSuccess {
+		return nil, fmt.Errorf("%s answered %s", server, h.RCode)
+	}
+	if err := p.SkipAllQuestions(); err != nil {
+		return nil, err
+	}
+	var out []string
+	for {
+		ah, err := p.AnswerHeader()
+		if err == dnsmessage.ErrSectionDone {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case ah.Type == dnsmessage.TypeA && t == dnsmessage.TypeA && strings.EqualFold(ah.Name.String(), fqdn(name)):
+			r, err := p.AResource()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, netip.AddrFrom4(r.A).String())
+		case ah.Type == dnsmessage.TypeAAAA && t == dnsmessage.TypeAAAA && strings.EqualFold(ah.Name.String(), fqdn(name)):
+			r, err := p.AAAAResource()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, netip.AddrFrom16(r.AAAA).String())
+		default:
+			if err := p.SkipAnswer(); err != nil {
+				return nil, err
+			}
+		}
+	}
+}
+
 // exchangeTCP sends msg to server over TCP and returns the reply.
 func exchangeTCP(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), server string, msg []byte) ([]byte, error) {
 	conn, err := dial(ctx, "tcp", server)
@@ -209,7 +338,15 @@ func sendUpdate(ctx context.Context, dial func(ctx context.Context, network, add
 	if err != nil {
 		return err
 	}
-	if msg, err = signTSIG(msg, keyName, alg, secret, now); err != nil {
+	return sendSigned(ctx, dial, server, keyName, alg, secret, id, msg, now)
+}
+
+// sendSigned signs the update msg (message ID id), sends it and checks
+// the response code.
+func sendSigned(ctx context.Context, dial func(ctx context.Context, network, addr string) (net.Conn, error), server, keyName, alg string,
+	secret []byte, id uint16, msg []byte, now time.Time) error {
+	msg, err := signTSIG(msg, keyName, alg, secret, now)
+	if err != nil {
 		return err
 	}
 	resp, err := exchangeTCP(ctx, dial, server, msg)

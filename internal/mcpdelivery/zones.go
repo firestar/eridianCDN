@@ -2,6 +2,7 @@ package mcpdelivery
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -26,17 +27,27 @@ type ZoneIn struct {
 // ZoneSaveIn creates a zone route or changes one. When editing, unset
 // fields keep their current value.
 type ZoneSaveIn struct {
-	ZoneID           string   `json:"zone_id,omitempty" jsonschema:"edit this route (zone_...); omit to create one"`
-	ServiceID        string   `json:"service_id,omitempty" jsonschema:"service routed (svc_...); required to create"`
-	SiteID           string   `json:"site_id,omitempty" jsonschema:"site whose lookups answer (site_...); required to create"`
-	Hostname         string   `json:"hostname,omitempty" jsonschema:"zone host name the lookups answer, e.g. sfo.cdn.example.com (DNS is not changed)"`
-	EdgeDomain       string   `json:"edge_domain,omitempty" jsonschema:"parent domain of edge host names clients are redirected to"`
-	LookupNodeIDs    []string `json:"lookup_node_ids,omitempty" jsonschema:"lookup nodes of the site answering the host name (two or more avoid a single point of failure)"`
-	Strategy         string   `json:"strategy,omitempty"`
-	FallbackSiteID   string   `json:"fallback_site_id,omitempty" jsonschema:"one other site used when no local edge can serve"`
-	ClearFallback    bool     `json:"clear_fallback,omitempty" jsonschema:"remove the fallback site"`
-	ExpectedRevision uint64   `json:"expected_revision,omitempty" jsonschema:"when editing: fail unless the route is still at this revision"`
-	Confirm          string   `json:"confirm,omitempty"`
+	ZoneID           string     `json:"zone_id,omitempty" jsonschema:"edit this route (zone_...); omit to create one"`
+	ServiceID        string     `json:"service_id,omitempty" jsonschema:"service routed (svc_...); required to create"`
+	SiteID           string     `json:"site_id,omitempty" jsonschema:"site whose lookups answer (site_...); required to create"`
+	Hostname         string     `json:"hostname,omitempty" jsonschema:"zone host name the lookups answer, e.g. sfo.cdn.example.com (DNS changes only with dns)"`
+	EdgeDomain       string     `json:"edge_domain,omitempty" jsonschema:"parent domain of edge host names clients are redirected to"`
+	LookupNodeIDs    []string   `json:"lookup_node_ids,omitempty" jsonschema:"lookup nodes of the site answering the host name (two or more avoid a single point of failure)"`
+	Strategy         string     `json:"strategy,omitempty"`
+	FallbackSiteID   string     `json:"fallback_site_id,omitempty" jsonschema:"one other site used when no local edge can serve"`
+	ClearFallback    bool       `json:"clear_fallback,omitempty" jsonschema:"remove the fallback site"`
+	DNS              *ZoneDNSIn `json:"dns,omitempty" jsonschema:"let Eridian keep the A/AAAA records of the host name and edge hosts through a DNS provider (when editing: unset fields keep their value)"`
+	ClearDNS         bool       `json:"clear_dns,omitempty" jsonschema:"stop managing DNS records: Eridian deletes the records it created or adopted for this zone"`
+	ExpectedRevision uint64     `json:"expected_revision,omitempty" jsonschema:"when editing: fail unless the route is still at this revision"`
+	Confirm          string     `json:"confirm,omitempty"`
+}
+
+// ZoneDNSIn is a zone route's managed DNS setting (api/v1 ZoneDNS).
+type ZoneDNSIn struct {
+	ProviderID string `json:"provider_id,omitempty" jsonschema:"DNS provider (dnsp_..., eridian_dns_providers) whose zones cover the host name and edge domain; required to turn DNS management on"`
+	TTL        int    `json:"ttl,omitempty" jsonschema:"record TTL in seconds (default 300; 60, 300 or 3600 are typical)"`
+	Adopt      *bool  `json:"adopt,omitempty" jsonschema:"replace records that already exist with other values (default false: they are reported as conflicts and left alone)"`
+	Families   string `json:"families,omitempty" jsonschema:"dual (default: A and AAAA when an IPv6 address is known) or ipv4 (A only)"`
 }
 
 // ZonePreview is a zone route change.
@@ -167,7 +178,7 @@ func (m *module) zones(r *mcpserver.Registry) {
 		})
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone", Title: "Zone route detail", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true,
-		Description: "Show one zone route with its revision."},
+		Description: "Show one zone route with its revision and managed DNS setting (dns; eridian_zone_dns shows the records)."},
 		func(ctx context.Context, c *mcpserver.Call, in ZoneIn) (apiv1.ZoneRoute, error) {
 			if err := validID(in.ZoneID, apiv1.PrefixZone, "zone_id"); err != nil {
 				return apiv1.ZoneRoute{}, err
@@ -178,14 +189,16 @@ func (m *module) zones(r *mcpserver.Registry) {
 		})
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_save", Title: "Create or change a zone route", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
-		Description: "Create a zone route (applies at once: lookups answer the host name once DNS points it at them; DNS is never changed " +
-			"here) or change one. Changing a live route is disruptive: without confirm it returns the field changes and a confirmation " +
-			"code; call again with confirm=<code> after the user approved.",
+		Description: "Create a zone route (applies at once: lookups answer the host name once DNS points it at them; with dns set, " +
+			"Eridian keeps the A/AAAA records of the host name and edge hosts through that DNS provider, otherwise DNS is not changed) " +
+			"or change one (clear_dns stops DNS management and deletes the records Eridian wrote). Changing a live route is disruptive: " +
+			"without confirm it returns the field changes and a confirmation code; call again with confirm=<code> after the user approved " +
+			"(so does creating with dns.adopt=true, which replaces existing records).",
 		Schema: schemas(confirmSchema, enumOf("strategy", strategies...))}, m.zoneSave)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_delete", Title: "Delete a zone route", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Delete a zone route: its lookups stop answering the host name. Returns the impact and a confirmation code; " +
-			"call again with confirm=<code>.", Schema: confirmSchema}, m.zoneDelete)
+			"call again with confirm=<code>. With managed DNS, the records Eridian wrote for the zone are deleted.", Schema: confirmSchema}, m.zoneDelete)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_test", Title: "Test a zone URL", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true,
 		Description: "Send a real request for one URL of a zone to one of its lookups and follow the redirect to the chosen edge: outcome " +
@@ -266,6 +279,7 @@ func (m *module) zones(r *mcpserver.Registry) {
 			err := get(ctx, c, "/api/v1/zones/"+esc(in.ZoneID)+"/files", q, &res)
 			return res, err
 		})
+	m.zoneDNS(r)
 }
 
 // ZoneFilesIn lists a directory of a zone (card W4).
@@ -276,8 +290,34 @@ type ZoneFilesIn struct {
 }
 
 func zoneRequest(z apiv1.ZoneRoute) apiv1.ZoneRouteRequest {
-	return apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: z.ServiceID, SiteID: z.SiteID, Hostname: z.Hostname,
+	req := apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: z.ServiceID, SiteID: z.SiteID, Hostname: z.Hostname,
 		EdgeDomain: z.EdgeDomain, LookupNodeIDs: z.LookupNodeIDs, Strategy: z.Strategy, FallbackSiteID: z.FallbackSiteID}
+	if z.DNS != nil {
+		d := *z.DNS
+		req.DNS = &d
+	}
+	return req
+}
+
+// apply merges in into d (nil: DNS management was off).
+func (in *ZoneDNSIn) apply(d *apiv1.ZoneDNS) *apiv1.ZoneDNS {
+	out := apiv1.ZoneDNS{}
+	if d != nil {
+		out = *d
+	}
+	if in.ProviderID != "" {
+		out.ProviderID = in.ProviderID
+	}
+	if in.TTL != 0 {
+		out.TTL = in.TTL
+	}
+	if in.Adopt != nil {
+		out.Adopt = *in.Adopt
+	}
+	if in.Families != "" {
+		out.Families = in.Families
+	}
+	return &out
 }
 
 func zoneChanges(cur, next apiv1.ZoneRoute) []FieldChange {
@@ -294,7 +334,18 @@ func zoneChanges(cur, next apiv1.ZoneRoute) []FieldChange {
 	add("lookup_node_ids", cur.LookupNodeIDs, next.LookupNodeIDs, slices.Equal(cur.LookupNodeIDs, next.LookupNodeIDs))
 	add("strategy", cur.Strategy, next.Strategy, cur.Strategy == next.Strategy)
 	add("fallback_site_id", cur.FallbackSiteID, next.FallbackSiteID, cur.FallbackSiteID == next.FallbackSiteID)
+	add("dns", cur.DNS, next.DNS, (cur.DNS == nil) == (next.DNS == nil) && (cur.DNS == nil || *cur.DNS == *next.DNS))
 	return ch
+}
+
+// dnsSummary describes what managed DNS does for z (create impact).
+func dnsSummary(z apiv1.ZoneRoute) string {
+	if z.DNS == nil {
+		return "point DNS for " + z.Hostname + " at those lookups to send traffic (not done here; set dns to let Eridian manage the records)"
+	}
+	return "Eridian writes the A/AAAA records of " + z.Hostname + " (lookups) and <edge>." + z.EdgeDomain + " (edges) through DNS provider " +
+		z.DNS.ProviderID + "; records that already hold other values are " +
+		map[bool]string{true: "replaced (adopt)", false: "reported as conflicts and left alone"}[z.DNS.Adopt] + " (see eridian_zone_dns)"
 }
 
 func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn) (Change[ZonePreview, apiv1.ZoneRoute], error) {
@@ -302,21 +353,34 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	if in.FallbackSiteID != "" && in.ClearFallback {
 		return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "set fallback_site_id or clear_fallback, not both").WithField("clear_fallback")
 	}
+	if in.DNS != nil && in.ClearDNS {
+		return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "set dns or clear_dns, not both").WithField("clear_dns")
+	}
 	if in.ZoneID == "" {
-		if in.ExpectedRevision != 0 || in.Confirm != "" {
+		adopt := in.DNS != nil && in.DNS.Adopt != nil && *in.DNS.Adopt
+		if in.ExpectedRevision != 0 || (in.Confirm != "" && !adopt) {
 			return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "expected_revision and confirm apply when changing a route (zone_id)").WithField("zone_id")
 		}
 		req := apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: in.ServiceID, SiteID: in.SiteID, Hostname: in.Hostname,
 			EdgeDomain: in.EdgeDomain, LookupNodeIDs: in.LookupNodeIDs, Strategy: apiv1.RoutingStrategy(in.Strategy), FallbackSiteID: in.FallbackSiteID}
+		if in.DNS != nil {
+			req.DNS = in.DNS.apply(nil)
+		}
 		if err := req.Validate(); err != nil {
 			return out{}, err
 		}
 		next := req.Route("", 0)
 		imp := Impact{Action: "create zone route " + next.Hostname + " for service " + next.ServiceID,
 			Summary: []string{"lookups " + strings.Join(next.LookupNodeIDs, ", ") + " answer " + next.Hostname + " and redirect to edges under " +
-				next.EdgeDomain + " (" + string(next.Strategy) + ")", "point DNS for " + next.Hostname + " at those lookups to send traffic (not done here)"}}
-		return run(ctx, m, c, "", plan[ZonePreview, apiv1.ZoneRoute]{impact: imp, direct: true,
+				next.EdgeDomain + " (" + string(next.Strategy) + ")", dnsSummary(next)}}
+		if adopt {
+			// Taking over records someone else wrote needs approval.
+			imp.Disruptive = true
+			imp.Warnings = append(imp.Warnings, "adopt: existing records of the zone's names with other values are replaced")
+		}
+		return run(ctx, m, c, in.Confirm, plan[ZonePreview, apiv1.ZoneRoute]{impact: imp, direct: !adopt,
 			preview: ZonePreview{Proposed: req, Changes: zoneChanges(apiv1.ZoneRoute{}, next)},
+			bind:    []any{next},
 			apply: func(ctx context.Context, _ string) (apiv1.ZoneRoute, error) {
 				var z apiv1.ZoneRoute
 				err := post(ctx, c, "/api/v1/zones", 0, req, &z)
@@ -354,6 +418,12 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	if in.ClearFallback {
 		req.FallbackSiteID = ""
 	}
+	if in.DNS != nil {
+		req.DNS = in.DNS.apply(req.DNS)
+	}
+	if in.ClearDNS {
+		req.DNS = nil
+	}
 	if err := req.Validate(); err != nil {
 		return out{}, err
 	}
@@ -374,6 +444,14 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	}
 	if next.ServiceID != cur.ServiceID {
 		imp.Warnings = append(imp.Warnings, "the host name starts routing a different service")
+	}
+	switch {
+	case cur.DNS != nil && next.DNS == nil:
+		imp.Warnings = append(imp.Warnings, "DNS management stops: Eridian deletes the address records it created or adopted for this zone")
+	case cur.DNS == nil && next.DNS != nil:
+		imp.Summary = append(imp.Summary, dnsSummary(next))
+	case next.DNS != nil && next.DNS.Adopt && !cur.DNS.Adopt:
+		imp.Warnings = append(imp.Warnings, "adopt: existing records of the zone's names with other values are replaced")
 	}
 	return run(ctx, m, c, in.Confirm, plan[ZonePreview, apiv1.ZoneRoute]{impact: imp,
 		preview: ZonePreview{Current: &cur, Proposed: req, Changes: changes},
@@ -401,6 +479,15 @@ func fmtAny(v any) string {
 			return "(none)"
 		}
 		return x
+	case *apiv1.ZoneDNS:
+		if x == nil {
+			return "(off)"
+		}
+		fam := x.Families
+		if fam == "" {
+			fam = apiv1.DNSFamiliesDual
+		}
+		return fmt.Sprintf("provider %s, ttl %d, %s, adopt %t", x.ProviderID, x.EffectiveTTL(), fam, x.Adopt)
 	}
 	return "?"
 }
@@ -421,6 +508,11 @@ func (m *module) zoneDelete(ctx context.Context, c *mcpserver.Call, in ZoneDelet
 	imp := Impact{Action: "delete zone route " + z.ID + " (" + z.Hostname + ")", Disruptive: true,
 		Summary: []string{"lookups " + strings.Join(z.LookupNodeIDs, ", ") + " stop answering " + z.Hostname + " for service " + z.ServiceID + " at once",
 			"the service itself stays published on its edges; DNS records are not changed"}}
+	if z.DNS != nil {
+		imp.Summary[1] = "the service itself stays published on its edges"
+		imp.Warnings = append(imp.Warnings, "managed DNS: Eridian deletes the address records it created or adopted for "+z.Hostname+
+			" and the zone's edge hosts")
+	}
 	return run(ctx, m, c, in.Confirm, plan[apiv1.ZoneRoute, Deleted]{impact: imp, preview: z,
 		bind: []any{z.ID, z.Revision},
 		apply: func(ctx context.Context, _ string) (Deleted, error) {
