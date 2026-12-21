@@ -13,7 +13,7 @@ MCP server.
 
 ## Tools
 
-Reads need `cluster.read` (read-only, idempotent). Writes need
+Reads need `cluster.read` except `eridian_events`, which needs `audit.read`. Writes need
 `cluster.read` + `cluster.edit`; tools a credential cannot use are not
 listed (`eridian_discover` says which permission is missing).
 
@@ -32,6 +32,14 @@ listed (`eridian_discover` says which permission is missing).
 | `eridian_node_catchup` | `GET /api/v1/nodes/{id}/catchup` (PG7) | `eridian.node_catchup/v1`: the server's row per share, connectivity, last seen. |
 | `eridian_transfer_list` | `GET /api/v1/telemetry/links`, `GET .../placement` | directional replication links (state, requests, failures, bytes, latency, last error), counts per state; with `share_id` each member's backlog (pending, surplus, files, bytes). Paged. |
 | `eridian_telemetry` | `GET /api/v1/telemetry`, `/nodes/{id}/telemetry`, `/telemetry/links/{from}/{to}`, `/telemetry/site-links/{from}/{to}` | totals over `1h`/`6h`/`24h`, headline (fleet sites, node clock, link health); buckets with `include_points`. |
+| `eridian_fleet_health` | `GET /api/v1/node-health` | node health with optional `connectivity` filter and paging |
+| `eridian_node_actions` | `GET /api/v1/nodes/{id}/actions` | pending and recent agent actions for `node_id`, newest first |
+| `eridian_config_retry_reachable` | `POST /api/v1/config/retry-reachable` | preview `node_ids` (empty means all non-decommissioned nodes), then confirm snapshot rebuild and wake online nodes with pending changes. Returns retried IDs and skip reasons. |
+| `eridian_events` | `GET /api/v1/events` | redacted audit log. Filter by `type` (exact or prefix ending in a dot), `subject_kind`, `subject_id`, `user` (by or about), exclusive sequence strings `before` and `after`, `order` (asc or desc), `limit`. Exact `actor` ID filters within each page. Follow `next_cursor` even on empty pages. |
+| `eridian_automation_rules` | `GET /api/v1/automation/rules[/{id}]`, `POST /api/v1/automation/rules/{id}/dry-run`, `POST /api/v1/automation/dry-run` | `list`, `get`, `dry_run` with `rule_id`, or `dry_run_draft` with `rule`. Both simulations need only read access. |
+| `eridian_automation_rule_change` | `POST /api/v1/automation/rules`, `PUT` or `DELETE /api/v1/automation/rules/{id}` | `create`, `update` (full replacement), `delete`. Updates and deletes send the reviewed revision in If-Match. |
+| `eridian_automation_approvals` | `GET /api/v1/automation/approvals` | pending, approved, rejected or expired requests by `state`, newest first |
+| `eridian_automation_approval_change` | `POST /api/v1/automation/approvals/{id}/approve` or `/reject` | `approve` queues the action, `reject` closes the request. Both accept `note`. Preview shows action, node, peer, reason, expiration and applicable duration and rate. The controller checks `rule_revision` in the enqueue transaction for timed actions. |
 | `eridian_alert_list`, `eridian_alert_get` | `GET /api/v1/alerts[/{id}]` | alerts, counts. Filters `state`, `node_id`, `rule_id`, `source`. Paged (`before` cursor). |
 | `eridian_alert_acknowledge` | `POST /api/v1/alerts/{id}/acknowledge` | the alert, acknowledged by the owner (direct write; changes nothing else). |
 | `eridian_job_list`, `eridian_job_get` | `GET /api/v1/jobs[/{id}]` | jobs without / with payload, result and timeline (redacted). |
@@ -102,7 +110,7 @@ confirmation_expires_at, result, next}`.
   share or membership; changing a membership's role or folder, pausing or
   removing it; share policy edits that tighten the schedule, lower a
   bandwidth limit, shorten retention, add exclusions or change placement;
-  job cancel. Others apply directly with explicit `revision` (fleet:
+  job cancel, rule changes, approval decisions and configuration retry. Others apply directly with explicit `revision` (fleet:
   `nodes[].revision`), or with a confirmation.
 - Approve needs, per node, the fingerprint the user confirmed with
   `eridian node status` on the host; the preview flags a mismatch and
@@ -120,7 +128,7 @@ Job — the job row and the change.
 
 ## Redaction
 
-Job payloads, results and timeline event data are decoded and every value
+Job payloads, results, timeline data and audit event data are decoded and every value
 under a secret-named key (password, secret, token, credential, api_key,
 authorization, cookie, private_key, otp, csrf, …) becomes `[redacted]`;
 credential-shaped strings (`erdk1_…`) anywhere in job text, remote

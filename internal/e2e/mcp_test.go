@@ -264,6 +264,22 @@ func TestMCPEndToEnd(t *testing.T) {
 		"customer_create/delete, fleet_action and delivery_publish hidden (not granted); identity = %s owner, 4 effective permissions",
 		"eridian", "mcp stdio", len(names), ident.Credential.ID)
 
+	// A cluster reader can simulate a rule without edit or audit access.
+	for _, hidden := range []string{"eridian_automation_rule_change", "eridian_automation_approval_change", "eridian_config_retry_reachable", "eridian_events"} {
+		if slices.Contains(names, hidden) {
+			t.Fatalf("owner stdio lists %s without its grant", hidden)
+		}
+	}
+	var draft struct {
+		DryRun apiv1.AutomationDryRun `json:"dry_run"`
+	}
+	mustTool(t, ownerStdio, "eridian_automation_rules", map[string]any{"action": "dry_run_draft", "rule": map[string]any{
+		"name": "Failing links", "enabled": true, "condition": "link_failing", "action": "alert", "scope": map[string]any{},
+	}}, &draft)
+	if draft.DryRun.Schema != apiv1.SchemaAutomationDryRun || draft.DryRun.RuleID != "" {
+		t.Fatalf("unsaved automation rule: %+v", draft)
+	}
+
 	// Guide: search, topic, key, tool page, resource and config check.
 	type helpOut struct {
 		Kind   string `json:"kind"`
