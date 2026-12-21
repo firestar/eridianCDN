@@ -635,3 +635,22 @@
   border-radius: 5px;
   background: var(--panel-2);
 }
+
+/* ---- rename dialog: edge host names that change ---- */
+.sv-rename-warn {
+  display: grid;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--warn-line);
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+}
+.sv-rename-warn p,
+.sv-rename-warn ul {
+  margin: 0;
+}
+.sv-rename-warn ul {
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}

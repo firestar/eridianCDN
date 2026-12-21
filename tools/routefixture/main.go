@@ -15,6 +15,13 @@
 //
 //	go run ./tools/routefixture -dir .fixture/route
 //
+// With -dns the zones also manage their DNS records (v41) through a mock
+// DNS provider (internal/acmedns/dnstest): every node gets a public
+// address, the web zone starts with one conflicting record, the media
+// zone (-proxy) takes existing records over and a LAX zone stays unmanaged.
+//
+//	go run ./tools/routefixture -dir .fixture/route -proxy -dns
+//
 // It prints the console URL and owner credentials, then runs until killed.
 package main
 
@@ -26,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -39,8 +47,12 @@ import (
 	"time"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/acmedns/dnstest"
 	"eridian/internal/auth"
 	"eridian/internal/cli"
+	"eridian/internal/config"
+	"eridian/internal/lifecycle"
+	"eridian/internal/roles/controller"
 )
 
 var (
@@ -51,6 +63,7 @@ var (
 	password = flag.String("password", "route-fixture-password", "owner password (fixture only)")
 	publish  = flag.Bool("publish", false, "also publish the share and create the SFO zone through the API")
 	proxy    = flag.Bool("proxy", false, "also run a local HTTP origin and publish proxy service \"media\" (media.route.test, edge cache 60s) to SFO and LAX; allows 127.0.0.0/8 origins")
+	dnsFlag  = flag.Bool("dns", false, "also manage zone DNS records through a mock DNS provider (zone route.test; implies -publish): node public addresses, two DNS providers and one conflicting record")
 )
 
 type node struct {
@@ -145,7 +158,29 @@ func main() {
 			}
 		}()
 	}
-	runProc("controller", ctlCfg)
+	var mock *dnstest.Server
+	if *dnsFlag {
+		// The controller runs in-process (the real services) so the DNS
+		// provider adapters can point at the mock APIs.
+		*publish = true
+		mock = dnstest.New(tb{}, "route.test", "example.net")
+		cfg, err := config.Load(ctlCfg, nil)
+		must(err)
+		logf, err := os.Create(filepath.Join(abs, "controller.log"))
+		must(err)
+		logger := slog.New(slog.NewTextHandler(logf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		svcs := controller.ServicesExtra(cfg, logger, controller.Extras{ACMEDNSEndpoints: mock.Endpoints()})
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer logf.Close()
+			if err := (&lifecycle.Group{Logger: logger, ShutdownTimeout: 10 * time.Second}).Run(ctx, svcs...); err != nil && ctx.Err() == nil {
+				log.Printf("controller exited: %v (see controller.log)", err)
+			}
+		}()
+	} else {
+		runProc("controller", ctlCfg)
+	}
 
 	apiURL := "http://" + apiAddr
 	waitHealthy(apiURL)
@@ -203,6 +238,37 @@ func main() {
 	// A second share that is replicated but never published.
 	var other apiv1.Share
 	c.mustDo("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "backups"}, &other)
+	// -dns: a public address for every node, two DNS providers on the mock
+	// (only one covers route.test) and one record that already holds
+	// another value, so the web zone starts with a conflict.
+	zoneDNS := func(bool) *apiv1.ZoneDNS { return nil }
+	if mock != nil {
+		for i, n := range nodes {
+			role := apiv1.ReachRoleEdgeHTTP
+			if n.shareRole == "" {
+				role = apiv1.ReachRoleLookupHTTP
+			}
+			must(c.do("PUT", "/api/v1/nodes/"+n.id+"/reach", apiv1.NodeReachRequest{Schema: apiv1.SchemaNodeReachRequest,
+				Addresses: []apiv1.ReachAddress{{Role: role, LAN: listens[n.name], Public: fmt.Sprintf("203.0.113.%d:80", 11+i)}}}, nil, nil))
+		}
+		provider := func(kind apiv1.DNSProviderKind, name string, zones ...string) apiv1.DNSProvider {
+			d, _ := json.Marshal(mock.Credential(string(kind)))
+			var cred apiv1.StoredCredential
+			c.mustDo("POST", "/api/v1/credentials", apiv1.StoredCredentialRequest{Schema: apiv1.SchemaStoredCredentialRequest, Kind: "dns." + string(kind),
+				Name: name + " DNS", Data: d, CredentialReauth: apiv1.CredentialReauth{Password: *password}}, &cred)
+			var p apiv1.DNSProvider
+			c.mustDo("POST", "/api/v1/dns-providers", apiv1.DNSProviderRequest{Schema: apiv1.SchemaDNSProviderRequest, Name: name, Kind: kind,
+				AuthRef: cred.ID, Zones: zones, Nameservers: []string{mock.DNSAddr()}}, &p)
+			if err := c.do("POST", "/api/v1/dns-providers/"+p.ID+"/test", nil, &p, nil); err != nil {
+				log.Printf("test DNS provider %s: %v", name, err)
+			}
+			return p
+		}
+		cf := provider(apiv1.DNSCloudflare, "cloudflare-route", "route.test")
+		provider(apiv1.DNSRoute53, "route53-other", "example.net")
+		mock.SetAddress("sfo-edge-02.cdn.route.test", "A", "198.51.100.7")
+		zoneDNS = func(adopt bool) *apiv1.ZoneDNS { return &apiv1.ZoneDNS{ProviderID: cf.ID, Adopt: adopt} }
+	}
 	if *proxy {
 		originAddr := next()
 		startOrigin(originAddr)
@@ -217,7 +283,7 @@ func main() {
 		var z apiv1.ZoneRoute
 		c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: sites["SFO"].ID,
 			Hostname: "media.sfo.route.test", EdgeDomain: "media-cdn.route.test", LookupNodeIDs: []string{nodes[3].id, nodes[4].id},
-			FallbackSiteID: sites["LAX"].ID}, &z)
+			FallbackSiteID: sites["LAX"].ID, DNS: zoneDNS(true)}, &z)
 		log.Printf("proxy service %s (origin http://%s), zone %s", sv.ID, originAddr, z.ID)
 	}
 
@@ -229,8 +295,14 @@ func main() {
 		var z apiv1.ZoneRoute
 		c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: sites["SFO"].ID,
 			Hostname: "sfo.cdn.route.test", EdgeDomain: "cdn.route.test", LookupNodeIDs: []string{nodes[3].id, nodes[4].id},
-			FallbackSiteID: sites["LAX"].ID}, &z)
+			FallbackSiteID: sites["LAX"].ID, DNS: zoneDNS(false)}, &z)
 		log.Printf("published service %s and zone %s", sv.ID, z.ID)
+		if mock != nil {
+			// A second zone whose DNS stays with the operator (not managed).
+			var lax apiv1.ZoneRoute
+			c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: sites["LAX"].ID,
+				Hostname: "lax.cdn.route.test", EdgeDomain: "cdn.route.test", LookupNodeIDs: []string{}, FallbackSiteID: sites["SFO"].ID}, &lax)
+		}
 	}
 
 	fmt.Printf("\nRoute fixture ready.\n  console:  %s/delivery\n  owner:    %s / %s\n", apiURL, *email, *password)
@@ -238,6 +310,9 @@ func main() {
 		fmt.Printf("  %-14s %-5s %-12s %s  %s\n", n.name, n.site, strings.Join(n.roles, "+"), listens[n.name], n.id)
 	}
 	fmt.Printf("  share web-assets: source %s (replicas fill in within ~30s)\n  logs: %s/*.log\n", src, abs)
+	if mock != nil {
+		fmt.Printf("  dns: mock provider APIs %s (zones route.test, example.net); sfo-edge-02.cdn.route.test A 198.51.100.7 is a conflict\n", mock.Endpoints().Cloudflare)
+	}
 	<-ctx.Done()
 	wg.Wait()
 }
@@ -354,3 +429,10 @@ func startOrigin(addr string) {
 		}
 	}()
 }
+
+// tb lets the mock DNS provider (dnstest) run outside go test.
+type tb struct{}
+
+func (tb) Helper()           {}
+func (tb) Cleanup(func())    {}
+func (tb) Fatal(args ...any) { log.Fatal(args...) }

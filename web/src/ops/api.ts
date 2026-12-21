@@ -73,6 +73,8 @@ export interface JobQuery {
 // ---- automation ----
 
 export type Condition = "link_failing" | "link_degraded" | "link_high_latency" | "link_unknown" | "node_heartbeat_overdue" | "node_failing";
+/** Alert conditions no automation rule can use: raised by the controller itself (api/v1/zone_dns.go). */
+export type AlertKind = "zone_dns_conflict" | "zone_dns_error";
 /** Controller-side (alert, maintenance, drain) and agent-side (card 37b) actions. */
 export type Action = "alert" | "maintenance" | "drain" | "redial" | "alternate_path" | "throttle" | "rescan";
 export type Mode = "enforce" | "dry_run";
@@ -225,7 +227,8 @@ export interface OpsSettings {
 
 export type Severity = "warning" | "critical";
 export type AlertState = "open" | "resolved";
-export type AlertSource = "heartbeat" | "rule";
+/** zone_dns: raised by the managed zone DNS reconciler (v41); subject is the zone. */
+export type AlertSource = "heartbeat" | "rule" | "zone_dns";
 
 export interface Alert {
   schema: string;
@@ -233,7 +236,8 @@ export interface Alert {
   key: string;
   source: AlertSource;
   rule_id?: string;
-  condition: Condition;
+  /** A rule condition, or a built-in alert kind (zone_dns_conflict, zone_dns_error). */
+  condition: Condition | AlertKind;
   severity: Severity;
   state: AlertState;
   subject: Subject;

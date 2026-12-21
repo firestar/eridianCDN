@@ -6,6 +6,7 @@
 import { api } from "../api/client";
 import type { FleetNode, FleetPage, Page } from "../api/types";
 import type { CertificateChallenge } from "./acmeDns";
+import type { ZoneDns } from "./zoneDns";
 
 export const DeliverySchemas = {
   service: "eridian.service/v1",
@@ -205,6 +206,8 @@ export interface ZoneRoute {
   lookup_node_ids: string[];
   strategy: RoutingStrategy;
   fallback_site_id?: string;
+  /** Managed DNS records (v41, zoneDns.ts); absent or null: the operator manages DNS. */
+  dns?: ZoneDns | null;
   revision: number;
 }
 

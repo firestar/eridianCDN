@@ -55,7 +55,7 @@ export function ZonesPage({ section, session, headingRef }: { section: Section; 
       {data.error ? <ErrorState error={data.error} onRetry={data.reload} /> : null}
       {labels.error ? <ErrorState error={labels.error} onRetry={labels.reload} /> : null}
       {tab === "placement" ? <PlacementView session={session} labels={labels} data={data} shareId={q.get("share") ?? ""} /> : null}
-      {tab === "zones" ? <ZonesView session={session} labels={labels} data={data} serviceId={q.get("service") ?? ""} /> : null}
+      {tab === "zones" ? <ZonesView session={session} labels={labels} data={data} serviceId={q.get("service") ?? ""} dnsZoneId={q.get("dns") ?? ""} /> : null}
       {tab === "test" ? <RouteTestView labels={labels} data={data} initialZone={q.get("zone") ?? ""} initialPath={q.get("path") ?? ""} /> : null}
       {tab === "test" ? <RoutePreviewView labels={labels} data={data} initialZone={q.get("zone") ?? ""} /> : null}
       {tab === "resilience" ? <ResilienceView labels={labels} data={data} initialZone={q.get("zone") ?? ""} initialPath={q.get("path") ?? ""} /> : null}

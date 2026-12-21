@@ -31,7 +31,22 @@ import {
   type OpsSettings,
   type Severity,
 } from "./api";
-import { ALERTS, alertQueryOf, alertsHref, auditHref, AUTOMATION, conditionLabel, DELIVERIES, deliveryLabel, jobsHref, linkHref, subjectHref } from "./model";
+import { zoneDnsHref } from "../delivery/serviceModel";
+import {
+  ALERTS,
+  alertQueryOf,
+  alertsHref,
+  auditHref,
+  AUTOMATION,
+  builtinSource,
+  conditionLabel,
+  DELIVERIES,
+  deliveryLabel,
+  jobsHref,
+  linkHref,
+  subjectHref,
+  zoneDnsAlertHref,
+} from "./model";
 import { Clip, Link, MoreButton, Notice, SubjectLink, Tabs, usePaged } from "./ui";
 
 const tabs = [
@@ -138,7 +153,9 @@ function InboxView({ names }: { names: NodeNames }) {
           {paged.items.map((n) => {
             const approval = n.kind === "approval_pending";
             const alertHref = n.alert_id ? alertsHref({ alert: n.alert_id, state: "" }) : "";
-            const subHref = approval ? `${AUTOMATION}#approvals` : n.subject?.kind === "alert" ? "" : subjectHref(n.subject);
+            // Zone alerts come from managed DNS records: their resource is the zone's DNS view.
+            const zoneDns = !approval && n.alert_id && n.subject?.kind === "zone" ? zoneDnsHref(n.subject.id) : "";
+            const subHref = approval ? `${AUTOMATION}#approvals` : zoneDns || (n.subject?.kind === "alert" ? "" : subjectHref(n.subject));
             const main = approval ? subHref : alertHref || subHref;
             const other = main === alertHref ? subHref : alertHref;
             const email = emailText[n.email];
@@ -172,7 +189,7 @@ function InboxView({ names }: { names: NodeNames }) {
                     <>
                       {other ? (
                         <a href={other} onClick={(e) => clickThrough(e, () => open(n, other))}>
-                          {other === alertHref ? "Open alert" : n.subject?.kind === "node" ? `Open ${names.name(n.subject.id)}` : "Open resource"}
+                          {other === alertHref ? "Open alert" : zoneDns ? "Open DNS records" : n.subject?.kind === "node" ? `Open ${names.name(n.subject.id)}` : "Open resource"}
                         </a>
                       ) : null}
                       {n.read ? null : (
@@ -261,6 +278,7 @@ function AlertsView({ session, names, search }: { session: Session; names: NodeN
               <select {...p} value={q.source ?? ""} onChange={(e) => set({ source: e.target.value as typeof q.source, alert: "" })}>
                 <option value="">Any source</option>
                 <option value="heartbeat">Heartbeat overdue (built-in)</option>
+                <option value="zone_dns">Zone DNS records (built-in)</option>
                 <option value="rule">Automation rule</option>
               </select>
             )}
@@ -294,7 +312,7 @@ function AlertsView({ session, names, search }: { session: Session; names: NodeN
               to={alertsHref({ ...q, alert: a.id })}
               secondary={
                 <>
-                  {conditionLabel(a.condition)} · {a.message} · {a.source === "rule" && a.rule_id ? <Link to={`${AUTOMATION}?rule=${encodeURIComponent(a.rule_id)}#rules`}>{ruleName(a.rule_id)}</Link> : "Heartbeat"} · last
+                  {conditionLabel(a.condition)} · {a.message} · {a.source === "rule" && a.rule_id ? <Link to={`${AUTOMATION}?rule=${encodeURIComponent(a.rule_id)}#rules`}>{ruleName(a.rule_id)}</Link> : builtinSource(a.source)} · last
                   seen {when(a.last_seen_at)}
                   {a.occurrences > 1 ? ` · ${a.occurrences.toLocaleString()} occurrences` : ""}
                 </>
@@ -308,10 +326,15 @@ function AlertsView({ session, names, search }: { session: Session; names: NodeN
                 </span>
               }
               actions={
-                edit && a.state === "open" && !a.acknowledged_at ? (
-                  <button type="button" disabled={!!busy} aria-label={`Acknowledge alert: ${a.message}`} onClick={() => void acknowledge(a)}>
-                    Acknowledge
-                  </button>
+                zoneDnsAlertHref(a) || (edit && a.state === "open" && !a.acknowledged_at) ? (
+                  <>
+                    {zoneDnsAlertHref(a) ? <Link to={zoneDnsAlertHref(a)}>DNS records</Link> : null}
+                    {edit && a.state === "open" && !a.acknowledged_at ? (
+                      <button type="button" disabled={!!busy} aria-label={`Acknowledge alert: ${a.message}`} onClick={() => void acknowledge(a)}>
+                        Acknowledge
+                      </button>
+                    ) : null}
+                  </>
                 ) : undefined
               }
             />
@@ -336,6 +359,7 @@ function Affects({ a, names }: { a: Alert; names: NodeNames }) {
       </Link>
     );
   if (a.subject.kind === "node") return <Link to={nodePath(a.subject.id)}>{names.name(a.subject.id)}</Link>;
+  if (zoneDnsAlertHref(a)) return <Link to={zoneDnsAlertHref(a)}>Zone DNS records</Link>;
   return <SubjectLink subject={a.subject} />;
 }
 
@@ -429,7 +453,15 @@ function AlertDetail({
             </div>
             <div>
               <dt>Source</dt>
-              <dd>{a.source === "rule" && a.rule_id ? <Link to={`${AUTOMATION}?rule=${encodeURIComponent(a.rule_id)}#rules`}>{ruleName(a.rule_id)}</Link> : "Built-in heartbeat alert"}</dd>
+              <dd>
+                {a.source === "rule" && a.rule_id ? (
+                  <Link to={`${AUTOMATION}?rule=${encodeURIComponent(a.rule_id)}#rules`}>{ruleName(a.rule_id)}</Link>
+                ) : a.source === "zone_dns" ? (
+                  "Built-in zone DNS records alert"
+                ) : (
+                  "Built-in heartbeat alert"
+                )}
+              </dd>
             </div>
             <div>
               <dt>Opened</dt>
@@ -456,6 +488,7 @@ function AlertDetail({
           <div className="actions">
             {nodeId ? <Link to={nodePath(nodeId)}>Open server</Link> : null}
             {a.from_node_id && a.to_node_id ? <Link to={linkHref(a.from_node_id, a.to_node_id)}>Open link in Network</Link> : null}
+            {zoneDnsAlertHref(a) ? <Link to={zoneDnsAlertHref(a)}>Open DNS records</Link> : null}
             {audit ? <Link to={auditHref("alert", a.id)}>Alert history</Link> : null}
           </div>
         </div>

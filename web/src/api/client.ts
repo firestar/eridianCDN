@@ -485,6 +485,20 @@ export class ApiClient {
     });
   }
 
+  /**
+   * PUT /api/v1/nodes/{id}/name: the operator-facing name (1-128 characters on one line).
+   * already_exists (field name) when another server has the name or its edge label.
+   */
+  async renameNode(id: string, revision: number, name: string): Promise<NodeIdentity> {
+    return (
+      await this.request<NodeIdentity>("PUT", `/api/v1/nodes/${encodeURIComponent(id)}/name`, {
+        body: { schema: Schemas.nodeRename, name },
+        ifMatch: revision,
+        schema: Schemas.node,
+      })
+    ).data;
+  }
+
   /** POST /api/v1/nodes/{id}/decommission: delivery must be held. */
   decommissionNode(id: string, revision: number): Promise<NodeIdentity> {
     return this.nodeWrite(id, "decommission", revision);

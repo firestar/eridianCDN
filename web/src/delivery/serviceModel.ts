@@ -249,6 +249,13 @@ export function zoneTestHref(zoneId = "", path = ""): string {
   return `/zones${s ? `?${s}` : ""}#test`;
 }
 
+/** The DNS records view of one zone on the Zones page (optionally keeping the service filter). */
+export function zoneDnsHref(zoneId: string, serviceId = ""): string {
+  const q = new URLSearchParams();
+  if (serviceId) q.set("service", serviceId);
+  q.set("dns", zoneId);
+  return `/zones?${q.toString()}#zones`;
+}
 /** "HTTP → HTTPS", "HTTP + HTTPS", "HTTPS" or "HTTP". */
 export function listenerText(s: Pick<ServiceRequest, "listeners" | "tls">): string {
   const http = s.listeners.includes("http");

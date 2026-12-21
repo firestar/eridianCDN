@@ -341,3 +341,132 @@
     min-width: 0;
   }
 }
+
+/* ---- managed zone DNS records (v41) ---- */
+.zd-cell {
+  display: grid;
+  gap: 3px;
+  min-width: 150px;
+  max-width: 280px;
+}
+.zd-cell small {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.zd-rollup {
+  white-space: nowrap;
+}
+.zd-values {
+  display: inline-grid;
+  gap: 2px;
+  font-size: var(--fs-control);
+}
+.zd-old {
+  color: var(--bad);
+  text-decoration: line-through;
+}
+.table .zd-name {
+  font-size: var(--fs-control);
+  font-weight: var(--fw-normal);
+  overflow-wrap: anywhere;
+}
+.zd-why {
+  display: inline-block;
+  min-width: 180px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.zd-summary {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 14px;
+}
+.zd-summary > p {
+  margin: 0;
+}
+.zd-note {
+  margin: 0;
+  max-width: 80ch;
+}
+.zd-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 12px;
+  padding-bottom: 14px;
+  border-top: 1px solid var(--line);
+}
+.zd-section {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.zd-section > h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-body);
+  color: var(--text-strong);
+}
+.zd-lede {
+  margin: 0 0 12px;
+  max-width: 90ch;
+}
+.zd-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+.zd-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.zd-inset {
+  margin: 12px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-inset);
+  overflow: hidden;
+}
+.zd-inset .table th {
+  background: transparent;
+}
+.zd-inset .table-wrap {
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+}
+.zd-pad {
+  margin: 0;
+  padding: 12px 14px;
+}
+.dnsp-used {
+  color: var(--text);
+  font-weight: var(--fw-semi);
+}
+.dl-zone.dl-lookup-cell {
+  white-space: normal;
+}
+.dl-lookup-cell {
+  min-width: 180px;
+}
+/* Names and addresses never break mid-token; the table scrolls instead. */
+.table .zd-name,
+.zd-values > * {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.zd-take .confirm {
+  width: 250px;
+  white-space: normal;
+}
+.zd-point {
+  display: grid;
+  gap: 2px;
+}

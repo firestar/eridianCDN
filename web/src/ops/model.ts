@@ -4,9 +4,10 @@
 
 import type { EridianEvent } from "../api/types";
 import { describeEvent } from "../accounts/model";
-import { serviceHref } from "../delivery/serviceModel";
+import { serviceHref, zoneDnsHref } from "../delivery/serviceModel";
 import type {
   Action,
+  AlertKind,
   AlertQuery,
   AlertSource,
   AlertState,
@@ -146,7 +147,15 @@ export const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
   not_actable: { label: "Not actionable", tone: "muted" },
 };
 
-export const conditionLabel = (c: Condition) => CONDITIONS.find((x) => x.value === c)?.label ?? c;
+/** Built-in alert kinds: raised by the controller, not selectable as a rule condition. */
+export const ALERT_KINDS: Record<AlertKind, string> = { zone_dns_conflict: "DNS conflict", zone_dns_error: "DNS provider error" };
+export const conditionLabel = (c: Condition | AlertKind) => CONDITIONS.find((x) => x.value === c)?.label ?? ALERT_KINDS[c as AlertKind] ?? c;
+/** What raised an alert without a rule, in words. */
+export const builtinSource = (s: AlertSource) => (s === "zone_dns" ? "Zone DNS records" : "Heartbeat");
+/** The DNS records view of the zone a zone_dns alert is about; "" for other alerts. */
+export function zoneDnsAlertHref(a: { source: AlertSource; subject: Subject }): string {
+  return a.source === "zone_dns" && a.subject.kind === "zone" && a.subject.id ? zoneDnsHref(a.subject.id) : "";
+}
 export const actionLabel = (a: Action) => ACTIONS.find((x) => x.value === a)?.label ?? a;
 export const deliveryLabel = (d: Delivery) => DELIVERIES.find((x) => x.value === d)?.label ?? d;
 export const isLinkCondition = (c: Condition) => c.startsWith("link_");
@@ -376,7 +385,7 @@ export function alertQueryOf(search: string): AlertQuery & { alert: string } {
     state: state === null ? "open" : state === "open" || state === "resolved" ? state : "",
     node: p.get("node") ?? "",
     rule: p.get("rule") ?? "",
-    source: source === "heartbeat" || source === "rule" ? (source as AlertSource) : "",
+    source: source === "heartbeat" || source === "rule" || source === "zone_dns" ? (source as AlertSource) : "",
     alert: p.get("alert") ?? "",
   };
 }
