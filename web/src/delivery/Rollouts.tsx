@@ -188,6 +188,7 @@ function DraftPanel({
           initial={initial}
           submitLabel="Save draft"
           busyLabel="Saving…"
+          problems={pv?.problems ?? []}
           onSubmit={async (f) => {
             const nd = await delivery.updateDraft(d, toRequest(f));
             setD(nd);

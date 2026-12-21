@@ -449,7 +449,9 @@ func checkRoutes(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service, nodes 
 		return c
 	}
 	for _, z := range mine {
-		if next.Origin.IsProxy() {
+		// Zones route proxy services too (card PG4): only switching a
+		// routed share service to a proxy origin is refused.
+		if next.Origin.IsProxy() && (cur == nil || !cur.Origin.IsProxy()) {
 			bad(apiv1.SeverityError, apiv1.CodeFailedPrecondition, "origin.kind", z.ID,
 				"zone route %s (%s) routes only share replicas; delete it before switching to a proxy origin", z.ID, z.Hostname)
 			continue

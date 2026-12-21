@@ -244,13 +244,21 @@ type NodePoint struct {
 	LatencyMs float64 `json:"latency_ms"` // mean request duration
 	// LatencyP95Ms is the bucket's p95 request duration from the agents'
 	// latency histograms; nil when no node in the bucket sent one.
-	LatencyP95Ms     *float64 `json:"latency_p95_ms,omitempty"`
-	CacheHits        uint64   `json:"cache_hits"` // hits + stale + revalidated
-	CacheMisses      uint64   `json:"cache_misses"`
-	CacheBypass      uint64   `json:"cache_bypass"`
-	ReplicatedFiles  uint64   `json:"replicated_files"`
-	ReplicatedBytes  uint64   `json:"replicated_bytes"`
-	ReplicationFails uint64   `json:"replication_failures"`
+	LatencyP95Ms *float64 `json:"latency_p95_ms,omitempty"`
+	CacheHits    uint64   `json:"cache_hits"` // hits + stale + revalidated
+	CacheMisses  uint64   `json:"cache_misses"`
+	CacheBypass  uint64   `json:"cache_bypass"`
+	// Cache sync (v42; omitted while zero): fills announced to peer edges,
+	// entries stored from peers, announcements and pulls lost, and cache
+	// hits served from entries a peer filled (a subset of cache_hits).
+	// Edges count them over all their services.
+	CacheSyncOut     uint64 `json:"cache_sync_out,omitempty"`
+	CacheSyncIn      uint64 `json:"cache_sync_in,omitempty"`
+	CacheSyncDropped uint64 `json:"cache_sync_dropped,omitempty"`
+	PeerHits         uint64 `json:"peer_hits,omitempty"`
+	ReplicatedFiles  uint64 `json:"replicated_files"`
+	ReplicatedBytes  uint64 `json:"replicated_bytes"`
+	ReplicationFails uint64 `json:"replication_failures"`
 	// DiskUsedRatio is the last disk gauge in the bucket (0-1; the
 	// fleet's is the mean over reporting nodes with a disk gauge).
 	DiskUsedRatio float64 `json:"disk_used_ratio"`
@@ -312,16 +320,21 @@ type FleetTelemetry struct {
 // Reporting counts its nodes that reported in the last two buckets;
 // LastSampleAt is the newest report from any of them (controller clock).
 type SiteTelemetry struct {
-	SiteID           string     `json:"site_id"`
-	Nodes            int        `json:"nodes"`
-	Reporting        int        `json:"reporting"`
-	Requests         uint64     `json:"requests"`
-	Bytes            uint64     `json:"bytes"`
-	Errors           uint64     `json:"errors"`
-	LatencyMs        float64    `json:"latency_ms"`
-	LatencyP95Ms     *float64   `json:"latency_p95_ms,omitempty"` // nil: no histograms
-	CacheHits        uint64     `json:"cache_hits"`
-	CacheMisses      uint64     `json:"cache_misses"`
+	SiteID       string   `json:"site_id"`
+	Nodes        int      `json:"nodes"`
+	Reporting    int      `json:"reporting"`
+	Requests     uint64   `json:"requests"`
+	Bytes        uint64   `json:"bytes"`
+	Errors       uint64   `json:"errors"`
+	LatencyMs    float64  `json:"latency_ms"`
+	LatencyP95Ms *float64 `json:"latency_p95_ms,omitempty"` // nil: no histograms
+	CacheHits    uint64   `json:"cache_hits"`
+	CacheMisses  uint64   `json:"cache_misses"`
+	// Cache sync (v42; omitted while zero), as in NodePoint.
+	CacheSyncOut     uint64     `json:"cache_sync_out,omitempty"`
+	CacheSyncIn      uint64     `json:"cache_sync_in,omitempty"`
+	CacheSyncDropped uint64     `json:"cache_sync_dropped,omitempty"`
+	PeerHits         uint64     `json:"peer_hits,omitempty"`
 	ReplicatedBytes  uint64     `json:"replicated_bytes"`
 	ReplicationFails uint64     `json:"replication_failures"`
 	DiskUsedRatio    float64    `json:"disk_used_ratio"` // mean of the nodes' latest gauges

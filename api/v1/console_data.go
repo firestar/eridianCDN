@@ -36,6 +36,35 @@ type ServiceRates struct {
 	Schema        string        `json:"schema"`
 	WindowSeconds int           `json:"window_seconds"`
 	Items         []ServiceRate `json:"items"`
+	// CacheSync are the edges' cache sync counters (v42) over the last
+	// hour; omitted when no edge reported cache activity.
+	CacheSync *CacheSyncSummary `json:"cache_sync,omitempty"`
+}
+
+// CacheSyncWindow is the span CacheSyncSummary sums over.
+const CacheSyncWindow = time.Hour
+
+// CacheSyncSummary lists, per edge, the cache sync counters summed over
+// WindowSeconds, in node ID order. Edges count cache sync over all the
+// services they serve (CacheCounters), not per service: a service's
+// figures are the sum over its edges, exact when those edges sync no other
+// service.
+type CacheSyncSummary struct {
+	WindowSeconds int             `json:"window_seconds"`
+	Nodes         []CacheSyncNode `json:"nodes"`
+}
+
+// CacheSyncNode is one edge's cache sync activity: fills it announced to
+// peers, entries it stored from peers, announcements and pulls it lost,
+// and its cache hits (hits + stale + revalidated) with the part served
+// from entries a peer filled.
+type CacheSyncNode struct {
+	NodeID           string `json:"node_id"`
+	CacheSyncOut     uint64 `json:"cache_sync_out"`
+	CacheSyncIn      uint64 `json:"cache_sync_in"`
+	CacheSyncDropped uint64 `json:"cache_sync_dropped"`
+	PeerHits         uint64 `json:"peer_hits"`
+	CacheHits        uint64 `json:"cache_hits"`
 }
 
 // ServicePage is GET /api/v1/services: the page plus live rates of the

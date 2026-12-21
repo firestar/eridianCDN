@@ -99,10 +99,13 @@ func migrate(path string) (*sql.DB, error) {
 
 // nodeRow is the persisted part of a nodeSeries.
 type nodeRow struct {
-	Site   string                        `json:"site,omitempty"`
-	Boot   string                        `json:"boot"`
-	Seq    uint64                        `json:"seq"`
-	Base   counters                      `json:"base"`
+	Site string   `json:"site,omitempty"`
+	Boot string   `json:"boot"`
+	Seq  uint64   `json:"seq"`
+	Base counters `json:"base"`
+	// NC is how many counters Base held when written (0: rows from
+	// before v42, legacyCounters).
+	NC     int                           `json:"nc,omitempty"`
 	Links  map[string]apiv1.LinkCounters `json:"links,omitempty"`
 	LastAt time.Time                     `json:"last_at"`
 	LastEp int64                         `json:"last_ep"`
@@ -115,7 +118,7 @@ type nodeRow struct {
 }
 
 func (ns *nodeSeries) row() nodeRow {
-	return nodeRow{Site: ns.site, Boot: ns.boot, Seq: ns.seq, Base: ns.base, Links: ns.links,
+	return nodeRow{Site: ns.site, Boot: ns.boot, Seq: ns.seq, Base: ns.base, NC: ns.nc, Links: ns.links,
 		LastAt: ns.lastAt, LastEp: ns.lastEp, Offset: ns.offset,
 		BaseH: slices.Clone(ns.baseH), Svc: maps.Clone(ns.svc), Shr: maps.Clone(ns.shr), Ext: ns.ext}
 }
@@ -175,7 +178,11 @@ func (s *Service) load(ctx context.Context) error {
 		if r.Links == nil {
 			r.Links = map[string]apiv1.LinkCounters{}
 		}
-		s.nodes[id] = &nodeSeries{id: id, site: r.Site, boot: r.Boot, seq: r.Seq, base: r.Base, links: r.Links,
+		if r.NC <= 0 {
+			r.NC = legacyCounters
+		}
+		r.NC = min(r.NC, nCounters)
+		s.nodes[id] = &nodeSeries{id: id, site: r.Site, boot: r.Boot, seq: r.Seq, base: r.Base, nc: r.NC, links: r.Links,
 			lastAt: r.LastAt, lastEp: r.LastEp, offset: r.Offset, hist: newNodeRing(s.nb), fine: newNodeRing(fineSlots),
 			baseH: r.BaseH, svc: r.Svc, shr: r.Shr, ext: r.Ext}
 	}

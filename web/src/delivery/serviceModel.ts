@@ -2,7 +2,7 @@
 // (strings for numeric inputs, rows for endpoints) and the conversions
 // both ways. Kept free of React so it is unit-tested.
 
-import { splitList, type CachePolicy, type CacheQuery, type EndpointKind, type ListenerKind, type OriginKind, type ServiceRequest } from "./api";
+import { splitList, type CachePolicy, type CacheQuery, type CacheSyncMode, type EndpointKind, type ListenerKind, type OriginKind, type ServiceRequest } from "./api";
 
 export const DELIVERY = "/delivery";
 export const ZONES = "/zones";
@@ -49,6 +49,14 @@ export interface ServiceFormState {
   cacheParams: string;
   cacheHeaders: string;
   cacheMaxBytes: string;
+  /** Cache sync (v42): push fresh fills to the service's other edges. */
+  cacheSyncMode: CacheSyncMode;
+  /** The request carried sync settings (kept when the mode is off). */
+  cacheSyncSet: boolean;
+  /** Bytes; empty: the server default (64 MiB, at most the cache's object limit). */
+  cacheSyncMaxBytes: string;
+  /** Seconds. */
+  cacheSyncMinTTL: string;
   tlsCert: string;
   tlsRedirect: boolean;
   tlsH2: boolean;
@@ -115,6 +123,10 @@ export function fromRequest(req: ServiceRequest | undefined): ServiceFormState {
     cacheParams: (c?.query_params ?? []).join(", "),
     cacheHeaders: (c?.key_headers ?? []).join(", "),
     cacheMaxBytes: str(c?.max_object_bytes),
+    cacheSyncMode: c?.sync?.mode === "push" ? "push" : "off",
+    cacheSyncSet: !!c?.sync,
+    cacheSyncMaxBytes: str(c?.sync?.max_object_bytes),
+    cacheSyncMinTTL: c?.sync?.min_ttl_seconds ? String(c.sync.min_ttl_seconds) : "60",
     tlsCert: req?.tls?.certificate_id ?? "",
     tlsRedirect: !!req?.tls?.redirect_http,
     tlsH2: !!req?.tls?.http2,
@@ -194,6 +206,9 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
       if (f.cacheQuery === "allowlist") c.query_params = splitList(f.cacheParams);
       const hs = splitList(f.cacheHeaders);
       if (hs.length) c.key_headers = hs;
+      // Off without stored sync settings stays absent, so untouched services round-trip unchanged.
+      if (f.cacheSyncMode === "push" || f.cacheSyncSet)
+        c.sync = { mode: f.cacheSyncMode, max_object_bytes: num(f.cacheSyncMaxBytes) ?? 0, min_ttl_seconds: num(f.cacheSyncMinTTL) ?? 0 };
       req.cache = c;
     }
   }

@@ -21,8 +21,17 @@ const (
 	cFiles
 	cReplBytes
 	cReplFails
+	// Cache sync (v42), appended: histories persisted before them decode
+	// with zeros here.
+	cSyncOut
+	cSyncIn
+	cSyncDropped
+	cPeerHits
 	nCounters
 )
+
+// legacyCounters is the counter count of series persisted before v42.
+const legacyCounters = cSyncOut
 
 type counters [nCounters]uint64
 
@@ -33,6 +42,7 @@ func countersOf(t *apiv1.TelemetryReport) counters {
 	}
 	if k := t.Cache; k != nil {
 		c[cHits], c[cMisses], c[cStale], c[cRevalidated], c[cBypass] = k.Hits, k.Misses, k.Stale, k.Revalidated, k.Bypass
+		c[cSyncOut], c[cSyncIn], c[cSyncDropped], c[cPeerHits] = k.SyncOut, k.SyncIn, k.SyncDropped, k.PeerHits
 	}
 	if r := t.Replication; r != nil {
 		c[cFiles], c[cReplBytes], c[cReplFails] = r.Files, r.Bytes, r.Failures
@@ -161,11 +171,15 @@ type nodeSeries struct {
 	boot     string
 	seq      uint64
 	base     counters
-	links    map[string]apiv1.LinkCounters // last cumulative link counters by peer
-	lastAt   time.Time                     // controller clock
-	lastEp   int64
-	offset   time.Duration // node sent_at - controller receive time
-	hist     ring[nodeBucket]
+	// nc is how many leading counters of base are baselines: a series
+	// persisted before a counter existed (v42 cache sync) has none for it,
+	// so its first report only sets that baseline.
+	nc     int
+	links  map[string]apiv1.LinkCounters // last cumulative link counters by peer
+	lastAt time.Time                     // controller clock
+	lastEp int64
+	offset time.Duration // node sent_at - controller receive time
+	hist   ring[nodeBucket]
 
 	// Console data (v25): 60 s history for the 15m range (memory only),
 	// and the cumulative baselines of the latency histogram, per-service

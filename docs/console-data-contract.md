@@ -50,6 +50,15 @@ and `GET /api/v1/nodes/{id}/telemetry?range=...` (`eridian.node_telemetry/v1`).
   second (bytes, not bits) over the last 5 complete minutes, from the edge
   usage counters in heartbeats. Services no edge reported usage for in
   the window are absent (unknown), not 0.
+- Cache sync (v42): the same document gains `cache_sync?: { window_seconds,
+  nodes: [{ node_id, cache_sync_out, cache_sync_in, cache_sync_dropped,
+  peer_hits, cache_hits }] }`: each edge's sync counters and cache hits
+  summed over the last hour (node ID order; edges without cache activity
+  and the whole object when there is none are absent). Edges count sync
+  over all their services, so a service's figures are the sum over its
+  target edges. Node and fleet telemetry points and fleet `sites[]` gain
+  `cache_sync_out?`, `cache_sync_in?`, `cache_sync_dropped?`, `peer_hits?`
+  (omitted while zero; `peer_hits` is part of `cache_hits`).
 
 ## 4. Share transfer rate, conflicts and stalled transfers
 

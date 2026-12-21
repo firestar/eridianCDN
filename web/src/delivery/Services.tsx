@@ -14,7 +14,8 @@ import { linkHandler, navigate } from "../router";
 import { ConfirmButton, nodePath, usePoll, type Labels } from "../servers/common";
 import { InlineError, toApiError } from "../setup";
 import { Card, DataTable, Dialog, Kpi, KpiBand, PageHeader, ReviewDialog, Segmented, StatusBadge, Stepper, useToast, type Column, type ReviewChange } from "../ui";
-import { delivery, splitList, targetStateText, type Certificate, type DeliveryService, type ServiceRate, type ServiceResolution } from "./api";
+import { delivery, splitList, targetStateText, type CacheSyncSummary, type Certificate, type DeliveryService, type ServiceRate, type ServiceResolution } from "./api";
+import { peerHitShare, syncOn, syncSummary, syncTotals, windowText } from "./cacheSync";
 import type { DeliveryData } from "./DeliveryPage";
 import { Purges } from "./Origins";
 import { Facts, formatRate, formatRps } from "./parts";
@@ -383,7 +384,9 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
     { label: "Listener", after: `${listenerText(req)}${https && f.tlsH2 ? " · HTTP/2" : ""}${https && f.tlsH3 ? " · HTTP/3" : ""}` },
     ...(https ? [{ label: "TLS certificate", after: f.tlsCert ? (certificates.find((c) => c.id === f.tlsCert)?.name ?? "Managed certificate") : "Edge-local certificate" }] : []),
     { label: "Origin", after: originSummary(req, labels.shareName) },
-    ...(f.originKind === "proxy" ? [{ label: "Edge cache", after: req.cache ? `TTL ${ttlText(req.cache.default_ttl_seconds)}` : "Not cached" }] : []),
+    ...(f.originKind === "proxy"
+      ? [{ label: "Edge cache", after: req.cache ? `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}` : "Not cached" }]
+      : []),
     { label: "Placement", after: targets.join(", ") || "none" },
   ];
 
@@ -609,6 +612,7 @@ export function ServiceDetail({
                       { label: "Health check", value: hc?.path ? `GET ${hc.path} every ${hc.interval_seconds ?? 10} s` : "Passive" },
                       { label: "Cache TTL", value: c ? `${ttlText(c.default_ttl_seconds)}${c.max_ttl_seconds ? ` (max ${ttlText(c.max_ttl_seconds)})` : ""}` : "Not cached" },
                       c && { label: "Cache key", value: `query ${c.query}${c.key_headers?.length ? ` · ${c.key_headers.join(", ")}` : ""}` },
+                      c && { label: "Cache sync", value: syncSummary(c) },
                     ]
                   : [
                       { label: "Origin", value: "Share folder" },
@@ -620,6 +624,7 @@ export function ServiceDetail({
             />
           </Card>
         </div>
+        {o.kind === "proxy" && syncOn(c) ? <CacheSyncCard s={s} res={res} canRead={readsZones} /> : null}
 
         <Card title="Placement" level={3} meta="Match any chosen site, group or server. Exclusions always win.">
           <Facts
@@ -672,6 +677,76 @@ export function ServiceDetail({
   );
 }
 
+/**
+ * Cache sync figures of a syncing service (v42): its edges' counters over
+ * the last hour. Edges report them for all their services together.
+ */
+function CacheSyncCard({ s, res, canRead }: { s: DeliveryService; res: ServiceResolution | null; canRead: boolean }) {
+  // undefined: not loaded yet; null: no edge reported cache activity in the window.
+  const [sum, setSum] = useState<CacheSyncSummary | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const load = () =>
+    delivery.cacheSync().then(
+      (v) => {
+        setSum(v);
+        setFailed(false);
+      },
+      () => setFailed(true),
+    );
+  useEffect(() => {
+    if (canRead) void load();
+  }, [s.id, canRead]);
+  usePoll(() => void load(), 30_000, canRead);
+
+  // Targets without the edge role (lookups in a targeted site) never serve.
+  const edges = (res?.targets ?? []).filter((x) => x.state !== "not_edge");
+  const t = syncTotals(
+    sum,
+    edges.map((x) => x.node_id),
+  );
+  const known = !!t && t.reporting > 0;
+  const num = (v: number) => (known ? v.toLocaleString() : "—");
+  const share = t ? peerHitShare(t.peerHits, t.cacheHits) : null;
+  const span = windowText(t?.windowSeconds ?? 3600);
+  return (
+    <Card
+      title="Cache sync"
+      level={3}
+      meta={known ? `${span} · ${t.reporting} of ${edges.length} edge${edges.length === 1 ? "" : "s"} with cache activity` : span}
+      actions={<StatusBadge tone="good">Push on fill</StatusBadge>}
+    >
+      <div className="dl-sync-card">
+        {!canRead ? (
+          <p className="muted">Sync counters come from fleet telemetry, which your role cannot read.</p>
+        ) : sum === undefined || !res ? (
+          failed ? (
+            <p className="muted">Sync counters could not be loaded.</p>
+          ) : (
+            <Loading label="Loading sync counters" />
+          )
+        ) : (
+          <>
+            <KpiBand label={`Cache sync of ${s.name}, ${span.toLowerCase()}`}>
+              <Kpi label="Synced out" value={num(t?.out ?? 0)} sub="Fills pushed to other edges" />
+              <Kpi label="Synced in" value={num(t?.in ?? 0)} sub="Objects received from other edges" />
+              <Kpi label="Dropped" value={num(t?.dropped ?? 0)} tone={known && t.dropped > 0 ? "warn" : undefined} sub="Pushes and pulls that were lost" />
+              <Kpi
+                label="Peer hits"
+                value={num(t?.peerHits ?? 0)}
+                sub={known ? (share ? `${share} of ${t.cacheHits.toLocaleString()} cache hits` : "No cache hits yet") : "Hits served from synced objects"}
+              />
+            </KpiBand>
+            <p className="muted small">
+              {known
+                ? "Summed over this service's edges. An edge counts sync for all its services together, so other syncing services on the same edges are included."
+                : "No edge of this service reported cache activity in this window."}
+            </p>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
 function RolloutsLink({ id }: { id: string }) {
   const to = `/delivery?service=${encodeURIComponent(id)}#rollouts`;
   return (
