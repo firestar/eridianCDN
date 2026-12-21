@@ -74,6 +74,12 @@ type Options struct {
 	// node when its server enrolls (card 34; nil: provisions asking for
 	// either are refused).
 	Setup NodeSetup
+	// WebListeners turns on the HTTPS listener of an enrolled open_web
+	// edge (node settings listen.edge_tls :7443 and
+	// edge.public_https_port 443, keys already set are kept). Called on
+	// every pass over the enrolled server: it must be idempotent. nil:
+	// the operator sets them per server.
+	WebListeners func(ctx context.Context, actor apiv1.Actor, nodeID string) error
 	// Secrets stores credentials entered in the console (kinds
 	// cloud.aws|azure|gcp are registered by New; nil: only config refs).
 	Secrets *secrets.Service

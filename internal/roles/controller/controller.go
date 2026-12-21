@@ -324,6 +324,10 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			gcp.New(gcp.Options{Logger: log.With("component", "cloud.gcp")}),
 		}, ex.CloudProviders...),
 		Setup: CloudNodeSetup{Enroll: en, Control: ctl, Shares: sh},
+		// open_web edges get their HTTPS listener (443 -> 7443) on.
+		WebListeners: func(ctx context.Context, actor apiv1.Actor, nodeID string) error {
+			return CloudWebListeners(ctx, ags, actor, nodeID)
+		},
 		// Credentials entered in the console (v25): kinds cloud.aws|azure|gcp.
 		Secrets: sec,
 		// Live controller.cloud settings and the signed release feed

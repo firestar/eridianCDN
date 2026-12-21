@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Eridian · Zone DNS records (proposal)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+:root{--bg:#121417;--rail:#17191d;--header:#191b1f;--panel:#1c1f24;--panel-2:#24282e;--panel-inset:#171a1f;--line:#33373f;--control:#282c33;--control-line:#454b56;--control-hover:#343a44;--input:#16191d;--row-hover:#242931;--backdrop:#050608bf;--text:#e8ebf0;--text-strong:#eef3fa;--text-soft:#c6cdd7;--muted:#abb2be;--faint:#959eac;--accent:#8dbaff;--accent-bg:#293546;--accent-line:#729fea;--blue:#2964d9;--blue-line:#4078e4;--blue-hover:#336fe8;--tab-active:#a8caff;--tab-active-line:#79aaff;--nav-text:#c4cad4;--nav-active:#223453;--nav-active-bar:#669aff;--nav-active-text:#e0ecff;--good:#77d6aa;--warn:#f7c472;--bad:#ff948e;--good-bg:#19372d;--warn-bg:#40331f;--bad-bg:#412526;--good-line:#2b5443;--warn-line:#68502a;--bad-line:#69393f;--badge-bg:#30353d;--danger-bg:#332225;--danger-line:#774443;--r-xs:4px;--r-sm:5px;--r-md:6px;--r-card:7px;--r-dialog:8px}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
+.shell{display:grid;grid-template-columns:216px 1fr;min-height:100vh}
+.rail{background:var(--rail);border-right:1px solid var(--line);padding:16px 12px}
+.brand{font-weight:700;font-size:20px;color:var(--text-strong);padding:4px 10px 18px}
+.grp{color:var(--faint);font-size:11px;letter-spacing:.08em;font-weight:700;margin:14px 12px 6px}
+.nav a{display:block;padding:8px 12px;border-radius:var(--r-md);color:var(--nav-text);text-decoration:none;margin:2px 0}
+.nav a.on{background:var(--nav-active);color:var(--nav-active-text);font-weight:700;box-shadow:inset 3px 0 var(--nav-active-bar)}
+.top{height:54px;background:var(--header);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 42px;color:var(--muted)}
+.top b{color:var(--text);margin-right:6px}
+main{padding:24px 42px 60px}
+h1{margin:6px 0 4px;font-size:28px;color:var(--text-strong)}
+.sub{color:var(--muted);margin:0 0 18px}
+.tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.tabs button{background:none;border:0;color:var(--text-soft);font:inherit;font-weight:700;padding:8px 2px 10px;cursor:pointer;border-bottom:2px solid transparent}
+.tabs button.on{color:var(--tab-active);border-color:var(--tab-active-line)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-card);margin-bottom:16px}
+.card-h{display:flex;align-items:center;gap:10px;padding:14px 18px}
+.card-h h2{margin:0;font-size:17px;color:var(--text-strong)}
+.card-h .count{color:var(--muted);font-size:13px}
+.card-h .sp{flex:1}
+.card-b{padding:0 18px 16px}
+table{width:100%;border-collapse:collapse}
+th{background:var(--panel-2);color:var(--muted);font-size:11px;letter-spacing:.08em;text-transform:uppercase;text-align:left;padding:9px 14px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+td{padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--row-hover)}
+.small{font-size:12.5px;color:var(--muted)}
+.btn{background:var(--control);border:1px solid var(--control-line);color:var(--text);border-radius:var(--r-sm);padding:6px 11px;font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{background:var(--control-hover)}
+.btn.primary{background:var(--blue);border-color:var(--blue-line);color:#fff;font-weight:700}
+.btn.primary:hover{background:var(--blue-hover)}
+.btn.danger{background:var(--danger-bg);border-color:var(--danger-line);color:var(--bad)}
+.btn.link{background:none;border:0;color:var(--accent);padding:0;text-decoration:underline}
+.badge{display:inline-block;border-radius:var(--r-xs);padding:2px 8px;font-size:12.5px;font-weight:700;border:1px solid transparent;white-space:nowrap}
+.b-good{background:var(--good-bg);color:var(--good);border-color:var(--good-line)}
+.b-warn{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-line)}
+.b-bad{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+.b-muted{background:var(--badge-bg);color:var(--text-soft)}
+.b-info{background:var(--accent-bg);color:var(--accent);border-color:var(--accent-line)}
+.acts{display:flex;gap:6px;justify-content:flex-end}
+.note{color:var(--muted);font-size:13px}
+.warnline{color:var(--warn)}
+/* dialog */
+.dlg-wrap{display:none;position:fixed;inset:0;background:var(--backdrop);align-items:flex-start;justify-content:center;padding-top:40px;overflow:auto;z-index:9}
+.dlg-wrap.open{display:flex}
+.dlg{width:880px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-dialog);margin-bottom:40px}
+.dlg-h{display:flex;align-items:center;padding:16px 22px;border-bottom:1px solid var(--line)}
+.dlg-h h3{margin:0;font-size:19px;color:var(--text-strong);flex:1}
+.x{background:none;border:0;color:var(--text);font-size:20px;cursor:pointer}
+.dlg-b{padding:18px 22px}
+.dlg-f{display:flex;justify-content:flex-end;gap:8px;padding:14px 22px;border-top:1px solid var(--line)}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px 16px}
+.field label{display:block;font-weight:700;color:var(--text-strong);margin-bottom:6px}
+.input,select{width:100%;background:var(--input);border:1px solid var(--control-line);color:var(--text);border-radius:var(--r-sm);padding:8px 11px;font:inherit}
+.hint{color:var(--muted);font-size:12.5px;margin-top:5px}
+.section{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.section h4{margin:0 0 4px;font-size:15px;color:var(--text-strong)}
+.inset{background:var(--panel-inset);border:1px solid var(--line);border-radius:var(--r-md);margin-top:12px}
+.inset table th{background:transparent}
+.chk{display:flex;gap:8px;align-items:flex-start;margin-top:12px}
+.chk input{margin-top:3px}
+.new{outline:1px dashed var(--accent-line);outline-offset:3px;border-radius:var(--r-sm)}
+.legend{display:flex;gap:16px;align-items:center;color:var(--muted);font-size:12.5px;margin:-6px 0 14px}
+.legend .new{padding:0 6px}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;font-size:13px}
+.kv div:nth-child(odd){color:var(--muted)}
+.view{display:none}.view.on{display:block}
+.pill{display:inline-block;background:var(--badge-bg);border-radius:12px;padding:1px 8px;font-size:12px;color:var(--text-soft);margin:2px 4px 2px 0}
+.diff-old{color:var(--bad);text-decoration:line-through}
+.diff-new{color:var(--good)}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">⊖ Eridian</div>
+    <div class="nav"><a>Overview</a></div>
+    <div class="grp">MANAGE</div>
+    <div class="nav"><a>Delivery</a><a class="on">Zones</a><a>Provisioning</a><a>Servers</a><a>Shares</a><a>Network</a><a>Protocols</a></div>
+    <div class="grp">OPERATE</div>
+    <div class="nav"><a>Operations</a><a>Automation</a><a>Accounts</a><a>Alerts</a><a>Settings</a></div>
+  </aside>
+  <div>
+    <div class="top"><b>main</b> / 3 servers · 3 sites</div>
+    <main>
+      <h1>Zones</h1>
+      <p class="sub">Zone routing, file placement and end-to-end URL tests.</p>
+      <div class="legend"><span class="new">dashed outline</span> = new in this proposal. Click the buttons to switch between the three views.</div>
+      <div class="tabs" id="mtabs">
+        <button data-v="list" class="on">1 · Zone routing list</button>
+        <button data-v="edit">2 · Zone editor: DNS section</button>
+        <button data-v="dns">3 · DNS records of a zone</button>
+      </div>
+
+      <!-- VIEW 1: list -->
+      <section class="view on" id="v-list">
+        <div class="card">
+          <div class="card-h"><h2>Zones</h2><span class="count">3 routed</span><span class="sp"></span>
+            <span class="note new" style="padding:2px 6px">DNS: 2 in sync · 1 needs attention</span>
+            <button class="btn primary">+ Add zone route</button></div>
+          <table>
+            <thead><tr><th>Zone</th><th>Service</th><th>Hostname</th><th>Lookup servers</th><th>Fallback</th><th class="new">DNS</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><b>eu</b><div class="small">Dublin</div></td><td>mcbans</td><td class="mono">eu.cdn.mcbans.com</td><td>eu-west-01<div><span class="badge b-warn">Single lookup</span></div></td><td>us-east</td>
+                <td class="new"><span class="badge b-good">In sync</span><div class="small">Cloudflare mcbans · 3 records · 2 min ago</div></td>
+                <td><div class="acts"><button class="btn">Test</button><button class="btn" onclick="show('dns')">DNS</button><button class="btn" onclick="show('edit')">Edit</button></div></td></tr>
+              <tr><td><b>us-east</b><div class="small">Ashburn, VA</div></td><td>mcbans</td><td class="mono">us-east.cdn.mcbans.com</td><td>us-east-01<div><span class="badge b-warn">Single lookup</span></div></td><td>us-west</td>
+                <td class="new"><span class="badge b-warn">1 conflict</span><div class="small">us-east.cdn.mcbans.com has another value</div></td>
+                <td><div class="acts"><button class="btn">Test</button><button class="btn" onclick="show('dns')">DNS</button><button class="btn" onclick="show('edit')">Edit</button></div></td></tr>
+              <tr><td><b>us-west</b><div class="small">Boardman, OR</div></td><td>mcbans</td><td class="mono">us-west.cdn.mcbans.com</td><td>us-west-01<div><span class="badge b-warn">Single lookup</span></div></td><td>us-east</td>
+                <td class="new"><span class="badge b-muted">Not managed</span><div class="small">records are yours to keep</div></td>
+                <td><div class="acts"><button class="btn">Test</button><button class="btn" onclick="show('dns')">DNS</button><button class="btn" onclick="show('edit')">Edit</button></div></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">The Overview / Alerts inbox also raises <span class="badge b-warn">DNS conflict</span> and <span class="badge b-bad">DNS provider error</span> items (alert kinds <code>zone_dns_conflict</code>, <code>zone_dns_error</code>), linking here.</p>
+      </section>
+
+      <!-- VIEW 2: editor -->
+      <section class="view" id="v-edit">
+        <div class="dlg" style="margin:0 auto">
+          <div class="dlg-h"><h3>Zone routing · eu</h3><button class="x">×</button></div>
+          <div class="dlg-b">
+            <p style="margin:0 0 14px">Lookup servers answer this hostname and redirect to a ready replica of the site.</p>
+            <div class="grid3">
+              <div class="field"><label>Service</label><select><option>mcbans</option></select></div>
+              <div class="field"><label>Site</label><select><option>eu</option></select></div>
+              <div class="field"><label>Zone hostname</label><input class="input" value="eu.cdn.mcbans.com"></div>
+              <div class="field"><label>Edge domain</label><input class="input" value="cdn.mcbans.com"><div class="hint">Clients are redirected to &lt;edge name&gt;.&lt;edge domain&gt;.</div></div>
+              <div class="field"><label>Lookup servers</label><input class="input" placeholder="Search to add…"><div style="margin-top:6px"><span class="pill">eu-west-01 ×</span></div></div>
+              <div class="field"><label>Strategy</label><select><option>Least utilization</option></select></div>
+              <div class="field"><label>Fallback zone</label><select><option>us-east</option></select></div>
+            </div>
+
+            <div class="section new">
+              <h4>DNS records</h4>
+              <div class="note">Let Eridian keep this zone's DNS records correct through a DNS provider. It points the zone hostname at the lookup servers and each edge name at its server, and updates them when servers are added, replaced, change address or are removed.</div>
+              <div class="grid3" style="margin-top:12px">
+                <div class="field"><label for="dnsp">DNS provider</label>
+                  <select id="dnsp"><option>Not managed (I edit DNS myself)</option><option selected>Cloudflare mcbans · mcbans.com</option><option disabled>Route 53 prod · example.net (does not cover these names)</option></select>
+                  <div class="hint">Providers whose zones cover eu.cdn.mcbans.com and cdn.mcbans.com. <a class="btn link">Add DNS provider</a></div></div>
+                <div class="field"><label for="ttl">TTL</label><select id="ttl"><option>60 s</option><option selected>300 s (5 min)</option><option>3600 s (1 h)</option></select>
+                  <div class="hint">Lower = faster switch after a server is replaced.</div></div>
+                <div class="field"><label>Addresses</label><select><option selected>IPv4 and IPv6 when known</option><option>IPv4 only</option></select></div>
+              </div>
+              <label class="chk"><input type="checkbox" checked> <span><b>Take over existing records</b><br><span class="small">Records already in DNS for these names are replaced by Eridian's values. Off: they are left alone and reported as a conflict.</span></span></label>
+
+              <div class="inset">
+                <table>
+                  <thead><tr><th>Record</th><th>Type</th><th>Will point to</th><th>Now in DNS</th><th>Change</th></tr></thead>
+                  <tbody>
+                    <tr><td class="mono">eu.cdn.mcbans.com</td><td>A</td><td class="mono">54.74.173.130 <span class="small">(eu-west-01, lookup)</span></td><td class="mono">54.74.173.130</td><td><span class="badge b-info">Adopt</span></td></tr>
+                    <tr><td class="mono">eu-west-01.cdn.mcbans.com</td><td>A</td><td class="mono">54.74.173.130 <span class="small">(edge)</span></td><td class="mono">54.74.173.130</td><td><span class="badge b-info">Adopt</span></td></tr>
+                    <tr><td class="mono">us-east-01.cdn.mcbans.com</td><td>A</td><td class="mono">184.193.42.15 <span class="small">(fallback edge)</span></td><td class="mono">184.193.42.15</td><td><span class="badge b-info">Adopt</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="note" style="margin:10px 0 0">Nothing outside these names is touched. Records Eridian created are removed when the zone stops using DNS management or is deleted.</p>
+            </div>
+          </div>
+          <div class="dlg-f"><button class="btn danger">Delete</button><span style="flex:1"></span><button class="btn">Cancel</button><button class="btn primary">Review routing</button></div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: dns panel -->
+      <section class="view" id="v-dns">
+        <div class="card">
+          <div class="card-h"><h2>DNS records · us-east</h2><span class="badge b-warn">1 conflict</span><span class="sp"></span>
+            <button class="btn">Sync now</button><button class="btn" onclick="show('edit')">Edit DNS settings</button></div>
+          <div class="card-b">
+            <div class="kv">
+              <div>Provider</div><div>Cloudflare mcbans <span class="small">(dnsp_…, zone mcbans.com)</span> · TTL 300 s · take over off</div>
+              <div>Last sync</div><div>08:52:10 UTC · 3 checked, 2 in sync, 1 conflict · next pass in 4 min or on the next change</div>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>Record</th><th>Type</th><th>Wanted</th><th>In DNS</th><th>Status</th><th>Why</th><th></th></tr></thead>
+            <tbody>
+              <tr><td class="mono">us-east.cdn.mcbans.com</td><td>A</td><td class="mono">184.193.42.15</td><td class="mono"><span class="diff-old">3.238.128.106</span></td><td><span class="badge b-warn">Conflict</span></td>
+                <td class="small">Existing record not created by Eridian; take over is off.</td><td><div class="acts"><button class="btn primary">Take over</button></div></td></tr>
+              <tr><td class="mono">us-east-01.cdn.mcbans.com</td><td>A</td><td class="mono">184.193.42.15</td><td class="mono">184.193.42.15</td><td><span class="badge b-good">In sync</span></td><td class="small">Edge us-east-01 · managed since 08:51</td><td></td></tr>
+              <tr><td class="mono">us-west-01.cdn.mcbans.com</td><td>A</td><td class="mono">34.217.44.32</td><td class="mono">34.217.44.32</td><td><span class="badge b-good">In sync</span></td><td class="small">Fallback edge us-west-01</td><td></td></tr>
+              <tr><td class="mono">cloud-01.cdn.mcbans.com</td><td>A</td><td class="mono small">— (server removed)</td><td class="mono"><span class="diff-old">3.238.128.106</span></td><td><span class="badge b-info">Removing</span></td><td class="small">Created by Eridian; server cloud-01 was decommissioned.</td><td></td></tr>
+            </tbody>
+          </table>
+          <div class="card-b" style="padding-top:12px">
+            <p class="note" style="margin:0">States: <span class="badge b-good">In sync</span> <span class="badge b-info">Creating / Updating / Removing</span> <span class="badge b-warn">Conflict</span> <span class="badge b-bad">Error</span> (provider error text shown, retried with backoff).</p>
+          </div>
+        </div>
+        <div class="card new">
+          <div class="card-h"><h2>Delivery › Domains › DNS providers</h2><span class="count">existing page, new column</span></div>
+          <table>
+            <thead><tr><th>Name</th><th>Kind</th><th>Zones</th><th>Used by</th><th>Last test</th></tr></thead>
+            <tbody><tr><td>Cloudflare mcbans</td><td>Cloudflare</td><td class="mono">mcbans.com</td><td>1 certificate · <b>3 zones (7 records)</b></td><td><span class="badge b-good">OK</span> <span class="small">08:40</span></td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<script>
+function show(v){document.querySelectorAll('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));document.querySelectorAll('#mtabs button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));scrollTo(0,0)}
+document.querySelectorAll('#mtabs button').forEach(b=>b.onclick=()=>show(b.dataset.v));
+</script>
+</body>
+</html>

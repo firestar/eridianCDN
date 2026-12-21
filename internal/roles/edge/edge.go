@@ -31,8 +31,9 @@ import (
 // count for draining; shares resolves local share folders (nil when the
 // process has no agent role: nothing is served). lookups, when set, is the
 // agent peer listener's lookup endpoint (card 13); it reports this edge's
-// load and serving state.
-func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
+// load and serving state. colo, when set (the node also runs the lookup
+// role), sends the lookup's zone hostnames to it on these listeners.
+func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
 		LastContact: func() time.Time { return ctl.Status().LastContact }}
 	ctl.InFlight = e.InFlight
@@ -72,7 +73,7 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 	mux := func(health *httpapi.Health, kind apiv1.ListenerKind) http.Handler {
 		m := http.NewServeMux()
 		m.Handle("GET /healthz", health)
-		m.Handle("/", e.Handler(kind))
+		m.Handle("/", colo.Wrap(e.Handler(kind)))
 		return m
 	}
 	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.origins", F: proxy.Run}}

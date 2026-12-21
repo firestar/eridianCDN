@@ -89,7 +89,13 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 		// rev carries reversed peer links (card PD3) on a node with a peer
 		// listener: replication and lookup reads use it.
 		rev *transfer.Reverse
+		// colo hands the lookup to the edge listeners on a node running
+		// both roles, so zone hostnames work on the edge's 80/443.
+		colo *routing.Colocated
 	)
+	if cfg.Has(apiv1.RoleLookup) && cfg.Has(apiv1.RoleEdge) {
+		colo = &routing.Colocated{}
+	}
 	nlog := log.With("role", "node")
 	// Card PD1: a node the controller dials holds its controller-opened
 	// connections in pool.
@@ -174,9 +180,9 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 			if lrev != nil {
 				rev = lrev
 			}
-			svcs = append(peer, lookup.Services(cfg, ctl, ec, rev, rlog)...)
+			svcs = append(peer, lookup.Services(cfg, ctl, ec, rev, colo, rlog)...)
 		case apiv1.RoleEdge:
-			svcs = edge.Services(cfg, ctl, local, lookups, rlog, ap)
+			svcs = edge.Services(cfg, ctl, local, lookups, colo, rlog, ap)
 		}
 		out = append(out, svcs...)
 	}

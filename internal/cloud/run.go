@@ -496,6 +496,14 @@ func (s *Service) bringUp(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 		return nil
 	}
 	s.advertise(ctx, p, sv)
+	if p.OpenWeb && slices.Contains(p.Roles, apiv1.RoleEdge) && s.opts.WebListeners != nil {
+		// open_web redirects 443 to 7443: turn that HTTPS listener on and
+		// make redirects and Alt-Svc name the public port.
+		actor := apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}
+		if err := s.opts.WebListeners(context.WithoutCancel(ctx), actor, sv.NodeID); err != nil {
+			s.log.Warn("turn on the new server's HTTPS listener", "provision", p.ID, "node", sv.NodeID, "err", errorMessage(err))
+		}
+	}
 	if needsSetup(p.Placement, p.Shares) && s.opts.Setup != nil {
 		s.applySetup(context.WithoutCancel(ctx), p, sv)
 	}

@@ -1,6 +1,8 @@
 package cloud_test
 
 import (
+	"context"
+	"sync"
 	"testing"
 
 	apiv1 "eridian/api/v1"
@@ -12,6 +14,17 @@ import (
 // installer (the managed firewall opens 80/443); other servers do not.
 func TestOpenWebRedirectsEdgePorts(t *testing.T) {
 	f := newFixture(t)
+	var web struct {
+		sync.Mutex
+		nodes map[string]bool
+	}
+	web.nodes = map[string]bool{}
+	f.opts.WebListeners = func(_ context.Context, _ apiv1.Actor, nodeID string) error {
+		web.Lock()
+		defer web.Unlock()
+		web.nodes[nodeID] = true
+		return nil
+	}
 	f.start()
 	a := f.account("Sandbox", "fake-main")
 	req := request(a.ID, 1)
@@ -26,5 +39,11 @@ func TestOpenWebRedirectsEdgePorts(t *testing.T) {
 	q := f.waitState(f.provision(plain).ID, apiv1.CloudAwaitingApproval)
 	if vm := f.ctl.VMs.Get(q.Servers[0].Address); vm.WebRedirect != nil {
 		t.Fatalf("redirect without open_web: %+v", vm.WebRedirect)
+	}
+	// The open_web edge's HTTPS listener is turned on; the other's is not.
+	web.Lock()
+	defer web.Unlock()
+	if !web.nodes[p.Servers[0].NodeID] || web.nodes[q.Servers[0].NodeID] || p.Servers[0].NodeID == "" {
+		t.Fatalf("web listeners turned on for %v (open_web node %s, plain node %s)", web.nodes, p.Servers[0].NodeID, q.Servers[0].NodeID)
 	}
 }

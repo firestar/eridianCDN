@@ -31,9 +31,13 @@ const nodeDir = "node"
 // (card 13b). Routes come from ctl's snapshot; edges are reached over
 // mutual TLS with the node certificate of ec, or (card PD3) over the
 // connections edges opened to this node's peer listener (rev; nil: none).
-func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, rev *transfer.Reverse, log *slog.Logger) []lifecycle.Service {
+// colo, when set, receives the lookup for the node's edge listeners.
+func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, rev *transfer.Reverse, colo *routing.Colocated, log *slog.Logger) []lifecycle.Service {
 	lk := &routing.Lookup{Snapshots: ctl, Creds: ec, Reverse: rev, IndexPath: filepath.Join(cfg.DataDir, nodeDir, routing.IndexFile),
 		LastContact: func() time.Time { return ctl.Status().LastContact }, Log: log.With("component", "routing")}
+	// A node that is also an edge answers zone hostnames on its edge
+	// listeners too (80/443 on cloud servers).
+	colo.Set(lk)
 	mux := func(health *httpapi.Health) http.Handler {
 		m := http.NewServeMux()
 		m.Handle("GET /healthz", health)
