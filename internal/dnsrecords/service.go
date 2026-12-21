@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -165,12 +166,20 @@ func (s *Service) untilNext() time.Duration {
 	return max(next.Sub(s.now()), time.Second)
 }
 
-// fingerprint identifies what the zones want.
-func fingerprint(ws []want) string {
+// fingerprint identifies what the zones want and which records Eridian
+// owns or was asked to adopt (rows left by a deleted zone or a
+// zone-scoped pass make the next change pass run).
+func fingerprint(ws []want, rows map[recKey]row) string {
 	var b strings.Builder
 	for _, w := range ws {
 		fmt.Fprintf(&b, "%s|%s|%s|%s|%d|%t|%s\n", w.zone, w.name, w.typ, w.provider, w.ttl, w.adopt, strings.Join(w.values, ","))
 	}
+	var owned []string
+	for k, r := range rows {
+		owned = append(owned, fmt.Sprintf("row|%s|%s|%s|%t|%t", k.zone, k.name, k.typ, r.managed, r.adopt))
+	}
+	slices.Sort(owned)
+	b.WriteString(strings.Join(owned, "\n"))
 	return b.String()
 }
 
@@ -213,7 +222,7 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 	}
 	wants := desired(cur)
 	now := s.now()
-	fp := fingerprint(wants)
+	fp := fingerprint(wants, cur.rows)
 	if onChange && only == "" {
 		s.mu.Lock()
 		due := false
@@ -303,7 +312,16 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 		}
 	}
 	if only == "" {
-		s.lastFull, s.lastFP = now, fp
+		// What the store holds now, so the next change pass runs only when
+		// something changed after this pass.
+		post := maps.Clone(cur.rows)
+		for _, w := range writes {
+			post[w.key] = w
+		}
+		for _, k := range deletes {
+			delete(post, k)
+		}
+		s.lastFull, s.lastFP = now, fingerprint(wants, post)
 	}
 	s.mu.Unlock()
 	s.alert(ctx, cur, touched, writes)

@@ -256,6 +256,7 @@ func checkDNS(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 	}
 	return nil
 }
+
 // CreateRoute adds a zone route.
 func (s *Service) CreateRoute(ctx context.Context, actor apiv1.Actor, req apiv1.ZoneRouteRequest) (apiv1.ZoneRoute, error) {
 	st, err := s.store()

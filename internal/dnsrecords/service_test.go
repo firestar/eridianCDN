@@ -300,7 +300,7 @@ func TestConflictAdoptAndOff(t *testing.T) {
 	f.dns.SetAddress("sfo-edge-01.cdn.example.com", "A", "198.51.100.1")
 	f.dns.SetAddress("sfo-edge-02.cdn.example.com", "A", "198.51.100.2")
 	f.dns.SetAddress("lax-edge-01.cdn.example.com", "A", "203.0.113.20") // already right
-	f.dns.SetAddress("www.example.com", "A", "198.51.100.80")              // unrelated
+	f.dns.SetAddress("www.example.com", "A", "198.51.100.80")            // unrelated
 	zid := apiv1.NewID(apiv1.PrefixZone)
 	z := f.zone(zid, []string{lk.ID}, &apiv1.ZoneDNS{ProviderID: f.prov.ID, TTL: 60})
 	creates := f.dns.Calls("cf.create")
