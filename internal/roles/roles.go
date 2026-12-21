@@ -7,6 +7,7 @@ package roles
 import (
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,6 +93,9 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 		// colo hands the lookup to the edge listeners on a node running
 		// both roles, so zone hostnames work on the edge's 80/443.
 		colo *routing.Colocated
+		// cacheSync pushes proxy fills between edges over the agent peer
+		// listener (v42); nil without the agent and edge roles or listener.
+		cacheSync *publish.CacheSync
 	)
 	if cfg.Has(apiv1.RoleLookup) && cfg.Has(apiv1.RoleEdge) {
 		colo = &routing.Colocated{}
@@ -166,10 +170,18 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 					// replica index and status lookups read (card 13).
 					lookups = &routing.EdgeServer{Creds: ec, Snapshots: ctl, Inventory: inv,
 						Log: rlog.With("component", "routing")}
+					routes := []func(*http.ServeMux){lookups.Routes}
 					if cfg.Agent.Listen != "" {
 						rev = &transfer.Reverse{Creds: ec, Snapshots: ctl, Log: rlog.With("component", "reverse")}
+						if cfg.Has(apiv1.RoleEdge) {
+							// Cache sync (v42): edges with a peer listener push
+							// proxy fills to the service's other edges.
+							cacheSync = &publish.CacheSync{Creds: ec, Snapshots: ctl, Reverse: rev,
+								Log: log.With("role", string(apiv1.RoleEdge), "component", "cache_sync")}
+							routes = append(routes, cacheSync.Routes)
+						}
 					}
-					svcs = agent.Transfer(cfg, ec, ctl, inv, sn, svcs, rev, rlog, lookups.Routes)
+					svcs = agent.Transfer(cfg, ec, ctl, inv, sn, svcs, rev, rlog, routes...)
 					break
 				}
 			}
@@ -182,7 +194,7 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 			}
 			svcs = append(peer, lookup.Services(cfg, ctl, ec, rev, colo, rlog)...)
 		case apiv1.RoleEdge:
-			svcs = edge.Services(cfg, ctl, local, lookups, colo, rlog, ap)
+			svcs = edge.Services(cfg, ctl, local, lookups, cacheSync, colo, rlog, ap)
 		}
 		out = append(out, svcs...)
 	}

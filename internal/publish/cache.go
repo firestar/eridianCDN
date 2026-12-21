@@ -43,6 +43,9 @@ type cacheMeta struct {
 	FreshTill time.Time   `json:"fresh_till"`
 	// Mark is the service's purge sequence when the entry was fetched.
 	Mark uint64 `json:"mark"`
+	// Synced: the body came from a peer edge (v42 cache sync), not from
+	// the origin; it is never announced again.
+	Synced bool `json:"synced,omitempty"`
 }
 
 type cacheEntry struct {

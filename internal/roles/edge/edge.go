@@ -31,9 +31,11 @@ import (
 // count for draining; shares resolves local share folders (nil when the
 // process has no agent role: nothing is served). lookups, when set, is the
 // agent peer listener's lookup endpoint (card 13); it reports this edge's
-// load and serving state. colo, when set (the node also runs the lookup
-// role), sends the lookup's zone hostnames to it on these listeners.
-func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
+// load and serving state. cacheSync, when set (agent role with a peer
+// listener), is cache sync between edges (v42). colo, when set (the node
+// also runs the lookup role), sends the lookup's zone hostnames to it on
+// these listeners.
+func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
 		LastContact: func() time.Time { return ctl.Status().LastContact }}
 	ctl.InFlight = e.InFlight
@@ -77,6 +79,12 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		return m
 	}
 	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.origins", F: proxy.Run}}
+	if cacheSync != nil {
+		// Cache sync (v42): announce fresh fills to the services' peer
+		// edges and store theirs; its endpoints are on the peer listener.
+		cacheSync.Edge, proxy.Sync = e, cacheSync
+		svcs = append(svcs, lifecycle.Func{N: "edge.cache_sync", F: cacheSync.Run})
+	}
 	// Card ST5: listeners run in slots so their address can move as a
 	// trial (nodesettings.Listeners).
 	if cfg.Edge.Listen != "" {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"net"
@@ -47,16 +48,19 @@ type Proxy struct {
 	Credentials map[string]string
 	// Snapshots feeds Run (active health checks, purge sweeps).
 	Snapshots Snapshots
-	Now       func() time.Time
-	Log       *slog.Logger
+	// Sync, when set, pushes fresh fills of services with cache sync to
+	// their peer edges and counts in CacheCounters (v42; nil: off).
+	Sync *CacheSync
+	Now  func() time.Time
+	Log  *slog.Logger
 
 	once    sync.Once
 	initErr error
 	cache   *diskCache
 	// client is replaced when the allowed origin networks change (card ST3).
 	client atomic.Pointer[http.Client]
-	health  healthBook
-	creds   *credStore
+	health healthBook
+	creds  *credStore
 
 	fmu     sync.Mutex
 	flights map[string]*flight
@@ -64,6 +68,8 @@ type Proxy struct {
 
 	// answers by X-Cache state (card 35)
 	hits, misses, stale, revalidated, bypass atomic.Uint64
+	// peerHits are HITs from entries a peer filled (v42).
+	peerHits atomic.Uint64
 }
 
 type flight struct {
@@ -460,6 +466,8 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		q = ""
 	}
 	key := cacheKey(&svc, objPath, q, r.Header)
+	// Fills for requests with credentials are never synced to peers (v42).
+	shared := r.Header.Get("Authorization") == ""
 	now := p.now()
 	m, have := p.cache.get(key, now)
 	if have && purged(&svc, &m) {
@@ -473,7 +481,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 			}
 			have = false
 		} else if swr := secs(svc.Cache.StaleWhileRevalidateSeconds); swr > 0 && now.Before(m.FreshTill.Add(swr)) {
-			p.revalidateAsync(svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false))
+			p.revalidateAsync(svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
 			if p.serveCached(w, r, key, "STALE") {
 				return
 			}
@@ -484,7 +492,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		p.passthrough(w, r, &svc, objPath, q)
 		return
 	}
-	res := p.fill(r.Context(), &svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false))
+	res := p.fill(r.Context(), &svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
 	switch {
 	case res.stored:
 		if !p.serveCached(w, r, key, res.status) {
@@ -537,6 +545,13 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, key, status 
 	h.Set("X-Cache", status)
 	p.countCache(status)
 	h.Set("X-Content-Type-Options", "nosniff")
+	if m.Synced {
+		// Filled by a peer edge (v42 cache sync).
+		h.Set(apiv1.HeaderCacheFill, "peer")
+		if status == "HIT" {
+			p.peerHits.Add(1)
+		}
+	}
 	mod, _ := http.ParseTime(m.Header.Get("Last-Modified"))
 	http.ServeContent(w, r, "", mod, f)
 	return true
@@ -606,7 +621,7 @@ type fillResult struct {
 
 // fill fetches key into the cache, once per key at a time: concurrent
 // requests for the same key wait for the first.
-func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header) fillResult {
+func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
 	p.fmu.Lock()
 	if f, ok := p.flights[key]; ok {
 		p.fmu.Unlock()
@@ -633,7 +648,7 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 		close(f.done)
 	}()
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fillTimeout)
-	res := p.fetchAndStore(fctx, svc, key, reqPath, objPath, q, hdr)
+	res := p.fetchAndStore(fctx, svc, key, reqPath, objPath, q, hdr, shared)
 	if res.resp != nil {
 		// The caller relays and closes the body; the timeout ends with it.
 		res.resp.Body = &cancelBody{ReadCloser: res.resp.Body, cancel: cancel}
@@ -644,7 +659,9 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 	return res
 }
 
-func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header) fillResult {
+// fetchAndStore fetches key from the origin into the cache. shared: the
+// request carried no credentials, so a fresh fill may be synced to peers.
+func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
 	now := p.now()
 	mark := svc.PurgeSeq
 	m, have := p.cache.get(key, now)
@@ -678,6 +695,7 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		merged.Del("Date")
 		if !p.cache.update(key, func(cm *cacheMeta) {
 			cm.Header, cm.StoredAt, cm.FreshTill, cm.Mark = merged, now, now.Add(ttl), mark
+			cm.Synced = false // the origin vouched for it now
 		}) {
 			return fillResult{follow: true}
 		}
@@ -700,7 +718,15 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		p.log().Warn("cannot write cache", "err", err)
 		return fillResult{resp: resp, ep: ep}
 	}
-	n, err := io.Copy(cw, io.LimitReader(resp.Body, limit+1))
+	var (
+		dst io.Writer = cw
+		sum hash.Hash
+	)
+	if p.Sync != nil && len(svc.CacheSyncPeers) > 0 && svc.Cache.SyncOn() {
+		sum = sha256.New()
+		dst = io.MultiWriter(cw, sum)
+	}
+	n, err := io.Copy(dst, io.LimitReader(resp.Body, limit+1))
 	if err == nil && resp.ContentLength >= 0 && n != resp.ContentLength {
 		err = io.ErrUnexpectedEOF
 	}
@@ -732,6 +758,12 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		p.log().Warn("cannot commit cache entry", "err", err)
 		return fillResult{follow: true}
 	}
+	if sum != nil {
+		// Cache sync (v42): offer the fresh fill to the service's peers.
+		meta.Size = n
+		p.Sync.filled(svc, meta, fillInfo{objPath: objPath, query: q, keyHeaders: pick(hdr, svc.Cache.KeyHeaders),
+			sha256: hex.EncodeToString(sum.Sum(nil)), shared: shared, header: resp.Header})
+	}
 	return fillResult{stored: true, status: "MISS"}
 }
 
@@ -748,7 +780,7 @@ func (c closers) Close() error {
 }
 
 // revalidateAsync refreshes key in the background (stale-while-revalidate).
-func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header) {
+func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) {
 	p.fmu.Lock()
 	_, busy := p.flights[key]
 	p.fmu.Unlock()
@@ -758,7 +790,7 @@ func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q 
 	p.bg.Add(1)
 	go func() {
 		defer p.bg.Done()
-		res := p.fill(context.Background(), &svc, key, reqPath, objPath, q, hdr)
+		res := p.fill(context.Background(), &svc, key, reqPath, objPath, q, hdr, shared)
 		if res.resp != nil {
 			io.Copy(io.Discard, io.LimitReader(res.resp.Body, 64<<10))
 			res.resp.Body.Close()
@@ -901,9 +933,13 @@ func (p *Proxy) countCache(status string) {
 }
 
 // CacheCounters returns cumulative cache answers since process start and
-// the cache's current size (card 35).
+// the cache's current size (card 35), plus cache sync counters (v42).
 func (p *Proxy) CacheCounters() apiv1.CacheCounters {
 	n, b := p.CacheStats()
-	return apiv1.CacheCounters{Hits: p.hits.Load(), Misses: p.misses.Load(), Stale: p.stale.Load(),
-		Revalidated: p.revalidated.Load(), Bypass: p.bypass.Load(), Entries: int64(n), Bytes: b}
+	cc := apiv1.CacheCounters{Hits: p.hits.Load(), Misses: p.misses.Load(), Stale: p.stale.Load(),
+		Revalidated: p.revalidated.Load(), Bypass: p.bypass.Load(), Entries: int64(n), Bytes: b, PeerHits: p.peerHits.Load()}
+	if p.Sync != nil {
+		cc.SyncOut, cc.SyncIn, cc.SyncDropped = p.Sync.Counters()
+	}
+	return cc
 }
