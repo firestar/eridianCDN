@@ -21,6 +21,7 @@ import { ZonesPage } from "./delivery/ZonesPage";
 import { NetworkPage } from "./network/NetworkPage";
 import { ProtocolsPage } from "./network/ProtocolsPage";
 import { SettingsPage } from "./settings/SettingsPage";
+import { SettingsNav } from "./settings/SettingsNav";
 import { ProvisioningPage } from "./cloud/ProvisioningPage";
 import { OperationsPage } from "./ops/OperationsPage";
 import { AutomationPage } from "./ops/AutomationPage";
@@ -48,9 +49,9 @@ function Brand() {
   );
 }
 
-function NavLink({ s, current, onNavigate }: { s: Section; current: boolean; onNavigate: () => void }) {
+function NavLink({ s, current, onNavigate }: { s: Section; current: boolean | "true"; onNavigate: () => void }) {
   return (
-    <a href={s.path} aria-current={current ? "page" : undefined} onClick={linkHandler(s.path, onNavigate)}>
+    <a href={s.path} aria-current={current === "true" ? "true" : current ? "page" : undefined} onClick={linkHandler(s.path, onNavigate)}>
       <Icon d={s.icon} />
       <span>{s.title}</span>
     </a>
@@ -348,7 +349,8 @@ function Shell({ session, onSignedOut }: { session: Session; onSignedOut: () => 
                 <ul aria-labelledby={`nav-${g.id}`}>
                   {items.map((s) => (
                     <li key={s.id}>
-                      <NavLink s={s} current={section?.id === s.id} onNavigate={onNavigate} />
+                      <NavLink s={s} current={section?.id === s.id && s.id === "settings" && loc.path !== s.path ? "true" : section?.id === s.id} onNavigate={onNavigate} />
+                      {s.id === "settings" && section?.id === "settings" ? <SettingsNav path={loc.path} onNavigate={onNavigate} /> : null}
                     </li>
                   ))}
                 </ul>

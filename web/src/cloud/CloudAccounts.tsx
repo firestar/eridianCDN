@@ -176,7 +176,7 @@ function Connect({ providers, accounts, onDone }: { providers: CloudProviderInfo
       <Empty title="No credential references configured">
         Add the account with credentials entered here instead: they are stored encrypted on the controller. Credential files in the controller
         configuration (<code>controller.cloud.credentials</code>) are deprecated; existing ones can be imported in{" "}
-        <a href="/settings#file-credentials" onClick={linkHandler("/settings#file-credentials")}>
+        <a href="/settings/file-credentials" onClick={linkHandler("/settings/file-credentials")}>
           Settings &rsaquo; File credentials
         </a>
         .

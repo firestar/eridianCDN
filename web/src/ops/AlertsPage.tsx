@@ -636,7 +636,7 @@ function ClusterAlertSettings({ session }: { session: Session }) {
           </dl>
           {cur.email_configured ? null : (
             <p className="muted small">
-              Email is off until an administrator sets the mail server in <Link to="/settings#smtp">Settings &rsaquo; Email (SMTP)</Link>; it applies at once, no restart. A test email can be sent from there. Until then notifications stay in the console inbox.
+              Email is off until an administrator sets the mail server in <Link to="/settings/smtp">Settings &rsaquo; Email (SMTP)</Link>; it applies at once, no restart. A test email can be sent from there. Until then notifications stay in the console inbox.
             </p>
           )}
           <form onSubmit={openReview("channels")} noValidate>

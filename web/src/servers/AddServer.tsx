@@ -563,7 +563,7 @@ function ConnectInvitation({ setup, onNode }: { setup: SetupWizard | null; onNod
         {setup && !setup.node_listener ? (
           <p className="notice notice-bad" role="alert">
             Servers cannot check in yet: the controller has no node listener. Set the node listener in{" "}
-            <a href="/settings#listen" onClick={linkHandler("/settings#listen")}>
+            <a href="/settings/listen" onClick={linkHandler("/settings/listen")}>
               Settings › Listen addresses
             </a>{" "}
             (applies without a restart).
@@ -743,7 +743,7 @@ function ConnectOutgoing({ resumeJob, onNode }: { resumeJob: string; onNode: (id
         {targets && targets.length === 0 && !jobId ? (
           <p className="notice">
             No targets yet. Add hosts with their pinned host key and a stored credential in{" "}
-            <a href="/settings#remote" onClick={linkHandler("/settings#remote")}>
+            <a href="/settings/remote" onClick={linkHandler("/settings/remote")}>
               Settings &rsaquo; Remote enrollment
             </a>
             ; they appear here at once. Only listed targets can be enrolled, so a typo or a spoofed host cannot receive credentials.

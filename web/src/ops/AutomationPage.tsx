@@ -1116,7 +1116,7 @@ function SettingsView({ session }: { session: Session }) {
             <legend>Email</legend>
             <p className={cur.email_configured ? "ok-text small" : "muted small"}>
               {cur.email_configured ? "Email is set up on the controller. " : "Email is off: notifications stay in the console inbox. "}
-              <Link to="/settings#smtp">{cur.email_configured ? "Change it or send a test email in Settings › Email (SMTP)" : "Set it up in Settings › Email (SMTP)"}</Link>
+              <Link to="/settings/smtp">{cur.email_configured ? "Change it or send a test email in Settings › Email (SMTP)" : "Set it up in Settings › Email (SMTP)"}</Link>
               {cur.email_configured ? "." : " (applies at once, no restart)."}
             </p>
           </fieldset>

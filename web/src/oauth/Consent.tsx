@@ -40,7 +40,7 @@ function McpState({ off }: { off?: boolean }) {
   }, []);
   if (!st) return null;
   const link = st.can_edit ? (
-    <a href="/settings#mcp" onClick={linkHandler("/settings#mcp")}>
+    <a href="/settings/mcp" onClick={linkHandler("/settings/mcp")}>
       {off ? "Turn it on in Settings › Remote MCP" : "Change in Settings › Remote MCP"}
     </a>
   ) : null;

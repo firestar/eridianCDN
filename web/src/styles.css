@@ -356,6 +356,59 @@ input[type="range"] {
   letter-spacing: 1.45px;
   color: var(--faint);
 }
+/* Settings sections nested under Settings (A2 redesign). */
+.rail nav a[aria-current="true"] {
+  color: var(--nav-active-text);
+  font-weight: var(--fw-semi);
+}
+.rail nav a[aria-current="true"] svg {
+  color: var(--nav-active-icon);
+}
+.rail-sub {
+  margin: 2px 0 8px 22px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.rail-sub-head {
+  margin: 10px 8px 2px;
+  font-size: 10px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.rail nav .rail-sub a {
+  gap: 8px;
+  margin-block: 1px;
+  padding: 5px 10px;
+  font-size: var(--fs-control);
+}
+.rail nav .rail-sub a > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.rail-badge {
+  flex: none;
+  min-width: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--badge-bg);
+  color: var(--text-soft);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+}
+.rail-badge-warn {
+  border-color: var(--warn-line);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.rail-badge-accent {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+  color: var(--accent);
+}
 .rail-foot {
   margin-top: auto;
   padding: 12px 10px 0;

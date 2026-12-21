@@ -55,7 +55,7 @@ function AcmeStatusNotice({ session, pendingManaged }: { session: Session; pendi
       </p>
       {can(session, "cluster.edit") ? (
         <p>
-          <a href="/settings#acme" onClick={linkHandler("/settings#acme")}>
+          <a href="/settings/acme" onClick={linkHandler("/settings/acme")}>
             Set up ACME in Settings &rsaquo; Managed certificates
           </a>{" "}
           (applies at once, no restart).

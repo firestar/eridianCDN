@@ -33,7 +33,8 @@ interface Loaded {
   defaults?: NodeDefaults;
 }
 
-export function NodeSettingsPanel({ target, edit, title, version }: { target: NodeTarget; edit: boolean; title: string; version?: string }) {
+/** sections: show only these catalog sections (values of the others are kept and sent unchanged). */
+export function NodeSettingsPanel({ target, edit, title, version, sections }: { target: NodeTarget; edit: boolean; title: string; version?: string; sections?: string[] }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [loadErr, setLoadErr] = useState<ApiError | null>(null);
   const tkey = target.kind === "cluster" ? "cluster" : `${target.kind}:${target.id}`;
@@ -81,12 +82,12 @@ export function NodeSettingsPanel({ target, edit, title, version }: { target: No
       <h2 id={headId}>{title}</h2>
       {loadErr && !data ? <ErrorState error={loadErr} onRetry={() => void load()} /> : null}
       {!data && !loadErr ? <Loading label="Loading node settings" /> : null}
-      {data ? <Editor key={tkey} data={data} target={target} edit={edit} reload={() => load()} /> : null}
+      {data ? <Editor key={tkey} data={data} target={target} edit={edit} reload={() => load()} only={sections} /> : null}
     </section>
   );
 }
 
-function Editor({ data, target, edit, reload }: { data: Loaded; target: NodeTarget; edit: boolean; reload: () => Promise<void> }) {
+function Editor({ data, target, edit, reload, only }: { data: Loaded; target: NodeTarget; edit: boolean; reload: () => Promise<void>; only?: string[] }) {
   const { keys, rec, node, defaults } = data;
   const [draft, setDraft] = useState<ValueDraft>(() => toValueDraft(keys, rec.values));
   const [origin, setOrigin] = useState<ValueDraft>(() => toValueDraft(keys, rec.values));
@@ -163,7 +164,7 @@ function Editor({ data, target, edit, reload }: { data: Loaded; target: NodeTarg
   };
   const canApply = edit && val !== null && !stale && val.valid && val.changes.length > 0 && (val.warnings.length === 0 || ack) && !busy;
   const file = node?.file;
-  const sections = [...new Set(keys.map((k) => k.section))];
+  const sections = [...new Set(keys.map((k) => k.section))].filter((s) => !only || only.includes(s));
 
   return (
     <form className="stack" onSubmit={review} noValidate>

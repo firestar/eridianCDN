@@ -35,9 +35,22 @@ export function useLocation(): Location {
   return useSyncExternalStore(subscribe, read);
 }
 
-export function navigate(to: string, opts: { replace?: boolean } = {}): void {
+/**
+ * Leave guard: a page with unsaved edits returns false to stop an in-console
+ * navigation (it then asks the user and calls navigate(to, { force: true })).
+ * Back/forward and reloads are not stopped here; the page uses beforeunload.
+ */
+type LeaveGuard = (to: string) => boolean;
+let guard: LeaveGuard | null = null;
+
+export function setLeaveGuard(g: LeaveGuard | null): void {
+  guard = g;
+}
+
+export function navigate(to: string, opts: { replace?: boolean; force?: boolean } = {}): void {
   const cur = window.location.pathname + window.location.search + window.location.hash;
   if (to === cur) return;
+  if (!opts.force && !opts.replace && guard && !guard(to)) return;
   if (opts.replace) window.history.replaceState(null, "", to);
   else window.history.pushState(null, "", to);
   window.dispatchEvent(new Event(NAV_EVENT));

@@ -2978,12 +2978,22 @@ setting is managed through the console, the API and MCP. Contract
   `eridian_settings_validate`, `eridian_settings_set` (values merge into the
   current document, null resets; preview → confirmation → apply, bound to
   the previewed revision). Guide topic `runtime-settings`.
-- Console `web/src/settings` (`/settings`, cluster.read): section TOC, one
-  card per catalog section, per key source badge (Default / File seed /
-  Cluster / Group / Server), shadowed-file notice, Override / Use default,
-  review dialog (warnings need acknowledging), delivery per server, history
-  and rollback; node-scope sections embed the agent settings group editor
-  (searchable group Combobox).
+- Console `web/src/settings` (`/settings/<section>`, cluster.read): one page
+  per section, listed under Settings in the main rail in five groups
+  (Controller, Delivery, Servers, Provisioning, Audit; `settings/layout.ts`,
+  unknown catalog sections land in "Other"). `/settings` and the old
+  one-page anchors (`/settings#smtp`, the listen confirm URL
+  `/settings#listen`) redirect to the section page. Long sections split into
+  cards by a web-side key map; unmapped keys go to the first card. A
+  section save sends the latest cluster document with only that section's
+  keys changed (the document is re-read before validation; If-Match on the
+  validated revision). Sticky save bar; leaving with unsaved edits asks
+  Stay / Discard / Review and save (router leave guard + beforeunload).
+  Per key source badge (Default / File seed / Cluster / Group / Server),
+  shadowed-file notice, Override / Use default, review dialog (warnings
+  need acknowledging); Rollout status and History pages; node-scope
+  sections (Edge, Logging & shutdown, Listeners) edit their own keys in the
+  cluster and group node-defaults editors (`NodeSettingsPanel sections`).
 - Not in ST1 (follow-ups): nodes reporting local file values in heartbeats
   and the controller creating server overrides where they differ; renaming
   the delivered agent settings type to node settings; keys beyond the

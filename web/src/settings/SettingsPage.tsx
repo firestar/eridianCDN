@@ -1,27 +1,29 @@
-// Settings section (card ST1): the shell for "no file-only configuration".
-// One section per catalog section; every key shows where its value comes
-// from (default, file seed, cluster, group, server). Cluster keys are one
-// versioned document: edit → controller validation → review → apply
-// (If-Match on the revision reviewed) → per-server delivery; history keeps
-// 20 versions and rollback stores an earlier one as a new revision.
-// Per-server keys reuse the agent settings editor (group defaults here,
-// server overrides on the server page).
+// Settings section (card ST1; A2 redesign): the shell for "no file-only
+// configuration". One page per section at /settings/<id>, listed under
+// Settings in the main rail (layout.ts). Every key shows where its value
+// comes from (default, file seed, cluster, group, server). Cluster keys are
+// one versioned document: a section page edits its own keys, and the save
+// sends the latest document with only those keys changed → controller
+// validation → review → apply (If-Match on the revision reviewed) →
+// per-server delivery; history keeps 20 versions and rollback stores an
+// earlier one as a new revision. Per-server keys reuse the agent settings
+// editor (group defaults here, server overrides on the server page).
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
 import type { ApiError } from "../api/client";
 import { api } from "../api/client";
 import type { Group, Session } from "../api/types";
 import { Combobox } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
 import type { Section } from "../nav";
-import { linkHandler } from "../router";
+import { linkHandler, navigate, setLeaveGuard, useLocation } from "../router";
 import { AgentSettingsPanel } from "../servers/AgentSettings";
 import { NodeSettingsPanel } from "../servers/NodeSettings";
 import { canEdit, ConnLabel, nodePath, usePoll, useLabels, when } from "../servers/common";
 import { Field, InlineError, toApiError } from "../setup";
-import { Card, DataTable, Kpi, KpiBand, PageHeader, ReviewDialog, StatusBadge, useToast, type Column, type Tone } from "../ui";
+import { Card, DataTable, Dialog, Kpi, KpiBand, PageHeader, ReviewDialog, StatusBadge, useToast, type Column, type Tone } from "../ui";
 import {
-  draftDirty,
+  draftChanges,
   draftOf,
   fmtValue,
   NODE_STATES,
@@ -34,6 +36,7 @@ import {
   valuesOf,
   type FileCredential,
   type Draft,
+  type JsonValue,
   type NodeState,
   type SettingKey,
   type Settings,
@@ -44,7 +47,9 @@ import {
   type SettingsValidation,
 } from "./api";
 import { ObjectListEditor } from "./editors";
+import { cardsOf, mergeSection, navGroupsOf, PAGE_SECTIONS, sectionOff, sectionOfPath, sectionPath, settingsRedirect } from "./layout";
 import { ListenSettingsCard } from "./ListenSettings";
+import { setSettingsNav } from "./navState";
 import "../ops/ops.css";
 import "./settings.css";
 
@@ -87,70 +92,119 @@ function useSettings() {
 }
 
 export function SettingsPage({ section, session, headingRef }: { section: Section; session: Session; headingRef: Ref<HTMLHeadingElement> }) {
+  const loc = useLocation();
   const s = useSettings();
   const labels = useLabels();
-  // A rollback from History starts the form over from the new revision.
+  // A rollback from History starts the forms over from the new revision.
   const [formKey, setFormKey] = useState(0);
   const edit = canEdit(session);
-  const toc = [
-    ...(s.catalog?.sections ?? []).map((x) => ({ id: x.id, title: x.title })),
-    { id: "listen", title: "Listen addresses" },
-    { id: "file-credentials", title: "File credentials" },
-    { id: "delivery", title: "Delivery" },
-    { id: "history", title: "History" },
-  ];
+  const groups = useMemo(() => navGroupsOf(s.catalog?.sections ?? null), [s.catalog]);
+  const id = sectionOfPath(loc.path);
+  const group = groups.find((g) => g.sections.some((x) => x.id === id));
+  const meta = s.catalog?.sections.find((x) => x.id === id) ?? PAGE_SECTIONS.find((x) => x.id === id);
+
+  // /settings and the old one-page anchors (/settings#smtp) → /settings/<id>.
+  useEffect(() => {
+    const known = (x: string) => groups.some((g) => g.sections.some((y) => y.id === x));
+    const to = settingsRedirect(loc.path, loc.hash, known, groups[0]?.sections[0]?.id ?? "console");
+    if (to) navigate(to, { replace: true });
+  }, [loc.path, loc.hash, groups]);
+
+  // Rail badges: catalog sections, features that are off, rollout pending.
+  useEffect(() => {
+    if (!s.catalog) return;
+    const eff = new Map(s.data?.effective.map((e) => [e.key, e.value]) ?? []);
+    setSettingsNav({
+      sections: s.catalog.sections,
+      off: s.data ? s.catalog.sections.map((x) => x.id).filter((x) => sectionOff(x, (k) => eff.get(k))) : [],
+      pending: s.data ? (s.data.counts.pending ?? 0) + (s.data.counts.failed ?? 0) : 0,
+    });
+  }, [s.catalog, s.data]);
+
+  if (!id) return <Loading label="Opening settings" />;
+  const catalog = s.catalog;
+  const clusterKeys = catalog?.keys.filter((k) => k.section === id && k.scope === "cluster") ?? [];
+  const nodeKeys = catalog?.keys.filter((k) => k.section === id && k.scope === "node") ?? [];
+  const title = meta?.title ?? (catalog ? "Unknown settings section" : "Settings");
+
+  let body = null;
+  if (s.data && catalog) {
+    if (!meta) {
+      body = (
+        <Empty title="No such settings section">
+          <a href={sectionPath(groups[0]?.sections[0]?.id ?? "console")} onClick={linkHandler(sectionPath(groups[0]?.sections[0]?.id ?? "console"))}>
+            Open settings
+          </a>
+        </Empty>
+      );
+    } else if (id === "listen") body = <ListenSettingsCard edit={edit} />;
+    else if (id === "file-credentials") body = <FileCredentials edit={edit} />;
+    else if (id === "delivery") body = <Delivery s={s.data} siteName={labels.siteName} />;
+    else if (id === "history")
+      body = (
+        <History
+          s={s.data}
+          catalog={catalog}
+          edit={edit}
+          onApplied={(v) => {
+            s.set(v);
+            setFormKey((k) => k + 1);
+          }}
+        />
+      );
+    else
+      body = (
+        <>
+          {clusterKeys.length ? <ClusterForm key={`${id}-${formKey}`} section={id} sectionTitle={meta.title} s={s.data} catalog={catalog} edit={edit} onApplied={s.set} /> : null}
+          {nodeKeys.length || id === "agents" ? <NodeSection key={id} id={id} keys={nodeKeys} edit={edit} /> : null}
+          {!clusterKeys.length && !nodeKeys.length && id !== "agents" ? <Empty title="Nothing to set here yet">This section has no settings in this version.</Empty> : null}
+        </>
+      );
+  }
+
   return (
     <>
-      <PageHeader ref={headingRef} title={section.title} summary={section.summary} />
+      <p className="set-crumb muted small">
+        <a href={sectionPath(groups[0]?.sections[0]?.id ?? "console")} onClick={linkHandler(sectionPath(groups[0]?.sections[0]?.id ?? "console"))}>
+          {section.title}
+        </a>
+        {group ? ` / ${group.title}` : ""}
+      </p>
+      <PageHeader ref={headingRef} title={title} summary={meta?.description} />
       {s.error && !s.data ? <ErrorState error={s.error} onRetry={s.reload} /> : null}
       {!s.data && !s.error ? <Loading label="Loading settings" /> : null}
-      {s.data && s.catalog ? (
-        <div className="set-layout">
-          <nav className="set-toc" aria-label="Settings sections">
-            <ul>
-              {toc.map((x) => (
-                <li key={x.id}>
-                  <a href={`/settings#${x.id}`} onClick={linkHandler(`/settings#${x.id}`)}>
-                    {x.title}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-          <div className="stack wide set-main">
-            <ClusterForm key={formKey} s={s.data} catalog={s.catalog} edit={edit} onApplied={s.set} />
-            <ListenSettingsCard edit={edit} />
-            <FileCredentials edit={edit} />
-            {s.catalog.sections
-              .filter((sec) => s.catalog?.keys.some((k) => k.section === sec.id && k.scope === "node"))
-              .map((sec) => (
-                <NodeSection key={sec.id} id={sec.id} title={sec.title} description={sec.description} keys={s.catalog!.keys.filter((k) => k.section === sec.id)} edit={edit} />
-              ))}
-            <Delivery s={s.data} siteName={labels.siteName} />
-            <History
-              s={s.data}
-              catalog={s.catalog}
-              edit={edit}
-              onApplied={(v) => {
-                s.set(v);
-                setFormKey((k) => k + 1);
-              }}
-            />
-          </div>
-        </div>
-      ) : null}
+      <div className="stack wide set-main">{body}</div>
     </>
   );
 }
 
-function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: SettingsCatalog; edit: boolean; onApplied: (v: Settings) => void }) {
+function ClusterForm({
+  section,
+  sectionTitle,
+  s,
+  catalog,
+  edit,
+  onApplied,
+}: {
+  section: string;
+  sectionTitle: string;
+  s: Settings;
+  catalog: SettingsCatalog;
+  edit: boolean;
+  onApplied: (v: Settings) => void;
+}) {
   const cur = s.current;
-  const keys = useMemo(() => catalog.keys.filter((k) => k.scope === "cluster"), [catalog]);
+  const keys = useMemo(() => catalog.keys.filter((k) => k.scope === "cluster" && k.section === section), [catalog, section]);
+  const cards = useMemo(() => cardsOf(section, keys), [section, keys]);
   const toast = useToast();
   const [draft, setDraft] = useState<Draft>(() => draftOf(keys, cur.values));
+  // Values of this section the draft started from (someone-else-saved check).
+  const [start, setStart] = useState(() => sectionValues(keys, cur.values));
   const [note, setNote] = useState("");
   const [base, setBase] = useState(cur.revision);
   const [val, setVal] = useState<SettingsValidation | null>(null);
+  // The full document validated (this section merged into the latest values).
+  const [sent, setSent] = useState<Record<string, JsonValue> | null>(null);
   const [review, setReview] = useState(false);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -158,8 +212,10 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
   const [local, setLocal] = useState<Record<string, string>>({});
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
-  const dirty = draftDirty(keys, draft, cur.values) || note.trim() !== "";
-  const changedUnder = base !== cur.revision;
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
+  const changed = useMemo(() => new Set(draftChanges(keys, draft, cur.values)), [keys, draft, cur.values]);
+  const dirty = changed.size > 0 || note.trim() !== "";
+  const changedUnder = dirty && JSON.stringify(sectionValues(keys, cur.values)) !== JSON.stringify(start);
   const byKey = useMemo(() => new Map(keys.map((k) => [k.key, k])), [keys]);
   const eff = useMemo(() => new Map(s.effective.map((e) => [e.key, e])), [s.effective]);
   const needReauth = val ? reauthKeys(keys, val.changes) : [];
@@ -167,9 +223,35 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
   useEffect(() => {
     if (!dirty && base !== cur.revision) {
       setDraft(draftOf(keys, cur.values));
+      setStart(sectionValues(keys, cur.values));
       setBase(cur.revision);
     }
   }, [cur, dirty, base, keys]);
+
+  // Rail badge and leave guard while there are unsaved edits.
+  useEffect(() => {
+    setSettingsNav({ unsaved: changed.size ? { [section]: changed.size } : {} });
+  }, [changed, section]);
+  useEffect(() => () => setSettingsNav({ unsaved: {} }), []);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => {
+    setLeaveGuard((to) => {
+      if (!dirtyRef.current || to.split("#")[0] === window.location.pathname) return true;
+      setLeaveTo(to);
+      return false;
+    });
+    const unload = (e: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      setLeaveGuard(null);
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, []);
 
   // Messages on the key itself; entry/field messages for lists by "[i].f".
   const errFor = (key: string) => {
@@ -195,13 +277,21 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
     setBusy(true);
     setError(null);
     try {
-      const v = await settingsApi.validate(values, note.trim());
+      // PUT replaces every value: carry the other sections over from the
+      // latest document, not the one this page loaded.
+      const fresh = await settingsApi.cluster();
+      onApplied(fresh);
+      const all = mergeSection(fresh.current.values, keys, values);
+      const v = await settingsApi.validate(all, note.trim());
+      setSent(all);
       setVal(v);
       setAck(false);
       setPassword("");
       setCode("");
       setBase(v.base_revision);
       setReview(v.valid && v.changes.length > 0);
+      // Problems are marked on the fields: close the leave prompt so they show.
+      if (!v.valid) setLeaveTo(null);
     } catch (err) {
       setError(toApiError(err));
     } finally {
@@ -209,20 +299,28 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
     }
   };
   const apply = async () => {
-    if (!val || (val.warnings.length && !ack) || (needReauth.length && !password)) return;
+    if (!val || !sent || (val.warnings.length && !ack) || (needReauth.length && !password)) return;
     setBusy(true);
     setError(null);
     try {
-      const next = await settingsApi.apply(base, valuesOf(keys, draft).values, note.trim(), needReauth.length ? { password, ...(code ? { code } : {}) } : undefined);
+      const next = await settingsApi.apply(base, sent, note.trim(), needReauth.length ? { password, ...(code ? { code } : {}) } : undefined);
       onApplied(next);
       setDraft(draftOf(keys, next.current.values));
+      setStart(sectionValues(keys, next.current.values));
       setBase(next.current.revision);
       setNote("");
       setVal(null);
+      setSent(null);
       setReview(false);
       setPassword("");
       setCode("");
+      dirtyRef.current = false;
       toast({ tone: "good", title: `Saved as r${next.current.revision}`, detail: `Applied on the controller at once; delivering to ${plural(next.nodes.length, "server")}` });
+      if (leaveTo) {
+        const to = leaveTo;
+        setLeaveTo(null);
+        navigate(to, { force: true });
+      }
     } catch (err) {
       setError(toApiError(err));
     } finally {
@@ -231,9 +329,11 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
   };
   const reset = () => {
     setDraft(draftOf(keys, cur.values));
+    setStart(sectionValues(keys, cur.values));
     setBase(cur.revision);
     setNote("");
     setVal(null);
+    setSent(null);
     setLocal({});
     setError(null);
   };
@@ -242,94 +342,100 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
     setVal(null);
   };
   const next = Math.max(cur.revision, base) + 1;
-  const sections = catalog.sections.filter((sec) => keys.some((k) => k.section === sec.id));
 
   return (
     <form onSubmit={validate} noValidate className="stack wide">
-      {changedUnder && dirty ? (
+      <p className="muted small set-rev">
+        Cluster settings r{cur.revision}
+        {cur.revision === 0 ? " · never changed: defaults and file seeds apply." : cur.updated_at ? ` · changed ${when(cur.updated_at)}.` : ""}
+      </p>
+      {changedUnder ? (
         <p className="notice" role="status">
-          Someone saved r{cur.revision} while you were editing (you started from r{base}). Reset to see it, or review again to save over it.
+          Someone saved r{cur.revision} with other values in this section while you were editing. Discard to see them, or review again to save over them.
         </p>
       ) : null}
-      {sections.map((sec) => (
-        <Card key={sec.id} title={sec.title} titleId={`area-${sec.id}`} meta={`r${cur.revision}`}>
-          <p className="muted set-desc" id={sec.id}>
-            {sec.description ? `${sec.description} ` : ""}
-            {cur.revision === 0 ? "Never changed: defaults and file seeds apply." : cur.updated_at ? `Cluster document changed ${when(cur.updated_at)}.` : ""}
-          </p>
+      {cards.map((card, ci) => (
+        <Card key={card.title || ci} title={card.title || sectionTitle} titleId={ci === 0 ? `area-${section}` : undefined}>
           <fieldset className="set-keys" disabled={!edit || busy}>
-            <legend className="visually-hidden">{sec.title}</legend>
-            {keys
-              .filter((k) => k.section === sec.id)
-              .map((k) => {
-                const e = eff.get(k.key);
-                const d = draft[k.key] ?? { set: false, text: "" };
-                const err = errFor(k.key);
-                const suggested = s.suggested?.[k.key];
-                return (
-                  <div key={k.key} className="set-key">
-                    <div className="set-key-head">
-                      <strong>{k.title}</strong>
-                      {e ? <SourceBadge source={e.source} /> : null}
-                      {k.reauth ? <StatusBadge tone="warn">Needs password</StatusBadge> : null}
-                      <code className="muted small">{k.key}</code>
-                    </div>
-                    {k.help ? <p className="muted small set-help">{k.help}</p> : null}
-                    {d.set ? (
-                      k.type === "object_list" ? (
-                        <>
-                          {err ? (
-                            <p className="field-error" role="alert">
-                              {err}
-                            </p>
-                          ) : null}
-                          <ObjectListEditor k={k} text={d.text} errors={nestedFor(k.key)} onChange={(text) => setKey(k.key, { text })} />
-                        </>
-                      ) : (
-                        <ValueEditor k={k} text={d.text} error={err} onChange={(text) => setKey(k.key, { text })} />
-                      )
-                    ) : (
+            <legend className="visually-hidden">{card.title || sectionTitle}</legend>
+            {card.keys.map((k) => {
+              const e = eff.get(k.key);
+              const d = draft[k.key] ?? { set: false, text: "" };
+              const err = errFor(k.key);
+              const suggested = s.suggested?.[k.key];
+              const edited = changed.has(k.key);
+              return (
+                <div key={k.key} className={`set-key${edited ? " set-key-dirty" : ""}`}>
+                  <div className="set-key-head">
+                    <strong>{k.title}</strong>
+                    {e ? <SourceBadge source={e.source} /> : null}
+                    {edited ? <StatusBadge tone="warn">Edited</StatusBadge> : null}
+                    {k.reauth ? <StatusBadge tone="warn">Needs password</StatusBadge> : null}
+                    <code className="muted small">{k.key}</code>
+                  </div>
+                  {k.help ? <p className="muted small set-help">{k.help}</p> : null}
+                  {d.set ? (
+                    k.type === "object_list" ? (
                       <>
-                        <p className="set-default">
-                          {e && e.source !== "default" ? "Effective: " : "Using the default: "}
-                          <span className="mono">{fmtValue(k, e && e.source !== "default" ? e.value : k.default)}</span>
-                        </p>
                         {err ? (
                           <p className="field-error" role="alert">
                             {err}
                           </p>
                         ) : null}
+                        <ObjectListEditor k={k} text={d.text} errors={nestedFor(k.key)} onChange={(text) => setKey(k.key, { text })} />
                       </>
-                    )}
-                    {e?.file_value !== undefined ? (
-                      <p className={`small ${e.file_shadowed ? "set-shadow" : "muted"}`}>
-                        File seed <code>{k.file_key}</code>: <span className="mono">{fmtValue(k, e.file_value)}</span>
-                        {e.file_shadowed ? " — shadowed: the cluster value wins; the file is kept only as a seed for downgrades." : " — imported."}
+                    ) : (
+                      <ValueEditor k={k} text={d.text} error={err} onChange={(text) => setKey(k.key, { text })} />
+                    )
+                  ) : (
+                    <>
+                      <p className="set-default">
+                        {e && e.source !== "default" ? "Effective: " : "Using the default: "}
+                        <span className="mono">{fmtValue(k, e && e.source !== "default" ? e.value : k.default)}</span>
                       </p>
-                    ) : null}
-                    {edit ? (
-                      <div className="set-key-actions">
-                        {d.set ? (
-                          <button type="button" onClick={() => setKey(k.key, { set: false })}>
-                            Use default
-                          </button>
-                        ) : (
-                          <button type="button" onClick={() => setKey(k.key, { set: true, text: e && e.source !== "default" ? toText(k, e.value) : d.text })}>
-                            Override
-                          </button>
-                        )}
-                        {suggested !== undefined && (!d.set || d.text.trim() === "") ? (
-                          <button type="button" onClick={() => setKey(k.key, { set: true, text: toText(k, suggested) })}>
-                            Use suggested {fmtValue(k, suggested)}
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
+                      {err ? (
+                        <p className="field-error" role="alert">
+                          {err}
+                        </p>
+                      ) : null}
+                    </>
+                  )}
+                  {e?.file_value !== undefined ? (
+                    <p className={`small ${e.file_shadowed ? "set-shadow" : "muted"}`}>
+                      File seed <code>{k.file_key}</code>: <span className="mono">{fmtValue(k, e.file_value)}</span>
+                      {e.file_shadowed ? " — shadowed: the cluster value wins; the file is kept only as a seed for downgrades." : " — imported."}
+                    </p>
+                  ) : null}
+                  {edit ? (
+                    <div className="set-key-actions">
+                      {d.set ? (
+                        <button type="button" onClick={() => setKey(k.key, { set: false })}>
+                          Use default
+                        </button>
+                      ) : (
+                        <button type="button" onClick={() => setKey(k.key, { set: true, text: e && e.source !== "default" ? toText(k, e.value) : d.text })}>
+                          Override
+                        </button>
+                      )}
+                      {edited ? (
+                        <button type="button" className="ghost" onClick={() => setKey(k.key, draftOf([k], cur.values)[k.key] ?? { set: false, text: "" })}>
+                          Undo
+                        </button>
+                      ) : null}
+                      {suggested !== undefined && (!d.set || d.text.trim() === "") ? (
+                        <button type="button" onClick={() => setKey(k.key, { set: true, text: toText(k, suggested) })}>
+                          Use suggested {fmtValue(k, suggested)}
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
           </fieldset>
-          {sec.id === "smtp" ? <TestEmail edit={edit} enabled={eff.get("smtp.host")?.value !== "" && eff.get("smtp.host")?.value !== undefined} dirty={dirty} /> : null}
+          {section === "smtp" && ci === 0 ? (
+            <TestEmail edit={edit} enabled={eff.get("smtp.host")?.value !== "" && eff.get("smtp.host")?.value !== undefined} dirty={dirty} />
+          ) : null}
         </Card>
       ))}
       {val && !val.valid ? (
@@ -345,25 +451,80 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
       {val && val.valid && val.changes.length === 0 ? <p className="muted small">No value changes compared with r{val.base_revision}.</p> : null}
       <InlineError error={review ? null : error} />
       {edit ? (
-        <div className="ops-form-foot set-foot">
-          <Field label="Reason (optional)">
-            {(p) => <input {...p} type="text" maxLength={256} placeholder="Recorded in the history and audit log" value={note} onChange={(e) => setNote(e.target.value)} />}
-          </Field>
-          <button type="button" onClick={reset} disabled={busy || (!dirty && !val)}>
-            Reset
-          </button>
-          <button type="submit" className="primary" disabled={busy || !dirty}>
-            {busy && !review ? "Checking…" : "Review changes"}
-          </button>
+        <div className={`set-savebar${dirty ? " set-savebar-dirty" : ""}`} role="group" aria-label="Save changes">
+          {changed.size ? (
+            <StatusBadge tone="warn">{plural(changed.size, "unsaved change")}</StatusBadge>
+          ) : (
+            <span className="muted small set-savebar-idle">No unsaved changes</span>
+          )}
+          {dirty ? (
+            <div className="set-savebar-note">
+              <Field label="Reason (optional)">
+                {(p) => <input {...p} type="text" maxLength={256} placeholder="Recorded in the history and audit log" value={note} onChange={(e) => setNote(e.target.value)} />}
+              </Field>
+            </div>
+          ) : null}
+          <div className="set-savebar-actions">
+            <button type="button" onClick={reset} disabled={busy || (!dirty && !val)}>
+              Discard
+            </button>
+            <button type="submit" className="primary" disabled={busy || !dirty}>
+              {busy && !review ? "Checking…" : `Review & save as r${next}`}
+            </button>
+          </div>
         </div>
       ) : (
         <p className="muted small">Your role can view these settings but not change them.</p>
       )}
+      <Dialog
+        open={leaveTo !== null && !review}
+        title={`Unsaved changes in ${sectionTitle}`}
+        onClose={() => setLeaveTo(null)}
+        footer={
+          <>
+            <button type="button" onClick={() => setLeaveTo(null)}>
+              Stay
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                const to = leaveTo;
+                dirtyRef.current = false;
+                reset();
+                setLeaveTo(null);
+                if (to) navigate(to, { force: true });
+              }}
+            >
+              Discard and leave
+            </button>
+            <button type="button" className="primary" disabled={busy || !changed.size} onClick={() => void validate()}>
+              Review and save
+            </button>
+          </>
+        }
+      >
+        <p>Settings are saved as one cluster revision. Save or discard these changes before leaving this page.</p>
+        <ul className="set-leave-list">
+          {[...changed].map((key) => {
+            const k = byKey.get(key);
+            const d = draft[key];
+            return (
+              <li key={key}>
+                <strong>{k?.title ?? key}</strong>: <span className="mono">{fmtValue(k, cur.values[key])}</span> →{" "}
+                <span className="mono">{k && d?.set ? d.text.trim() || "(empty)" : "default"}</span>
+              </li>
+            );
+          })}
+        </ul>
+        {val && !val.valid ? <p className="field-error">The controller found problems; fix the fields marked on the page.</p> : null}
+        <InlineError error={error} />
+      </Dialog>
       {val ? (
         <ReviewDialog
           open={review}
           title={`Save as r${next}`}
-          changes={val.changes.map((c) => ({ label: byKey.get(c.key)?.title ?? c.key, before: fmtValue(byKey.get(c.key), c.from), after: fmtValue(byKey.get(c.key), c.to) }))}
+          changes={val.changes.map((c) => ({ label: byKey.get(c.key)?.title ?? catalog.keys.find((x) => x.key === c.key)?.title ?? c.key, before: fmtValue(byKey.get(c.key), c.from), after: fmtValue(byKey.get(c.key), c.to) }))}
           impact={
             <>
               <p>
@@ -420,6 +581,13 @@ function ClusterForm({ s, catalog, edit, onApplied }: { s: Settings; catalog: Se
       ) : null}
     </form>
   );
+}
+
+/** This section's set values (for the someone-else-saved check). */
+function sectionValues(keys: SettingKey[], values: Record<string, JsonValue>): Record<string, JsonValue> {
+  const out: Record<string, JsonValue> = {};
+  for (const k of keys) if (k.key in values) out[k.key] = values[k.key] as JsonValue;
+  return out;
 }
 
 /** Send a test email to the signed-in user (saved SMTP settings). */
@@ -618,7 +786,7 @@ function CredentialPicker({ id, kind, value, onChange }: { id: string; kind: str
   return <Combobox id={id} value={value} options={items.map((c) => ({ value: c.id, label: c.name, hint: c.id }))} onChange={onChange} placeholder="Search stored credentials…" />;
 }
 
-function NodeSection({ id, title, description, keys, edit }: { id: string; title: string; description?: string; keys: SettingKey[]; edit: boolean }) {
+function NodeSection({ id, keys, edit }: { id: string; keys: SettingKey[]; edit: boolean }) {
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [group, setGroup] = useState("");
   useEffect(() => {
@@ -631,26 +799,27 @@ function NodeSection({ id, title, description, keys, edit }: { id: string; title
   }, []);
   const g = groups?.find((x) => x.id === group);
   return (
-    <Card title={title} titleId={`area-${id}`} meta="per server">
-      {description ? <p className="muted set-desc">{description}</p> : null}
-      <ul className="set-node-keys">
-        {keys.map((k) => (
-          <li key={k.key}>
-            <strong>{k.title}</strong> <code className="muted small">{k.key}</code>
-            {k.min !== undefined ? (
-              <span className="muted small">
-                {" "}
-                {k.min}–{k.max}
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+    <Card title="Per-server values" titleId={`area-${id}`} meta="cluster → group → server">
+      {keys.length ? (
+        <ul className="set-node-keys">
+          {keys.map((k) => (
+            <li key={k.key}>
+              <strong>{k.title}</strong> <code className="muted small">{k.key}</code>
+              {k.min !== undefined ? (
+                <span className="muted small">
+                  {" "}
+                  {k.min}–{k.max}
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <p className="muted small set-chain">
         Resolved per server: <SourceBadge source="server" /> override → <SourceBadge source="group" /> defaults → <SourceBadge source="cluster" /> default →{" "}
         <SourceBadge source="file" /> on the server (imported once, a seed only afterwards). Set a server's overrides on its page under Servers.
       </p>
-      {id === "agents" ? <NodeSettingsPanel target={{ kind: "cluster" }} title="Cluster defaults for every server" edit={edit} /> : null}
+      {keys.length ? <NodeSettingsPanel target={{ kind: "cluster" }} title="Cluster defaults for every server" edit={edit} sections={[id]} /> : null}
       {groups === null ? (
         <Loading label="Loading groups" />
       ) : groups.length === 0 ? (
@@ -663,7 +832,7 @@ function NodeSection({ id, title, description, keys, edit }: { id: string; title
             )}
           </Field>
           {g && id === "agents" ? <AgentSettingsPanel kind="groups" id={g.id} edit={edit} name={g.name} /> : null}
-          {g ? <NodeSettingsPanel target={{ kind: "groups", id: g.id }} title={`Node settings · ${g.name}`} edit={edit} /> : null}
+          {g && keys.length ? <NodeSettingsPanel target={{ kind: "groups", id: g.id }} title={`Group defaults · ${g.name}`} edit={edit} sections={[id]} /> : null}
         </>
       )}
     </Card>

@@ -679,7 +679,7 @@ function JoinStep({ c, token, onToken }: { c: Ctx; token: { token: string; comma
         <p className="notice notice-bad" role="alert">
           <strong>No node listener.</strong> Servers on the controller's network connect to it, so set it (for example{" "}
           <code>0.0.0.0:7404</code>) in{" "}
-          <a href="/settings#listen" onClick={linkHandler("/settings#listen")}>
+          <a href="/settings/listen" onClick={linkHandler("/settings/listen")}>
             Settings › Listen addresses
           </a>{" "}
           (applies without a restart). A server elsewhere needs none: the controller dials it. You can also finish setup without servers.

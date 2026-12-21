@@ -294,10 +294,14 @@ export function valuesOf(keys: SettingKey[], d: Draft): { values: Record<string,
 
 /** Whether a draft differs from the document's values. */
 export function draftDirty(keys: SettingKey[], d: Draft, values: Record<string, JsonValue>): boolean {
-  const base = draftOf(keys, values);
-  return keys.some((k) => d[k.key]?.set !== base[k.key]?.set || (d[k.key]?.set && d[k.key]?.text.trim() !== base[k.key]?.text.trim()));
+  return draftChanges(keys, d, values).length > 0;
 }
 
+/** Keys whose draft differs from the document's values (unsaved count). */
+export function draftChanges(keys: SettingKey[], d: Draft, values: Record<string, JsonValue>): string[] {
+  const base = draftOf(keys, values);
+  return keys.filter((k) => d[k.key]?.set !== base[k.key]?.set || (d[k.key]?.set && d[k.key]?.text.trim() !== base[k.key]?.text.trim())).map((k) => k.key);
+}
 /** Keys with reauth whose value a change touches (trust/secret changes). */
 export function reauthKeys(keys: SettingKey[], changes: { key: string }[]): SettingKey[] {
   const byKey = new Map(keys.map((k) => [k.key, k]));

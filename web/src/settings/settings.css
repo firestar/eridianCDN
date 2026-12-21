@@ -1,36 +1,17 @@
 /* Settings section (card ST1). Tokens from styles.css :root. */
 
-.set-layout {
-  display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: var(--sp-4);
-  align-items: start;
-  min-width: 0;
+.set-crumb {
+  margin: 0 0 var(--sp-1);
 }
-.set-toc {
-  position: sticky;
-  top: var(--sp-4);
-}
-.set-toc ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 2px;
-}
-.set-toc a {
-  display: block;
-  padding: var(--pad-control);
-  border-radius: var(--r-sm);
-  color: var(--nav-text);
+.set-crumb a {
+  color: var(--accent);
   text-decoration: none;
-}
-.set-toc a:hover {
-  background: var(--nav-hover);
-  color: var(--text-strong);
 }
 .set-main {
   min-width: 0;
+}
+.set-rev {
+  margin: 0;
 }
 .set-desc {
   margin: 0 0 var(--sp-3);
@@ -56,6 +37,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
+}
+.set-key-dirty {
+  border-color: var(--warn-line);
+  box-shadow: inset 3px 0 var(--warn);
 }
 .set-key-head code {
   overflow-wrap: anywhere;
@@ -103,6 +88,61 @@
   gap: var(--sp-1);
 }
 .set-foot {
+  padding: 0;
+}
+
+/* Sticky save bar of a section page (A2 redesign). */
+.set-savebar {
+  position: sticky;
+  bottom: var(--sp-3);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-2) var(--sp-3);
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  box-shadow: 0 8px 28px #0007;
+}
+.set-savebar > :first-child {
+  align-self: center;
+}
+.set-savebar-dirty {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+}
+.set-savebar:not(.set-savebar-dirty) {
+  position: static;
+  align-items: center;
+  padding: var(--sp-2) var(--sp-3);
+  box-shadow: none;
+}
+.set-savebar-idle {
+  flex: 1;
+}
+.set-savebar-note {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.set-savebar-note .field {
+  margin: 0;
+}
+.set-savebar-note input {
+  width: 100%;
+}
+.set-savebar-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+.set-leave-list {
+  margin: var(--sp-2) 0 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: var(--sp-1);
+  overflow-wrap: anywhere;
+}
 
 /* Card ST2: object lists, re-authentication, test email. */
 .set-key-actions {
@@ -111,7 +151,6 @@
 }
 .set-objlist {
   display: grid;
-  gap: var(--sp-3);
   min-width: 0;
 }
 .set-objrow {
@@ -161,26 +200,6 @@
 .set-test-email .muted {
   flex: 1 1 200px;
 }
-  padding: 0;
-}
-
-@media (max-width: 900px) {
-  .set-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .set-toc {
-    position: static;
-  }
-  .set-toc ul {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--sp-1);
-  }
-  .set-toc a {
-    border: 1px solid var(--line);
-  }
-}
-
 /* Listen addresses (card ST5). */
 .set-listen-now {
   display: grid;
