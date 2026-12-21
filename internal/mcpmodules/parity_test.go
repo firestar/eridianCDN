@@ -2,15 +2,8 @@ package mcpmodules_test
 
 import (
 	"encoding/json"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -21,27 +14,21 @@ import (
 	"eridian/internal/mcpserver"
 )
 
-// Settings parity (card ST4): the contract ST2/ST3 and later settings
-// work register against. It fails when
-//   - a settings API route registered anywhere under internal/ has no
-//     entry in settingsRoutes, or its entry names a tool no transport
-//     serves (or is stale: the route is gone);
-//   - a settings catalog key (cluster or node) has no document the
-//     eridian_settings_* tools edit;
-//   - a configuration-file key is file-only: not seeded into a settings
-//     key, not managed by an API with an MCP tool and not a bootstrap
-//     key.
+// MCP parity: every controller API route (METHOD + path, as registered;
+// discovery in routescan_test.go) is in exactly one of
+//   - mcpRoutes:   an MCP tool covers it (the tool must be served);
+//   - consoleOnly: deliberately not over MCP (human identity, secrets the
+//     user types, the browser setup wizard, OAuth consent);
+//   - public:      unauthenticated (must equal auth.publicRoutes);
+//   - knownGaps:   TEMPORARY, no tool yet. Remove an entry when its tool
+//     exists, and add the route to mcpRoutes.
+// A table entry no route registers fails as stale. The settings checks
+// (card ST4) follow: every settings catalog key has a document the
+// eridian_settings_* tools edit, and no configuration-file key is
+// file-only.
 
-// consoleOnly marks routes deliberately left to the browser (none today:
-// since card "ST4 gap: MCP create/rotate" secret-writing routes accept an
-// API credential granted credentials.secret_write instead of a fresh
-// password, and eridian_credential_change takes secret input).
-const consoleOnly = "console:"
-
-// settingsRoutes maps every settings route literal (as written in the
-// route registration, method included; base paths built by concatenation
-// are listed as their literal) to the MCP tool covering it.
-var settingsRoutes = map[string]string{
+// mcpRoutes maps a route to the MCP tool covering it.
+var mcpRoutes = map[string]string{
 	// cluster runtime settings (internal/clustersettings)
 	"GET /api/v1/settings/catalog":                  "eridian_settings_get",
 	"GET /api/v1/settings/cluster":                  "eridian_settings_get",
@@ -61,20 +48,25 @@ var settingsRoutes = map[string]string{
 	"GET /api/v1/reach":                     "eridian_reach",
 	"GET /api/v1/nodes/{id}/reach":          "eridian_reach",
 	"GET /api/v1/groups/{id}/reach":         "eridian_reach",
-	"/api/v1/nodes/{id}/reach":              "eridian_reach_change", // PUT, DELETE
-	"/api/v1/groups/{id}/reach":             "eridian_reach_change", // PUT, DELETE
+	"PUT /api/v1/nodes/{id}/reach":          "eridian_reach_change",
+	"DELETE /api/v1/nodes/{id}/reach":       "eridian_reach_change",
+	"PUT /api/v1/groups/{id}/reach":         "eridian_reach_change",
+	"DELETE /api/v1/groups/{id}/reach":      "eridian_reach_change",
 	"GET /api/v1/reach/enrollments":         "eridian_reach_enrollments",
 	"GET /api/v1/reach/enrollments/{id}":    "eridian_reach_enrollments",
 	"POST /api/v1/reach/enrollments":        "eridian_reach_enrollment_change",
 	"DELETE /api/v1/reach/enrollments/{id}": "eridian_reach_enrollment_change",
 	// node settings (internal/agentsettings, cards 42b + ST3)
-	"GET /api/v1/agent-settings":          "eridian_settings_get",
-	"/api/v1/groups/{id}/agent-settings":  "eridian_settings_set", // GET, POST .../validate, PUT
-	"/api/v1/nodes/{id}/agent-settings":   "eridian_settings_set", // GET, POST .../validate, PUT
-	"GET /api/v1/settings/node":           "eridian_settings_get",
-	"POST /api/v1/settings/node/validate": "eridian_settings_validate",
-	"PUT /api/v1/settings/node":           "eridian_settings_set",
-	// node settings versions (card "ST4 gap: settings rollback")
+	"GET /api/v1/agent-settings":                       "eridian_settings_get",
+	"GET /api/v1/groups/{id}/agent-settings":           "eridian_settings_get",
+	"POST /api/v1/groups/{id}/agent-settings/validate": "eridian_settings_validate",
+	"PUT /api/v1/groups/{id}/agent-settings":           "eridian_settings_set",
+	"GET /api/v1/nodes/{id}/agent-settings":            "eridian_settings_get",
+	"POST /api/v1/nodes/{id}/agent-settings/validate":  "eridian_settings_validate",
+	"PUT /api/v1/nodes/{id}/agent-settings":            "eridian_settings_set",
+	"GET /api/v1/settings/node":                        "eridian_settings_get",
+	"POST /api/v1/settings/node/validate":              "eridian_settings_validate",
+	"PUT /api/v1/settings/node":                        "eridian_settings_set",
 	"GET /api/v1/settings/node/history":                "eridian_settings_history",
 	"POST /api/v1/settings/node/rollback":              "eridian_settings_rollback",
 	"GET /api/v1/groups/{id}/agent-settings/history":   "eridian_settings_history",
@@ -117,11 +109,12 @@ var settingsRoutes = map[string]string{
 	"DELETE /api/v1/dns-providers/{id}":    "eridian_dns_provider_change",
 	"POST /api/v1/dns-providers/{id}/test": "eridian_dns_provider_change",
 	// remote enrollment (internal/enroll/remote, card 22)
-	"GET /api/v1/remote-targets":            "eridian_remote_enrollments",
-	"POST /api/v1/remote-enrollments":       "eridian_remote_enrollment_change",
-	"GET /api/v1/remote-enrollments":        "eridian_remote_enrollments",
-	"GET /api/v1/remote-enrollments/{id}":   "eridian_remote_enrollments",
-	"POST /api/v1/remote-enrollments/{id}/": "eridian_remote_enrollment_change", // cancel, retry
+	"GET /api/v1/remote-targets":                  "eridian_remote_enrollments",
+	"POST /api/v1/remote-enrollments":             "eridian_remote_enrollment_change",
+	"GET /api/v1/remote-enrollments":              "eridian_remote_enrollments",
+	"GET /api/v1/remote-enrollments/{id}":         "eridian_remote_enrollments",
+	"POST /api/v1/remote-enrollments/{id}/cancel": "eridian_remote_enrollment_change",
+	"POST /api/v1/remote-enrollments/{id}/retry":  "eridian_remote_enrollment_change",
 	// stored credentials (internal/secrets, v25)
 	"GET /api/v1/credential-kinds":           "eridian_credentials",
 	"GET /api/v1/credentials":                "eridian_credentials",
@@ -136,107 +129,235 @@ var settingsRoutes = map[string]string{
 	"GET /api/v1/origin-credentials":         "eridian_credentials",
 	"GET /api/v1/origin-credentials/stored":  "eridian_credentials",
 	"POST /api/v1/origin-credentials/import": "eridian_credential_change", // import_origin
-	// cloud settings (internal/cloud, cards 30 + CS6)
-	"GET /api/v1/cloud-settings":               "eridian_cloud_settings",
-	"PUT /api/v1/cloud-settings":               "eridian_cloud_settings",
-	"PUT /api/v1/cloud-accounts/{id}/settings": "eridian_cloud_account_settings",
+	// cloud (internal/cloud, cards 30 + CS6)
+	"GET /api/v1/cloud-settings":                                     "eridian_cloud_settings",
+	"PUT /api/v1/cloud-settings":                                     "eridian_cloud_settings",
+	"PUT /api/v1/cloud-accounts/{id}/settings":                       "eridian_cloud_account_settings",
+	"GET /api/v1/cloud-providers":                                    "eridian_cloud_accounts",
+	"GET /api/v1/cloud-accounts":                                     "eridian_cloud_accounts",
+	"GET /api/v1/cloud-accounts/{id}":                                "eridian_cloud_account",
+	"GET /api/v1/cloud-accounts/{id}/catalog":                        "eridian_cloud_account",
+	"GET /api/v1/cloud-accounts/{id}/catalog/regions":                "eridian_cloud_account",
+	"GET /api/v1/cloud-accounts/{id}/dependents":                     "eridian_cloud_account",
+	"GET /api/v1/cloud-accounts/{id}/catalog/regions/{region}":       "eridian_cloud_catalog",
+	"GET /api/v1/cloud-accounts/{id}/catalog/regions/{region}/image": "eridian_cloud_catalog",
+	"DELETE /api/v1/cloud-accounts/{id}":                             "eridian_cloud_account_action",
+	"POST /api/v1/cloud-accounts/{id}/check":                         "eridian_cloud_account_action",
+	"POST /api/v1/cloud-accounts/{id}/disconnect":                    "eridian_cloud_account_action",
+	"POST /api/v1/cloud-accounts/{id}/reconnect":                     "eridian_cloud_account_action",
+	"POST /api/v1/cloud-provisions/estimate":                         "eridian_cloud_provision", // the preview
+	"POST /api/v1/cloud-provisions":                                  "eridian_cloud_provision",
+	"GET /api/v1/cloud-provisions":                                   "eridian_cloud_provisions",
+	"GET /api/v1/cloud-provisions/{id}":                              "eridian_cloud_provision_status",
+	"POST /api/v1/cloud-provisions/{id}/cancel":                      "eridian_cloud_provision_action",
+	"POST /api/v1/cloud-provisions/{id}/retry":                       "eridian_cloud_provision_action",
+	"POST /api/v1/cloud-provisions/{id}/servers/{index}/remove":      "eridian_cloud_provision_action",
+	// identity
+	"GET /api/v1/credential": "eridian_identity",
+	// servers (internal/enroll, control, fleet, shares, publish, telemetry)
+	"GET /api/v1/fleet":                            "eridian_fleet_list",
+	"GET /api/v1/nodes":                            "eridian_fleet_list", // same nodes, richer rows via /api/v1/fleet
+	"GET /api/v1/nodes/{id}":                       "eridian_node_get",
+	"GET /api/v1/nodes/{id}/health":                "eridian_node_get",
+	"GET /api/v1/nodes/{id}/shares":                "eridian_node_get",
+	"GET /api/v1/nodes/{id}/services":              "eridian_node_get",
+	"GET /api/v1/nodes/{id}/catchup":               "eridian_node_catchup",
+	"GET /api/v1/nodes/{id}/telemetry":             "eridian_telemetry",
+	"POST /api/v1/fleet/actions":                   "eridian_fleet_action",
+	"POST /api/v1/nodes/{id}/approve":              "eridian_fleet_action",
+	"POST /api/v1/nodes/{id}/revoke":               "eridian_fleet_action",
+	"POST /api/v1/nodes/{id}/assignment":           "eridian_fleet_action", // set_site, add_group, remove_group
+	"POST /api/v1/nodes/{id}/delivery":             "eridian_fleet_action", // release, hold, drain
+	"POST /api/v1/nodes/{id}/maintenance":          "eridian_fleet_action",
+	"POST /api/v1/nodes/{id}/decommission":         "eridian_fleet_action",
+	"GET /api/v1/telemetry":                        "eridian_telemetry",
+	"GET /api/v1/telemetry/links":                  "eridian_transfer_list",
+	"GET /api/v1/telemetry/links/{from}/{to}":      "eridian_telemetry",
+	"GET /api/v1/telemetry/site-links/{from}/{to}": "eridian_telemetry",
+	// shares (internal/shares)
+	"GET /api/v1/shares":                            "eridian_share_list",
+	"GET /api/v1/shares/{id}":                       "eridian_share_get",
+	"GET /api/v1/shares/{id}/members":               "eridian_share_get",
+	"PUT /api/v1/shares/{id}":                       "eridian_share_update",
+	"GET /api/v1/shares/{id}/placement":             "eridian_share_placement",
+	"POST /api/v1/shares/{id}/placement/plan":       "eridian_share_placement",
+	"POST /api/v1/shares/{id}/placement/whatif":     "eridian_share_placement_whatif",
+	"POST /api/v1/shares/{id}/pause":                "eridian_share_pause",
+	"POST /api/v1/shares/{id}/members/{node}/pause": "eridian_share_pause",
+	"GET /api/v1/shares/{id}/members/{node}":        "eridian_share_member",
+	"PUT /api/v1/shares/{id}/members/{node}":        "eridian_share_member",
+	"DELETE /api/v1/shares/{id}/members/{node}":     "eridian_share_member",
+	"GET /api/v1/shares/{id}/files":                 "eridian_share_files",
+	"GET /api/v1/shares/{id}/conflicts":             "eridian_share_conflicts",
+	"GET /api/v1/shares/{id}/versions":              "eridian_share_conflicts",
+	"GET /api/v1/shares/{id}/catchup":               "eridian_share_catchup",
+	// delivery (internal/publish, routing, tenancy)
+	"GET /api/v1/services":                        "eridian_delivery_services",
+	"GET /api/v1/services/{id}":                   "eridian_delivery_service",
+	"GET /api/v1/services/{id}/targets":           "eridian_delivery_service",
+	"GET /api/v1/services/{id}/rollout":           "eridian_delivery_service",
+	"GET /api/v1/services/{id}/drift":             "eridian_delivery_service",
+	"POST /api/v1/services":                       "eridian_delivery_publish", // MCP creates services through a draft and its rollout
+	"PUT /api/v1/services/{id}":                   "eridian_delivery_publish", // MCP changes services through a draft and its rollout
+	"DELETE /api/v1/services/{id}":                "eridian_delivery_unpublish",
+	"POST /api/v1/services/{id}/rollout/{action}": "eridian_delivery_rollout_action",
+	"POST /api/v1/services/{id}/purges":           "eridian_delivery_purge",
+	"GET /api/v1/drafts":                          "eridian_delivery_drafts",
+	"GET /api/v1/drafts/{id}":                     "eridian_delivery_draft_preview",
+	"GET /api/v1/drafts/{id}/preview":             "eridian_delivery_draft_preview",
+	"POST /api/v1/drafts":                         "eridian_delivery_draft_save",
+	"PUT /api/v1/drafts/{id}":                     "eridian_delivery_draft_save",
+	"DELETE /api/v1/drafts/{id}":                  "eridian_delivery_draft_delete",
+	"POST /api/v1/drafts/{id}/rollout":            "eridian_delivery_publish",
+	"POST /api/v1/drafts/{id}/rollout/preview":    "eridian_delivery_rollout_preview",
+	"GET /api/v1/zones":                           "eridian_zones",
+	"GET /api/v1/zones/{id}":                      "eridian_zone",
+	"POST /api/v1/zones":                          "eridian_zone_save",
+	"PUT /api/v1/zones/{id}":                      "eridian_zone_save",
+	"DELETE /api/v1/zones/{id}":                   "eridian_zone_delete",
+	"POST /api/v1/zones/{id}/test":                "eridian_zone_test",
+	"POST /api/v1/zones/{id}/route-preview":       "eridian_zone_route_preview",
+	"GET /api/v1/customers":                       "eridian_customers",
+	"GET /api/v1/customers/{id}":                  "eridian_customer",
+	"GET /api/v1/customers/{id}/usage":            "eridian_customer",
+	"POST /api/v1/customers":                      "eridian_customer_create",
+	"PUT /api/v1/customers/{id}":                  "eridian_customer_update",
+	"POST /api/v1/customers/{id}/suspension":      "eridian_customer_suspension",
+	"DELETE /api/v1/customers/{id}":               "eridian_customer_delete",
+	// ops (internal/ops)
+	"GET /api/v1/alerts":                   "eridian_alert_list",
+	"GET /api/v1/alerts/{id}":              "eridian_alert_get",
+	"POST /api/v1/alerts/{id}/acknowledge": "eridian_alert_acknowledge",
+	"GET /api/v1/jobs":                     "eridian_job_list",
+	"GET /api/v1/jobs/{id}":                "eridian_job_get",
+	"POST /api/v1/jobs/{id}/cancel":        "eridian_job_control",
+	"POST /api/v1/jobs/{id}/retry":         "eridian_job_control",
 }
 
-// settingsPrefixes are the API paths that hold settings; every route
-// under them must be in settingsRoutes.
-var settingsPrefixes = []string{
-	"/api/v1/settings/", "/api/v1/agent-settings", "/api/v1/groups/{id}/agent-settings", "/api/v1/nodes/{id}/agent-settings",
-	"/api/v1/transport", "/api/v1/ops/settings", "/api/v1/link-policies", "/api/v1/certificates", "/api/v1/remote-targets",
-	"/api/v1/remote-enrollments", "/api/v1/credential-kinds", "/api/v1/credentials", "/api/v1/origin-credentials",
-	"/api/v1/cloud-settings", "/api/v1/cloud-accounts/{id}/settings",
-	"/api/v1/reach", "/api/v1/nodes/{id}/reach", "/api/v1/groups/{id}/reach",
-	"/api/v1/dns-providers", "/api/v1/dns-provider-kinds",
+// consoleOnly: routes deliberately not offered over MCP, with the reason.
+var consoleOnly = map[string]string{
+	// Browser session and the signed-in user (human identity).
+	"GET /api/v1/session":                         "browser session state",
+	"DELETE /api/v1/session":                      "browser sign-out",
+	"GET /api/v1/me":                              "signed-in user (human identity)",
+	"GET /api/v1/me/activity":                     "signed-in user's own activity",
+	"GET /api/v1/me/permissions":                  "signed-in user's own permissions",
+	"PUT /api/v1/me/profile":                      "own profile (human identity)",
+	"PUT /api/v1/me/password":                     "own password (secret)",
+	"GET /api/v1/me/sessions":                     "own browser sessions",
+	"DELETE /api/v1/me/sessions":                  "own browser sessions",
+	"DELETE /api/v1/me/sessions/{id}":             "own browser sessions",
+	"GET /api/v1/me/alert-preferences":            "own email preferences (human identity)",
+	"PUT /api/v1/me/alert-preferences":            "own email preferences (human identity)",
+	"GET /api/v1/me/mfa":                          "MFA enrollment (secret)",
+	"POST /api/v1/me/mfa/setup":                   "MFA enrollment (secret)",
+	"POST /api/v1/me/mfa/enable":                  "MFA enrollment (secret)",
+	"POST /api/v1/me/mfa/disable":                 "MFA enrollment (secret)",
+	"POST /api/v1/me/mfa/recovery-codes":          "MFA recovery codes (secret)",
+	"GET /api/v1/me/api-credentials":              "API credentials are minted by a human, never by an agent",
+	"POST /api/v1/me/api-credentials":             "API credentials are minted by a human, never by an agent (secret)",
+	"POST /api/v1/me/api-credentials/{id}/rotate": "API credential secret",
+	"DELETE /api/v1/me/api-credentials/{id}":      "API credentials are managed by a human",
+	"GET /api/v1/me/mcp-grants":                   "OAuth grants an MCP client holds: the human manages them",
+	"DELETE /api/v1/me/mcp-grants/{id}":           "OAuth grants an MCP client holds: the human manages them",
+	// Team: users, invitations, their MFA and credentials (human identity).
+	"GET /api/v1/users":                               "team members (human identity)",
+	"GET /api/v1/users/{id}":                          "team members (human identity)",
+	"PUT /api/v1/users/{id}":                          "team members (human identity)",
+	"DELETE /api/v1/users/{id}":                       "team members (human identity)",
+	"GET /api/v1/users/{id}/activity":                 "team member activity (human identity)",
+	"GET /api/v1/users/{id}/permissions":              "team member permissions (human identity)",
+	"POST /api/v1/users/{id}/permissions/preview":     "team member permissions (human identity)",
+	"GET /api/v1/users/{id}/sessions":                 "team member sessions (human identity)",
+	"DELETE /api/v1/users/{id}/sessions":              "team member sessions (human identity)",
+	"DELETE /api/v1/users/{id}/mfa":                   "team member MFA reset (human identity)",
+	"GET /api/v1/users/{id}/api-credentials":          "team member API credentials",
+	"DELETE /api/v1/users/{id}/api-credentials/{cid}": "team member API credentials",
+	"GET /api/v1/team/invitations":                    "team invitations (human identity)",
+	"POST /api/v1/team/invitations":                   "team invitations carry a secret token for a person",
+	"POST /api/v1/team/invitations/preview":           "team invitations (human identity)",
+	"DELETE /api/v1/team/invitations/{id}":            "team invitations (human identity)",
+	// Setup wizard (internal/setup): first-run flow in the browser.
+	"GET /api/v1/setup/wizard":    "browser setup wizard",
+	"PUT /api/v1/setup/cluster":   "browser setup wizard",
+	"POST /api/v1/setup/join":     "browser setup wizard",
+	"POST /api/v1/setup/share":    "browser setup wizard",
+	"POST /api/v1/setup/complete": "browser setup wizard",
+	// OAuth consent for remote MCP clients (internal/mcpremote/consent.go).
+	"GET /api/v1/oauth/mcp-status":           "consent page: the human approves the MCP client",
+	"POST /api/v1/oauth/authorization":       "consent page: the human approves the MCP client",
+	"POST /api/v1/oauth/authorization/check": "consent page: the human approves the MCP client",
+	// Cloud accounts are connected in the console: credentials never pass
+	// through MCP (internal/mcpdelivery/cloud.go, eridian_cloud_accounts).
+	"POST /api/v1/cloud-accounts": "cloud account connect: console Add account wizard",
 }
 
-var routeLit = regexp.MustCompile(`^(?:(GET|PUT|POST|PATCH|DELETE) )?(/api/v1/[^ ]*)$`)
-
-func settingsPath(p string) bool {
-	for _, pre := range settingsPrefixes {
-		if p == strings.TrimSuffix(pre, "/") || strings.HasPrefix(p, pre) {
-			return true
-		}
-	}
-	return false
+// public: unauthenticated routes (internal/auth/http.go publicRoutes).
+var public = map[string]string{
+	"GET /api/v1/version":                  "version probe (eridian_status reads it anonymously)",
+	"HEAD /api/v1/version":                 "version probe",
+	"GET /api/v1/setup":                    "setup status before an owner exists",
+	"HEAD /api/v1/setup":                   "setup status before an owner exists",
+	"POST /api/v1/setup/owner":             "first owner, with the bootstrap token",
+	"POST /api/v1/session":                 "browser sign-in",
+	"POST /api/v1/team/invitations/lookup": "invitee opens the invitation link",
+	"POST /api/v1/team/invitations/accept": "invitee accepts the invitation",
 }
 
-// routeLiterals returns the settings route literals registered by
-// non-test Go files under internal/ (MCP packages excluded: they call
-// routes, they do not serve them). Path literals without a method count
-// only in files that register routes.
-func routeLiterals(t *testing.T) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	root := ".."
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), "mcp") || d.Name() == "testdata" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		var withMethod, bare []string
-		ast.Inspect(f, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
-				return true
-			}
-			s, err := strconv.Unquote(lit.Value)
-			if err != nil {
-				return true
-			}
-			m := routeLit.FindStringSubmatch(s)
-			if m == nil || !settingsPath(m[2]) {
-				return true
-			}
-			if m[1] != "" {
-				withMethod = append(withMethod, s)
-			} else {
-				bare = append(bare, s)
-			}
-			return true
-		})
-		rel, _ := filepath.Rel(root, path)
-		for _, s := range withMethod {
-			out[s] = rel
-		}
-		if len(withMethod) > 0 || fileRegistersRoutes(f) {
-			for _, s := range bare {
-				out[s] = rel
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-// fileRegistersRoutes reports whether f calls mux.Handle/HandleFunc.
-func fileRegistersRoutes(f *ast.File) bool {
-	found := false
-	ast.Inspect(f, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Handle" || sel.Sel.Name == "HandleFunc") {
-			found = true
-		}
-		return !found
-	})
-	return found
+// knownGaps: routes with no MCP tool yet. TEMPORARY: remove an entry when
+// its tool exists (and add the route to mcpRoutes).
+var knownGaps = map[string]string{
+	// sites CRUD (eridian_site_exposure only flips a site's exposure)
+	"GET /api/v1/sites":         "sites CRUD tool",
+	"GET /api/v1/sites/{id}":    "sites CRUD tool",
+	"POST /api/v1/sites":        "sites CRUD tool",
+	"PUT /api/v1/sites/{id}":    "sites CRUD tool (eridian_site_exposure covers exposure only)",
+	"DELETE /api/v1/sites/{id}": "sites CRUD tool",
+	// groups CRUD
+	"GET /api/v1/groups":         "groups CRUD tool",
+	"GET /api/v1/groups/{id}":    "groups CRUD tool",
+	"POST /api/v1/groups":        "groups CRUD tool",
+	"PUT /api/v1/groups/{id}":    "groups CRUD tool",
+	"DELETE /api/v1/groups/{id}": "groups CRUD tool",
+	// shares
+	"POST /api/v1/shares":                      "share create tool",
+	"DELETE /api/v1/shares/{id}":               "share delete tool",
+	"POST /api/v1/shares/{id}/assignments":     "share assignments tool",
+	"GET /api/v1/shares/{id}/actions":          "share actions tool",
+	"GET /api/v1/shares/{id}/actions/{action}": "share actions tool",
+	"POST /api/v1/shares/{id}/actions":         "share actions tool",
+	// enrollment invitations
+	"GET /api/v1/invitations":         "enrollment invitations tool",
+	"POST /api/v1/invitations":        "enrollment invitations tool",
+	"DELETE /api/v1/invitations/{id}": "enrollment invitations tool",
+	// delivery
+	"GET /api/v1/zones/{id}/files":               "zone files tool",
+	"POST /api/v1/services/{id}/drift/reconcile": "service drift reconcile tool",
+	"GET /api/v1/services/{id}/purges":           "service purge history tool",
+	// telemetry
+	"GET /api/v1/telemetry/services":   "telemetry services tool",
+	"GET /api/v1/telemetry/shares":     "telemetry shares tool",
+	"GET /api/v1/telemetry/events":     "telemetry events tool",
+	"GET /api/v1/telemetry/site-links": "site-link list (eridian_telemetry reads one pair)",
+	// ops
+	"GET /api/v1/notifications":                      "ops notifications tool",
+	"POST /api/v1/notifications/read":                "ops notifications tool",
+	"POST /api/v1/ops/test-email":                    "ops test email tool",
+	"GET /api/v1/automation/rules":                   "automation rules: no tool planned yet",
+	"GET /api/v1/automation/rules/{id}":              "automation rules: no tool planned yet",
+	"POST /api/v1/automation/rules":                  "automation rules: no tool planned yet",
+	"PUT /api/v1/automation/rules/{id}":              "automation rules: no tool planned yet",
+	"DELETE /api/v1/automation/rules/{id}":           "automation rules: no tool planned yet",
+	"POST /api/v1/automation/rules/{id}/dry-run":     "automation rules: no tool planned yet",
+	"POST /api/v1/automation/dry-run":                "automation rules: no tool planned yet",
+	"GET /api/v1/automation/approvals":               "automation approvals: no tool planned yet",
+	"POST /api/v1/automation/approvals/{id}/approve": "automation approvals: no tool planned yet",
+	"POST /api/v1/automation/approvals/{id}/reject":  "automation approvals: no tool planned yet",
+	// servers
+	"GET /api/v1/node-health":             "fleet-wide health list (eridian_node_get reads one node): no tool planned yet",
+	"GET /api/v1/nodes/{id}/actions":      "node action history: no tool planned yet",
+	"POST /api/v1/config/retry-reachable": "config retry: no tool planned yet",
+	"GET /api/v1/events":                  "audit log: no tool planned yet",
 }
 
 func servedTools() map[string]mcpserver.ToolDoc {
@@ -247,36 +368,65 @@ func servedTools() map[string]mcpserver.ToolDoc {
 	return out
 }
 
-// TestSettingsRouteParity: every settings API route has an MCP tool.
-func TestSettingsRouteParity(t *testing.T) {
+// TestRouteParity: every controller API route is in exactly one table,
+// every table entry is registered and every mapped tool is served.
+func TestRouteParity(t *testing.T) {
 	tools := servedTools()
-	found := routeLiterals(t)
-	if len(found) < 40 {
-		t.Fatalf("found only %d settings routes: is the source scan broken?", len(found))
+	found := registeredRoutes(t)
+	if len(found) < 200 {
+		t.Fatalf("found only %d API routes: is the source scan broken?", len(found))
+	}
+	tables := []struct {
+		name string
+		m    map[string]string
+	}{{"mcpRoutes", mcpRoutes}, {"consoleOnly", consoleOnly}, {"public", public}, {"knownGaps", knownGaps}}
+	in := map[string][]string{}
+	for _, tb := range tables {
+		for r, v := range tb.m {
+			in[r] = append(in[r], tb.name)
+			if _, ok := found[r]; !ok {
+				t.Errorf("%s lists %s, which no route registers (stale entry)", tb.name, r)
+			}
+			if !routeLit.MatchString(r) {
+				t.Errorf("%s key %q is not \"METHOD /api/v1/...\"", tb.name, r)
+			}
+			if tb.name == "mcpRoutes" {
+				if tools[v].Name == "" {
+					t.Errorf("%s maps to %s, which no transport serves", r, v)
+				}
+			} else if len(v) < 10 {
+				t.Errorf("%s %s: give a reason", tb.name, r)
+			}
+		}
 	}
 	var missing []string
-	for lit, file := range found {
-		tool, ok := settingsRoutes[lit]
-		switch {
-		case !ok:
-			missing = append(missing, lit+" ("+file+")")
-		case strings.HasPrefix(tool, consoleOnly):
-			if len(tool) < len(consoleOnly)+10 {
-				t.Errorf("%s: console-only entries need a reason", lit)
-			}
-		case tools[tool].Name == "":
-			t.Errorf("%s maps to %s, which no transport serves", lit, tool)
+	for r, file := range found {
+		switch n := len(in[r]); {
+		case n == 0:
+			missing = append(missing, r+" ("+file+")")
+		case n > 1:
+			t.Errorf("%s is in %s: keep it in exactly one table", r, strings.Join(in[r], " and "))
 		}
 	}
 	sort.Strings(missing)
 	for _, m := range missing {
-		t.Errorf("settings route %s has no MCP tool: add one and map it in settingsRoutes (internal/mcpmodules/parity_test.go)", m)
+		t.Errorf("API route %s is in no table: add an MCP tool and map it in mcpRoutes (or, with a reason, consoleOnly/public) "+
+			"in internal/mcpmodules/parity_test.go", m)
 	}
-	for lit := range settingsRoutes {
-		if _, ok := found[lit]; !ok {
-			t.Errorf("settingsRoutes lists %s, which no route registers (stale entry)", lit)
+	// public must be exactly what the auth layer lets through anonymously.
+	pub := authPublicRoutes(t)
+	for r := range pub {
+		if _, ok := public[r]; !ok {
+			t.Errorf("auth.publicRoutes has %s; list it in public", r)
 		}
 	}
+	for r := range public {
+		if !pub[r] {
+			t.Errorf("public lists %s, which auth.publicRoutes does not let through anonymously", r)
+		}
+	}
+	t.Logf("%d routes: %d MCP, %d console-only, %d public, %d known gaps", len(found), len(mcpRoutes), len(consoleOnly), len(public),
+		len(knownGaps))
 }
 
 // TestSettingsKeyParity: every settings catalog key is editable through
