@@ -477,6 +477,12 @@ func (s *Service) list(kind int, q LinkQuery, after string, limit int) (apiv1.Li
 	slices.SortFunc(keys, cmpKey)
 	page := apiv1.LinkHealthPage{Schema: apiv1.SchemaLinkHealthPage, Items: []apiv1.LinkHealth{}, Untracked: s.untracked}
 	for _, k := range keys {
+		// Node links of retired servers (decommissioned or revoked) are
+		// left out: after a server swap their old links would otherwise
+		// show as failing until they age out.
+		if kind == kindNode && s.opts.Member != nil && (!s.opts.Member(k.from) || !s.opts.Member(k.to)) {
+			continue
+		}
 		h := s.healthLocked(m[k], kind, now)
 		if q.Node != "" && k.from != q.Node && k.to != q.Node {
 			continue
