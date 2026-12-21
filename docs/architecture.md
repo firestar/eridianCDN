@@ -1767,6 +1767,52 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   ~1 s round trip (a fixed 8 expired health at 200 ms). Measurements and
   limits: `docs/fleet-scale.md`.
 
+## Managed zone DNS records (v41, `internal/dnsrecords`)
+
+- Contract `api/v1/zone_dns.go`: `ZoneRoute.dns` (`provider_id`, `ttl`,
+  `adopt`, `families` dual|ipv4). Zone writes (`internal/routing`) check
+  that the DNS provider exists and its zones cover the hostname and edge
+  domain (`invalid_argument`, field `dns.provider_id`). A provider used by
+  a zone counts it in `used_by` (+ `used_by_zones`) and cannot be deleted.
+- Desired set (controller only): zone hostname -> public addresses of
+  the zone's approved lookup nodes (role `zone`); `EdgeHost(edge,
+  edge_domain)` -> each approved edge of the site (`edge`) and fallback
+  site (`fallback_edge`). Held, draining and maintenance nodes keep their
+  record. Addresses: the host of each node's reach record `public`
+  addresses (`internal/reach`, role lookup_http / edge_http first, then
+  any role); IPv6 -> AAAA unless `families=ipv4`. A name wanted by several
+  zones gets the union. No address: state `no_address`, nothing written.
+- Provider side: `acmedns.Service.AddressRecords` / `SetAddressRecords`
+  (whole A/AAAA set replaced; empty deletes) / `Covers` on every provider
+  kind: Cloudflare (one record per value, `proxied=false`, comment
+  `eridian-managed`), Route 53 (UPSERT/DELETE rrset), Azure DNS (A/AAAA
+  record set, metadata `eridian=managed`), Google Cloud DNS (change with
+  deletion + addition), RFC 2136 (TSIG update: delete RRset, add values;
+  reads by TCP query to the primary). DNS-01 TXT handling is unchanged.
+- Ownership: store table `dns_managed_records` (migration 13; zone, name,
+  type, provider, role, wanted, found, managed, adopt, state, reason,
+  times). Absent -> create (managed). Equal values -> adopted silently.
+  Other values -> `conflict` unless the record is managed, the zone has
+  `adopt` or the operator adopted it (`POST /zones/{id}/dns/adopt`, audit
+  event `zone.dns_record_adopted`). Managed records no longer wanted
+  (node gone, family dropped, `dns` cleared, zone deleted) are deleted
+  (role `stale`, state `removing`/`error` until gone); unmanaged rows are
+  forgotten, records left alone.
+- Runs: lifecycle service `zone_dns`; a pass on every control rebuild
+  that read a new event-log position (`control.Options.Rebuilt` -> `Kick`;
+  skipped when wanted records and ownership are unchanged and no retry is
+  due), every `ZoneDNSInterval` (5 min, repairs drift), and on demand
+  (`POST /zones/{id}/dns/sync`, adopt; backoff ignored). One pass at a
+  time. Provider errors: state `error`, retry per record after 30 s
+  doubling up to the interval. Ops inbox alerts per zone (source
+  `zone_dns`, condition and key prefix `zone_dns_conflict` /
+  `zone_dns_error`, `ops.Service.RaiseAlert` / `ResolveAlert`), resolved
+  when the zone is clean. `GET /zones/{id}/dns` (cluster.read) merges the
+  desired set with the stored rows, so it answers after a restart; sync
+  and adopt need cluster.edit.
+- Bounds: TTL changes apply on the next write of a set (equal values are
+  not rewritten); records are compared as value sets only.
+
 ## Publishing and route tests (console Delivery)
 
 - Console `web/src/delivery/*`: `/delivery#services` publishes a share
