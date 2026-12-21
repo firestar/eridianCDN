@@ -172,6 +172,17 @@ func (s *Service) Decide(ctx context.Context, actor apiv1.Actor, id string, appr
 		}
 		state, typ, jobID := apiv1.ApprovalRejected, "automation.approval_rejected", ""
 		if approve {
+			// Timed actions take their parameters from the current rule. Check
+			// the previewed revision in the same transaction as the enqueue.
+			if d.RuleRevision != 0 {
+				rule, err := tx.Get(apiv1.ResourceAutomationRule, a.RuleID)
+				if err != nil {
+					return err
+				}
+				if err := apiv1.CheckRevision(apiv1.ResourceAutomationRule, a.RuleID, d.RuleRevision, rule.Revision); err != nil {
+					return err
+				}
+			}
 			state, typ = apiv1.ApprovalApproved, "automation.approval_approved"
 			p := actionPayload{RuleID: a.RuleID, AlertID: a.AlertID, ApprovalID: a.ID, Action: a.Action,
 				NodeID: a.NodeID, PeerNodeID: a.PeerNodeID, Reason: a.Reason}

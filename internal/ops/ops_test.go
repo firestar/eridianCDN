@@ -307,6 +307,11 @@ func TestApprovalsApproveRejectExpire(t *testing.T) {
 		byNode[ap.NodeID] = ap
 	}
 	dec := apiv1.ApprovalDecision{Schema: apiv1.SchemaApprovalDecision, Note: "ok"}
+	stale := dec
+	stale.RuleRevision = 2 // the rule is still at revision 1
+	if _, err := f.svc.Decide(f.ctx, f.owner, byNode[a].ID, true, stale); apiv1.CodeOf(err) != apiv1.CodeRevisionMismatch {
+		t.Fatalf("approval of stale preview: %v", err)
+	}
 	got, err := f.svc.Decide(f.ctx, f.owner, byNode[a].ID, true, dec)
 	if err != nil || got.State != apiv1.ApprovalApproved || got.JobID == "" || got.DecidedBy != f.owner.ID {
 		t.Fatalf("approve = %+v %v", got, err)
