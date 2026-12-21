@@ -331,7 +331,9 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		Live: cset.Cloud,
 		Feed: &cloud.ReleaseFeed{Version: buildinfo.Get().Version, Logger: log.With("component", "cloud.release_feed"),
 			Base: func() string { return cset.StringValue("cloud.release_feed_url") },
-			Keys: func() []string { return cset.ListValue("cloud.release_keys") }},
+			// The official release key is always trusted (1.1.1): stock
+			// images work without setup; the setting adds keys.
+			Keys: func() []string { return cloud.TrustedReleaseKeys(cset.ListValue("cloud.release_keys")) }},
 		// Card PD2: no callback. The controller dials new servers over
 		// SSH/WinRM (the remote enrollment drivers), copies packages from
 		// its own store and enrolls them over their control listener

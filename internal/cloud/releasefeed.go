@@ -17,6 +17,33 @@ import (
 	"eridian/internal/config"
 )
 
+// OfficialReleaseKey is the public half of the Eridian release signing key
+// (eridian-release.pub on eridian.cloud/download). It is always trusted for
+// the release feed so stock images work without setup; the
+// cloud.release_keys setting adds keys (rotation, own builds).
+const OfficialReleaseKey = "ed25519:NSY6DVgr4pmOiekSYL4vdv8l403CR7nqDoIuQk/fy1A="
+
+// TrustedReleaseKeys is the official key followed by the configured extra
+// keys, without duplicates.
+func TrustedReleaseKeys(extra []string) []string {
+	out := []string{OfficialReleaseKey}
+	for _, k := range extra {
+		if k = strings.TrimSpace(k); k != "" && !contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
 // ReleaseFeed offers first-boot packages from the signed release feed
 // (card ST2): <base>/<version>/SHA256SUMS, signed by an Ed25519 release
 // key (SHA256SUMS.ed25519.sig, raw 64-byte signature). Only packages of

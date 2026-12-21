@@ -82,3 +82,24 @@ func TestConcurrencyLive(t *testing.T) {
 		t.Fatal(s.concurrency())
 	}
 }
+
+// TestTrustedReleaseKeys: the official key is always first and trusted
+// (stock images get feed packages without setup); extra keys are added
+// once, blanks dropped.
+func TestTrustedReleaseKeys(t *testing.T) {
+	if _, err := config.ParseTrustedKey(OfficialReleaseKey); err != nil {
+		t.Fatalf("official key does not parse: %v", err)
+	}
+	if got := TrustedReleaseKeys(nil); len(got) != 1 || got[0] != OfficialReleaseKey {
+		t.Fatalf("no extra keys: %v", got)
+	}
+	got := TrustedReleaseKeys([]string{" ", OfficialReleaseKey, "ed25519:x", "ed25519:x"})
+	if strings.Join(got, ",") != OfficialReleaseKey+",ed25519:x" {
+		t.Fatalf("merged: %v", got)
+	}
+	f := &ReleaseFeed{Version: "1.2.3", Base: func() string { return "https://eridian.cloud/download" },
+		Keys: func() []string { return TrustedReleaseKeys(nil) }}
+	if ok, why := f.enabled(); !ok {
+		t.Fatalf("feed off with only the official key: %s", why)
+	}
+}

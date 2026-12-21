@@ -110,9 +110,10 @@ func controllerSettingKeys() []SettingKey {
 		ctl(SettingKey{Key: "cloud.release_feed_url", Section: "cloud", Title: "Release feed URL",
 			Help: "Where signed releases are published; <url>/<version>/SHA256SUMS and its .ed25519.sig are fetched for this controller's version.",
 			Type: SettingURL, Default: json.RawMessage(`"https://eridian.cloud/download"`), MaxLen: 512}),
-		ctl(SettingKey{Key: "cloud.release_keys", Section: "cloud", Title: "Release signing keys",
-			Help: "Ed25519 public keys (ed25519:<base64>, the content of eridian-release.pub) the release feed's SHA256SUMS must verify against. " +
-				"No key: no packages are offered from the feed. Changing the trust anchors needs your password.",
+		ctl(SettingKey{Key: "cloud.release_keys", Section: "cloud", Title: "Extra release signing keys",
+			Help: "The official Eridian release key (eridian-release.pub) is always trusted, so stock images get packages from the signed " +
+				"release feed without setup. Add Ed25519 public keys (ed25519:<base64>) here for a key rotation or your own signed builds. " +
+				"To stop using the feed, clear the release feed URL. Changing the trust anchors needs your password.",
 			Type: SettingStringList, Format: SettingFormatEd25519Key, Default: json.RawMessage(`[]`), MaxItems: 8, MaxLen: 128, Reauth: true}),
 
 		// ---- remote enrollment ----

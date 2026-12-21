@@ -341,8 +341,11 @@ func (s *Service) markImage(im apiv1.CloudOption) apiv1.CloudOption {
 	}
 	if platOS, arch, ok := s.packageFor(im, apiv1.CloudSize{}); !ok {
 		im.Disabled, im.Reason = true, apiv1.ReasonNoPackage
-		im.Detail = fmt.Sprintf("no %s/%s%s Eridian package configured (controller.cloud.packages); add one or use an eridian-image",
+		im.Detail = fmt.Sprintf("no %s/%s%s Eridian package for this version; add one under Settings > Cloud provisioning > Custom packages, or use an eridian-image",
 			platOS, cmp.Or(arch, "any-arch"), formatSuffix(im.PackageFormat))
+		if st := s.feedStatus(); st != "" {
+			im.Detail += ". " + st
+		}
 	}
 	return im
 }
