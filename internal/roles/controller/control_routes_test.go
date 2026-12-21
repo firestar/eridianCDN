@@ -15,6 +15,7 @@ import (
 	"eridian/internal/control"
 	"eridian/internal/enroll"
 	"eridian/internal/httpapi"
+	"eridian/internal/store"
 )
 
 // TestControlThroughControllerRoutes wires the control stream exactly as
@@ -153,6 +154,24 @@ func TestControlThroughControllerRoutes(t *testing.T) {
 	wait("maintenance applied", func(x apiv1.NodeHealth) bool {
 		return x.InSync && x.Maintenance && !x.Eligible && x.DesiredRevision > h.DesiredRevision
 	})
+	// Rename (If-Match; the edge label follows the name).
+	owner.do("PUT", "/api/v1/nodes/"+e.NodeID+"/name", apiv1.NodeRename{Schema: apiv1.SchemaNodeRename, Name: "fra-01"}, nil).
+		expectErr(t, 422, apiv1.CodeFailedPrecondition)
+	owner.do("PUT", "/api/v1/nodes/"+e.NodeID+"/name", apiv1.NodeRename{Schema: apiv1.SchemaNodeRename, Name: "two\nlines"},
+		map[string]string{"If-Match": etag()}).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	owner.do("PUT", "/api/v1/nodes/"+e.NodeID+"/name", apiv1.NodeRename{Schema: apiv1.SchemaNodeRename, Name: " "},
+		map[string]string{"If-Match": etag()}).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	r = owner.do("PUT", "/api/v1/nodes/"+e.NodeID+"/name", apiv1.NodeRename{Schema: apiv1.SchemaNodeRename, Name: "fra-01"},
+		map[string]string{"If-Match": etag()})
+	var renamed apiv1.NodeIdentity
+	if r.status != 200 || apiv1.Decode([]byte(r.body), apiv1.SchemaNode, &renamed) != nil || renamed.Name != "fra-01" ||
+		apiv1.EdgeLabel(renamed) != "fra-01" {
+		t.Fatalf("rename: %d %s", r.status, r.body)
+	}
+	if evs, err := st.Events(ctx, store.EventQuery{Type: "node.renamed"}); err != nil || len(evs) != 1 ||
+		evs[0].Subject.ID != e.NodeID || evs[0].Actor != ownerActor {
+		t.Fatalf("node.renamed not audited: %v %+v", err, evs)
+	}
 
 	var page apiv1.Page[apiv1.NodeHealth]
 	if r = owner.do("GET", "/api/v1/node-health?connectivity=online", nil, nil); r.status != 200 || json.Unmarshal([]byte(r.body), &page) != nil || len(page.Items) != 1 {

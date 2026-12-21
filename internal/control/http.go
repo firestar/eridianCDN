@@ -144,6 +144,8 @@ func ResolvePeerAddress(addr, remote string) string {
 //	POST   /api/v1/sites                     eridian.site_request/v1 -> 201 eridian.site/v1
 //	GET    /api/v1/sites/{id}                eridian.site/v1 + ETag
 //	PUT    /api/v1/sites/{id}                If-Match + eridian.site_request/v1 -> eridian.site/v1
+//	PUT    /api/v1/nodes/{id}/name           If-Match + eridian.node_rename/v1 -> eridian.node/v1 (the edge
+//	                                         host label derives from the name: renaming changes <name>.<edge domain>)
 //	DELETE /api/v1/sites/{id}                If-Match; refused while nodes are in the site -> 204
 //	(same for /api/v1/groups with eridian.group/v1 and eridian.group_request/v1)
 //	POST   /api/v1/nodes/{id}/assignment     If-Match + eridian.node_assignment/v1 -> eridian.node/v1
@@ -334,6 +336,15 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		}
 		return func(ctx context.Context, ac apiv1.Actor, id string, rev uint64) (apiv1.NodeIdentity, error) {
 			return s.SetDelivery(ctx, ac, id, rev, req)
+		}, nil
+	}))
+	mux.Handle("PUT /api/v1/nodes/{id}/name", nodeOp(apiv1.SchemaNodeRename, func(w http.ResponseWriter, r *http.Request) (nodeFn, error) {
+		var req apiv1.NodeRename
+		if err := readJSON(w, r, apiv1.SchemaNodeRename, &req); err != nil {
+			return nil, err
+		}
+		return func(ctx context.Context, ac apiv1.Actor, id string, rev uint64) (apiv1.NodeIdentity, error) {
+			return s.RenameNode(ctx, ac, id, rev, req)
 		}, nil
 	}))
 	mux.Handle("GET /api/v1/nodes/{id}/health", read(func(w http.ResponseWriter, r *http.Request) {

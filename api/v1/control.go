@@ -703,6 +703,28 @@ func (d *NodeDelivery) Validate() error {
 	return nil
 }
 
+// NodeRename changes a node's operator-facing name (eridian.node_rename/v1,
+// PUT /api/v1/nodes/{id}/name with If-Match). The name follows the rules
+// of `eridian enroll --name`: 1-128 characters on one line. It must not
+// match another live node's name (case-insensitively) or edge label.
+// The edge host label (EdgeLabel) derives from the name when the name is a
+// valid DNS label, so renaming an edge changes <name>.<edge domain>.
+type NodeRename struct {
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+}
+
+// Validate checks NodeRename invariants.
+func (r *NodeRename) Validate() error {
+	if err := CheckSchema(r.Schema, SchemaNodeRename); err != nil {
+		return err
+	}
+	if strings.TrimSpace(r.Name) == "" {
+		return NewError(CodeInvalidArgument, "name must be 1-128 characters on one line").WithField("name")
+	}
+	return validateNodeName(r.Name)
+}
+
 // NodeHealth is the controller's live view of one node
 // (eridian.node_health/v1, GET /api/v1/nodes/{id}/health).
 type NodeHealth struct {

@@ -40,6 +40,7 @@ const (
 	SchemaNodeAssignment  = "eridian.node_assignment/v1"
 	SchemaNodeMaintenance = "eridian.node_maintenance/v1"
 	SchemaNodeDelivery    = "eridian.node_delivery/v1"
+	SchemaNodeRename      = "eridian.node_rename/v1"
 	SchemaNodeHealth      = "eridian.node_health/v1"
 
 	SchemaRemoteTarget            = "eridian.remote_target/v1"
@@ -120,7 +121,7 @@ var Schemas = []string{
 	SchemaHeartbeat, SchemaControl, SchemaClusterSnapshot, SchemaSite, SchemaGroup,
 	SchemaSiteRequest, SchemaGroupRequest, SchemaNodeAssignment, SchemaNodeMaintenance,
 	SchemaNodeDelivery, SchemaNodeHealth,
-	SchemaBackupManifest, SchemaRestoreRecord, SchemaUpgradeCheck,
+	SchemaNodeDelivery, SchemaNodeRename, SchemaNodeHealth,
 	SchemaRemoteTarget, SchemaRemoteEnrollment, SchemaRemoteEnrollmentRequest, SchemaAgentEnrollRequest,
 	SchemaShare, SchemaShareRequest, SchemaSharePause, SchemaShareMember, SchemaShareMemberRequest,
 	SchemaShareAssignment, SchemaShareAssignmentResult, SchemaFileManifest,
