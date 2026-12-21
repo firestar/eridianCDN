@@ -529,6 +529,16 @@ func TestDraftValidation(t *testing.T) {
 	if pv, _ := f.pub.PreviewDraft(f.ctx, dd.ID); !pv.Valid || pv.Summary.Update != 2 {
 		t.Fatalf("routed change: %+v", pv)
 	}
+	// A proxy service routed by a zone (card PG4) stays editable: only
+	// switching a routed share service to a proxy origin is refused.
+	pzone := vid(apiv1.PrefixZone, 2)
+	f.put(apiv1.ResourceZone, pzone, apiv1.ZoneRoute{ID: pzone, ServiceID: other.ID, SiteID: vid(apiv1.PrefixSite, 1), Hostname: "other.example.test"})
+	edited := proxyRequest("other", []string{"taken.example.test"}, n)
+	edited.Description = "routed proxy service"
+	pd := f.draft(other.ID, edited)
+	if pv, _ := f.pub.PreviewDraft(f.ctx, pd.ID); !pv.Valid {
+		t.Fatalf("routed proxy change: %+v", pv.Problems)
+	}
 }
 
 // TestPreviewRolloutIsThePlan (card PG5): the rollout dry run stores
