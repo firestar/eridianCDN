@@ -268,6 +268,15 @@ func (l *Listeners) try(ctx context.Context, key string, it *Listener, to string
 		return
 	}
 	start := time.Now()
+	if from == "" {
+		// An idle listener (no address before, e.g. edge HTTPS turned on
+		// from the console) has nothing to fall back to: reverting would
+		// only switch it off again, and no client may come until DNS and a
+		// certificate point at it. Bound is good enough.
+		l.commit(key, it, from, to, "first address of an idle listener (nothing to fall back to)")
+		done("")
+		return
+	}
 	deadline := start.Add(trial).UTC().Truncate(time.Second)
 	l.Log.Info("listener trial started: old address stays until a client reaches the new one", "listener", key, "from", from, "to", to,
 		"deadline", deadline)
