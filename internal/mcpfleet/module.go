@@ -70,11 +70,15 @@ func Module(o Options) mcpserver.Module {
 		m.operations(r)
 		m.fleetAction(r)
 		m.settings(r)
-		m.resources(r)    // card ST4
+		m.resources(r)            // card ST4 (+ sites and groups, card W4)
 		m.listen(r)               // card ST5
 		m.reach(r)                // card PD1
 		m.siteExposure(r)         // card PD3
 		m.certificateReadiness(r) // card PD5
+		m.invitations(r)          // card W4
+		m.nodeRename(r)           // card W4
+		m.shareLifecycle(r)       // card W4
+		m.notifications(r)        // card W4
 	}
 }
 
@@ -94,7 +98,14 @@ var ToolNames = append([]string{
 	"eridian_job_list", "eridian_job_get", "eridian_job_control",
 	"eridian_fleet_action",
 	"eridian_settings_get", "eridian_settings_validate", "eridian_settings_set", "eridian_settings_history", "eridian_settings_rollback",
-}, append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness")...)
+}, append(append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness"),
+	W4ToolNames...)...)
+
+// W4ToolNames are the tools added by card W4 outside resources(), in
+// registration order.
+var W4ToolNames = []string{"eridian_invitations", "eridian_invitation_change", "eridian_node_rename",
+	"eridian_share_change", "eridian_share_actions", "eridian_share_action",
+	"eridian_notifications", "eridian_notifications_mark_read", "eridian_ops_test_email"}
 
 // ---- shared helpers ----
 

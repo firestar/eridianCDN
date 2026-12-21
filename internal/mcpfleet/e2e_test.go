@@ -398,7 +398,10 @@ func TestDiscoveryFollowsGrants(t *testing.T) {
 	writes := []string{"eridian_share_update", "eridian_share_pause", "eridian_share_member", "eridian_alert_acknowledge",
 		"eridian_job_control", "eridian_fleet_action", "eridian_settings_set", "eridian_settings_rollback",
 		"eridian_link_policy_change", "eridian_certificate_change", "eridian_remote_enrollment_change", "eridian_credential_change",
-		"eridian_listen_change", "eridian_reach_change", "eridian_reach_enrollment_change", "eridian_site_exposure", "eridian_dns_provider_change"}
+		"eridian_listen_change", "eridian_reach_change", "eridian_reach_enrollment_change", "eridian_site_exposure", "eridian_dns_provider_change",
+		// card W4
+		"eridian_site_change", "eridian_group_change", "eridian_invitation_change", "eridian_node_rename", "eridian_share_change",
+		"eridian_share_action", "eridian_notifications_mark_read", "eridian_ops_test_email"}
 	rn, en := toolNames(t, reader), toolNames(t, editor)
 	for _, name := range mcpfleet.ToolNames {
 		write := slices.Contains(writes, name)

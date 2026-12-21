@@ -45,6 +45,9 @@ type resource struct {
 	extras            map[string]string // read output key → GET path (no id)
 	describe          string
 	consoleOnly       string // why some API operations are left to the console
+	// merge, when set, makes update a partial edit: the request starts
+	// from merge(current item) and fields overlay it (null removes one).
+	merge func(cur map[string]any) map[string]any
 }
 
 func (r resource) readName() string {
@@ -101,7 +104,46 @@ func resources() []resource {
 				"the credential kinds, deprecated configuration-file credentials awaiting import and stored origin credentials. " +
 				"Create, rotate, test and import with eridian_credential_change (needs " + PermSecretWrite + "). " +
 				"Cloud credential server options: eridian_cloud_account_options."},
+		// Sites and groups (card W4): every node is in at most one site and
+		// any number of groups (eridian_fleet_action set_site, add_group).
+		{tool: "site", title: "sites", noun: "site", base: "/api/v1/sites", idField: "site_id", prefix: apiv1.PrefixSite,
+			readPerms: readPerms, editPerms: writePerms, reqSchema: apiv1.SchemaSiteRequest,
+			actions: []string{ActionCreate, ActionUpdate, ActionDelete}, ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
+			merge: siteBase,
+			describe: "Sites: the locations servers belong to (routing and placement zones). Fields: name, description, city, latitude and " +
+				"longitude (a map location overriding the built-in one for the name; set both coordinates or neither) and exposure " +
+				"(public, or internal: its edges only get clients on private networks). Update is partial: give only the fields to change " +
+				"(null clears one). Deleting is refused while servers are in the site."},
+		{tool: "group", title: "groups", noun: "group", base: "/api/v1/groups", idField: "group_id", prefix: apiv1.PrefixGroup,
+			readPerms: readPerms, editPerms: writePerms, reqSchema: apiv1.SchemaGroupRequest,
+			actions: []string{ActionCreate, ActionUpdate, ActionDelete}, ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
+			merge: groupBase,
+			describe: "Groups: operator-defined sets of servers (service targets, placement filters, group node settings). Fields: name, " +
+				"description. Update is partial: give only the fields to change (null clears one). Deleting is refused while servers are " +
+				"in the group."},
 	}
+}
+
+// siteBase is the request reproducing a site as stored: a built-in
+// location is not an override.
+func siteBase(cur map[string]any) map[string]any {
+	keys := []string{"name", "description", "exposure"}
+	if cur["location_source"] == "override" {
+		keys = append(keys, "city", "latitude", "longitude")
+	}
+	return pick(cur, keys...)
+}
+
+func groupBase(cur map[string]any) map[string]any { return pick(cur, "name", "description") }
+
+func pick(m map[string]any, keys ...string) map[string]any {
+	out := map[string]any{}
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v != nil {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // ResourceToolNames lists the tools resources registers.
@@ -318,18 +360,8 @@ func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res reso
 		}
 	}
 	imp := ResourceImpact{Action: in.Action, ID: in.ID}
-	var body map[string]any
-	if withBody {
-		body = map[string]any{}
-		for k, v := range in.Fields {
-			body[k] = v
-		}
-		delete(body, "schema")
-		body["schema"] = res.reqSchema
-		imp.Proposed = redactMap(body)
-	}
+	var cur map[string]any
 	if !create {
-		var cur map[string]any
 		if err := get(ctx, c, res.item(in.ID), nil, &cur); err != nil {
 			return R{}, err
 		}
@@ -341,6 +373,23 @@ func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res reso
 		if g != nil && g.revs[in.ID] != imp.Revision {
 			return R{}, apiv1.Errorf(apiv1.CodeRevisionMismatch, "the %s changed since the preview (now revision %d): preview again", res.noun, imp.Revision)
 		}
+	}
+	var body map[string]any
+	if withBody {
+		body = map[string]any{}
+		if in.Action == ActionUpdate && res.merge != nil {
+			body = res.merge(cur) // partial edit: unspecified fields are kept
+		}
+		for k, v := range in.Fields {
+			if v == nil && res.merge != nil {
+				delete(body, k)
+				continue
+			}
+			body[k] = v
+		}
+		delete(body, "schema")
+		body["schema"] = res.reqSchema
+		imp.Proposed = redactMap(body)
 	}
 	out := R{Mode: mode, Impact: imp, RequiresConfirmation: true, Disruptive: in.Action == ActionDelete}
 	if out.Disruptive {
