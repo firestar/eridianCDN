@@ -86,7 +86,10 @@ type ZoneRoute struct {
 	// FallbackSiteID is the one other site used when no local edge can
 	// serve a request; empty: local only.
 	FallbackSiteID string `json:"fallback_site_id,omitempty"`
-	Revision       uint64 `json:"revision"`
+	// DNS: the controller keeps the zone's address records through a DNS
+	// provider (v41, zone_dns.go); nil: the operator manages DNS.
+	DNS      *ZoneDNS `json:"dns,omitempty"`
+	Revision uint64   `json:"revision"`
 }
 
 // ZoneRouteRequest creates or replaces a zone route
@@ -101,6 +104,8 @@ type ZoneRouteRequest struct {
 	LookupNodeIDs  []string        `json:"lookup_node_ids"`
 	Strategy       RoutingStrategy `json:"strategy,omitempty"`
 	FallbackSiteID string          `json:"fallback_site_id,omitempty"`
+	// DNS turns on managed DNS records (v41, zone_dns.go); nil: off.
+	DNS *ZoneDNS `json:"dns,omitempty"`
 }
 
 // Route builds the normalized route for id at revision rev.
@@ -109,6 +114,10 @@ func (r *ZoneRouteRequest) Route(id string, rev uint64) ZoneRoute {
 		Hostname: NormalizeDomain(r.Hostname), EdgeDomain: NormalizeDomain(r.EdgeDomain),
 		LookupNodeIDs: append([]string{}, r.LookupNodeIDs...), Strategy: r.Strategy,
 		FallbackSiteID: r.FallbackSiteID, Revision: rev}
+	if r.DNS != nil {
+		d := *r.DNS
+		z.DNS = &d
+	}
 	if z.Strategy == "" {
 		z.Strategy = StrategyLeastUtilization
 	}
@@ -140,6 +149,9 @@ func (z *ZoneRoute) Validate() error {
 	}
 	if !z.Strategy.Valid() {
 		return Errorf(CodeInvalidArgument, "unknown strategy %q", z.Strategy).WithField("strategy")
+	}
+	if err := z.DNS.Validate(); err != nil {
+		return err
 	}
 	if z.FallbackSiteID != "" {
 		if err := ValidateID(z.FallbackSiteID, PrefixSite); err != nil {
