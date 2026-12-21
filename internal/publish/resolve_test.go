@@ -98,3 +98,30 @@ func TestResolveUnionMinusExclusions(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveSkipsDecommissioned: a retired server keeps its site, but the
+// service view must not count it as an edge that is not serving (the
+// console showed "3/7 ready, Partly serving" after a server swap). The
+// node's own placement view (Resolve over all nodes) still lists it.
+func TestLiveSkipsDecommissioned(t *testing.T) {
+	site := id(apiv1.PrefixSite, 1)
+	edge := []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}
+	nodes := []apiv1.NodeIdentity{
+		{ID: id(apiv1.PrefixNode, 1), SiteID: site, Roles: edge, Membership: apiv1.MembershipApproved, Delivery: apiv1.DeliveryActive},
+		{ID: id(apiv1.PrefixNode, 2), SiteID: site, Roles: edge, Membership: apiv1.MembershipDecommissioned, Delivery: apiv1.DeliveryHeld},
+		{ID: id(apiv1.PrefixNode, 3), SiteID: site, Roles: edge, Membership: apiv1.MembershipPending, Delivery: apiv1.DeliveryHeld},
+	}
+	svc := apiv1.Service{ID: id(apiv1.PrefixService, 1), Origin: apiv1.ServiceOrigin{Kind: apiv1.OriginProxy},
+		Targets: apiv1.ServiceTargets{SiteIDs: []string{site}, NodeIDs: []string{id(apiv1.PrefixNode, 2)}}}
+	res := Resolve(svc, Live(nodes), nil, nil)
+	if len(res.Targets) != 2 || res.Serving != 1 || res.Targets[0].NodeID != id(apiv1.PrefixNode, 1) ||
+		res.Targets[1].State != apiv1.TargetNotApproved {
+		t.Fatalf("resolution: %+v", res)
+	}
+	if all := Resolve(svc, nodes, nil, nil); len(all.Targets) != 3 {
+		t.Fatalf("full resolution dropped the retired node: %+v", all)
+	}
+	if len(nodes) != 3 {
+		t.Fatal("Live changed its input")
+	}
+}

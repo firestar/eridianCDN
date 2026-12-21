@@ -63,6 +63,11 @@ type Options struct {
 	// (card PD1) for node and fleet queries. Called with the collector's
 	// lock held: must not call back into the collector. nil: omitted.
 	Reach func(nodeID string) apiv1.ReachSeen
+	// Member reports whether a node still belongs to the fleet (approved
+	// or pending). Fleet counts (nodes, reporting, per-site summaries)
+	// leave other nodes out; their past traffic stays in the history.
+	// Called with the collector's lock held. nil: every tracked node counts.
+	Member func(nodeID string) bool
 }
 
 func (o *Options) defaults() {

@@ -160,7 +160,7 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 		out.Reach = &apiv1.FleetReach{}
 	}
 	defer s.mu.Unlock()
-	out.Nodes = len(s.nodes)
+	out.Nodes = 0
 	// Per-site summaries (card 36).
 	type siteAcc struct {
 		sum              counters
@@ -176,6 +176,12 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 			acc = &siteAcc{}
 			sites[siteKey(ns.site)] = acc
 		}
+		// Retired nodes keep their history in the buckets below but are
+		// no longer counted as servers (not "not reporting").
+		if s.opts.Member != nil && !s.opts.Member(ns.id) {
+			continue
+		}
+		out.Nodes++
 		acc.nodes++
 		if ns.lastAt.After(acc.last) {
 			acc.last = ns.lastAt

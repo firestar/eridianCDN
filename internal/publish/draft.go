@@ -352,6 +352,7 @@ func specChanges(cur *apiv1.Service, spec apiv1.ServiceRequest) []string {
 // previewTargets compares cur's and next's placement node by node.
 func previewTargets(cur *apiv1.Service, next apiv1.Service, nodes []apiv1.NodeIdentity, prevMembers, nextMembers map[string]apiv1.ShareMember,
 	folder FolderState) ([]apiv1.PreviewTarget, apiv1.PreviewSummary) {
+	nodes = Live(nodes) // retired servers are not targets of a new revision
 	before := map[string]apiv1.ServiceTarget{}
 	if cur != nil {
 		for _, t := range Resolve(*cur, nodes, prevMembers, folder).Targets {

@@ -651,6 +651,7 @@ func (s *Service) connect(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 			Data: mustJSON(map[string]any{"index": sv.Index, "host_key": pin, "source": source, "transport": t.Transport})}}
 	})
 }
+
 // neverBooted reports whether the adapter can read the server's console
 // neverBooted reports whether the adapter can read the server's console
 // and its first-boot script has not printed host keys there: the OS did
@@ -804,9 +805,27 @@ var rolePorts = []struct {
 // address, plus its role ports at the same address, public when the
 // address is.
 func (s *Service) advertise(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer) {
-	host, _, err := net.SplitHostPort(sv.ControlAddress)
-	if err != nil || sv.NodeID == "" {
+	if sv.NodeID == "" {
 		return
+	}
+	addrs, ok := reachAddresses(p.Roles, p.OpenWeb, sv.ControlAddress)
+	if !ok {
+		return
+	}
+	actor := apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}
+	if err := s.opts.Reach.SetAddresses(context.WithoutCancel(ctx), actor, sv.NodeID, addrs); err != nil {
+		s.log.Warn("record the new server's addresses", "provision", p.ID, "node", sv.NodeID, "err", errorMessage(err))
+	}
+}
+
+// reachAddresses is the reach record of a new server with roles at
+// control (host:port): the control address and each role listener on the
+// same host, public when the host is. open_web servers are reached on
+// public 80 and 443, which the VM redirects to the edge listeners.
+func reachAddresses(roles []apiv1.Role, openWeb bool, control string) ([]apiv1.ReachAddress, bool) {
+	host, _, err := net.SplitHostPort(control)
+	if err != nil {
+		return nil, false
 	}
 	public := false
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -818,20 +837,24 @@ func (s *Service) advertise(ctx context.Context, p apiv1.CloudProvision, sv apiv
 		}
 		return apiv1.ReachAddress{Role: role, LAN: addr}
 	}
-	addrs := []apiv1.ReachAddress{set(apiv1.ReachRoleControl, sv.ControlAddress)}
+	addrs := []apiv1.ReachAddress{set(apiv1.ReachRoleControl, control)}
 	for _, rp := range rolePorts {
-		if slices.ContainsFunc(rp.roles, func(r apiv1.Role) bool { return slices.Contains(p.Roles, r) }) {
+		if slices.ContainsFunc(rp.roles, func(r apiv1.Role) bool { return slices.Contains(roles, r) }) {
 			port := rp.port
-			if rp.reach == apiv1.ReachRoleEdgeHTTP && p.OpenWeb && public {
+			if rp.reach == apiv1.ReachRoleEdgeHTTP && openWeb && public {
 				port = 80 // card PD5: open_web redirects public 80 to edge.listen
 			}
 			addrs = append(addrs, set(rp.reach, net.JoinHostPort(host, strconv.Itoa(port))))
 		}
 	}
-	actor := apiv1.Actor{Kind: apiv1.ActorUser, ID: p.CreatedBy}
-	if err := s.opts.Reach.SetAddresses(context.WithoutCancel(ctx), actor, sv.NodeID, addrs); err != nil {
-		s.log.Warn("record the new server's addresses", "provision", p.ID, "node", sv.NodeID, "err", errorMessage(err))
+	// open_web also redirects public 443 to the HTTPS listener
+	// (CloudWebListeners). Without this the node's guess names the
+	// internal port, which the firewall never opens, so route tests and
+	// previews dialled it and timed out.
+	if openWeb && public && slices.Contains(roles, apiv1.RoleEdge) {
+		addrs = append(addrs, set(apiv1.ReachRoleEdgeHTTPS, net.JoinHostPort(host, "443")))
 	}
+	return addrs, true
 }
 
 // autoApprove approves the node with the fingerprint the controller

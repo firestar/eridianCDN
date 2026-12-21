@@ -179,7 +179,12 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			return ShareMemberSet(ctx, sh, share)
 		},
 		// Reach mode and last heartbeat per direction (card PD1).
-		Reach: func(id string) apiv1.ReachSeen { return ctlRef.ReachSeen(id) }})
+		Reach: func(id string) apiv1.ReachSeen { return ctlRef.ReachSeen(id) },
+		// Fleet counts leave out decommissioned and revoked servers, so
+		// retired servers are not shown as "not reporting". control
+		// calls telemetry only after releasing its lock, so taking it
+		// here under the collector's lock cannot deadlock.
+		Member: func(id string) bool { return ctlRef == nil || ctlRef.Member(id) }})
 	ctl := control.New(st, control.Options{Logger: log.With("component", "control"),
 		Usage: func(node, boot string, u []apiv1.ServiceUsage) { ten.Record(node, boot, u) },
 		// Members' restore/resolve outcomes settle share actions (card 24).

@@ -506,7 +506,7 @@ func (s *Service) ResolveService(ctx context.Context, id string) (apiv1.ServiceR
 	if err != nil {
 		return apiv1.ServiceResolution{}, err
 	}
-	res := Resolve(sv, nodes, members, s.opts.Folder)
+	res := Resolve(sv, Live(nodes), members, s.opts.Folder)
 	res.Suspended = suspended
 	return res, nil
 }

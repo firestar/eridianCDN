@@ -76,6 +76,17 @@ func NodeServices(services []apiv1.Service, n apiv1.NodeIdentity, shares []apiv1
 // (ok false: no report).
 type FolderState func(nodeID, shareID string) (apiv1.MemberState, bool)
 
+// Live is nodes without the decommissioned ones, for service-level views
+// (resolution, draft preview). A retired node keeps its site and groups,
+// so a site-targeted service would otherwise count it as an edge that is
+// not serving ("3/7 ready, Partly serving" after a server swap). A node's
+// own placement view still resolves it, to explain why it serves nothing.
+func Live(nodes []apiv1.NodeIdentity) []apiv1.NodeIdentity {
+	return slices.DeleteFunc(slices.Clone(nodes), func(n apiv1.NodeIdentity) bool {
+		return n.Membership == apiv1.MembershipDecommissioned
+	})
+}
+
 // Resolve explains the placement of s over nodes (any order; the result is
 // in node ID order): every selected node with its state. members maps node
 // ID to that node's membership of the origin share. folder may be nil
