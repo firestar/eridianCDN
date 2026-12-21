@@ -163,32 +163,45 @@ func (c *CacheSync) Counters() (announced, stored, dropped uint64) {
 	return c.announced.Load(), c.stored.Load(), c.dropped.Load()
 }
 
-// ---- announcer ----
-
 // syncable reports whether an entry just filled from the origin may be
 // pushed to peers, and otherwise why not.
 func syncable(svc *apiv1.NodeService, m *cacheMeta, f *fillInfo, now time.Time) (bool, string) {
 	pol := svc.Cache
-	switch {
-	case !pol.SyncOn():
+	if !pol.SyncOn() {
 		return false, "sync is off"
+	}
+	if reason := fillShareable(pol, m, f, now, pol.Sync.MaxObjectBytes, time.Duration(pol.Sync.MinTTLSeconds)*time.Second); reason != "" {
+		return false, reason
+	}
+	return true, ""
+}
+
+// fillShareable reports why an entry just filled from the origin may not
+// leave this edge ("" = it may), for cache sync (v42) and cache to share
+// (v43) alike: only fresh origin fills of 200 answers without credentials
+// on the request, without cookies, not private or no-store, varying only
+// on key headers, within maxBytes and with at least minTTL freshness left.
+func fillShareable(pol *apiv1.CachePolicy, m *cacheMeta, f *fillInfo, now time.Time, maxBytes int64, minTTL time.Duration) string {
+	switch {
 	case m.Synced:
-		return false, "received by sync"
+		return "received by sync"
+	case m.FromShare:
+		return "loaded from the share"
 	case !f.shared:
-		return false, "request carried Authorization"
+		return "request carried Authorization"
 	case len(f.header.Values("Set-Cookie")) > 0:
-		return false, "response sets a cookie"
-	case m.Size > pol.Sync.MaxObjectBytes:
-		return false, "larger than sync.max_object_bytes"
-	case m.FreshTill.Sub(now) < time.Duration(pol.Sync.MinTTLSeconds)*time.Second:
-		return false, "less freshness left than sync.min_ttl_seconds"
+		return "response sets a cookie"
+	case m.Size > maxBytes:
+		return "larger than max_object_bytes"
+	case m.FreshTill.Sub(now) < minTTL:
+		return "less freshness left than the minimum"
 	}
 	cc := parseCacheControl(f.header.Values("Cache-Control"))
 	if _, ok := cc["private"]; ok {
-		return false, "Cache-Control private"
+		return "Cache-Control private"
 	}
 	if _, ok := cc["no-store"]; ok {
-		return false, "Cache-Control no-store"
+		return "Cache-Control no-store"
 	}
 	for _, v := range f.header.Values("Vary") {
 		for _, name := range strings.Split(v, ",") {
@@ -197,11 +210,11 @@ func syncable(svc *apiv1.NodeService, m *cacheMeta, f *fillInfo, now time.Time) 
 				continue
 			}
 			if name == "*" || !slices.Contains(pol.KeyHeaders, name) {
-				return false, "Vary beyond the key headers"
+				return "Vary beyond the key headers"
 			}
 		}
 	}
-	return true, ""
+	return ""
 }
 
 // filled is called by the proxy after it stored m from the origin.

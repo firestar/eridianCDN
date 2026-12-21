@@ -82,6 +82,7 @@ func nodePoint(b *nodeBucket, at time.Time) apiv1.NodePoint {
 	p.LatencyP95Ms = p95(b.H)
 	p.CacheHits, p.CacheMisses, p.CacheBypass = c[cHits]+c[cStale]+c[cRevalidated], c[cMisses], c[cBypass]
 	p.CacheSyncOut, p.CacheSyncIn, p.CacheSyncDropped, p.PeerHits = c[cSyncOut], c[cSyncIn], c[cSyncDropped], c[cPeerHits]
+	p.CacheShareWritten, p.CacheShareHits, p.CacheShareDropped, p.CacheShareEvicted = c[cShareWritten], c[cShareHits], c[cShareDropped], c[cShareEvicted]
 	p.ReplicatedFiles, p.ReplicatedBytes, p.ReplicationFails = c[cFiles], c[cReplBytes], c[cReplFails]
 	if b.HasDisk {
 		p.DiskUsedRatio = math.Round(b.DiskUsed*10000) / 10000
@@ -272,7 +273,9 @@ func (s *Service) Fleet(r apiv1.TelemetryRange) (apiv1.FleetTelemetry, error) {
 			Requests: c[cRequests], Bytes: c[cBytes], Errors: c[cErrors], LatencyMs: ms(c[cLatencyUs], c[cRequests]),
 			LatencyP95Ms: p95(acc.h), CacheHits: c[cHits] + c[cStale] + c[cRevalidated], CacheMisses: c[cMisses],
 			CacheSyncOut: c[cSyncOut], CacheSyncIn: c[cSyncIn], CacheSyncDropped: c[cSyncDropped], PeerHits: c[cPeerHits],
-			ReplicatedBytes: c[cReplBytes], ReplicationFails: c[cReplFails]}
+			CacheShareWritten: c[cShareWritten], CacheShareHits: c[cShareHits], CacheShareDropped: c[cShareDropped],
+			CacheShareEvicted: c[cShareEvicted],
+			ReplicatedBytes:   c[cReplBytes], ReplicationFails: c[cReplFails]}
 		if d := disks[id]; d[1] > 0 {
 			st.DiskUsedRatio = math.Round(d[0]/d[1]*10000) / 10000
 		}

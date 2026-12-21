@@ -192,6 +192,28 @@ synced copies like to any other. Each edge's telemetry reports
 `cache_sync_out`, `cache_sync_in`, `cache_sync_dropped` and `peer_hits`; the
 node transfer cap also limits sync downloads.
 
+
+### 4d. Saving cached files to a share (v43)
+
+A proxy service can also keep its cached objects in a share: set the cache
+policy's `share.share_id` (MCP `eridian_delivery_draft_save` with
+`cache.share`; `clear` `cache.share` turns it off). Make every delivering edge
+a member of that share (`read_write` to write; `receive_only` members only
+read) and give it the agent role so the share replicates. When an edge fills
+a cacheable object from the origin it writes the body to
+`<member folder>/<request path>` (directory requests: the index document or
+`index.html`; queries and key headers add `@q-…`/`@h-…` hash tags before the
+extension) and a description to `.eridian-cache/<key>.json`. The share copies
+both to the other members; their first visitor gets `X-Cache: HIT` with
+`X-Cache-Fill: share` and no origin request. Past the object's expiry the edge
+revalidates with the origin before serving. Purges delete the share files (the
+deletion replicates; late copies from before a purge are ignored and
+removed). Limits: objects up to 64 MiB (`share.max_object_bytes`) and 4 GiB
+written per edge per service (`share.max_total_bytes`; the edge removes its
+least recently used files beyond it). The same filters as cache sync apply.
+Anyone able to write into the share folder can change what the service serves,
+so grant write access to it like to the origin. Telemetry: `cache_share_written`,
+`cache_share_hits`, `cache_share_dropped`, `cache_share_evicted`.
 ## 5. DNS and TLS
 
 DNS you own:

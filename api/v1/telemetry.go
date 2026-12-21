@@ -132,6 +132,14 @@ type CacheCounters struct {
 	SyncIn      uint64 `json:"cache_sync_in,omitempty"`
 	SyncDropped uint64 `json:"cache_sync_dropped,omitempty"`
 	PeerHits    uint64 `json:"peer_hits,omitempty"`
+	// Cache to share (v43; omitted while zero): ShareWritten fills written
+	// to a share, ShareHits HITs served from entries loaded from a share
+	// (part of hits), ShareDropped writes lost (queue full, write failed)
+	// and ShareEvicted files removed over share.max_total_bytes.
+	ShareWritten uint64 `json:"cache_share_written,omitempty"`
+	ShareHits    uint64 `json:"cache_share_hits,omitempty"`
+	ShareDropped uint64 `json:"cache_share_dropped,omitempty"`
+	ShareEvicted uint64 `json:"cache_share_evicted,omitempty"`
 }
 
 // ReplicationCounters meter the receiving side of replication (card 10).
@@ -256,9 +264,14 @@ type NodePoint struct {
 	CacheSyncIn      uint64 `json:"cache_sync_in,omitempty"`
 	CacheSyncDropped uint64 `json:"cache_sync_dropped,omitempty"`
 	PeerHits         uint64 `json:"peer_hits,omitempty"`
-	ReplicatedFiles  uint64 `json:"replicated_files"`
-	ReplicatedBytes  uint64 `json:"replicated_bytes"`
-	ReplicationFails uint64 `json:"replication_failures"`
+	// Cache to share (v43; omitted while zero), as in CacheCounters.
+	CacheShareWritten uint64 `json:"cache_share_written,omitempty"`
+	CacheShareHits    uint64 `json:"cache_share_hits,omitempty"`
+	CacheShareDropped uint64 `json:"cache_share_dropped,omitempty"`
+	CacheShareEvicted uint64 `json:"cache_share_evicted,omitempty"`
+	ReplicatedFiles   uint64 `json:"replicated_files"`
+	ReplicatedBytes   uint64 `json:"replicated_bytes"`
+	ReplicationFails  uint64 `json:"replication_failures"`
 	// DiskUsedRatio is the last disk gauge in the bucket (0-1; the
 	// fleet's is the mean over reporting nodes with a disk gauge).
 	DiskUsedRatio float64 `json:"disk_used_ratio"`
@@ -331,14 +344,19 @@ type SiteTelemetry struct {
 	CacheHits    uint64   `json:"cache_hits"`
 	CacheMisses  uint64   `json:"cache_misses"`
 	// Cache sync (v42; omitted while zero), as in NodePoint.
-	CacheSyncOut     uint64     `json:"cache_sync_out,omitempty"`
-	CacheSyncIn      uint64     `json:"cache_sync_in,omitempty"`
-	CacheSyncDropped uint64     `json:"cache_sync_dropped,omitempty"`
-	PeerHits         uint64     `json:"peer_hits,omitempty"`
-	ReplicatedBytes  uint64     `json:"replicated_bytes"`
-	ReplicationFails uint64     `json:"replication_failures"`
-	DiskUsedRatio    float64    `json:"disk_used_ratio"` // mean of the nodes' latest gauges
-	LastSampleAt     *time.Time `json:"last_sample_at,omitempty"`
+	CacheSyncOut     uint64 `json:"cache_sync_out,omitempty"`
+	CacheSyncIn      uint64 `json:"cache_sync_in,omitempty"`
+	CacheSyncDropped uint64 `json:"cache_sync_dropped,omitempty"`
+	PeerHits         uint64 `json:"peer_hits,omitempty"`
+	// Cache to share (v43; omitted while zero), as in NodePoint.
+	CacheShareWritten uint64     `json:"cache_share_written,omitempty"`
+	CacheShareHits    uint64     `json:"cache_share_hits,omitempty"`
+	CacheShareDropped uint64     `json:"cache_share_dropped,omitempty"`
+	CacheShareEvicted uint64     `json:"cache_share_evicted,omitempty"`
+	ReplicatedBytes   uint64     `json:"replicated_bytes"`
+	ReplicationFails  uint64     `json:"replication_failures"`
+	DiskUsedRatio     float64    `json:"disk_used_ratio"` // mean of the nodes' latest gauges
+	LastSampleAt      *time.Time `json:"last_sample_at,omitempty"`
 }
 
 // LinkState is the health of one directional link.

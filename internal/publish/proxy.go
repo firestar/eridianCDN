@@ -70,11 +70,14 @@ type Proxy struct {
 	hits, misses, stale, revalidated, bypass atomic.Uint64
 	// peerHits are HITs from entries a peer filled (v42).
 	peerHits atomic.Uint64
+	// share writes fills to and loads misses from cache shares (v43).
+	share shareCache
 }
 
 type flight struct {
 	done   chan struct{}
 	stored bool
+	status string
 	err    error
 }
 
@@ -101,6 +104,7 @@ func (p *Proxy) init() error {
 		p.client.Store(newOriginClient(p.Allow))
 		p.creds = &credStore{files: p.Credentials}
 		p.flights = map[string]*flight{}
+		p.share.p = p
 	})
 	return p.initErr
 }
@@ -552,6 +556,13 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, key, status 
 			p.peerHits.Add(1)
 		}
 	}
+	if m.FromShare {
+		// Loaded from the service's cache share (v43).
+		h.Set(apiv1.HeaderCacheFill, apiv1.CacheFillShare)
+		if status == "HIT" {
+			p.share.hits.Add(1)
+		}
+	}
 	mod, _ := http.ParseTime(m.Header.Get("Last-Modified"))
 	http.ServeContent(w, r, "", mod, f)
 	return true
@@ -632,6 +643,9 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 		}
 		switch {
 		case f.stored:
+			if f.status == "HIT" { // loaded from the cache share (v43)
+				return fillResult{stored: true, status: f.status}
+			}
 			return fillResult{stored: true, status: "MISS"}
 		case f.err != nil:
 			return fillResult{err: f.err}
@@ -655,16 +669,40 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 	} else {
 		cancel()
 	}
-	f.stored, f.err = res.stored, res.err
+	f.stored, f.err, f.status = res.stored, res.err, res.status
 	return res
 }
 
 // fetchAndStore fetches key from the origin into the cache. shared: the
-// request carried no credentials, so a fresh fill may be synced to peers.
+// request carried no credentials, so a fresh fill may be synced to peers
+// and written to the cache share. Without an entry it first tries the
+// service's cache share (v43): a fresh copy is loaded without an origin
+// request, a stale one is revalidated with its validators.
 func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
 	now := p.now()
 	mark := svc.PurgeSeq
+	keyHdr := pick(hdr, svc.Cache.KeyHeaders)
 	m, have := p.cache.get(key, now)
+	var sc *shareCopy
+	if !have && svc.CacheShare != nil {
+		if c, fresh := p.share.lookup(svc, key, objPath, q, keyHdr, now); c != nil {
+			if fresh {
+				err := p.share.load(svc, c, c.meta.Header, c.meta.StoredAt, c.meta.ExpiresAt, c.meta.PurgeMark)
+				if err == nil {
+					return fillResult{stored: true, status: "HIT"}
+				}
+				p.log().Debug("cache share copy not loaded", "service", svc.ServiceID, "err", err)
+			} else {
+				sc = c
+				if et := c.meta.Header.Get("ETag"); et != "" {
+					hdr.Set("If-None-Match", et)
+				}
+				if lm := c.meta.Header.Get("Last-Modified"); lm != "" {
+					hdr.Set("If-Modified-Since", lm)
+				}
+			}
+		}
+	}
 	if have {
 		if et := m.Header.Get("ETag"); et != "" {
 			hdr.Set("If-None-Match", et)
@@ -696,9 +734,32 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		if !p.cache.update(key, func(cm *cacheMeta) {
 			cm.Header, cm.StoredAt, cm.FreshTill, cm.Mark = merged, now, now.Add(ttl), mark
 			cm.Synced = false // the origin vouched for it now
+			cm.FromShare = false
 		}) {
 			return fillResult{follow: true}
 		}
+		return fillResult{stored: true, status: "REVALIDATED"}
+	}
+	if sc != nil && resp.StatusCode == http.StatusNotModified {
+		// Cache to share (v43): the stale share copy is still current.
+		resp.Body.Close()
+		merged := sc.meta.Header.Clone()
+		for k, vs := range pick(resp.Header, []string{"Cache-Control", "Expires", "Etag", "Last-Modified", "Vary"}) {
+			merged[k] = vs
+		}
+		if dt := resp.Header.Get("Date"); dt != "" {
+			merged.Set("Date", dt)
+		}
+		ttl, ok := freshness(svc.Cache, merged, now)
+		if !ok {
+			return fillResult{follow: true}
+		}
+		merged.Del("Date")
+		if err := p.share.load(svc, sc, merged, now, now.Add(ttl), mark); err != nil {
+			p.log().Debug("cache share copy not loaded", "service", svc.ServiceID, "err", err)
+			return fillResult{follow: true}
+		}
+		p.share.refreshed(svc, sc, merged, now, now.Add(ttl), mark)
 		return fillResult{stored: true, status: "REVALIDATED"}
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -758,12 +819,16 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		p.log().Warn("cannot commit cache entry", "err", err)
 		return fillResult{follow: true}
 	}
+	meta.Size = n
+	info := fillInfo{objPath: objPath, query: q, keyHeaders: keyHdr, shared: shared, header: resp.Header}
 	if sum != nil {
 		// Cache sync (v42): offer the fresh fill to the service's peers.
-		meta.Size = n
-		p.Sync.filled(svc, meta, fillInfo{objPath: objPath, query: q, keyHeaders: pick(hdr, svc.Cache.KeyHeaders),
-			sha256: hex.EncodeToString(sum.Sum(nil)), shared: shared, header: resp.Header})
+		si := info
+		si.sha256 = hex.EncodeToString(sum.Sum(nil))
+		p.Sync.filled(svc, meta, si)
 	}
+	// Cache to share (v43): write the fresh fill to the service's share.
+	p.share.filled(svc, meta, info)
 	return fillResult{stored: true, status: "MISS"}
 }
 
@@ -867,6 +932,14 @@ func (p *Proxy) tick(ctx context.Context, snap *apiv1.ClusterSnapshot, lastSweep
 			p.log().Info("cache entries removed", "entries", n)
 		}
 		p.health.prune(keep)
+		// Cache to share (v43): purges and caps apply to the share copies.
+		var shared []apiv1.NodeService
+		for _, s := range svcs {
+			if s.CacheShare != nil && s.Cache.ShareOn() {
+				shared = append(shared, *s)
+			}
+		}
+		p.share.sweepAsync(shared)
 		for id := range seen {
 			if svcs[id] == nil {
 				delete(seen, id)
@@ -933,7 +1006,8 @@ func (p *Proxy) countCache(status string) {
 }
 
 // CacheCounters returns cumulative cache answers since process start and
-// the cache's current size (card 35), plus cache sync counters (v42).
+// the cache's current size (card 35), plus cache sync (v42) and cache to
+// share (v43) counters.
 func (p *Proxy) CacheCounters() apiv1.CacheCounters {
 	n, b := p.CacheStats()
 	cc := apiv1.CacheCounters{Hits: p.hits.Load(), Misses: p.misses.Load(), Stale: p.stale.Load(),
@@ -941,5 +1015,6 @@ func (p *Proxy) CacheCounters() apiv1.CacheCounters {
 	if p.Sync != nil {
 		cc.SyncOut, cc.SyncIn, cc.SyncDropped = p.Sync.Counters()
 	}
+	cc.ShareWritten, cc.ShareHits, cc.ShareDropped, cc.ShareEvicted = p.share.counters()
 	return cc
 }

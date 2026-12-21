@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,7 +151,7 @@ func TestCacheSyncLegacyBaseline(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &row); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(row["base"], &base); err != nil || len(base) != nCounters || string(row["nc"]) != "16" {
+	if err := json.Unmarshal(row["base"], &base); err != nil || len(base) != nCounters || string(row["nc"]) != fmt.Sprint(nCounters) {
 		t.Fatalf("persisted row: %s (%v)", data, err)
 	}
 	row["base"], _ = json.Marshal(base[:legacyCounters])

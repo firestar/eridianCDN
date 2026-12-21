@@ -306,6 +306,12 @@ func (s *Service) plan(r *store.ReadTx, d apiv1.ServiceDraft) (draftPlan, error)
 		pv.Problems = append(pv.Problems, probs...)
 		// Cache sync (v42): edges without a peer listener do not take part.
 		pv.Problems = append(pv.Problems, CacheSyncWarnings(next, nodes)...)
+		// Cache to share (v43): edges that cannot write or read the share.
+		shareProbs, err := cacheShareWarnings(r, next, nodes)
+		if err != nil {
+			return p, err
+		}
+		pv.Problems = append(pv.Problems, shareProbs...)
 	}
 	pv.Valid = !slices.ContainsFunc(pv.Problems, func(pr apiv1.ValidationProblem) bool { return pr.Severity == apiv1.SeverityError })
 	pv.Changes = specChanges(cur, d.Spec)

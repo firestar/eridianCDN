@@ -859,6 +859,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 	publish.DecoratePurges(snap.Services, cs.caches)
 	// Cache sync (v42): the service's other agent-role edges.
 	publish.DecorateCacheSync(snap.Services, n, cs.syncPeers)
+	// Cache to share (v43): this node's folder of each service's cache share.
+	publish.DecorateCacheShare(snap.Services, snap.Shares)
 	// TLS (card 27): the certificates the delivered services use, and
 	// pending ACME challenges for their domains.
 	snap.Certificates, snap.Challenges = cs.tls.For(snap.Services)

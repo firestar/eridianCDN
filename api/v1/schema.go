@@ -134,7 +134,7 @@ var Schemas = []string{
 	SchemaShareConflicts, SchemaShareVersions, SchemaShareAction, SchemaShareActionRequest, SchemaShareActionList,
 	SchemaTeamInvitation, SchemaTeamInvitationRequest, SchemaTeamInvitationToken, SchemaTeamInvitationAccept,
 	SchemaCachePurgeRequest, SchemaCachePurge, SchemaServiceCache,
-	SchemaCacheAnnounce, SchemaCacheAnnounceResult,
+	SchemaCacheAnnounce, SchemaCacheAnnounceResult, SchemaCacheShareMeta,
 	SchemaMFACode, SchemaMFAStatus, SchemaRecoveryCodes, SchemaSessionInfo, SchemaSessionRevocation,
 	SchemaZoneRoute, SchemaZoneRouteRequest, SchemaEdgeStatus,
 	SchemaCachePurgeRequest, SchemaCachePurge, SchemaServiceCache,

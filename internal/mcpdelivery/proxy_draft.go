@@ -59,6 +59,8 @@ type CacheEdit struct {
 	MaxObjectBytes              *int64   `json:"max_object_bytes,omitempty" jsonschema:"larger responses are streamed, not stored (0: 1 GiB)"`
 	// Sync is cache sync between the service's edges (v42).
 	Sync *CacheSyncEdit `json:"sync,omitempty" jsonschema:"cache sync: edges push fresh origin fills to the service's other edges (v42)"`
+	// Share is cache to share (v43).
+	Share *CacheShareEdit `json:"share,omitempty" jsonschema:"cache to share: edges write fresh origin fills into a share and serve misses from their member folder (v43; clear with clear cache.share)"`
 }
 
 // CacheSyncEdit changes cache sync of a proxy service (v42).
@@ -66,6 +68,13 @@ type CacheSyncEdit struct {
 	Mode           *string `json:"mode,omitempty" jsonschema:"off (default) or push: an edge that fills an object from the origin pushes it to the other edges (other sites first)"`
 	MaxObjectBytes *int64  `json:"max_object_bytes,omitempty" jsonschema:"larger entries are not synced (0: 64 MiB, at most the policy's max_object_bytes)"`
 	MinTTLSeconds  *int    `json:"min_ttl_seconds,omitempty" jsonschema:"only entries with at least this much freshness left are synced (0: 60)"`
+}
+
+// CacheShareEdit changes cache to share of a proxy service (v43).
+type CacheShareEdit struct {
+	ShareID        *string `json:"share_id,omitempty" jsonschema:"the share (share_...) edges write to; only delivering edges that are members take part"`
+	MaxObjectBytes *int64  `json:"max_object_bytes,omitempty" jsonschema:"larger entries are not written (0: 64 MiB, at most the policy's max_object_bytes)"`
+	MaxTotalBytes  *int64  `json:"max_total_bytes,omitempty" jsonschema:"bytes each edge keeps written for the service; beyond it its least recently used files go (0: 4 GiB)"`
 }
 
 // TLSEdit changes a service's HTTPS options.
@@ -126,6 +135,16 @@ func (e *CacheEdit) apply(c *apiv1.CachePolicy) *apiv1.CachePolicy {
 		setp(&s.MaxObjectBytes, e.Sync.MaxObjectBytes)
 		setp(&s.MinTTLSeconds, e.Sync.MinTTLSeconds)
 		out.Sync = &s
+	}
+	if e.Share != nil {
+		s := apiv1.CacheShare{}
+		if out.Share != nil {
+			s = *out.Share
+		}
+		setp(&s.ShareID, e.Share.ShareID)
+		setp(&s.MaxObjectBytes, e.Share.MaxObjectBytes)
+		setp(&s.MaxTotalBytes, e.Share.MaxTotalBytes)
+		out.Share = &s
 	}
 	return &out
 }
@@ -210,11 +229,11 @@ func draftOriginSchema(in *jsonschema.Schema) {
 	ep.MaxItems = &n
 	if ep.Items != nil && ep.Items.Properties["kind"] != nil {
 		ep.Items.Properties["kind"].Enum = []any{string(apiv1.EndpointUpstream), string(apiv1.EndpointObject)}
-	if c := in.Properties["cache"]; c != nil && c.Properties["query"] != nil {
-		c.Properties["query"].Enum = []any{string(apiv1.CacheQueryAll), string(apiv1.CacheQueryIgnore), string(apiv1.CacheQueryAllowlist)}
-		if s := c.Properties["sync"]; s != nil && s.Properties["mode"] != nil {
-			s.Properties["mode"].Enum = []any{string(apiv1.CacheSyncOff), string(apiv1.CacheSyncPush)}
+		if c := in.Properties["cache"]; c != nil && c.Properties["query"] != nil {
+			c.Properties["query"].Enum = []any{string(apiv1.CacheQueryAll), string(apiv1.CacheQueryIgnore), string(apiv1.CacheQueryAllowlist)}
+			if s := c.Properties["sync"]; s != nil && s.Properties["mode"] != nil {
+				s.Properties["mode"].Enum = []any{string(apiv1.CacheSyncOff), string(apiv1.CacheSyncPush)}
+			}
 		}
 	}
-}
 }

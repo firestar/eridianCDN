@@ -234,6 +234,9 @@ type NodeService struct {
 	// from (v42 cache sync; only with cache.sync.mode push): one per other
 	// site first, then the rest.
 	CacheSyncPeers []CacheSyncPeer `json:"cache_sync_peers,omitempty"`
+	// CacheShare is this edge's membership of the share cache.share names
+	// (v43 cache to share); absent when the edge is not a member.
+	CacheShare *NodeCacheShare `json:"cache_share,omitempty"`
 }
 
 // ---- validation ----
@@ -448,6 +451,9 @@ func (s *NodeService) validate() error {
 		return err
 	}
 	if err := validateCacheSyncPeers(s); err != nil {
+		return err
+	}
+	if err := validateNodeCacheShare(s); err != nil {
 		return err
 	}
 	if err := s.TLS.validate(s.Listeners); err != nil {

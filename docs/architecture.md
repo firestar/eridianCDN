@@ -1562,6 +1562,85 @@ object, so their first visitor is a HIT.
 - Not done here: per-service sync counters, excluding held/maintenance
   edges from peer lists (they answer 503, the announcer counts a drop).
 
+## Cache to share (v43, `internal/publish/sharecache.go`)
+
+A proxy service whose cache policy sets `share` {`share_id`,
+`max_object_bytes` (0: min(64 MiB, the policy's)), `max_total_bytes`
+(0: 4 GiB, at least `max_object_bytes`, at most 1 TiB)} writes its edges'
+fresh origin fills into that share as plain files. The share replicates
+them like any other content, so an edge in another site that is a member
+of the share serves its first miss from its local copy: `X-Cache: HIT`,
+`X-Cache-Fill: share`, no origin request. Contract: `api/v1/cacheshare.go`.
+
+- Controller: the share must exist (`checkRefs`, field
+  `cache.share.share_id`). `DecorateCacheShare` gives each delivered proxy
+  service `cache_share` {`share_id`, `path` (this node's member folder),
+  `write` (the membership's role sends: read_write or send_only)} from the
+  node's snapshot shares; absent when the edge is not a member (feature
+  off there). Draft previews warn (field `cache.share`) about delivering
+  edges that are not members, members without the agent role (the share
+  is not replicated there) and receive-only members (read, never write).
+- Layout in the member folder: the body at the request path (full path,
+  service prefix included), metadata in
+  `.eridian-cache/<cache key>.json` (`eridian.cache_share_meta/v1`:
+  service, key, path, query, file, status 200, stored headers, etag,
+  last_modified, stored_at, expires_at, purge_mark, size, sha256,
+  writer_node_id, accessed_at). Mapping (`shareFile`): a path ending in
+  `/` gets the index document (or `index.html`); a non-empty key query
+  adds `@q-<first 12 hex of its SHA-256>` before the extension (suffix
+  when there is none, dotfiles included); key header values add
+  `@h-<12 hex>` likewise. Paths with `.`/`..`/empty segments, `.eridian*`
+  names or not portable as share paths (`apiv1.ValidatePath`) are not
+  written. Symbolic links on the way are refused for reads and writes.
+  Services sharing one share should use distinct path prefixes: equal
+  request paths of two services map to one file
+  (each key's metadata and the SHA-256 check keep answers correct; the
+  file churns).
+- Writing: after a fresh origin fill passes `fillShareable` (the filter
+  cache sync's announcer uses: 200, no Authorization on the request, no
+  Set-Cookie, not private/no-store, Vary only on key headers, within
+  `share.max_object_bytes`, at least 60 s of freshness; never entries
+  that came from the share or a peer) the edge queues a write (bounded,
+  256, oldest dropped and counted). The worker copies the cache body to a
+  `.eridian-partial-cache-*` temporary in the target directory (the
+  inventory never indexes `.eridian-partial-` names, so nothing is
+  replicated mid-write), fsyncs and renames it in, then writes the
+  metadata the same way. `.eridian-cache/` itself is ordinary share
+  content and replicates.
+- Serving: on a miss (inside the per-key fill flight, so never while an
+  origin fill for the key runs) the edge reads the metadata, checks key,
+  service, query, the path/object relation (as cache sync), the mapped
+  file name, the purge mark, size and finally SHA-256 while copying into
+  its cache. Fresh: stored with the share's expiry (never extended) and
+  `from_share`. Stale: a conditional origin request with the share's
+  ETag/Last-Modified; 304 loads the copy with the new expiry and rewrites
+  the metadata (writers only), 200 is a normal fill that replaces file and
+  metadata. Share content is never served past its expiry without
+  revalidation. Entries loaded from the share are not announced by cache
+  sync.
+- Purges: copies stored below the floor or matched by a later purge are
+  ignored at lookup and deleted (also on read-only members); the proxy's
+  purge sweep (on purge sequence changes and every 30 s) scans each
+  service's metadata and deletes purged files, so deletions replicate and
+  late replicated copies from before a purge are removed where they land.
+  A copy marked above the edge's own purge sequence (its writer saw a
+  newer snapshot) is ignored, never deleted.
+- Cap: each edge tracks the files it wrote (`writer_node_id`) per service
+  and, over `max_total_bytes`, deletes its least recently accessed ones
+  (access = written or loaded by it; `accessed_at` is persisted at most
+  hourly), re-checking the metadata so another edge's newer copy is never
+  removed. The sweep rebuilds this index from the metadata.
+- Telemetry: `CacheCounters` `cache_share_written`, `cache_share_hits`
+  (HITs on entries loaded from the share, part of hits),
+  `cache_share_dropped` and `cache_share_evicted` (omitempty), stored like
+  the v42 counters (appended to the counter series) and exposed on
+  `NodePoint`, `SiteTelemetry` and the `cache_sync.nodes` entries of
+  `GET /api/v1/telemetry/services`.
+- Trust: whoever can write the share folder can place content the edges
+  serve for the service (as with share origins). Leftover temporaries in
+  content directories after a crash are not swept (only in
+  `.eridian-cache/`); the inventory ignores them.
+
 ## Domains, certificates and listeners (`internal/certs`)
 
 Contract `api/v1/certificate.go` (goldens `certificate.json`,

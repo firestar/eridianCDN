@@ -46,6 +46,9 @@ type cacheMeta struct {
 	// Synced: the body came from a peer edge (v42 cache sync), not from
 	// the origin; it is never announced again.
 	Synced bool `json:"synced,omitempty"`
+	// FromShare: the body was loaded from the service's cache share (v43
+	// cache to share); it is never written back nor announced.
+	FromShare bool `json:"from_share,omitempty"`
 }
 
 type cacheEntry struct {

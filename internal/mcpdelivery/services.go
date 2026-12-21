@@ -66,7 +66,7 @@ type DraftView struct {
 }
 
 // Clearable draft fields.
-var draftClearable = []string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "tls"}
+var draftClearable = []string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "cache.share", "tls"}
 
 // DraftSaveIn creates or edits a draft. Unset fields keep the base spec:
 // the draft's (draft_id), the service's (service_id) or empty (new
@@ -96,7 +96,7 @@ type DraftSaveIn struct {
 	IndexDocument    string           `json:"index_document,omitempty" jsonschema:"file served for directory requests, e.g. index.html"`
 	PolicyTTLSeconds int              `json:"policy_ttl_seconds,omitempty" jsonschema:"how long edges keep serving without controller contact"`
 	CustomerID       string           `json:"customer_id,omitempty" jsonschema:"owning customer (cust_...)"`
-	Clear            []string         `json:"clear,omitempty" jsonschema:"fields to reset to empty (health_check, cache and tls remove the whole setting)"`
+	Clear            []string         `json:"clear,omitempty" jsonschema:"fields to reset to empty (health_check, cache and tls remove the whole setting; cache.share turns cache to share off)"`
 }
 
 // PublishIn rolls a draft out.
@@ -469,6 +469,12 @@ func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) error {
 			spec.Origin.HealthCheck = nil
 		case "cache":
 			spec.Cache = nil
+		case "cache.share":
+			if spec.Cache != nil {
+				c := *spec.Cache
+				c.Share = nil
+				spec.Cache = &c
+			}
 		case "tls":
 			spec.TLS = nil
 		}

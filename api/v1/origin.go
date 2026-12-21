@@ -184,6 +184,9 @@ type CachePolicy struct {
 	// Sync shares fresh origin fills with the service's other edges
 	// (v42, cachesync.go; nil: off).
 	Sync *CacheSync `json:"sync,omitempty"`
+	// Share writes fresh origin fills into a share and serves misses from
+	// the edge's local copy (v43, cacheshare.go; nil: off).
+	Share *CacheShare `json:"share,omitempty"`
 }
 
 // IsProxy reports whether o is a proxy origin.
@@ -245,6 +248,7 @@ func normalizeCache(c *CachePolicy) *CachePolicy {
 		n.KeyHeaders = append(n.KeyHeaders, http.CanonicalHeaderKey(strings.TrimSpace(h)))
 	}
 	n.Sync = normalizeSync(c.Sync, n.MaxObjectBytes)
+	n.Share = normalizeShare(c.Share, n.MaxObjectBytes)
 	return &n
 }
 
@@ -533,7 +537,12 @@ func (c *CachePolicy) Validate() error {
 		seen["h:"+h] = true
 	}
 	if c.Sync != nil {
-		return c.Sync.validate(c.MaxObjectBytes)
+		if err := c.Sync.validate(c.MaxObjectBytes); err != nil {
+			return err
+		}
+	}
+	if c.Share != nil {
+		return c.Share.validate(c.MaxObjectBytes)
 	}
 	return nil
 }

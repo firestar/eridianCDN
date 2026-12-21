@@ -27,6 +27,11 @@ const (
 	cSyncIn
 	cSyncDropped
 	cPeerHits
+	// Cache to share (v43), appended likewise.
+	cShareWritten
+	cShareHits
+	cShareDropped
+	cShareEvicted
 	nCounters
 )
 
@@ -43,6 +48,7 @@ func countersOf(t *apiv1.TelemetryReport) counters {
 	if k := t.Cache; k != nil {
 		c[cHits], c[cMisses], c[cStale], c[cRevalidated], c[cBypass] = k.Hits, k.Misses, k.Stale, k.Revalidated, k.Bypass
 		c[cSyncOut], c[cSyncIn], c[cSyncDropped], c[cPeerHits] = k.SyncOut, k.SyncIn, k.SyncDropped, k.PeerHits
+		c[cShareWritten], c[cShareHits], c[cShareDropped], c[cShareEvicted] = k.ShareWritten, k.ShareHits, k.ShareDropped, k.ShareEvicted
 	}
 	if r := t.Replication; r != nil {
 		c[cFiles], c[cReplBytes], c[cReplFails] = r.Files, r.Bytes, r.Failures

@@ -65,6 +65,13 @@ type CacheSyncNode struct {
 	CacheSyncDropped uint64 `json:"cache_sync_dropped"`
 	PeerHits         uint64 `json:"peer_hits"`
 	CacheHits        uint64 `json:"cache_hits"`
+	// Cache to share (v43; omitted while zero): fills written to a share,
+	// hits served from share copies (part of cache_hits), writes lost and
+	// files evicted over share.max_total_bytes.
+	CacheShareWritten uint64 `json:"cache_share_written,omitempty"`
+	CacheShareHits    uint64 `json:"cache_share_hits,omitempty"`
+	CacheShareDropped uint64 `json:"cache_share_dropped,omitempty"`
+	CacheShareEvicted uint64 `json:"cache_share_evicted,omitempty"`
 }
 
 // ServicePage is GET /api/v1/services: the page plus live rates of the

@@ -222,6 +222,12 @@ func checkRefs(r *store.ReadTx, sv *apiv1.Service) error {
 			return err
 		}
 	}
+	// Cache to share (v43): the share the edges write to must exist.
+	if sv.Origin.IsProxy() && sv.Cache.ShareOn() {
+		if err := exists(apiv1.ResourceShare, sv.Cache.Share.ShareID, "cache.share.share_id"); err != nil {
+			return err
+		}
+	}
 	for _, l := range []struct {
 		kind  apiv1.ResourceKind
 		ids   []string

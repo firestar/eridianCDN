@@ -46,6 +46,19 @@ func TestProxyDrafts(t *testing.T) {
 	if e := ed.fail("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "cache": map[string]any{"sync": map[string]any{"mode": "pull"}}}); e.Code != apiv1.CodeInvalidArgument {
 		t.Fatalf("bad sync mode %+v", e)
 	}
+	// Cache to share (v43): partial too; clear cache.share drops only it.
+	shareID := apiv1.NewID(apiv1.PrefixShare)
+	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "cache": map[string]any{"share": map[string]any{"share_id": shareID}}}, &dv)
+	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "cache": map[string]any{"share": map[string]any{"max_total_bytes": 1 << 30}}}, &dv)
+	if sp = dv.Draft.Spec; sp.Cache.Share == nil || sp.Cache.Share.ShareID != shareID || sp.Cache.Share.MaxTotalBytes != 1<<30 || sp.Cache.Sync == nil {
+		t.Fatalf("cache share edit %s", jsonOf(sp))
+	}
+	did := dv.Draft.ID
+	dv = mcpdelivery.DraftView{}
+	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": did, "clear": ids("cache.share")}, &dv)
+	if sp = dv.Draft.Spec; sp.Cache == nil || sp.Cache.Share != nil || sp.Cache.Sync == nil || sp.Cache.DefaultTTLSeconds != 120 {
+		t.Fatalf("clear cache.share %s", jsonOf(sp))
+	}
 	reason(t, ed.fail("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "share_id": "share_x"}), apiv1.CodeInvalidArgument, "")
 	dv = mcpdelivery.DraftView{} // decode fresh: omitted fields must not linger
 	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "origin_kind": "share", "share_id": "share_media"}, &dv)

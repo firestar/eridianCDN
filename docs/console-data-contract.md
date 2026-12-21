@@ -59,6 +59,12 @@ and `GET /api/v1/nodes/{id}/telemetry?range=...` (`eridian.node_telemetry/v1`).
   target edges. Node and fleet telemetry points and fleet `sites[]` gain
   `cache_sync_out?`, `cache_sync_in?`, `cache_sync_dropped?`, `peer_hits?`
   (omitted while zero; `peer_hits` is part of `cache_hits`).
+- Cache to share (v43): `cache_sync.nodes[]` entries, telemetry points and
+  fleet `sites[]` gain `cache_share_written?`, `cache_share_hits?`,
+  `cache_share_dropped?`, `cache_share_evicted?` (omitted while zero;
+  `cache_share_hits` is part of `cache_hits`); a node with only share
+  activity is listed. The service spec gains `cache.share?: { share_id,
+  max_object_bytes, max_total_bytes }`.
 
 ## 4. Share transfer rate, conflicts and stalled transfers
 

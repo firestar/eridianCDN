@@ -297,8 +297,11 @@ func (s *Service) cacheSyncLocked() *apiv1.CacheSyncSummary {
 			}
 		}
 		n := apiv1.CacheSyncNode{NodeID: id, CacheSyncOut: c[cSyncOut], CacheSyncIn: c[cSyncIn], CacheSyncDropped: c[cSyncDropped],
-			PeerHits: c[cPeerHits], CacheHits: c[cHits] + c[cStale] + c[cRevalidated]}
-		if n.CacheSyncOut|n.CacheSyncIn|n.CacheSyncDropped|n.PeerHits|n.CacheHits != 0 {
+			PeerHits: c[cPeerHits], CacheHits: c[cHits] + c[cStale] + c[cRevalidated],
+			CacheShareWritten: c[cShareWritten], CacheShareHits: c[cShareHits], CacheShareDropped: c[cShareDropped],
+			CacheShareEvicted: c[cShareEvicted]}
+		if n.CacheSyncOut|n.CacheSyncIn|n.CacheSyncDropped|n.PeerHits|n.CacheHits|
+			n.CacheShareWritten|n.CacheShareHits|n.CacheShareDropped|n.CacheShareEvicted != 0 {
 			out.Nodes = append(out.Nodes, n)
 		}
 	}
