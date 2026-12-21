@@ -261,7 +261,8 @@ func serviceRate(id string, req, bytes uint64) apiv1.ServiceRate {
 		WindowSeconds: windowSeconds()}
 }
 
-// ServiceRates returns every service with usage reported in the window.
+// ServiceRates returns every service with usage reported in the window,
+// and the edges' cache sync counters over the last hour.
 func (s *Service) ServiceRates() apiv1.ServiceRates {
 	out := apiv1.ServiceRates{Schema: apiv1.SchemaServiceRates, WindowSeconds: windowSeconds(), Items: []apiv1.ServiceRate{}}
 	from, to := s.rateWindow()
@@ -273,6 +274,38 @@ func (s *Service) ServiceRates() apiv1.ServiceRates {
 		}
 	}
 	slices.SortFunc(out.Items, func(x, y apiv1.ServiceRate) int { return cmpStr(x.ServiceID, y.ServiceID) })
+	out.CacheSync = s.cacheSyncLocked()
+	return out
+}
+
+// cacheSyncLocked sums every node's cache sync counters and cache hits
+// over apiv1.CacheSyncWindow of Bucket history (the partial current
+// bucket included). The counters are per node, not per service (edges
+// report one CacheCounters). Nodes without cache activity in the window
+// are left out. Callers hold s.mu.
+func (s *Service) cacheSyncLocked() *apiv1.CacheSyncSummary {
+	from, to, err := s.span(apiv1.Range1h, s.opts.Bucket)
+	if err != nil {
+		return nil
+	}
+	out := &apiv1.CacheSyncSummary{WindowSeconds: int(min(apiv1.CacheSyncWindow, s.opts.Retention) / time.Second)}
+	for id, ns := range s.nodes {
+		var c counters
+		for ep := from; ep <= to; ep++ {
+			if b := ns.hist.at(ep); b != nil {
+				c.add(b.C)
+			}
+		}
+		n := apiv1.CacheSyncNode{NodeID: id, CacheSyncOut: c[cSyncOut], CacheSyncIn: c[cSyncIn], CacheSyncDropped: c[cSyncDropped],
+			PeerHits: c[cPeerHits], CacheHits: c[cHits] + c[cStale] + c[cRevalidated]}
+		if n.CacheSyncOut|n.CacheSyncIn|n.CacheSyncDropped|n.PeerHits|n.CacheHits != 0 {
+			out.Nodes = append(out.Nodes, n)
+		}
+	}
+	if len(out.Nodes) == 0 {
+		return nil
+	}
+	slices.SortFunc(out.Nodes, func(x, y apiv1.CacheSyncNode) int { return cmpStr(x.NodeID, y.NodeID) })
 	return out
 }
 

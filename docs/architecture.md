@@ -1541,10 +1541,26 @@ object, so their first visitor is a HIT.
   ones (purge fan-out, serve-time check and sweep).
 - Lifecycle: `edge.cache_sync` (agent + edge with `agent.listen`), after
   `edge.origins`. Announcements arriving before it runs are skipped.
-- Not done here: console display of the sync counters (fields are in
-  telemetry reports; series storage unchanged), per-service sync counters,
-  excluding held/maintenance edges from peer lists (they answer 503, the
-  announcer counts a drop).
+- Telemetry and console (card W7): `internal/telemetry` keeps the four
+  counters in its node series (appended to `counters`; rows persisted
+  before them carry `nc`-less baselines, so the first report after the
+  upgrade only sets the baseline). Additive API fields (omitted while
+  zero): `cache_sync_out`, `cache_sync_in`, `cache_sync_dropped`,
+  `peer_hits` on `NodePoint` (node and fleet history) and `SiteTelemetry`;
+  `GET /api/v1/telemetry/services` gained `cache_sync` {`window_seconds`
+  (3600), `nodes` [{`node_id`, the four counters, `cache_hits`}]}: per-edge
+  sums over the last hour, omitted when no edge reported cache activity.
+  The counters are per edge, not per service (one `CacheCounters` per
+  heartbeat), so the console's service figures are the sum over the
+  service's target edges (`web/src/delivery/cacheSync.ts`), exact while
+  those edges sync no other service. Console: the service editor's "Sync
+  cached objects to other zones" section (mode, size limit, minimum
+  freshness, the saved draft's `cache.sync` preview warnings) and the
+  service detail's "Cache sync" card. Fixture: `go run ./tools/routefixture
+  -cachesync` (sync on for `media`, edge-only `lax-edge-02`, a loop that
+  fills and reads objects).
+- Not done here: per-service sync counters, excluding held/maintenance
+  edges from peer lists (they answer 503, the announcer counts a drop).
 
 ## Domains, certificates and listeners (`internal/certs`)
 

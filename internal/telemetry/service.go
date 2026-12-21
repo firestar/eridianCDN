@@ -312,6 +312,9 @@ func (s *Service) apply(sm *sample) {
 		d = cur
 		if sameBoot {
 			d = cur.since(ns.base)
+			for i := ns.nc; i < nCounters; i++ {
+				d[i] = 0 // no baseline yet: this report sets it
+			}
 		}
 		b.C.add(d)
 		if sm.at.Sub(ns.lastAt) > 2*s.opts.Bucket {
@@ -354,7 +357,7 @@ func (s *Service) apply(sm *sample) {
 	if len(next) > 0 || !sameBoot {
 		ns.links = next
 	}
-	ns.base, ns.boot, ns.seq = cur, sm.boot, sm.seq
+	ns.base, ns.nc, ns.boot, ns.seq = cur, nCounters, sm.boot, sm.seq
 	ns.lastAt, ns.lastEp, ns.offset = sm.at, ep, sm.offset
 }
 
