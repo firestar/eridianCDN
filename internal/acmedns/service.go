@@ -192,6 +192,15 @@ func (s *Service) checkCredential(ctx context.Context, k apiv1.DNSProviderKind, 
 			err = fmt.Errorf("cloudflare: the token is %s", out.Status)
 		}
 		chk.Account = "Cloudflare API token"
+		if err != nil {
+			// Account-owned API tokens (cfat_...) are not user tokens:
+			// /user/tokens/verify refuses them although they work on
+			// zones. Listing zones proves the token for both kinds.
+			var zones []struct{ ID string }
+			if zerr := c.do(ctx, http.MethodGet, "/zones?per_page=1", nil, &zones); zerr == nil {
+				err, chk.Account = nil, "Cloudflare account API token"
+			}
+		}
 	case apiv1.DNSRoute53:
 		r := &route53{env: &s.env, keys: awsKeys{m["access_key_id"], m["secret_access_key"], m["session_token"]}}
 		err = r.do(ctx, http.MethodGet, "/hostedzone", map[string][]string{"maxitems": {"1"}}, nil, nil)

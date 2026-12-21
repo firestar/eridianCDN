@@ -50,7 +50,10 @@ type Server struct {
 	Lag time.Duration
 
 	// Credentials the mocks accept.
-	CloudflareToken          string
+	CloudflareToken string
+	// CloudflareAccountToken makes the token behave like an account-owned
+	// token: /user/tokens/verify refuses it, zone calls accept it.
+	CloudflareAccountToken   bool
 	AWSKeyID, AWSSecret      string
 	AzureTenant, AzureClient string
 	AzureSecret, AzureSub    string
@@ -641,6 +644,11 @@ func (s *Server) cloudflare(w http.ResponseWriter, r *http.Request, p string, bo
 	parts := strings.Split(strings.Trim(p, "/"), "/")
 	switch {
 	case p == "/user/tokens/verify":
+		if s.CloudflareAccountToken {
+			// Like Cloudflare for account-owned tokens (cfat_...).
+			cfErr(401, 1000, "Invalid API Token")
+			return
+		}
 		ok(map[string]any{"id": "tok1", "status": "active"})
 	case p == "/zones":
 		var out []any

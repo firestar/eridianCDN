@@ -136,6 +136,19 @@ func TestProvidersPresentPropagateCleanUp(t *testing.T) {
 	}
 }
 
+// TestCloudflareAccountToken: an account-owned API token (cfat_...) is
+// refused by /user/tokens/verify but works on zones; the credential check
+// accepts it by listing zones, and the provider then works as usual.
+func TestCloudflareAccountToken(t *testing.T) {
+	f := newFixture(t)
+	f.dns.CloudflareAccountToken = true
+	cred := f.credential(apiv1.DNSCloudflare, f.dns.Credential("cloudflare"))
+	p := f.provider(apiv1.DNSCloudflare, cred.ID)
+	if p, err := f.svc.Test(f.ctx, user, p.ID); err != nil || p.LastTest == nil || !p.LastTest.OK {
+		t.Fatalf("test: %v %+v", err, p.LastTest)
+	}
+}
+
 // TestFailuresExplainWithoutSecrets: wrong credentials, a domain outside
 // the zones, a record that never propagates and a bad TSIG key fail with
 // messages that name the cause and never the secret.
