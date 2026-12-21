@@ -15,6 +15,7 @@ import { ConfirmButton, nodePath, usePoll, type Labels } from "../servers/common
 import { InlineError, toApiError } from "../setup";
 import { Card, DataTable, Dialog, Kpi, KpiBand, PageHeader, ReviewDialog, Segmented, StatusBadge, Stepper, useToast, type Column, type ReviewChange } from "../ui";
 import { delivery, splitList, targetStateText, type CacheSyncSummary, type Certificate, type DeliveryService, type ServiceRate, type ServiceResolution } from "./api";
+import { shareLimitsText, shareOn, shareTotals } from "./cacheShare";
 import { peerHitShare, syncOn, syncSummary, syncTotals, windowText } from "./cacheSync";
 import type { DeliveryData } from "./DeliveryPage";
 import { Purges } from "./Origins";
@@ -36,6 +37,7 @@ import {
   zoneTestHref,
   type ServiceFormState,
 } from "./serviceModel";
+import { sharePath } from "../shares/model";
 
 /** Where each service is served (one request per service, four at a time). Failures leave the entry absent. */
 export function useResolutions(ids: readonly string[], nonce: unknown = 0): Record<string, ServiceResolution> {
@@ -385,7 +387,16 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
     ...(https ? [{ label: "TLS certificate", after: f.tlsCert ? (certificates.find((c) => c.id === f.tlsCert)?.name ?? "Managed certificate") : "Edge-local certificate" }] : []),
     { label: "Origin", after: originSummary(req, labels.shareName) },
     ...(f.originKind === "proxy"
-      ? [{ label: "Edge cache", after: req.cache ? `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}` : "Not cached" }]
+      ? [
+          {
+            label: "Edge cache",
+            after: req.cache
+              ? `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}${
+                  req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""
+                }`
+              : "Not cached",
+          },
+        ]
       : []),
     { label: "Placement", after: targets.join(", ") || "none" },
   ];
@@ -613,6 +624,20 @@ export function ServiceDetail({
                       { label: "Cache TTL", value: c ? `${ttlText(c.default_ttl_seconds)}${c.max_ttl_seconds ? ` (max ${ttlText(c.max_ttl_seconds)})` : ""}` : "Not cached" },
                       c && { label: "Cache key", value: `query ${c.query}${c.key_headers?.length ? ` · ${c.key_headers.join(", ")}` : ""}` },
                       c && { label: "Cache sync", value: syncSummary(c) },
+                      c && {
+                        label: "Cache to share",
+                        value: c.share?.share_id ? (
+                          <>
+                            Saved to share{" "}
+                            <a href={sharePath(c.share.share_id)} onClick={linkHandler(sharePath(c.share.share_id))}>
+                              {labels.shareName(c.share.share_id)}
+                            </a>
+                            {shareLimitsText(c) ? ` · ${shareLimitsText(c)}` : ""}
+                          </>
+                        ) : (
+                          "Off"
+                        ),
+                      },
                     ]
                   : [
                       { label: "Origin", value: "Share folder" },
@@ -625,6 +650,7 @@ export function ServiceDetail({
           </Card>
         </div>
         {o.kind === "proxy" && syncOn(c) ? <CacheSyncCard s={s} res={res} canRead={readsZones} /> : null}
+        {o.kind === "proxy" && shareOn(c) ? <CacheShareCard s={s} res={res} canRead={readsZones} /> : null}
 
         <Card title="Placement" level={3} meta="Match any chosen site, group or server. Exclusions always win.">
           <Facts
@@ -739,6 +765,78 @@ function CacheSyncCard({ s, res, canRead }: { s: DeliveryService; res: ServiceRe
             <p className="muted small">
               {known
                 ? "Summed over this service's edges. An edge counts sync for all its services together, so other syncing services on the same edges are included."
+                : "No edge of this service reported cache activity in this window."}
+            </p>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * Cache to share figures of a service that saves its fills to a share
+ * (v43): its edges' counters over the last hour. Edges report them for all
+ * their services together.
+ */
+function CacheShareCard({ s, res, canRead }: { s: DeliveryService; res: ServiceResolution | null; canRead: boolean }) {
+  // undefined: not loaded yet; null: no edge reported cache activity in the window.
+  const [sum, setSum] = useState<CacheSyncSummary | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
+  const load = () =>
+    delivery.cacheSync().then(
+      (v) => {
+        setSum(v);
+        setFailed(false);
+      },
+      () => setFailed(true),
+    );
+  useEffect(() => {
+    if (canRead) void load();
+  }, [s.id, canRead]);
+  usePoll(() => void load(), 30_000, canRead);
+
+  // Targets without the edge role (lookups in a targeted site) never serve.
+  const edges = (res?.targets ?? []).filter((x) => x.state !== "not_edge");
+  const t = shareTotals(
+    sum,
+    edges.map((x) => x.node_id),
+  );
+  const known = !!t && t.reporting > 0;
+  const num = (v: number) => (known ? v.toLocaleString() : "—");
+  const part = t ? peerHitShare(t.hits, t.cacheHits) : null;
+  const span = windowText(t?.windowSeconds ?? 3600);
+  return (
+    <Card
+      title="Cache to share"
+      level={3}
+      meta={known ? `${span} · ${t.reporting} of ${edges.length} edge${edges.length === 1 ? "" : "s"} with cache activity` : span}
+      actions={<StatusBadge tone="good">Saved to share</StatusBadge>}
+    >
+      <div className="dl-sync-card">
+        {!canRead ? (
+          <p className="muted">Share counters come from fleet telemetry, which your role cannot read.</p>
+        ) : sum === undefined || !res ? (
+          failed ? (
+            <p className="muted">Share counters could not be loaded.</p>
+          ) : (
+            <Loading label="Loading share counters" />
+          )
+        ) : (
+          <>
+            <KpiBand label={`Cache to share of ${s.name}, ${span.toLowerCase()}`}>
+              <Kpi label="Written" value={num(t?.written ?? 0)} sub="Fills saved to the share" />
+              <Kpi
+                label="Share hits"
+                value={num(t?.hits ?? 0)}
+                sub={known ? (part ? `${part} of ${t.cacheHits.toLocaleString()} cache hits` : "No cache hits yet") : "Hits served from share copies"}
+              />
+              <Kpi label="Dropped" value={num(t?.dropped ?? 0)} tone={known && t.dropped > 0 ? "warn" : undefined} sub="Fills that could not be saved" />
+              <Kpi label="Evicted" value={num(t?.evicted ?? 0)} sub="Files deleted to stay under the cap" />
+            </KpiBand>
+            <p className="muted small">
+              {known
+                ? "Summed over this service's edges. An edge counts cache to share for all its services together, so other services on the same edges that save to a share are included."
                 : "No edge of this service reported cache activity in this window."}
             </p>
           </>

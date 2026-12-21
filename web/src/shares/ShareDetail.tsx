@@ -12,6 +12,7 @@ import type { Session, ShareMember } from "../api/types";
 import { ErrorState, Loading } from "../components/States";
 import { can } from "../access";
 import { delivery } from "../delivery/api";
+import { servicesCachingToShare } from "../delivery/cacheShare";
 import { serviceHref, servicesOfShare } from "../delivery/serviceModel";
 import { useApi } from "../hooks";
 import { auditHref } from "../ops/model";
@@ -378,6 +379,8 @@ function Publication({ shareId, session }: { shareId: string; session: Session }
   const audit = can(session, "audit.read");
   if (!reads && !audit) return null;
   const published = list.state === "ready" ? servicesOfShare(list.data, shareId) : [];
+  // Proxy services that save their edge cache into this share (cache to share, v43).
+  const fillers = list.state === "ready" ? servicesCachingToShare(list.data, shareId) : [];
   const publishHref = "/delivery#services";
   return (
     <Card
@@ -411,6 +414,19 @@ function Publication({ shareId, session }: { shareId: string; session: Session }
                   {s.domains[0] ? s.path_prefix : ""}
                 </a>{" "}
                 {s.domains[0] ? <span className="muted small">{s.name}</span> : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {fillers.length ? (
+          <ul className="link-list" aria-label="Services saving their cache to this share">
+            {fillers.map((s) => (
+              <li key={s.id}>
+                Filled by cache of service{" "}
+                <a href={serviceHref(s.id)} onClick={linkHandler(serviceHref(s.id))}>
+                  {s.name}
+                </a>{" "}
+                <span className="muted small">Edges write origin fills here; they are not published from this share.</span>
               </li>
             ))}
           </ul>

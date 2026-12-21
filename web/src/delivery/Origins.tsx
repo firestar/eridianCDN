@@ -23,6 +23,7 @@ import {
   type ZoneRoute,
 } from "./api";
 import { syncSummary } from "./cacheSync";
+import { shareSummary } from "./cacheShare";
 import { zoneTestHref } from "./serviceModel";
 import type { DeliveryData } from "./DeliveryPage";
 import { OriginCredentialsPanel } from "./OriginCredentials";
@@ -167,6 +168,12 @@ function OriginDetail({ s, labels }: { s: DeliveryService; labels: Labels }) {
           <div>
             <dt>Cache sync</dt>
             <dd>{syncSummary(c)}</dd>
+          </div>
+        ) : null}
+        {c ? (
+          <div>
+            <dt>Cache to share</dt>
+            <dd>{shareSummary(c, labels.shareName)}</dd>
           </div>
         ) : null}
       </dl>

@@ -471,9 +471,11 @@
   gap: 2px;
 }
 
-/* ---- cache sync (v42): editor section and detail figures ---- */
+/* ---- cache sync (v42) and cache to share (v43): editor sections and detail figures ---- */
 .dl-sync {
   display: grid;
+  /* Long IDs in warnings must wrap, not widen the section on phones. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--sp-3);
   padding-top: var(--sp-4);
   border-top: 1px solid var(--line);
@@ -493,6 +495,7 @@
 .dl-sync-warn ul {
   margin: 6px 0 0;
   padding-left: 18px;
+  overflow-wrap: anywhere;
 }
 .dl-sync-card {
   display: grid;

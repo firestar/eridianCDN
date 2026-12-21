@@ -57,6 +57,12 @@ export interface ServiceFormState {
   cacheSyncMaxBytes: string;
   /** Seconds. */
   cacheSyncMinTTL: string;
+  /** Cache to share (v43): the share fresh fills are saved to; empty: off. */
+  cacheShareId: string;
+  /** Bytes; empty: the server default (64 MiB, at most the cache's object limit). */
+  cacheShareMaxBytes: string;
+  /** Bytes one edge keeps in the share; empty: the server default (4 GiB). */
+  cacheShareMaxTotal: string;
   tlsCert: string;
   tlsRedirect: boolean;
   tlsH2: boolean;
@@ -127,6 +133,9 @@ export function fromRequest(req: ServiceRequest | undefined): ServiceFormState {
     cacheSyncSet: !!c?.sync,
     cacheSyncMaxBytes: str(c?.sync?.max_object_bytes),
     cacheSyncMinTTL: c?.sync?.min_ttl_seconds ? String(c.sync.min_ttl_seconds) : "60",
+    cacheShareId: c?.share?.share_id ?? "",
+    cacheShareMaxBytes: str(c?.share?.max_object_bytes),
+    cacheShareMaxTotal: str(c?.share?.max_total_bytes),
     tlsCert: req?.tls?.certificate_id ?? "",
     tlsRedirect: !!req?.tls?.redirect_http,
     tlsH2: !!req?.tls?.http2,
@@ -209,6 +218,7 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
       // Off without stored sync settings stays absent, so untouched services round-trip unchanged.
       if (f.cacheSyncMode === "push" || f.cacheSyncSet)
         c.sync = { mode: f.cacheSyncMode, max_object_bytes: num(f.cacheSyncMaxBytes) ?? 0, min_ttl_seconds: num(f.cacheSyncMinTTL) ?? 0 };
+      if (f.cacheShareId) c.share = { share_id: f.cacheShareId, max_object_bytes: num(f.cacheShareMaxBytes) ?? 0, max_total_bytes: num(f.cacheShareMaxTotal) ?? 0 };
       req.cache = c;
     }
   }

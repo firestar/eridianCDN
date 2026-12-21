@@ -10,6 +10,7 @@ import { Combobox } from "../components/Combobox";
 import type { Labels } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type EndpointKind, type ValidationProblem } from "./api";
+import { shareProblems, shareSizeOptions, shareTotalOptions } from "./cacheShare";
 import { policyMaxBytes, SYNC_MODES, syncFreshnessOptions, syncProblems, syncSizeOptions } from "./cacheSync";
 import { MultiPick } from "./MultiPick";
 import { missing, newEndpoint, type EndpointRow, type ServiceFormState } from "./serviceModel";
@@ -128,7 +129,7 @@ export function ServiceOriginFields({ f, up, error, labels, problems }: SectionP
           </>
         ) : null}
       </div>
-      {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} problems={problems} /> : null}
+      {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} problems={problems} labels={labels} /> : null}
     </>
   );
 }
@@ -299,11 +300,13 @@ function ProxyOrigin({
   up,
   error,
   problems,
+  labels,
 }: {
   f: ServiceFormState;
   up: (p: Partial<ServiceFormState>) => void;
   error: ApiError | null;
   problems: readonly ValidationProblem[] | undefined;
+  labels: Labels;
 }) {
   const setRow = (key: number, patch: Partial<EndpointRow>) => up({ endpoints: f.endpoints.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
   const move = (i: number, d: number) => {
@@ -469,6 +472,7 @@ function ProxyOrigin({
         </div>
       ) : null}
       {f.cacheOn ? <CacheSyncFields f={f} up={up} error={error} problems={problems} /> : null}
+      {f.cacheOn ? <CacheShareFields f={f} up={up} error={error} problems={problems} labels={labels} /> : null}
     </div>
   );
 }
@@ -560,6 +564,105 @@ function CacheSyncFields({
     </div>
   );
 }
+
+/**
+ * Cache to share (v43): write fresh origin fills into a share, which
+ * replicates them to its other members. The warnings are the saved draft's
+ * preview problems for field cache.share (edges that are not members,
+ * members without the agent role, receive-only members).
+ */
+function CacheShareFields({
+  f,
+  up,
+  error,
+  problems,
+  labels,
+}: {
+  f: ServiceFormState;
+  up: (p: Partial<ServiceFormState>) => void;
+  error: ApiError | null;
+  problems: readonly ValidationProblem[] | undefined;
+  labels: Labels;
+}) {
+  const fe = (k: string) => errFor(error, k);
+  const h = useId();
+  const on = !!f.cacheShareId;
+  const warnings = on ? shareProblems(problems) : [];
+  const policyMax = policyMaxBytes(f.cacheMaxBytes);
+  const options = [
+    { value: "", label: "Off", hint: "Not saved to a share" },
+    ...labels.shares.map((s) => ({ value: s.id, label: s.name, hint: s.id })),
+    // A stored share that is no longer listed stays selected.
+    ...(on && !labels.shares.some((s) => s.id === f.cacheShareId) ? [{ value: f.cacheShareId, label: f.cacheShareId, hint: "Share not found" }] : []),
+  ];
+  return (
+    <div className="dl-sync" role="group" aria-labelledby={h}>
+      <h4 id={h}>Save cached files to a share</h4>
+      <p className="muted small">
+        Origin fills are written into the share folder and replicated to the share's other members. On a miss, an edge serves its copy from the share if it is still fresh (
+        <code>X-Cache-Fill: share</code>) instead of asking the origin.
+      </p>
+      <div className="form-grid">
+        <Field label="Share" hint="Every edge of the service should be a member that can write. Off: nothing is saved." error={fe("cache.share.share_id") ?? fe("cache.share")}>
+          {(p) => (
+            <Combobox
+              id={p.id}
+              value={f.cacheShareId}
+              onChange={(v) => up({ cacheShareId: v })}
+              placeholder="Search shares…"
+              options={options}
+              {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+              {...(p["aria-invalid"] ? { invalid: true } : {})}
+            />
+          )}
+        </Field>
+        {on ? (
+          <>
+            <Field label="Max object size" hint="Larger objects are not saved; each edge fetches them itself." error={fe("cache.share.max_object_bytes")}>
+              {(p) => (
+                <select {...p} value={f.cacheShareMaxBytes} onChange={(e) => up({ cacheShareMaxBytes: e.target.value })}>
+                  {shareSizeOptions(policyMax, f.cacheShareMaxBytes).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Total cap per edge" hint="Over the cap, an edge deletes the files it wrote that were used least recently." error={fe("cache.share.max_total_bytes")}>
+              {(p) => (
+                <select {...p} value={f.cacheShareMaxTotal} onChange={(e) => up({ cacheShareMaxTotal: e.target.value })}>
+                  {shareTotalOptions(f.cacheShareMaxTotal).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          </>
+        ) : null}
+      </div>
+      {on && f.cacheSyncMode === "push" ? (
+        <p className="muted small">
+          Cache sync is also on. Both copy fills across regions, so one is enough: turn cache sync off while fills are saved to a share.
+        </p>
+      ) : null}
+      {warnings.length ? (
+        <div className="notice dl-sync-warn" role="status">
+          <strong>{warnings.length === 1 ? "Cache to share warning" : `${warnings.length} cache to share warnings`}</strong> <span className="muted small">· from the saved draft</span>
+          <ul>
+            {warnings.map((w, i) => (
+              <li key={i}>{w.message}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {on && problems === undefined ? <p className="muted small">Save as a draft to preview which edges are members of the share.</p> : null}
+    </div>
+  );
+}
+
 
 /** Origin credential names usable by the service's customer (setting
  * origins.credentials, card ST2) plus stored origin.s3 credentials. A

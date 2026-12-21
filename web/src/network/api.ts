@@ -49,6 +49,11 @@ export interface NodePoint {
   cache_sync_in?: number;
   cache_sync_dropped?: number;
   peer_hits?: number;
+  /** Cache to share (v43); absent while zero: fills written to a share, cache hits served from share copies (part of cache_hits), writes lost and files evicted over the cap. */
+  cache_share_written?: number;
+  cache_share_hits?: number;
+  cache_share_dropped?: number;
+  cache_share_evicted?: number;
   replicated_files: number;
   replicated_bytes: number;
   replication_failures: number;
@@ -90,6 +95,11 @@ export interface SiteTelemetry {
   cache_sync_in?: number;
   cache_sync_dropped?: number;
   peer_hits?: number;
+  /** Cache to share (v43), as in NodePoint; absent while zero. */
+  cache_share_written?: number;
+  cache_share_hits?: number;
+  cache_share_dropped?: number;
+  cache_share_evicted?: number;
   replicated_bytes: number;
   replication_failures: number;
   disk_used_ratio: number;

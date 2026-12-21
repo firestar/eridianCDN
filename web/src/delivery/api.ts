@@ -98,6 +98,14 @@ export interface CacheSync {
   min_ttl_seconds: number;
 }
 
+/** Cache to share (v43): edges write fresh origin fills into the share and serve misses from their local copy. Absent: off. */
+export interface CacheShare {
+  share_id: string;
+  /** Larger objects are not written. 0 on requests: 64 MiB, at most the policy's max_object_bytes. */
+  max_object_bytes: number;
+  /** What one edge keeps in the share before it deletes its least recently used files. 0 on requests: 4 GiB. */
+  max_total_bytes: number;
+}
 export interface CachePolicy {
   default_ttl_seconds: number;
   max_ttl_seconds: number;
@@ -109,6 +117,7 @@ export interface CachePolicy {
   key_headers?: string[];
   max_object_bytes: number;
   sync?: CacheSync;
+  share?: CacheShare;
 }
 
 /** One edge's cache sync counters over the summary's window (all its services). */
@@ -120,9 +129,14 @@ export interface CacheSyncNode {
   /** Cache hits served from entries a peer filled (part of cache_hits). */
   peer_hits: number;
   cache_hits: number;
+  /** Cache to share (v43); absent while zero. cache_share_hits is part of cache_hits. */
+  cache_share_written?: number;
+  cache_share_hits?: number;
+  cache_share_dropped?: number;
+  cache_share_evicted?: number;
 }
 
-/** GET /api/v1/telemetry/services `cache_sync`: per-edge cache sync counters over the last hour. */
+/** GET /api/v1/telemetry/services `cache_sync`: per-edge cache sync and cache to share counters over the last hour. */
 export interface CacheSyncSummary {
   window_seconds: number;
   nodes: CacheSyncNode[];
