@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/store"
@@ -13,11 +14,12 @@ import (
 
 // Legacy allow-lists (ST2 gap): credentials used to carry size and region
 // allow-lists (AWS instance_types/regions, Azure vm_sizes/locations, GCP
-// machine_types/zones). They are non-secret settings, so they move once
-// into the account's CloudAccountSettings (allowed_sizes/allowed_regions)
-// and the engine stops passing size lists to the adapters. Region lists
-// still scope which regions an adapter reads (deprecated; noted on the
-// account as legacy_allow_lists).
+// machine_types/zones). They are non-secret settings: size lists move once
+// into the account's allowed_sizes, and the engine strips both lists
+// before calling an adapter, so an account sees every region its provider
+// offers unless its allowed_regions setting limits it (1.1.1). Older
+// controllers also copied the region list into allowed_regions;
+// ReleaseLegacyRegions clears such an unchanged copy once.
 
 // legacyKeys are the credential keys of a provider's region and size lists.
 func legacyKeys(p apiv1.CloudProvider) (regions, sizes string) {
@@ -53,10 +55,11 @@ func legacyAllowLists(p apiv1.CloudProvider, data []byte) (regions, sizes []stri
 	return list(rk), list(sk)
 }
 
-// withoutLegacySizes returns data without the provider's size list, so
-// adapters never read it (account allowed_sizes is the allow-list).
-func withoutLegacySizes(p apiv1.CloudProvider, data []byte) []byte {
-	_, sk := legacyKeys(p)
+// withoutLegacyLists returns data without the provider's region and size
+// lists, so adapters never read them: every region is offered, and the
+// account's allowed_regions/allowed_sizes are the only allow-lists.
+func withoutLegacyLists(p apiv1.CloudProvider, data []byte) []byte {
+	rk, sk := legacyKeys(p)
 	if sk == "" {
 		return data
 	}
@@ -64,9 +67,12 @@ func withoutLegacySizes(p apiv1.CloudProvider, data []byte) []byte {
 	if json.Unmarshal(data, &m) != nil {
 		return data
 	}
-	if _, ok := m[sk]; !ok {
+	_, hasR := m[rk]
+	_, hasS := m[sk]
+	if !hasR && !hasS {
 		return data
 	}
+	delete(m, rk)
 	delete(m, sk)
 	out, err := json.Marshal(m)
 	if err != nil {
@@ -102,8 +108,10 @@ func withAccountSizes(a apiv1.CloudAccount, data []byte) []byte {
 	return out
 }
 
-// migrateLegacy fills a's empty allow-lists from the credential's lists
-// and records the move. It reports whether a changed.
+// migrateLegacy fills a's empty allowed_sizes from the credential's size
+// list and records both lists (region lists are recorded, not copied: the
+// credential's region list no longer limits anything). It reports whether
+// a changed.
 func migrateLegacy(a *apiv1.CloudAccount, regions, sizes []string, now func() apiv1.CloudLegacyAllowLists) bool {
 	if a.LegacyAllowLists != nil || (len(regions) == 0 && len(sizes) == 0) {
 		return false
@@ -125,11 +133,7 @@ func migrateLegacy(a *apiv1.CloudAccount, regions, sizes []string, now func() ap
 		*to = slices.Clone(from)
 		rec.Copied = append(rec.Copied, field)
 	}
-	move("allowed_regions", regions, &next.AllowedRegions)
 	move("allowed_sizes", sizes, &next.AllowedSizes)
-	if len(next.AllowedRegions) > apiv1.MaxCloudAllowList {
-		next.AllowedRegions = next.AllowedRegions[:apiv1.MaxCloudAllowList]
-	}
 	if len(next.AllowedSizes) > apiv1.MaxCloudAllowList {
 		next.AllowedSizes = next.AllowedSizes[:apiv1.MaxCloudAllowList]
 	}
@@ -220,6 +224,100 @@ func (s *Service) migrateAccount(ctx context.Context, a apiv1.CloudAccount) bool
 			"regions", strings.Join(regions, ","), "sizes", len(sizes))
 	}
 	return changed
+}
+
+// releaseLegacyRegions reviews once an account whose allowed_regions an
+// older controller copied from the credential's region list: when the
+// setting still equals that copy it is cleared (the account then sees
+// every region), otherwise the user changed it and it is kept. It records
+// the review in a's LegacyAllowLists and reports (changed, cleared).
+func releaseLegacyRegions(a *apiv1.CloudAccount, now time.Time) (changed, cleared bool) {
+	l := a.LegacyAllowLists
+	if l == nil || l.RegionsReleasedAt != nil || !slices.Contains(l.Copied, "allowed_regions") {
+		return false, false
+	}
+	if s := a.Settings; s != nil && len(s.AllowedRegions) > 0 {
+		copied := l.Regions
+		if len(copied) > apiv1.MaxCloudAllowList {
+			copied = copied[:apiv1.MaxCloudAllowList]
+		}
+		if slices.Equal(s.AllowedRegions, copied) {
+			next := *s
+			next.AllowedRegions = nil
+			if next.Empty() {
+				a.Settings = nil
+			} else {
+				a.Settings = &next
+			}
+			cleared = true
+		}
+	}
+	rec := *l
+	rec.RegionsReleasedAt, rec.RegionsCleared = &now, cleared
+	a.LegacyAllowLists = &rec
+	return true, cleared
+}
+
+// ReleaseLegacyRegions clears, once per account, allowed_regions that an
+// older controller copied from the credential's region list and nobody
+// changed since (cloud_account.legacy_regions_released). Accounts whose
+// allowed_regions was their own (Kept) or was edited are left alone.
+// Returns the number of accounts whose allowed_regions was cleared.
+func (s *Service) ReleaseLegacyRegions(ctx context.Context) (int, error) {
+	st, err := s.store()
+	if err != nil {
+		return 0, err
+	}
+	var todo []string
+	if err := st.View(ctx, func(r *store.ReadTx) error {
+		list, err := listAll(r, apiv1.ResourceCloudAccount)
+		if err != nil {
+			return err
+		}
+		for _, res := range list {
+			a, err := decodeAccount(res)
+			if err != nil {
+				return err
+			}
+			if l := a.LegacyAllowLists; l != nil && l.RegionsReleasedAt == nil && slices.Contains(l.Copied, "allowed_regions") {
+				todo = append(todo, a.ID)
+			}
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range todo {
+		var cleared bool
+		var regions []string
+		_, err := s.updateAccount(ctx, systemActor, id, 0, "cloud account no longer limited by the credential's region list",
+			func(tx *store.Tx, acc *apiv1.CloudAccount) ([]apiv1.Event, error) {
+				changed, c := releaseLegacyRegions(acc, tx.Now())
+				if !changed {
+					return nil, errNoChange
+				}
+				cleared, regions = c, acc.LegacyAllowLists.Regions
+				return []apiv1.Event{controllerEvent("cloud_account.legacy_regions_released", systemActor,
+					apiv1.Subject{Kind: apiv1.ResourceCloudAccount, ID: acc.ID},
+					map[string]any{"credential_ref": acc.CredentialRef, "regions": regions, "cleared": c})}, nil
+			})
+		if err != nil {
+			if !errors.Is(err, errNoChange) {
+				s.log.Warn("release legacy cloud regions failed", "account", id, "err", err)
+			}
+			continue
+		}
+		if cleared {
+			n++
+			s.InvalidateCatalog(id)
+			s.log.Info("cloud account allowed regions copied from the credential cleared; every region is offered", "account", id,
+				"regions", strings.Join(regions, ","))
+		} else {
+			s.log.Info("cloud account allowed regions were changed after the move from the credential; kept", "account", id)
+		}
+	}
+	return n, nil
 }
 
 // errNoChange aborts an updateAccount that has nothing to write.

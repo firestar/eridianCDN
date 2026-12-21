@@ -59,9 +59,10 @@ type Credential struct {
 	ClientEmail  string `json:"client_email"`
 	// Project is where instances are created (default project_id).
 	Project string `json:"project,omitempty"`
-	// Zones limits the catalog (default: every zone of the project).
-	// Listing only the zones in use keeps the region list small. Each
-	// entry must be a zone (us-central1-a), not a region.
+	// Zones limits the catalog (default: every zone of the project). Each
+	// entry must be a zone (us-central1-a), not a region. Deprecated: the
+	// engine strips it before calling the adapter (allowed_regions is the
+	// limit); only direct adapter use sets it.
 	Zones []string `json:"zones,omitempty"`
 	// MachineTypes is an optional allow-list of machine types. Catalog v2
 	// (region catalogs) offers every machine type of a zone when it is

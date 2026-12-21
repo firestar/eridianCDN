@@ -2311,32 +2311,37 @@ owner-only; `AKIA…` IAM user keys, or `ASIA…` temporary keys with
 `session_token`):
 
 ```json
-{"access_key_id": "AKIA…", "secret_access_key": "…", "session_token": "optional",
- "regions": ["us-east-1", "eu-central-1"], "instance_types": ["t3.medium", "m7g.large"]}
+{"access_key_id": "AKIA…", "secret_access_key": "…", "session_token": "optional"}
 ```
-`regions` and `instance_types` are optional allow-lists (card CS2: no
-longer a default limit). Region names must match `aws.RegionPattern`; the
-console form uses the same pattern (`TestRegionPatternMatchesConsole`).
-`instance_types` is a legacy credential-file key only. ST2 gap: size lists
-in credentials (AWS `instance_types`, Azure `vm_sizes`, GCP
-`machine_types`) are no longer read — the engine strips them before every
-adapter call (`cloud.withoutLegacySizes`) and `MigrateLegacyAllowLists`
-(controller start and account connect) copies them once, with the region
-lists (`regions`/`locations`/`zones`), into empty account settings and
-records `legacy_allow_lists` on the account (console Settings note). The
-v1 catalog passes the account's `allowed_sizes` back as the size list
-when every entry is one of the migrated names (`cloud.withAccountSizes`),
-so sizes outside the adapter's default short list stay listed.
-Region lists still scope adapter reads but are deprecated; new Azure
-credentials and option patches refuse non-empty `vm_sizes`
+An account sees every region its provider offers: AWS asks
+`DescribeRegions` (from `us-east-1`, the home region for STS,
+DescribeRegions and SSM names; opt-in regions not enabled are listed
+unavailable). Region names match `aws.RegionPattern`. Legacy credential
+keys — region lists (AWS `regions`, Azure `locations`, GCP `zones`) and
+size lists (AWS `instance_types`, Azure `vm_sizes`, GCP `machine_types`)
+— are never read: the engine strips both before every adapter call
+(`cloud.withoutLegacyLists`, also for the Test connection check), so no
+key rotation is needed to widen an account. `MigrateLegacyAllowLists`
+(controller start and account connect) copies size lists once into empty
+`allowed_sizes` and records both lists in `legacy_allow_lists` (console
+Settings note); region lists are recorded, not copied. Controllers before
+1.1.1 also copied region lists into `allowed_regions`:
+`ReleaseLegacyRegions` (controller start, once per account, recorded as
+`legacy_allow_lists.regions_released_at`/`regions_cleared`, audit
+`cloud_account.legacy_regions_released`) clears such a copy when it still
+equals the credential's list; an `allowed_regions` the account had of its
+own (`kept`) or changed since is left alone. The v1 catalog passes the
+account's `allowed_sizes` back as the size list when every entry is one
+of the migrated names (`cloud.withAccountSizes`), so sizes outside the
+adapter's default short list stay listed. New console credentials refuse
+non-empty `regions`/`locations`/`zones` and Azure `vm_sizes`, and Azure
+option patches refuse non-empty `locations`/`vm_sizes`
 (`reason=moved_to_account_settings`; `[]` clears a legacy list). The v1
-catalog is filtered by `allowed_sizes` too. The managed size allow-list is the account's
-`allowed_sizes` (card CS6): console Cloud account → Settings (searchable
-catalog size picker per region, plus `*` patterns) and MCP
-`eridian_cloud_account_settings`; it works for every provider and does
-not require re-entering the secret.
-
-- Required actions (`aws.RequiredPermissions`, guide + policy JSON kept in
+catalog is filtered by `allowed_sizes` too. The only allow-lists are the
+account's `allowed_regions` and `allowed_sizes` (card CS6): console Cloud
+account → Settings (searchable catalog pickers, plus `*` patterns) and
+MCP `eridian_cloud_account_settings`; they work for every provider and
+do not require re-entering the secret.
   step by `TestGuidePermissionsFixture` / `guides.test.ts`):
   `ec2:DescribeRegions`, `DescribeImages`, `DescribeInstanceTypes`,
   `DescribeInstanceTypeOfferings`, `DescribeSubnets`, `DescribeRouteTables`,
@@ -2460,9 +2465,9 @@ Credential file (provider `azure`, owner-only):
 ```json
 {"tenant_id": "<GUID or domain>", "client_id": "<app GUID>", "client_secret": "…",
  "subscription_id": "optional GUID", "resource_group": "eridian-nodes",
- "locations": ["westeurope"], "vm_sizes": ["Standard_D2s_v5"],
  "disk_sku": "Premium_LRS|StandardSSD_LRS|Standard_LRS", "public_ip": true, "ssh_public_key": "optional"}
 ```
+(Legacy `locations` and `vm_sizes` keys are ignored; see the AWS section.)
 - Console (CS3 gap): Add cloud account / Rotate credentials (Azure) has a
   "Server options" group: VM size allow-list (validated names, max 256),
   OS disk type select (Premium SSD default, Standard SSD, Standard HDD)
@@ -2477,16 +2482,18 @@ Credential file (provider `azure`, owner-only):
   returns `apiv1.CloudAzureOptions` (defaults resolved, identity fields
   read-only) and merges `apiv1.CloudAzureOptionsPatch` (strict decode:
   client secret, tenant, client, subscription, resource group refused;
-  `vm_sizes`, `disk_sku`, `public_ip`, `locations`, `ssh_public_key`
-  accepted), re-validates, re-seals in place (restored if the metadata
+  `disk_sku`, `public_ip`, `ssh_public_key` accepted; `locations` and
+  `vm_sizes` only as `[]` to clear a legacy list, anything else refused
+  pointing at the account's allowed_regions / allowed_sizes), re-validates, re-seals in place (restored if the metadata
   write fails), bumps the entry revision with `options_updated_at` and a
   "credential options updated" event listing the changed names. The cloud
   hook drops catalog/price caches of every account using the credential
   (`InvalidateCatalog`; rotation now does too) and appends
   `cloud_account.options_changed`. Console: account card "Server options"
-  (read-only) + "Edit options" (size chips from a paged region-catalog
-  search or typed names, disk select, public IPv4 switch, location
-  multi-picker, SSH key). MCP: `eridian_cloud_account_options` (show; with
+  (read-only; Locations reads "every location, limited by account
+  Settings (allowed regions)") + "Edit options" (disk select, public IPv4
+  switch, SSH key; a legacy location or VM size list is shown as ignored
+  and cleared on save). MCP: `eridian_cloud_account_options` (show; with
   fields preview + confirm). Known gap: while an allow-list is set the
   catalog lists only allowed sizes, so further sizes are added by name.
 - Selection: `subscription_id` may be omitted when the principal sees
@@ -2503,8 +2510,9 @@ Credential file (provider `azure`, owner-only):
   not granted → `missing`. The full list is `azure.RequiredPermissions()`
   (guide fixture `web/src/cloud/guides/permissions.json`); a test checks
   every ARM action the mock sees is in it, and another checks the built-in
-  role alternative from the guide against it. Listed locations must exist
-  (error bound to `data.locations`). No virtual network with a usable
+  role alternative from the guide against it. (Engine calls never carry a
+  location list; adapter-direct callers' listed locations must exist,
+  error bound to `data.locations`.) No virtual network with a usable
   subnet in an allowed location → `missing` "a usable subnet" with the
   `az network vnet create` hint; otherwise `subnets/join/action` must be
   granted on the subscription or on one of the vnets' resource groups (a
@@ -2512,8 +2520,8 @@ Credential file (provider `azure`, owner-only):
   first. Nothing is created.
 - Catalog v2 (card CS3, `RegionalProvider`; the engine caches per
   account): `Regions` = every physical location of the subscription with
-  the API's display name and geography; locations outside `locations` →
-  `not_allowed`; available locations without a usable subnet carry reason
+  the API's display name and geography; locations outside the account's
+  `allowed_regions` → `not_allowed` (engine filter); available locations without a usable subnet carry reason
   `no_network` and the how-to (the console preselects one with a subnet).
   Nothing is fetched per location until one is opened, so there is no
   catalog-wide timeout. `RegionCatalog(location)` = every
@@ -2600,9 +2608,9 @@ with Eridian fields:
 ```json
 {"type": "service_account", "project_id": "…", "private_key_id": "…", "private_key": "-----BEGIN PRIVATE KEY-----…",
  "client_email": "eridian@<project>.iam.gserviceaccount.com",
- "project": "optional override", "zones": ["us-central1-a"], "machine_types": ["e2-medium", "t2a-standard-2"],
- "no_external_ip": false}
+ "project": "optional override", "no_external_ip": false}
 ```
+(Legacy `zones` and `machine_types` keys are ignored; see the AWS section.)
 - Validate (card CS4): token, then three probes that always all run, so
   every problem is reported in one pass: `testIamPermissions` on the
   project for every `gcp.RequiredPermissions()` entry (full names in
@@ -2612,14 +2620,12 @@ with Eridian fields:
   --project <p>` (for the key's own project too when `project` overrides
   it); Resource Manager disabled + Compute 403 → `compute.projects.get`
   missing; `BILLING_DISABLED` → `billing:<project>` with the
-  `gcloud billing projects link` command. With nothing missing, listed
-  `zones` are checked against `zones.list`: unknown, DOWN or deprecated →
-  permanent `failed_precondition` bound to `data.zones` (a region typed as
-  a zone already fails the credential's shape check, same field). Account =
+  `gcloud billing projects link` command. (Adapter-direct callers' listed
+  `zones` are checked against `zones.list` → `failed_precondition` bound
+  to `data.zones`; engine calls never carry a list.) Account =
   project ID. Nothing is created.
 - Catalog v2 (`RegionalProvider`, card CS4): regions are every zone of the
-  project (`zones.list`; only the credential's `zones` when set), named
-  `<zone> · <city>` (built-in region map, API description as fallback),
+  project (`zones.list`; zones outside `allowed_regions` → `not_allowed`), named
   geography from the prefix, DOWN/deprecated zones listed unavailable
   (`restricted`). A zone's offer lists every machine type of the zone
   (`zones/<z>/machineTypes`, paginated; deprecated types skipped;
@@ -2654,7 +2660,7 @@ with Eridian fields:
   `images.get` / `images.getFromFamily`; unknown, unshared or
   only-deprecated families → `invalid_argument` on `image`.
 - Catalog v1 (`GET …/catalog`, kept for v1 clients; cached 10 min per credential, prices 24 h): catalog "regions"
-  are zones (listed ones, must be UP, or every UP zone), named
+  are every UP zone of the project, named
   `<zone> · <city>`; images (global) = latest `ubuntu-os-cloud`
   `ubuntu-2404-lts-amd64|arm64` and `windows-cloud` `windows-2022`, plus
   ≤50 newest own READY images labelled `eridian-image`, id

@@ -246,8 +246,9 @@ func (m *module) cloud(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_options", Title: "Cloud account server options", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Show or change the server options kept in an Azure account's stored credential: disk_sku (Premium_LRS, " +
-			"StandardSSD_LRS, Standard_LRS), public_ip, locations and ssh_public_key (public key only); vm_sizes only as [] to clear a legacy " +
-			"list (size allow-lists are allowed_sizes in eridian_cloud_account_settings). " +
+			"StandardSSD_LRS, Standard_LRS), public_ip and ssh_public_key (public key only); locations and vm_sizes only as [] to clear a " +
+			"legacy list (every location is offered; location and size allow-lists are allowed_regions and allowed_sizes in " +
+			"eridian_cloud_account_settings). " +
 			"The client secret is never read or sent and is kept as stored. With no option fields, returns the current options without " +
 			"changing anything; with fields, returns the change and a confirmation code first; call again with confirm=<code>. Applies to " +
 			"servers provisioned afterwards; accounts sharing the credential get the change too.",

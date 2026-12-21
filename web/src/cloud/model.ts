@@ -211,6 +211,43 @@ export function deleteBlocker(a: CloudAccount): string {
   return "";
 }
 
+/**
+ * Lines of the note about allow-lists found in an older credential (ST2 gap):
+ * what happened to each list, then the rule now in force. null: nothing found.
+ * Credential lists are never read: every region is offered unless the
+ * account's Allowed regions limits it, so no key rotation is needed.
+ */
+export function legacyListsNote(a: CloudAccount): { found: string; rule: string } | null {
+  const l = a.legacy_allow_lists;
+  if (!l || (!l.regions?.length && !l.sizes?.length)) return null;
+  const many = a.provider === "azure" ? "locations" : a.provider === "gcp" ? "zones" : "regions";
+  const one = many.slice(0, -1);
+  const day = (s: string) => new Date(s).toLocaleDateString();
+  const parts: string[] = [];
+  if (l.sizes?.length) {
+    const list = l.sizes.join(", ");
+    parts.push(
+      l.copied?.includes("allowed_sizes") ? `sizes ${list} were copied into Allowed sizes` : `sizes ${list} were not copied because Allowed sizes was already set`,
+    );
+  }
+  if (l.regions?.length) {
+    const list = l.regions.join(", ");
+    if (l.copied?.includes("allowed_regions")) {
+      if (l.regions_cleared && l.regions_released_at)
+        parts.push(`${many} ${list} had been copied into Allowed regions; that copy was cleared on ${day(l.regions_released_at)}`);
+      else if (l.regions_released_at) parts.push(`${many} ${list} were copied into Allowed regions, which was changed since and is kept`);
+      else parts.push(`${many} ${list} were copied into Allowed regions`);
+    } else if (l.kept?.includes("allowed_regions")) parts.push(`${many} ${list} were not copied because Allowed regions was already set`);
+    else parts.push(`${many} ${list} are ignored`);
+  }
+  return {
+    found: `Found in the credential on ${day(l.migrated_at)}: ${parts.join("; ")}.`,
+    rule:
+      `The credential's lists are no longer read: every ${one} the provider offers is available unless Allowed regions limits it, ` +
+      "and Allowed sizes is the only size limit. Nothing needs to change in the credential.",
+  };
+}
+
 // ---- request form ----
 
 export interface ShareRow {

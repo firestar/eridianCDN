@@ -32,7 +32,6 @@ export interface SecretForm {
   /** Public IPv4 per server (public_ip, default on). */
   azurePublicIp: boolean;
   gcpKey: string;
-  places: string;
 }
 
 export const emptySecretForm = (): SecretForm => ({
@@ -48,7 +47,6 @@ export const emptySecretForm = (): SecretForm => ({
   azureDiskSku: "",
   azurePublicIp: true,
   gcpKey: "",
-  places: "",
 });
 
 /** Secret inputs per provider: cleared after a save attempt, re-entered by the user. */
@@ -62,12 +60,6 @@ export const SECRET_FIELDS: Record<SecretProvider, (keyof SecretForm)[]> = {
 export function withoutSecrets(f: SecretForm): SecretForm {
   return { ...f, awsSecret: "", awsSession: "", azureSecret: "", gcpKey: "" };
 }
-/** Label of the optional region/location/zone limit per provider. */
-export const placesLabel: Record<SecretProvider, string> = {
-  aws: "Regions (optional)",
-  azure: "Locations (optional)",
-  gcp: "Zones (optional)",
-};
 
 /** Azure OS disk types (api/v1 AzureDiskSKUs); Premium_LRS is the default. */
 export type AzureDiskSku = "Premium_LRS" | "StandardSSD_LRS" | "Standard_LRS";
@@ -80,45 +72,24 @@ export const AZURE_DISK_SKUS: { value: AzureDiskSku; label: string }[] = [
 export const AZURE_VM_SIZE = /^(Standard|Basic)_[A-Za-z0-9_-]{1,60}$/;
 
 const GUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-const PLACE = /^[a-z][a-z0-9-]{1,39}$/;
-/** Azure location names: the Azure adapter's locationRe (internal/cloud/azure; api/v1 azureLocationRe), no hyphens. */
-export const AZURE_LOCATION = /^[a-z][a-z0-9]{2,39}$/;
 /** Tenant domain after lowercasing (api/v1 azureTenantRe). */
 const TENANT_DOMAIN = /^[a-z0-9][a-z0-9.-]{1,250}\.[a-z]{2,}$/;
 /** One OpenSSH public key line (api/v1 sshKeyTypeRe). */
 const SSH_KEY = /^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com) [A-Za-z0-9+/]+=*( .*)?$/;
-/** AWS region names: the AWS adapter's RegionPattern (internal/cloud/aws, TestRegionPatternMatchesConsole). */
-export const AWS_REGION = /^[a-z]{2}(-[a-z]+)+-[0-9]$/;
 /** Placeholder/hint for the AWS access key ID: IAM user keys start AKIA, temporary keys ASIA. */
-/** Compute Engine zone names (internal/cloud/gcp zoneRe): us-central1-a; a region such as us-central1 is not a zone. */
-export const GCP_ZONE = /^[a-z]+-[a-z]+[0-9]+-[a-z]$/;
 export const AWS_KEY_HINT = "AKIA… (IAM user) or ASIA… (temporary)";
-
-export function parsePlaces(s: string): string[] {
-  return s
-    .split(/[\s,]+/)
-    .map((x) => x.trim())
-    .filter(Boolean);
-}
 
 export type SecretErrors = Partial<Record<keyof SecretForm, string>>;
 
 /**
  * Builds the stored-credential data for kind cloud.<provider> from the form,
  * mirroring the server's shape checks so mistakes show before anything is
- * sent. Messages never echo values.
+ * sent. Messages never echo values. No region, location or zone list is
+ * sent: an account offers every one its provider has, limited only by the
+ * account's Allowed regions setting.
  */
 export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: CloudSecretData; errors: SecretErrors } {
   const errors: SecretErrors = {};
-  const places = parsePlaces(f.places);
-  if (provider === "aws") {
-    if (places.some((p) => !AWS_REGION.test(p))) errors.places = "Use AWS region names such as us-east-1 or eu-central-1.";
-  } else if (provider === "gcp") {
-    if (places.some((p) => !GCP_ZONE.test(p))) errors.places = "Use zone names such as us-central1-a (us-central1 is a region, not a zone).";
-  } else if (provider === "azure") {
-    if (places.some((p) => !AZURE_LOCATION.test(p)))
-      errors.places = "Azure location names are lowercase letters and digits without hyphens, such as westeurope or eastus2.";
-  } else if (places.some((p) => !PLACE.test(p))) errors.places = "Use provider names such as us-east-1, westeurope or us-central1-a.";
   if (provider === "aws") {
     const id = f.awsKeyId.trim();
     const secret = f.awsSecret.trim();
@@ -130,7 +101,7 @@ export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: C
     const session = f.awsSession.trim();
     return {
       errors,
-      data: { access_key_id: id, secret_access_key: secret, ...(session ? { session_token: session } : {}), ...(places.length ? { regions: places } : {}) },
+      data: { access_key_id: id, secret_access_key: secret, ...(session ? { session_token: session } : {}) },
     };
   }
   if (provider === "azure") {
@@ -160,7 +131,6 @@ export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: C
         client_secret: f.azureSecret,
         resource_group: group,
         ...(sub ? { subscription_id: sub } : {}),
-        ...(places.length ? { locations: places } : {}),
         ...(sshKey ? { ssh_public_key: sshKey } : {}),
         ...(disk ? { disk_sku: disk } : {}),
         ...(f.azurePublicIp ? {} : { public_ip: false }),
@@ -181,7 +151,7 @@ export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: C
     errors.gcpKey = "The key file is missing client_email, project_id or private_key.";
   else if (key.length > 16 * 1024) errors.gcpKey = "The key file is larger than 16 KiB.";
   if (Object.keys(errors).length) return { errors };
-  return { errors, data: { service_account_key: key, ...(places.length ? { zones: places } : {}) } };
+  return { errors, data: { service_account_key: key } };
 }
 
 /** Server field (data.<name>) → form field, per provider. */
@@ -189,7 +159,7 @@ export function formField(provider: SecretProvider, field: string | undefined): 
   if (!field?.startsWith("data.")) return undefined;
   const name = field.slice(5);
   const map: Record<SecretProvider, Record<string, keyof SecretForm>> = {
-    aws: { access_key_id: "awsKeyId", secret_access_key: "awsSecret", session_token: "awsSession", regions: "places" },
+    aws: { access_key_id: "awsKeyId", secret_access_key: "awsSecret", session_token: "awsSession" },
     azure: {
       tenant_id: "azureTenant",
       client_id: "azureClient",
@@ -197,11 +167,10 @@ export function formField(provider: SecretProvider, field: string | undefined): 
       subscription_id: "azureSubscription",
       resource_group: "azureGroup",
       ssh_public_key: "azureSshKey",
-      locations: "places",
       disk_sku: "azureDiskSku",
       public_ip: "azurePublicIp",
     },
-    gcp: { service_account_key: "gcpKey", zones: "places" },
+    gcp: { service_account_key: "gcpKey" },
   };
   return map[provider][name];
 }

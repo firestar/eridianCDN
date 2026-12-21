@@ -53,7 +53,9 @@ type Credential struct {
 	SecretAccessKey string `json:"secret_access_key"`
 	SessionToken    string `json:"session_token,omitempty"`
 	// Regions limits the catalog (default: every region the account can
-	// see). Listing only the regions in use keeps catalog reads fast.
+	// see; account-wide calls then go to us-east-1). Deprecated: the engine
+	// strips it before calling the adapter, so accounts see every region
+	// and allowed_regions is the limit; only direct adapter use sets it.
 	Regions []string `json:"regions,omitempty"`
 	// InstanceTypes, when set, is an allow-list of the instance types
 	// offered (exact names). Empty: every type each region offers (the
@@ -157,9 +159,7 @@ func New(opts Options) *Provider {
 
 func (p *Provider) Name() apiv1.CloudProvider { return apiv1.CloudAWS }
 
-// RegionPattern is the shape of an AWS region name; the console's AWS
-// credential form uses the same pattern (web/src/cloud/credentials.ts,
-// checked by TestRegionPatternMatchesConsole).
+// RegionPattern is the shape of an AWS region name.
 const RegionPattern = `^[a-z]{2}(-[a-z]+)+-[0-9]$`
 
 var (

@@ -26,7 +26,7 @@ func (s *Service) registerKinds(sec *secrets.Service) {
 			Name:    apiv1.CloudCredentialKind(p),
 			Prepare: func(data json.RawMessage) ([]byte, error) { return renderSecret(p, data) },
 			Check: func(ctx context.Context, data []byte) apiv1.CredentialCheck {
-				return toCredentialCheck(s.checkWith(ctx, p, Credential{Ref: "console", Data: data}))
+				return toCredentialCheck(s.checkWith(ctx, p, Credential{Ref: "console", Data: withoutLegacyLists(p, data)}))
 			},
 			BeforeRotate: func(ctx context.Context, e apiv1.StoredCredential, chk apiv1.CredentialCheck) error {
 				return s.beforeRotate(ctx, e, chk)
@@ -70,7 +70,10 @@ func mergeAzureOptions(data []byte, patch json.RawMessage) ([]byte, []string, er
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
 		return nil, nil, apiv1.NewError(apiv1.CodeInvalidArgument,
-			"options may only set locations, disk_sku, public_ip and ssh_public_key (vm_sizes only to [] to clear it); use Rotate credentials for anything else").WithField("options")
+			"options may only set disk_sku, public_ip and ssh_public_key (locations and vm_sizes only to [] to clear them); use Rotate credentials for anything else").WithField("options")
+	}
+	if p.Locations != nil && len(*p.Locations) > 0 {
+		return nil, nil, errRegionsMoved(apiv1.CloudAzure, "options.locations")
 	}
 	if p.VMSizes != nil && len(*p.VMSizes) > 0 {
 		return nil, nil, errVMSizesMoved("options.vm_sizes")
@@ -127,6 +130,16 @@ func errVMSizesMoved(field string) error {
 		WithField(field).WithDetail("reason", "moved_to_account_settings")
 }
 
+// errRegionsMoved refuses a region, location or zone list in a credential
+// or Azure options: an account offers every region of its provider, and
+// the account's allowed_regions setting is the only limit (1.1.1).
+func errRegionsMoved(p apiv1.CloudProvider, field string) error {
+	word := map[apiv1.CloudProvider]string{apiv1.CloudAWS: "Regions", apiv1.CloudAzure: "Locations", apiv1.CloudGCP: "Zones"}[p]
+	return apiv1.Errorf(apiv1.CodeInvalidArgument, "%s: %s are no longer kept in the credential; every one the provider offers is used. "+
+		"To limit them, set Allowed regions in the cloud account's Settings (allowed_regions)", field, word).
+		WithField(field).WithDetail("reason", "moved_to_account_settings")
+}
+
 // renderSecret validates provider secret data and returns the adapter's
 // credential file format (cards 31-33).
 func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
@@ -136,6 +149,9 @@ func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
 		if err := decodeStrict(data, &a); err != nil {
 			return nil, err
 		}
+		if len(a.Regions) > 0 {
+			return nil, errRegionsMoved(p, "data.regions")
+		}
 		if err := a.Validate(); err != nil {
 			return nil, err
 		}
@@ -144,6 +160,9 @@ func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
 		var a apiv1.CloudAzureSecret
 		if err := decodeStrict(data, &a); err != nil {
 			return nil, err
+		}
+		if len(a.Locations) > 0 {
+			return nil, errRegionsMoved(p, "data.locations")
 		}
 		if len(a.VMSizes) > 0 {
 			return nil, errVMSizesMoved("data.vm_sizes")
@@ -157,15 +176,15 @@ func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
 		if err := decodeStrict(data, &g); err != nil {
 			return nil, err
 		}
+		if len(g.Zones) > 0 {
+			return nil, errRegionsMoved(p, "data.zones")
+		}
 		if err := g.Validate(); err != nil {
 			return nil, err
 		}
 		var key map[string]any
 		if err := json.Unmarshal([]byte(g.ServiceAccountKey), &key); err != nil {
 			return nil, apiv1.NewError(apiv1.CodeInvalidArgument, "data.service_account_key: not a JSON object").WithField("data.service_account_key")
-		}
-		if len(g.Zones) > 0 {
-			key["zones"] = g.Zones
 		}
 		return json.Marshal(key)
 	}

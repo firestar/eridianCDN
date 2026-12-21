@@ -159,7 +159,7 @@ func runCloud(args []string) {
 		"dns_tcp":        dns.TCPAddr(),
 		"tsig_name":      dns.TSIGName,
 		"rfc2136":        dns.Credential("rfc2136"),
-		"aws_credential": map[string]any{"access_key_id": awsmock.AccessKey, "secret_access_key": awsmock.Secret, "regions": []string{"us-east-1"}},
+		"aws_credential": map[string]any{"access_key_id": awsmock.AccessKey, "secret_access_key": awsmock.Secret},
 		"aws_image":      awsmock.AMIDebian,
 		"aws_subnet":     awsmock.SubnetUSE,
 	}

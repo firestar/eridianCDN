@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	apiv1 "eridian/api/v1"
@@ -41,31 +42,65 @@ func TestRenderSecretAzureOptions(t *testing.T) {
 	}
 }
 
-// ST2 gap: adapters no longer see size allow-lists from the credential;
-// region lists and secrets pass unchanged.
-func TestWithoutLegacySizes(t *testing.T) {
+// ST2 gap and 1.1.1: adapters no longer see size or region allow-lists
+// from the credential (every region is offered; allowed_regions and
+// allowed_sizes are the limits); secrets and other fields pass unchanged.
+func TestWithoutLegacyLists(t *testing.T) {
 	in := []byte(`{"access_key_id":"AKIA","regions":["us-east-1"],"instance_types":["t3.medium"]}`)
-	out := withoutLegacySizes(apiv1.CloudAWS, in)
+	out := withoutLegacyLists(apiv1.CloudAWS, in)
 	var m map[string]any
-	if json.Unmarshal(out, &m) != nil || m["instance_types"] != nil || m["access_key_id"] != "AKIA" || m["regions"] == nil {
+	if json.Unmarshal(out, &m) != nil || m["instance_types"] != nil || m["regions"] != nil || m["access_key_id"] != "AKIA" {
 		t.Fatalf("aws: %s", out)
 	}
 	if r, s := legacyAllowLists(apiv1.CloudAWS, in); len(r) != 1 || len(s) != 1 || s[0] != "t3.medium" {
 		t.Fatalf("lists: %v %v", r, s)
 	}
-	for p, k := range map[apiv1.CloudProvider]string{apiv1.CloudAzure: "vm_sizes", apiv1.CloudGCP: "machine_types"} {
-		out := withoutLegacySizes(p, []byte(`{"x":1,"`+k+`":["a"]}`))
-		if string(out) != `{"x":1}` {
-			t.Fatalf("%s: %s", p, out)
+	for p, keys := range map[apiv1.CloudProvider][2]string{apiv1.CloudAzure: {"locations", "vm_sizes"}, apiv1.CloudGCP: {"zones", "machine_types"}} {
+		for _, k := range keys {
+			if out := withoutLegacyLists(p, []byte(`{"x":1,"`+k+`":["a"]}`)); string(out) != `{"x":1}` {
+				t.Fatalf("%s %s: %s", p, k, out)
+			}
+		}
+		if out := withoutLegacyLists(p, []byte(`{"x":1,"`+keys[0]+`":["a"],"`+keys[1]+`":["b"]}`)); string(out) != `{"x":1}` {
+			t.Fatalf("%s both: %s", p, out)
 		}
 	}
-	// Not JSON (fake provider data) or no list: unchanged bytes.
-	for _, raw := range []string{`not json`, `{"regions":["a"]}`} {
-		if out := withoutLegacySizes(apiv1.CloudAWS, []byte(raw)); string(out) != raw {
+	// Not JSON (fake provider data), no list, or another provider's key:
+	// unchanged bytes.
+	for _, raw := range []string{`not json`, `{"access_key_id":"AKIA"}`, `{"zones":["a"]}`} {
+		if out := withoutLegacyLists(apiv1.CloudAWS, []byte(raw)); string(out) != raw {
 			t.Fatalf("changed %q -> %q", raw, out)
 		}
 	}
+	if out := withoutLegacyLists(apiv1.CloudFake, []byte(`{"regions":["a"]}`)); string(out) != `{"regions":["a"]}` {
+		t.Fatalf("fake provider changed: %s", out)
+	}
 }
+
+// 1.1.1: new credentials may not carry a region, location or zone list;
+// the error points at the account's allowed_regions.
+func TestRenderSecretRegionsMoved(t *testing.T) {
+	for _, c := range []struct {
+		p     apiv1.CloudProvider
+		data  string
+		field string
+	}{
+		{apiv1.CloudAWS, `{"access_key_id":"AKIAEXAMPLEEXAMPLE01","secret_access_key":"not-a-real-secret-0001","regions":["us-east-1"]}`, "data.regions"},
+		{apiv1.CloudAzure, `{"tenant_id":"contoso.onmicrosoft.com","client_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","client_secret":"secret-value-123",` +
+			`"resource_group":"eridian-nodes","locations":["westeurope"]}`, "data.locations"},
+		{apiv1.CloudGCP, `{"service_account_key":"{}","zones":["us-central1-a"]}`, "data.zones"},
+	} {
+		_, err := renderSecret(c.p, json.RawMessage(c.data))
+		if apiv1.CodeOf(err) != apiv1.CodeInvalidArgument || errorField(err) != c.field || !strings.Contains(err.Error(), "allowed_regions") {
+			t.Fatalf("%s: %v", c.p, err)
+		}
+	}
+	// An empty list is no list.
+	if _, err := renderSecret(apiv1.CloudAWS, json.RawMessage(`{"access_key_id":"AKIAEXAMPLEEXAMPLE01","secret_access_key":"not-a-real-secret-0001","regions":[]}`)); err != nil {
+		t.Fatalf("empty regions: %v", err)
+	}
+}
+
 // The v1 catalog keeps offering migrated sizes outside the adapter's
 // default short list; other allow-lists leave the credential alone.
 func TestWithAccountSizes(t *testing.T) {
@@ -90,16 +125,26 @@ func TestWithAccountSizes(t *testing.T) {
 	}
 }
 
-// mergeAzureOptions refuses new vm_sizes but clears legacy ones.
+// mergeAzureOptions refuses new vm_sizes and locations but clears legacy
+// ones.
 func TestAzureOptionsVMSizesMoved(t *testing.T) {
 	stored := []byte(`{"tenant_id":"contoso.onmicrosoft.com","client_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","client_secret":"secret-value-123",` +
-		`"resource_group":"eridian-nodes","vm_sizes":["Standard_D2s_v5"]}`)
+		`"resource_group":"eridian-nodes","vm_sizes":["Standard_D2s_v5"],"locations":["westeurope"]}`)
 	if _, _, err := mergeAzureOptions(stored, json.RawMessage(`{"vm_sizes":["Standard_D4s_v5"]}`)); errorField(err) != "options.vm_sizes" {
 		t.Fatalf("set vm_sizes: %v", err)
 	}
-	out, changed, err := mergeAzureOptions(stored, json.RawMessage(`{"vm_sizes":[],"disk_sku":"Standard_LRS"}`))
+	if _, _, err := mergeAzureOptions(stored, json.RawMessage(`{"locations":["eastus"]}`)); errorField(err) != "options.locations" ||
+		!strings.Contains(err.Error(), "allowed_regions") {
+		t.Fatalf("set locations: %v", err)
+	}
+	out, changed, err := mergeAzureOptions(stored, json.RawMessage(`{"vm_sizes":[],"locations":[],"disk_sku":"Standard_LRS"}`))
 	var m map[string]any
-	if err != nil || json.Unmarshal(out, &m) != nil || m["vm_sizes"] != nil || len(changed) != 2 {
+	if err != nil || json.Unmarshal(out, &m) != nil || m["vm_sizes"] != nil || m["locations"] != nil || len(changed) != 3 {
 		t.Fatalf("clear: %s %v %v", out, changed, err)
+	}
+	// Other options leave a legacy list alone (it is ignored anyway).
+	out, _, err = mergeAzureOptions(stored, json.RawMessage(`{"public_ip":false}`))
+	if err != nil || json.Unmarshal(out, &m) != nil || m["locations"] == nil {
+		t.Fatalf("other option: %s %v", out, err)
 	}
 }

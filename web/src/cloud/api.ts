@@ -85,7 +85,6 @@ export interface AwsSecretData {
   access_key_id: string;
   secret_access_key: string;
   session_token?: string;
-  regions?: string[];
 }
 export interface AzureSecretData {
   tenant_id: string;
@@ -93,7 +92,6 @@ export interface AzureSecretData {
   client_secret: string;
   subscription_id?: string;
   resource_group: string;
-  locations?: string[];
   /** Optional OpenSSH public key for the Linux administrator (card CS3). */
   ssh_public_key?: string;
   /** Legacy VM size list of older credentials; ignored and refused on save (use account settings allowed_sizes). */
@@ -105,7 +103,6 @@ export interface AzureSecretData {
 }
 export interface GcpSecretData {
   service_account_key: string;
-  zones?: string[];
 }
 export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData;
 
@@ -328,17 +325,21 @@ export interface CloudAccountSettings {
 
 /**
  * Allow-lists once kept in the account's credential (AWS regions/instance_types,
- * Azure locations/vm_sizes, GCP zones/machine_types), moved once into the
- * account settings (ST2 gap). Size lists in credentials are no longer read.
+ * Azure locations/vm_sizes, GCP zones/machine_types). Size lists were moved once
+ * into the account settings (ST2 gap). Neither list in a credential is read any
+ * more: every region is offered unless allowed_regions limits it.
  */
 export interface CloudLegacyAllowLists {
   migrated_at: string;
   regions?: string[];
   sizes?: string[];
-  /** Settings filled from them. */
+  /** Settings filled from them (older controllers also copied allowed_regions). */
   copied?: ("allowed_regions" | "allowed_sizes")[];
   /** Settings left alone because the account already had its own list. */
   kept?: ("allowed_regions" | "allowed_sizes")[];
+  /** When a copied allowed_regions list was reviewed once; regions_cleared: it was still the copy and was cleared. */
+  regions_released_at?: string;
+  regions_cleared?: boolean;
 }
 
 export interface CloudPlacement {

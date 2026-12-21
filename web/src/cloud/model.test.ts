@@ -11,6 +11,7 @@ import {
   formProblems,
   imagesFor,
   keep,
+  legacyListsNote,
   money,
   needsApproval,
   networksFor,
@@ -237,5 +238,30 @@ describe("account dependencies", () => {
     expect(deleteBlocker(acct({ dependent_servers: 1 }))).toMatch(/1 server still depend/);
     expect(deleteBlocker(acct({ active_provisions: 2 }))).toMatch(/running/);
     expect(deleteBlocker(acct({}))).toBe("");
+  });
+
+  it("explains credential allow-lists: never read, regions copied by older controllers cleared once (1.1.2)", () => {
+    const at = "2026-05-01T00:00:00Z";
+    const rel = "2026-12-20T00:00:00Z";
+    const day = (s: string) => new Date(s).toLocaleDateString();
+    expect(legacyListsNote(acct({}))).toBeNull();
+    const base = { migrated_at: at, regions: ["us-east-1", "eu-central-1"], sizes: ["t3.medium"] };
+    // New migration: sizes copied, regions only recorded.
+    const n = legacyListsNote(acct({ legacy_allow_lists: { ...base, copied: ["allowed_sizes"] } }));
+    expect(n?.found).toBe(`Found in the credential on ${day(at)}: sizes t3.medium were copied into Allowed sizes; regions us-east-1, eu-central-1 are ignored.`);
+    expect(n?.rule).toMatch(/no longer read: every region the provider offers is available unless Allowed regions limits it/);
+    expect(n?.rule).toMatch(/Nothing needs to change in the credential/);
+    expect(n?.rule).not.toMatch(/rotate|Rotate/);
+    // Older copy into allowed_regions, cleared once.
+    const cleared = legacyListsNote(
+      acct({ legacy_allow_lists: { ...base, copied: ["allowed_regions", "allowed_sizes"], regions_released_at: rel, regions_cleared: true } }),
+    );
+    expect(cleared?.found).toContain(`regions us-east-1, eu-central-1 had been copied into Allowed regions; that copy was cleared on ${day(rel)}`);
+    const changed = legacyListsNote(acct({ legacy_allow_lists: { ...base, copied: ["allowed_regions"], regions_released_at: rel } }));
+    expect(changed?.found).toContain("which was changed since and is kept");
+    const kept = legacyListsNote(acct({ provider: "azure", legacy_allow_lists: { migrated_at: at, regions: ["westeurope"], kept: ["allowed_regions"] } }));
+    expect(kept?.found).toContain("locations westeurope were not copied because Allowed regions was already set");
+    expect(kept?.rule).toContain("every location the provider offers");
+    expect(legacyListsNote(acct({ provider: "gcp", legacy_allow_lists: { migrated_at: at, regions: ["us-central1-a"] } }))?.rule).toContain("every zone");
   });
 });

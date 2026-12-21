@@ -31,7 +31,8 @@ func (s *Service) FileCredentialUsers(ctx context.Context, name string) ([]strin
 	return out, err
 }
 
-// secretData maps a credential file back to the stored kind's fields.
+// secretData maps a credential file (read without its legacy region and
+// size lists, see withoutLegacyLists) back to the stored kind's fields.
 func secretData(p apiv1.CloudProvider, file []byte) (json.RawMessage, error) {
 	bad := func() error {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "the %s credential file is not in a format that can be imported; enter the credential in the console instead", p)
@@ -54,14 +55,9 @@ func secretData(p apiv1.CloudProvider, file []byte) (json.RawMessage, error) {
 		if json.Unmarshal(file, &key) != nil {
 			return nil, bad()
 		}
-		var zones []string
-		if z, ok := key["zones"]; ok {
-			b, _ := json.Marshal(z)
-			_ = json.Unmarshal(b, &zones)
-			delete(key, "zones")
-		}
+		delete(key, "zones") // legacy zone list: no longer kept
 		k, _ := json.Marshal(key)
-		return json.Marshal(apiv1.CloudGCPSecret{ServiceAccountKey: string(k), Zones: zones})
+		return json.Marshal(apiv1.CloudGCPSecret{ServiceAccountKey: string(k)})
 	}
 	return nil, bad()
 }

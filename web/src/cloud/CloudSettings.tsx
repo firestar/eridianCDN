@@ -26,7 +26,7 @@ import {
   sizeAllowOptions,
   type CloudSettingsForm,
 } from "./catalogModel";
-import { money } from "./model";
+import { legacyListsNote, money } from "./model";
 
 const ttlText = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 
@@ -376,38 +376,14 @@ export function AccountSettingsPanel({ a, onCancel, onSaved }: { a: CloudAccount
   );
 }
 
-/** Credential allow-lists that were moved into these settings once (ST2 gap). */
+/** Allow-lists found in an older credential (ST2 gap) and what became of them; the credential's lists are no longer read. */
 export function LegacyAllowListsNote({ a }: { a: CloudAccount }) {
-  const l = a.legacy_allow_lists;
-  if (!l) return null;
-  const regionWord = a.provider === "azure" ? "locations" : a.provider === "gcp" ? "zones" : "regions";
-  const parts: string[] = [];
-  if (l.sizes?.length) {
-    parts.push(
-      l.copied?.includes("allowed_sizes")
-        ? `sizes ${l.sizes.join(", ")} were copied into Allowed sizes`
-        : `sizes ${l.sizes.join(", ")} were not copied because Allowed sizes was already set`,
-    );
-  }
-  if (l.regions?.length) {
-    parts.push(
-      l.copied?.includes("allowed_regions")
-        ? `${regionWord} ${l.regions.join(", ")} were copied into Allowed regions`
-        : `${regionWord} ${l.regions.join(", ")} were not copied because Allowed regions was already set`,
-    );
-  }
+  const n = legacyListsNote(a);
+  if (!n) return null;
   return (
-    <div className="notice small" role="note" aria-label="Allow-lists moved from the credential">
-      <p>
-        Moved from the credential on {new Date(l.migrated_at).toLocaleDateString()}: {parts.join("; ")}. These settings are now the only size limit;
-        the credential&apos;s size list is no longer read.
-      </p>
-      {l.regions?.length ? (
-        <p>
-          Deprecated: the credential still names {regionWord}, which limits the {regionWord} the controller reads. Remove them from the credential
-          {a.credential_source === "console" ? " (Rotate credentials, or Server options for Azure)" : " file"} and use Allowed regions instead.
-        </p>
-      ) : null}
+    <div className="notice small" role="note" aria-label="Allow-lists found in the credential">
+      <p>{n.found}</p>
+      <p>{n.rule}</p>
     </div>
   );
 }

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,18 +146,6 @@ func TestValidateProbeShapes(t *testing.T) {
 	acc, err = m3.provider().Validate(ctx, testCred(""))
 	if err != nil || !slices.Equal(acc.Missing, []string{"ssm:GetParameters"}) || len(acc.Unverified) != 0 {
 		t.Fatalf("ssm denied: %+v %v", acc, err)
-	}
-}
-
-// TestRegionPatternMatchesConsole: the console's AWS region check is the
-// adapter's RegionPattern.
-func TestRegionPatternMatchesConsole(t *testing.T) {
-	b, err := os.ReadFile("../../../web/src/cloud/credentials.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), "/"+RegionPattern+"/") {
-		t.Fatalf("web/src/cloud/credentials.ts does not use the AWS region pattern /%s/", RegionPattern)
 	}
 }
 

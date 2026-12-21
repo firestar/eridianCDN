@@ -19,7 +19,6 @@ import {
   gcpKeySummary,
   GUIDES,
   isSecretProvider,
-  placesLabel,
   SECRET_FIELDS,
   SECRET_PROVIDERS,
   withoutSecrets,
@@ -117,11 +116,14 @@ export function SecretFields({
       )}
     </Field>
   );
-  const places = text("places", placesLabel[provider], {
-    required: false,
-    hint: "Comma-separated; limits what the catalog lists. Empty: all.",
-    placeholder: provider === "aws" ? "us-east-1, eu-central-1" : provider === "azure" ? "westeurope" : "us-central1-a",
-  });
+  // No region list here: every region the provider offers is used; the
+  // account's Settings (Allowed regions) is the only limit.
+  const word = provider === "aws" ? "region" : provider === "azure" ? "location" : "zone";
+  const places = (
+    <p className="muted small">
+      Every {word} the provider offers is available. To limit them, use the account&apos;s Settings (Allowed regions); no keys are needed for that.
+    </p>
+  );
   if (provider === "aws") {
     return (
       <>

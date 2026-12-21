@@ -162,9 +162,10 @@ func (m *module) cloudCatalog(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_settings", Title: "Cloud account allow-lists", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Replace a cloud account's optional allow-lists: allowed_regions and allowed_sizes (names or patterns with *; empty lists " +
-			"remove the limit). Regions outside the list show as unavailable and sizes outside it are not offered or provisioned. These are " +
-			"the only size allow-lists: lists once kept in credentials (AWS instance_types/regions, Azure vm_sizes/locations, GCP " +
-			"machine_types/zones) were moved here once (the account's legacy_allow_lists records it). Returns the " +
+			"remove the limit; by default an account offers every region its provider has). Regions outside the list show as unavailable " +
+			"and sizes outside it are not offered or provisioned. These are the only allow-lists and need no keys: lists once kept in " +
+			"credentials (AWS instance_types/regions, Azure vm_sizes/locations, GCP machine_types/zones) are never read; size lists were " +
+			"moved here once and region lists copied by older controllers were cleared once (the account's legacy_allow_lists records it). Returns the " +
 			"change and a confirmation code first; call again with confirm=<code>.",
 		Schema: schemas(confirmSchema)}, m.cloudAccountSettings)
 }
@@ -261,7 +262,7 @@ func (m *module) cloudAccountSettings(ctx context.Context, c *mcpserver.Call, in
 		"sizes: " + list(cur.AllowedSizes) + " → " + list(in.AllowedSizes)}}
 	if l := a.LegacyAllowLists; l != nil {
 		none := func(x []string) string { return cmp.Or(strings.Join(x, ", "), "none") }
-		imp.Summary = append(imp.Summary, fmt.Sprintf("moved from the credential on %s: regions %s; sizes %s",
+		imp.Summary = append(imp.Summary, fmt.Sprintf("found in the credential on %s (no longer read): regions %s; sizes %s",
 			l.MigratedAt.Format("2006-01-02"), none(l.Regions), none(l.Sizes)))
 	}
 	if len(in.AllowedRegions)+len(in.AllowedSizes) > 0 {

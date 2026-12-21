@@ -54,8 +54,9 @@ type Credential struct {
 	// (VM, network interface, public IP, OS disk, deployment record).
 	ResourceGroup string `json:"resource_group"`
 	// Locations limits the catalog (default: every physical location of
-	// the subscription). Listing only the locations in use keeps catalog
-	// reads fast.
+	// the subscription). Deprecated: the engine strips it before calling
+	// the adapter (allowed_regions is the limit); only direct adapter use
+	// sets it.
 	Locations []string `json:"locations,omitempty"`
 	// VMSizes is an optional allow-list of VM sizes (exact names). Empty:
 	// the catalog lists every size of the location (catalog v2); the

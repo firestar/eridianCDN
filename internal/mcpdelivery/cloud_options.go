@@ -13,10 +13,11 @@ import (
 
 // Server options of a cloud account's stored credential (v32): the
 // non-secret settings kept inside the sealed credential (Azure: OS disk
-// type, public IPv4, locations, SSH key). They are read and changed
-// through /api/v1/credentials/{id}/options; the secret never passes through
-// MCP. VM size allow-lists moved to the account's allowed_sizes
-// (eridian_cloud_account_settings); vm_sizes here only clears a legacy list.
+// type, public IPv4, SSH key). They are read and changed through
+// /api/v1/credentials/{id}/options; the secret never passes through MCP.
+// Location and VM size allow-lists are the account's allowed_regions and
+// allowed_sizes (eridian_cloud_account_settings); locations and vm_sizes
+// here only clear a legacy list.
 
 // CloudAccountOptionsIn shows or changes an account's server options;
 // omitted fields keep their value.
@@ -25,7 +26,7 @@ type CloudAccountOptionsIn struct {
 	VMSizes          *[]string `json:"vm_sizes,omitempty" jsonschema:"deprecated: only [] to clear a legacy VM size list kept in the credential (it is ignored); allow sizes with eridian_cloud_account_settings allowed_sizes"`
 	DiskSKU          *string   `json:"disk_sku,omitempty" jsonschema:"Azure OS disk type: Premium_LRS (default), StandardSSD_LRS or Standard_LRS"`
 	PublicIP         *bool     `json:"public_ip,omitempty" jsonschema:"give each new server a static public IPv4 (default true)"`
-	Locations        *[]string `json:"locations,omitempty" jsonschema:"Azure locations the account offers (westeurope ...); [] offers every location"`
+	Locations        *[]string `json:"locations,omitempty" jsonschema:"deprecated: only [] to clear a legacy location list kept in the credential (it is ignored; every location is offered); limit locations with eridian_cloud_account_settings allowed_regions"`
 	SSHPublicKey     *string   `json:"ssh_public_key,omitempty" jsonschema:"OpenSSH public key installed for the Linux administrator; \"\" removes it (public key only, never a private key)"`
 	ExpectedRevision uint64    `json:"expected_revision,omitempty" jsonschema:"fail unless the stored credential is still at this revision"`
 	Confirm          string    `json:"confirm,omitempty"`
@@ -78,6 +79,11 @@ func (m *module) cloudAccountOptions(ctx context.Context, c *mcpserver.Call, in 
 			"vm_sizes: VM sizes are no longer kept in the credential; set allowed_sizes with eridian_cloud_account_settings").
 			WithField("vm_sizes").WithDetail("reason", "moved_to_account_settings")
 	}
+	if in.Locations != nil && len(*in.Locations) > 0 {
+		return out{}, apiv1.NewError(apiv1.CodeInvalidArgument,
+			"locations: locations are no longer kept in the credential; every location is offered. To limit them, set allowed_regions with eridian_cloud_account_settings").
+			WithField("locations").WithDetail("reason", "moved_to_account_settings")
+	}
 	cur, err := credentialOptions(ctx, c, a)
 	if err != nil {
 		return out{}, err
@@ -118,9 +124,9 @@ func (m *module) cloudAccountOptions(ctx context.Context, c *mcpserver.Call, in 
 		if len(o.VMSizes) > 0 {
 			sizes = fmt.Sprintf("legacy VM size list ignored, moved to account settings (%s)", strings.Join(o.VMSizes[:min(len(o.VMSizes), 6)], ", "))
 		}
-		locs := "all locations"
+		locs := "every location (account allowed_regions limits)"
 		if len(o.Locations) > 0 {
-			locs = strings.Join(o.Locations, ", ")
+			locs = "legacy location list ignored (" + strings.Join(o.Locations, ", ") + "); every location (account allowed_regions limits)"
 		}
 		ssh := "no SSH key"
 		if o.SSHPublicKey != "" {

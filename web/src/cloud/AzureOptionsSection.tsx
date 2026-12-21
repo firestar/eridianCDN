@@ -6,13 +6,13 @@
 
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ApiError } from "../api/client";
-import { MultiPicker } from "../accounts/ui";
 import { when } from "../servers/common";
 import { Field, InlineError, toApiError } from "../setup";
-import { cloud, type CloudAccount, type CloudRegionInfo } from "./api";
+import type { CloudAccount } from "./api";
 import {
   changedText,
   formFromOptions,
+  legacyLocations,
   legacySizes,
   optionsFormField,
   optionsPatch,
@@ -121,20 +121,7 @@ function EditOptions({ a, opts, onCancel, onSaved }: { a: CloudAccount; opts: Op
   const [errors, setErrors] = useState<AzureOptionsErrors>({});
   const [apiError, setApiError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [regions, setRegions] = useState<CloudRegionInfo[] | null>(null);
-  const [regionError, setRegionError] = useState<ApiError | null>(null);
   const set = (p: Partial<AzureOptionsForm>) => setF((cur) => ({ ...cur, ...p }));
-  const connected = a.status === "connected";
-
-  useEffect(() => {
-    if (!connected) return;
-    const c = new AbortController();
-    cloud.regions(a.id, c.signal).then(
-      (l) => setRegions(l.regions),
-      (e: unknown) => !c.signal.aborted && setRegionError(toApiError(e)),
-    );
-    return () => c.abort();
-  }, [a.id, connected]);
 
   const patch = optionsPatch(opts.options, f);
   const dirty = Object.keys(patch).length > 0;
@@ -157,17 +144,17 @@ function EditOptions({ a, opts, onCancel, onSaved }: { a: CloudAccount; opts: Op
     }
   };
 
-  const locationOptions = (regions ?? []).map((r) => ({ value: r.id, label: r.name && r.name !== r.id ? `${r.name} (${r.id})` : r.id, hint: r.geography }));
+  const sizes = legacySizes(opts.options);
+  const locs = legacyLocations(opts.options);
   return (
     <form className="panel stack" onSubmit={submit} aria-label={`Edit server options of ${a.name}`} noValidate>
       <p className="muted small">
         Kept with the stored credential and used for servers provisioned from now on. The client secret stays as stored and is not needed here.
       </p>
       <p className="muted small">
-        VM sizes are limited in the account&apos;s Settings (allowed sizes), not here.
-        {legacySizes(opts.options).length
-          ? ` The legacy VM size list still stored in this credential (${legacySizes(opts.options).join(", ")}) is ignored and is removed when you save.`
-          : ""}
+        Locations and VM sizes are limited in the account&apos;s Settings (allowed regions, allowed sizes), not here; every location is offered by default.
+        {locs.length ? ` The legacy location list still stored in this credential (${locs.join(", ")}) is ignored and is removed when you save.` : ""}
+        {sizes.length ? ` The legacy VM size list still stored in this credential (${sizes.join(", ")}) is ignored and is removed when you save.` : ""}
       </p>
       <Field
         label="OS disk type"
@@ -201,12 +188,6 @@ function EditOptions({ a, opts, onCancel, onSaved }: { a: CloudAccount; opts: Op
         </p>
         {errors.publicIp ? <p className="field-error">{errors.publicIp}</p> : null}
       </div>
-      {regions ? (
-        <MultiPicker label="Locations offered (empty: every location)" name="location" values={f.locations} options={locationOptions} onChange={(v) => set({ locations: v })} empty="Every location." />
-      ) : (
-        <p className="muted small">Locations: {f.locations.length ? f.locations.join(", ") : "every location"}{regionError ? ` (location list unavailable: ${regionError.message})` : ""}</p>
-      )}
-      {errors.locations ? <p className="field-error">{errors.locations}</p> : null}
       <Field label="SSH public key (optional)" hint="Installed for the Linux administrator of new servers. Empty: nobody can sign in by SSH." error={errors.sshKey}>
         {(p) => (
           <input

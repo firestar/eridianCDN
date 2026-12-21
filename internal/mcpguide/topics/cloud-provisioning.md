@@ -45,6 +45,11 @@ private: **nothing connects to it**. It dials every new server itself.
 - `cloud.reach_timeout`, `cloud.enroll_timeout`, `cloud.concurrency`.
 - Provider credentials: stored credentials (console) or
   `controller.cloud.credentials` files.
+- Regions: an account offers every region (AWS), location (Azure) or zone
+  (GCP) its provider has. Limit it per account with **Allowed regions**
+  (console account → Settings, or `eridian_cloud_account_settings`
+  `allowed_regions`); no key rotation is needed. Region, location or zone
+  lists inside credentials are ignored.
 
 **Workflow (console Cloud):** connect an account (an access check lists
 missing permissions) → choose region, size, disk and quantity → review the

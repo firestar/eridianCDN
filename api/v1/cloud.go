@@ -311,21 +311,26 @@ type CloudAccount struct {
 
 // CloudLegacyAllowLists describes allow-lists found in an account's
 // credential (AWS regions/instance_types, Azure locations/vm_sizes, GCP
-// zones/machine_types) and moved once into the account's non-secret
-// settings (allowed_regions/allowed_sizes). Size lists in a credential are
-// no longer read. A region list in a credential still limits which regions
-// the provider is asked about but is deprecated: allowed_regions is the
-// allow-list, so remove the list from the credential when convenient.
+// zones/machine_types). Size lists were moved once into the account's
+// non-secret settings (allowed_sizes). Neither list in a credential is
+// read any more: an account sees every region its provider offers unless
+// its allowed_regions setting limits it (1.1.1).
 type CloudLegacyAllowLists struct {
 	MigratedAt time.Time `json:"migrated_at"`
 	// Regions and Sizes are the lists found in the credential.
 	Regions []string `json:"regions,omitempty"`
 	Sizes   []string `json:"sizes,omitempty"`
-	// Copied names the settings filled from them ("allowed_regions",
-	// "allowed_sizes"); Kept the ones left alone because the account
-	// already had its own list.
+	// Copied names the settings filled from them ("allowed_sizes"; before
+	// 1.1.1 also "allowed_regions"); Kept the ones left alone because the
+	// account already had its own list.
 	Copied []string `json:"copied,omitempty"`
 	Kept   []string `json:"kept,omitempty"`
+	// RegionsReleasedAt is when an older copy of the credential's region
+	// list into allowed_regions was reviewed once (1.1.1); RegionsCleared
+	// tells whether allowed_regions, still exactly that copy, was cleared
+	// then (false: the list had been changed and was left alone).
+	RegionsReleasedAt *time.Time `json:"regions_released_at,omitempty"`
+	RegionsCleared    bool       `json:"regions_cleared,omitempty"`
 }
 
 // Validate checks CloudAccount invariants.
@@ -426,19 +431,23 @@ type CloudAWSSecret struct {
 	// SessionToken is for temporary keys; they stop working when they
 	// expire, so long-lived IAM user keys are recommended.
 	SessionToken string `json:"session_token,omitempty"`
-	// Regions limits the catalog (default: every enabled region).
+	// Regions is a legacy region list (1.1.1: ignored; new credentials may
+	// not set it). The account's allowed_regions setting limits regions.
 	Regions []string `json:"regions,omitempty"`
 }
 
 // CloudAzureSecret is a service principal with a client secret (kind
 // cloud.azure; card 32).
 type CloudAzureSecret struct {
-	TenantID       string   `json:"tenant_id"`
-	ClientID       string   `json:"client_id"`
-	ClientSecret   string   `json:"client_secret"`
-	SubscriptionID string   `json:"subscription_id,omitempty"`
-	ResourceGroup  string   `json:"resource_group"`
-	Locations      []string `json:"locations,omitempty"`
+	TenantID       string `json:"tenant_id"`
+	ClientID       string `json:"client_id"`
+	ClientSecret   string `json:"client_secret"`
+	SubscriptionID string `json:"subscription_id,omitempty"`
+	ResourceGroup  string `json:"resource_group"`
+	// Locations is a legacy location list (1.1.1: ignored; new credentials
+	// and options may not set it). The account's allowed_regions limits
+	// locations.
+	Locations []string `json:"locations,omitempty"`
 	// SSHPublicKey is an optional OpenSSH public key installed for the
 	// administrator of Linux servers (card CS3); without one nobody can
 	// sign in by SSH.
@@ -456,7 +465,9 @@ type CloudAzureSecret struct {
 // credential (v32; GET /api/v1/credentials/{id}/options), with defaults
 // resolved: DiskSKU is never empty and PublicIP is the effective value.
 // Identity fields (tenant, client, subscription, resource group) are shown
-// read-only; changing them needs Rotate credentials.
+// read-only; changing them needs Rotate credentials. Locations and VMSizes
+// are legacy lists still stored in an older credential; both are ignored
+// (account allowed_regions/allowed_sizes) and can only be cleared.
 type CloudAzureOptions struct {
 	TenantID       string   `json:"tenant_id"`
 	ClientID       string   `json:"client_id"`
@@ -470,9 +481,10 @@ type CloudAzureOptions struct {
 }
 
 // CloudAzureOptionsPatch is the options of a cloud.azure
-// CredentialOptionsUpdate: present fields replace the stored value (an
-// empty list clears an allow-list, "" restores the default disk type or
-// removes the SSH key). Every other field, secret or identity, is refused.
+// CredentialOptionsUpdate: present fields replace the stored value (""
+// restores the default disk type or removes the SSH key; locations and
+// vm_sizes accept only [] to clear a legacy list). Every other field,
+// secret or identity, is refused.
 type CloudAzureOptionsPatch struct {
 	Locations    *[]string `json:"locations,omitempty"`
 	VMSizes      *[]string `json:"vm_sizes,omitempty"`

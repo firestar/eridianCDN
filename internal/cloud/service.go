@@ -237,6 +237,13 @@ func (s *Service) Run(ctx context.Context) error {
 	} else if n > 0 {
 		s.log.Info("moved cloud allow-lists out of credentials", "accounts", n)
 	}
+	// One-time release of allowed_regions copied from a credential's region
+	// list by an older controller (every region is offered by default).
+	if n, err := s.ReleaseLegacyRegions(ctx); err != nil {
+		s.log.Warn("release cloud regions copied from credentials failed", "err", err)
+	} else if n > 0 {
+		s.log.Info("cleared allowed regions copied from credentials", "accounts", n)
+	}
 	select {
 	case <-s.en.Ready():
 	case <-ctx.Done():
@@ -295,13 +302,14 @@ func precondition(reason, format string, a ...any) *apiv1.Error {
 // ---- credentials and providers ----
 
 // readCredential reads the account's credential for the adapter, without
-// the legacy size allow-list (instance_types, vm_sizes, machine_types):
-// the account's allowed_sizes is the allow-list (ST2 gap; moved by
-// MigrateLegacyAllowLists).
+// the legacy region and size allow-lists (regions/instance_types,
+// locations/vm_sizes, zones/machine_types): the account's allowed_regions
+// and allowed_sizes are the allow-lists, so adapters read every region
+// (ST2 gap; sizes moved by MigrateLegacyAllowLists).
 func (s *Service) readCredential(a apiv1.CloudAccount) (Credential, error) {
 	c, err := s.readRawCredential(a)
 	if err == nil {
-		c.Data = withoutLegacySizes(a.Provider, c.Data)
+		c.Data = withoutLegacyLists(a.Provider, c.Data)
 	}
 	return c, err
 }

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { addUnique, changedText, formFromOptions, legacySizes, optionsFormField, optionsPatch, optionsSummary, validateOptions } from "./azureOptions";
+import {
+  addUnique,
+  changedText,
+  formFromOptions,
+  legacyLocations,
+  legacySizes,
+  optionsFormField,
+  optionsPatch,
+  optionsSummary,
+  validateOptions,
+} from "./azureOptions";
 import type { AzureOptions } from "./credentialsApi";
 
 const stored: AzureOptions = {
@@ -31,16 +41,32 @@ describe("Azure server options (v32)", () => {
     expect(optionsPatch(legacy, { ...f, publicIp: false })).toEqual({ public_ip: false, vm_sizes: [] });
   });
 
+  it("offers no location list; clears a legacy one on save (1.1.2: Allowed regions limits locations)", () => {
+    const legacy = { ...stored, locations: ["westeurope", "eastus"] };
+    expect(legacyLocations(legacy)).toEqual(["westeurope", "eastus"]);
+    const f = formFromOptions(legacy);
+    expect(f).not.toHaveProperty("locations");
+    expect(optionsPatch(legacy, f)).toEqual({ locations: [] });
+    expect(optionsPatch({ ...legacy, vm_sizes: ["Standard_D2s_v5"] }, { ...f, publicIp: false })).toEqual({
+      public_ip: false,
+      locations: [],
+      vm_sizes: [],
+    });
+    expect(optionsFormField("options.locations")).toBeUndefined();
+    expect(optionsSummary(stored).locations).toBe("every location, limited by account Settings (allowed regions)");
+    expect(optionsSummary(legacy).locations).toMatch(/legacy list in the credential ignored: westeurope, eastus$/);
+    expect(changedText(["locations"])).toBe("legacy location list removed");
+  });
+
   it("adds entries once, case-insensitively", () => {
     expect(addUnique(["westeurope"], " WestEurope ")).toEqual(["westeurope"]);
     expect(addUnique(["westeurope"], "eastus")).toEqual(["westeurope", "eastus"]);
     expect(addUnique([], "")).toEqual([]);
   });
 
-  it("validates locations and SSH key like api/v1", () => {
+  it("validates the SSH key like api/v1", () => {
     const f = formFromOptions(stored);
     expect(validateOptions(f)).toEqual({});
-    expect(validateOptions({ ...f, locations: ["west-europe"] }).locations).toMatch(/not an Azure location/);
     expect(validateOptions({ ...f, sshKey: "not a key" }).sshKey).toBeDefined();
     expect(validateOptions({ ...f, sshKey: "ssh-ed25519 AAAAC3Nza you@host" })).toEqual({});
   });
