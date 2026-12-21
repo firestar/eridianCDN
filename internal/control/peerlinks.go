@@ -130,8 +130,9 @@ func (cs *clusterState) internal(id string) bool {
 }
 
 // peerLinks are n's non-default links: with its share co-members (both
-// directions), with the edges of its routes (it pulls) and with the
-// lookups routing to its services (they pull).
+// directions), with the edges of its routes (it pulls), with the lookups
+// routing to its services (they pull) and with its services' cache sync
+// peers (both directions, v42).
 func peerLinks(cs clusterState, n apiv1.NodeIdentity, shares []apiv1.NodeShare, svcs []apiv1.NodeService, routes []apiv1.NodeRoute) []apiv1.PeerLink {
 	me, ok := cs.endpoints[n.ID]
 	if !ok {
@@ -158,6 +159,11 @@ func peerLinks(cs clusterState, n apiv1.NodeIdentity, shares []apiv1.NodeShare, 
 			if l != n.ID {
 				dirs[l] |= serve
 			}
+		}
+		// Cache sync (v42): each side announces to the other and pulls
+		// the other's bodies.
+		for _, p := range sv.CacheSyncPeers {
+			dirs[p.NodeID] |= pull | serve
 		}
 	}
 	var out []apiv1.PeerLink

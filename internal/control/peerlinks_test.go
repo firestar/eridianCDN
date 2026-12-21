@@ -250,3 +250,21 @@ func TestInternalExposure(t *testing.T) {
 		t.Error("node exposure must override the site's")
 	}
 }
+
+// TestPeerLinksCacheSync (v42): cache sync peers of a proxy service get
+// links both ways like share co-members: the cloud edge pulls the LAN
+// edge's bodies reversed and the LAN edge dials the cloud edge.
+func TestPeerLinksCacheSync(t *testing.T) {
+	w, lans, clouds := newPeerWorld(1, 1)
+	lan, cloud := lans[0], clouds[0]
+	w.cs.byShare = map[string][]apiv1.ShareMember{} // proxy: no shares
+	svc := func(peer string) []apiv1.NodeService {
+		return []apiv1.NodeService{{CacheSyncPeers: []apiv1.CacheSyncPeer{{NodeID: peer}}}}
+	}
+	if e := w.links(cloud, svc(lan), nil)[lan]; e.Pull != apiv1.LinkReverse {
+		t.Errorf("cloud view: %+v", e)
+	}
+	if e := w.links(lan, svc(cloud), nil)[cloud]; e.Serve != apiv1.LinkReverse || e.Address == "" {
+		t.Errorf("LAN view: %+v", e)
+	}
+}

@@ -668,6 +668,8 @@ type clusterState struct {
 	// the direct links (server -> puller) seen failing (card PD3).
 	endpoints map[string]apiv1.LinkEndpoint
 	failing   map[[2]string]bool
+	// syncPeers are the cache sync candidates by service ID (v42).
+	syncPeers map[string][]apiv1.NodeIdentity
 }
 
 func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error) {
@@ -781,6 +783,8 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 		return cs, err
 	}
 	cs.planRouting()
+	// Cache sync (v42): the agent-role edges of each syncing service.
+	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes)
 	return cs, nil
 }
 
@@ -853,6 +857,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 	// lookups that route to them; lookups get their routes.
 	cs.routing.Decorate(n.ID, snap.Services)
 	publish.DecoratePurges(snap.Services, cs.caches)
+	// Cache sync (v42): the service's other agent-role edges.
+	publish.DecorateCacheSync(snap.Services, n, cs.syncPeers)
 	// TLS (card 27): the certificates the delivered services use, and
 	// pending ACME challenges for their domains.
 	snap.Certificates, snap.Challenges = cs.tls.For(snap.Services)
