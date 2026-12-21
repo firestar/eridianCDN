@@ -572,8 +572,12 @@ var _ cloud.HostKeyReader = (*Provider)(nil)
 
 // HostKeys reads the instance's console output (ec2:GetConsoleOutput) and
 // returns the SSH host key fingerprints its first-boot script printed;
-// nil while it has not printed them (or the console is empty, as it is
-// for a few minutes after launch).
+// nil while it has not printed them. It asks for the latest output
+// (Latest=true, Nitro instances): the default buffered snapshot is only
+// posted after a state change and stays empty for many minutes after
+// launch, which made every AWS server fall back to first-use pinning
+// after cloud.reach_timeout. Instance types without it (Xen) answer
+// UnsupportedOperation and are read buffered.
 func (p *Provider) HostKeys(ctx context.Context, cred cloud.Credential, region, id string) ([]string, error) {
 	_, k, err := parseCredential(cred)
 	if err != nil {
@@ -585,7 +589,13 @@ func (p *Provider) HostKeys(ctx context.Context, cred cloud.Credential, region, 
 	var out struct {
 		Output string `xml:"output"`
 	}
-	if err := p.c.query(ctx, k, "ec2", region, url.Values{"Action": {"GetConsoleOutput"}, "InstanceId": {id}}, &out); err != nil {
+	q := url.Values{"Action": {"GetConsoleOutput"}, "InstanceId": {id}, "Latest": {"true"}}
+	err = p.c.query(ctx, k, "ec2", region, q, &out)
+	if codeOf(err) == "UnsupportedOperation" {
+		q.Del("Latest")
+		err = p.c.query(ctx, k, "ec2", region, q, &out)
+	}
+	if err != nil {
 		return nil, classifyAction(err, "ec2:GetConsoleOutput")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out.Output))

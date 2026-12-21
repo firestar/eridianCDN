@@ -735,7 +735,9 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 		m.Mu.Lock()
 		inst, ok := m.Insts[form.Get("InstanceId")]
 		out := ""
-		if ok {
+		// Like a Nitro instance after launch: only Latest=true returns
+		// the live console; the buffered snapshot is still empty.
+		if ok && form.Get("Latest") == "true" {
 			out = base64.StdEncoding.EncodeToString([]byte(inst.Console))
 		}
 		m.Mu.Unlock()

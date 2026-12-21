@@ -47,6 +47,9 @@ type fixture struct {
 	booted int
 	// onBoot, when set, changes a VM before it answers.
 	onBoot func(vm *cloudtest.VM)
+	// noConsole, when set, keeps the host keys off the console (an OS
+	// that never finished booting).
+	noConsole bool
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -88,7 +91,7 @@ func (f *fixture) boot(ctx context.Context, inst fake.Instance) {
 			f.onBoot(vm)
 		}
 	})
-	if keys := cloud.ParseHostKeys(console); len(keys) > 0 {
+	if keys := cloud.ParseHostKeys(console); len(keys) > 0 && !f.noConsole {
 		f.fp.SetHostKeys(inst.ID, keys)
 	}
 	f.fp.SetState(inst.ID, cloud.InstanceRunning)

@@ -356,7 +356,12 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
   (**bootstrap revoked**).
 - A server the controller cannot reach within `cloud.reach_timeout` (5 m)
   fails fast with the egress address in the reason (check routes and
-  that the egress address is right) and is cleaned up.
+  that the egress address is right) and is cleaned up. When its console
+  (AWS, GCP) shows no host keys either, the operating system never came
+  up and the reason says so (**did not finish booting**): pick a size
+  with more memory (AlmaLinux 8, for one, does not boot in the 0.5 GiB of
+  a t3a.nano) or another image. The console preselects the cheapest size
+  with at least 1 GiB.
 - Approval: **manual** (default) leaves servers held; you approve each by
   fingerprint. **Automatic** approves with the fingerprint the install
   reported; delivery stays held either way. A server that does not

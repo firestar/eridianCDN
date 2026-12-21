@@ -11,6 +11,7 @@ import { toApiError } from "../setup";
 import { cloud, type CatalogFacets, type CatalogQuery, type CloudOption, type CloudSize } from "./api";
 import {
   activeFilters,
+  defaultSize,
   fits,
   imageOption,
   imageQuery,
@@ -208,7 +209,7 @@ export function SizePicker({
   const options = useMemo(() => list.items.map((s) => sizeOption(s, currency)), [list.items, currency]);
   const set = (p: Partial<SizeFilters>) => setF((cur) => ({ ...cur, ...p }));
   // Without a choice yet, take the cheapest usable size of the first page
-  // (sorted by price) once a price is known.
+  // (sorted by price) with enough memory to boot, once a price is known.
   useEffect(() => {
     // Only from a page loaded for the current filters and image (never a
     // stale list from before the image was chosen).
@@ -219,10 +220,7 @@ export function SizePicker({
       if (cur && selected && (cur.price_state !== selected.price_state || cur.monthly_usd_micros !== selected.monthly_usd_micros)) onChange(cur);
       return;
     }
-    const usable = list.items.filter((s) => !s.disabled && fits(s, image));
-    // While prices load nothing is preselected: sorting is by ID then, and
-    // the first size could be an expensive one.
-    const first = usable.find((s) => !s.price_state || s.price_state === "known");
+    const first = defaultSize(list.items, image);
     if (first) onChange(first);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, list.items, list.ready, image]);

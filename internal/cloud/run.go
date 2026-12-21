@@ -586,6 +586,12 @@ func (s *Service) connect(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 			if last != nil {
 				why = errorMessage(last)
 			}
+			if t.Transport != TransportWinRM && s.neverBooted(ctx, p, sv, pr, cred) {
+				return sv, Permanent(precondition("not_booted",
+					"the server did not finish booting within %s: the controller could not reach %s (%s) (%s) and the server's console shows no host keys "+
+						"from its first-boot script. The image may not start on this size (too little memory: try one with at least 1 GiB) "+
+						"or its cloud-init failed. The server is deleted", limit, t.Address, t.Transport, why))
+			}
 			return sv, Permanent(precondition("unreachable",
 				"the controller could not reach %s (%s) within %s: %s. The managed firewall opens it only to the controller's egress address %s; "+
 					"check that address (Settings > Cloud provisioning) and that the network gives the server an address the controller can route to. "+
@@ -636,6 +642,22 @@ func (s *Service) connect(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 		return []apiv1.Event{{Type: "cloud_provision.host_key_pinned",
 			Data: mustJSON(map[string]any{"index": sv.Index, "host_key": pin, "source": source, "transport": t.Transport})}}
 	})
+}
+// neverBooted reports whether the adapter can read the server's console
+// neverBooted reports whether the adapter can read the server's console
+// and its first-boot script has not printed host keys there: the OS did
+// not come up (an image that cannot boot on the size, a boot loop), so
+// an unreachable SSH port is not a firewall problem. False when the
+// console cannot be read.
+func (s *Service) neverBooted(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer, pr Provider, cred Credential) bool {
+	hr, ok := pr.(HostKeyReader)
+	if !ok {
+		return false
+	}
+	cctx, cancel := s.call(ctx)
+	defer cancel()
+	keys, err := hr.HostKeys(cctx, cred, p.Region, sv.InstanceID)
+	return err == nil && len(keys) == 0
 }
 
 // installAttempts bounds install retries of one server per attempt.

@@ -122,6 +122,23 @@ func TestUnreachableServerFailsFast(t *testing.T) {
 	}
 }
 
+// TestServerThatNeverBootsSaysSo: an unreachable server whose console
+// shows no host keys (an image that cannot boot on the size, seen with
+// AlmaLinux 8 on a 0.5 GiB t3a.nano) fails as not booted, not as a
+// firewall problem.
+func TestServerThatNeverBootsSaysSo(t *testing.T) {
+	f := newFixture(t)
+	f.noConsole = true
+	f.onBoot = func(vm *cloudtest.VM) { vm.Unreachable = true }
+	f.start()
+	a := f.account("Sandbox", "fake-main")
+	p := f.provision(request(a.ID, 1))
+	p, sv := failedServer(t, f, p.ID)
+	if sv.State != apiv1.CloudServerDeleted || !strings.Contains(p.Error, "did not finish booting") || strings.Contains(p.Error, "egress address") {
+		t.Fatalf("never booted: %s / %+v", p.Error, sv)
+	}
+}
+
 // TestWrongHostKeyFails: a server presenting a host key other than the
 // one it printed on its console (a man in the middle) gets no credential:
 // the server fails, the mismatch is audited, the instance is deleted.

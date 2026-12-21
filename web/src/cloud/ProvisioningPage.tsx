@@ -431,7 +431,9 @@ function RequestPanel({
       setCreated(r.provision);
       setReview(null);
       setAckHigh(false);
-      setF((cur) => ({ ...emptyForm(cur.accountId), region: cur.region, image: cur.image, size: cur.size, network: cur.network }));
+      // The server shape (region, image, size, network, disk) stays for the
+      // next request; the rest goes back to the defaults.
+      setF((cur) => ({ ...emptyForm(cur.accountId), region: cur.region, image: cur.image, size: cur.size, network: cur.network, diskGiB: cur.diskGiB }));
       onCreated();
     } catch (e) {
       const err = toApiError(e);

@@ -7,6 +7,7 @@ import {
   addEntries,
   allowedBy,
   badPatterns,
+  defaultSize,
   firstAvailable,
   fits,
   highCostText,
@@ -208,5 +209,21 @@ describe("allowed sizes picker", () => {
   });
   it("adds entries once, case-insensitively, keeping order", () => {
     expect(addEntries(["t3.*"], ["m7g.large", "T3.*", "m7g.large", "c7i.large"])).toEqual(["t3.*", "m7g.large", "c7i.large"]);
+  });
+});
+
+describe("default size", () => {
+  const img: CloudOption = { id: "ami-1", name: "AlmaLinux 8", os: "linux", arch: "amd64" };
+  const nano: CloudSize = { id: "t3a.nano", name: "t3a.nano", arch: "amd64", vcpu: 2, memory_mib: 512, monthly_usd_micros: 3_430_000 };
+  const micro: CloudSize = { ...nano, id: "t3a.micro", name: "t3a.micro", memory_mib: 1024, monthly_usd_micros: 6_860_000 };
+  const arm: CloudSize = { ...micro, id: "t4g.micro", arch: "arm64", monthly_usd_micros: 6_000_000 };
+  it("skips sizes under 1 GiB: AlmaLinux 8 loops in firmware on a t3a.nano", () => {
+    expect(defaultSize([arm, nano, micro], img)?.id).toBe("t3a.micro");
+  });
+  it("falls back to the cheapest usable size when none has 1 GiB", () => {
+    expect(defaultSize([arm, nano], img)?.id).toBe("t3a.nano");
+  });
+  it("preselects nothing while prices load", () => {
+    expect(defaultSize([{ ...micro, price_state: "loading" }], img)).toBeUndefined();
   });
 });

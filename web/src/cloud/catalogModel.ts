@@ -141,6 +141,22 @@ export function fits(size: CloudSize | null | undefined, image: CloudOption | nu
   if (size.os && image.os !== size.os) return false;
   return true;
 }
+/** Memory below which a size is not preselected: many images (AlmaLinux 8
+ * among them) do not boot in 0.5 GiB, and the instance then loops in
+ * firmware until the reach timeout deletes it. */
+export const DEFAULT_SIZE_MIN_MEMORY_MIB = 1024;
+
+/**
+ * The size to preselect from a page sorted by price: the cheapest usable
+ * one for image with a known price and at least
+ * DEFAULT_SIZE_MIN_MEMORY_MIB (any priced usable one when none has that
+ * much). Nothing while prices load: sorting is by ID then, and the first
+ * size could be an expensive one.
+ */
+export function defaultSize(items: CloudSize[], image: CloudOption | null | undefined): CloudSize | undefined {
+  const priced = items.filter((s) => !s.disabled && fits(s, image) && (!s.price_state || s.price_state === "known"));
+  return priced.find((s) => (s.memory_mib ?? 0) >= DEFAULT_SIZE_MIN_MEMORY_MIB) ?? priced[0];
+}
 
 // ---- filter chips ----
 
