@@ -1,0 +1,16 @@
+{
+  "schema": "eridian.geoip_status/v1",
+  "state": "ok",
+  "enabled": true,
+  "needed": true,
+  "sha256": "5d41402abc4b2a76b9719d911017c592ad1e6b5a5b1b2b0c8f8c2d9b6f1a3e7c",
+  "size": 131072000,
+  "version": "2026-12",
+  "source_url": "https://download.db-ip.com/free/dbip-city-lite-2026-12.mmdb.gz",
+  "built_at": "2026-11-28T10:30:00Z",
+  "downloaded_at": "2026-12-18T10:30:00Z",
+  "checked_at": "2026-12-18T10:30:00Z",
+  "age_days": 20,
+  "next_check": "2026-12-18T10:30:00Z",
+  "attribution": "IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0"
+}

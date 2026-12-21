@@ -81,6 +81,9 @@ type Lookup struct {
 	IndexTTL  time.Duration
 	Now       func() time.Time
 	Log       *slog.Logger
+	// Geo locates the clients of global zones (contract v44, geo.go); nil:
+	// every global zone client is routed from the lookup's own site.
+	Geo GeoLocator
 
 	ready chan struct{}
 	once  sync.Once
@@ -94,6 +97,8 @@ type Lookup struct {
 	trMu   sync.Mutex
 	trs    map[string]*peerTransport
 	worker chan struct{}
+	// geoCount counts global zone redirects by site (GeoDecisions).
+	geoCount map[string]uint64
 }
 
 type edgeHealth struct {
@@ -664,7 +669,7 @@ func (l *Lookup) serve(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				tr := &traceRec{t: apiv1.RouteTrace{Schema: apiv1.SchemaRouteTrace, LookupNodeID: self, Time: l.now().UTC(),
-					Host: requestHost(r.Host), Path: r.URL.RequestURI(), Simulated: c.Sim != nil, SimVersion: c.Sim.version()}, sim: c.Sim, client: c.Client}
+					Host: requestHost(r.Host), Path: r.URL.RequestURI(), Simulated: c.Sim != nil, SimVersion: c.Sim.version()}, sim: c.Sim, client: c.Client, geo: c.Geo}
 				tr.publicClient(r) // records the client network (card PD3 gap)
 				if snap, ok := l.Snapshots.Snapshot(); ok {
 					tr.t.SnapshotRevision = snap.Revision
@@ -758,7 +763,19 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 			return
 		}
 	}
-	target, status, msg := l.chooseFor(t, rt, host, key, holders, dirOK, now, tr, tr.publicClient(r))
+	// Global zones (contract v44, geo.go): the sites by distance from the
+	// client, nearest first.
+	var (
+		order []string
+		geo   *apiv1.GeoTrace
+	)
+	if rt.r.Scope == apiv1.ZoneScopeGlobal {
+		order, geo = l.siteOrder(rt, snap.Site, r, tr)
+		if tr != nil {
+			tr.t.Geo = geo
+		}
+	}
+	target, status, msg := l.chooseFor(t, rt, host, key, holders, dirOK, now, tr, tr.publicClient(r), order)
 	switch status {
 	case http.StatusNotFound:
 		notFound(w, msg)
@@ -766,6 +783,18 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 	case http.StatusServiceUnavailable:
 		unavailable(w, msg)
 		return
+	}
+	if geo != nil {
+		geo.SelectedSiteID = target.SiteID
+		for i := range geo.Sites {
+			geo.Sites[i].Selected = geo.Sites[i].SiteID == target.SiteID
+		}
+		if name := siteName(rt, target.SiteID); name != "" && !strings.ContainsAny(name, "\r\n") {
+			w.Header().Set(apiv1.SiteHeader, name)
+		}
+		if tr == nil {
+			l.noteGeo(target.SiteID)
+		}
 	}
 	scheme := "http"
 	if slices.Contains(rt.r.Listeners, apiv1.ListenerHTTPS) {
@@ -829,12 +858,14 @@ func (l *Lookup) resolve(rt *lroute, urlPath string, prefix bool) (key string, d
 // no other edge of either site is eligible, so a dead edge stops getting
 // redirects at its first failed probe instead of at health expiry.
 func (l *Lookup) choose(t *lookupTable, rt *lroute, reqHost, key string, holders map[string]bool, dirOK bool, now time.Time, tr *traceRec) (apiv1.RouteEdge, int, string) {
-	return l.chooseFor(t, rt, reqHost, key, holders, dirOK, now, tr, false)
+	return l.chooseFor(t, rt, reqHost, key, holders, dirOK, now, tr, false, nil)
 }
 
 // chooseFor is choose for a client on a public network (public) or a
 // private one (card PD3: internal edges serve private clients only).
-func (l *Lookup) chooseFor(t *lookupTable, rt *lroute, reqHost, key string, holders map[string]bool, dirOK bool, now time.Time, tr *traceRec, public bool) (apiv1.RouteEdge, int, string) {
+// order are a global route's sites, nearest first (contract v44, geo.go):
+// each is tried in turn like a site route's own and fallback site.
+func (l *Lookup) chooseFor(t *lookupTable, rt *lroute, reqHost, key string, holders map[string]bool, dirOK bool, now time.Time, tr *traceRec, public bool, order []string) (apiv1.RouteEdge, int, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// pending: a serving, healthy edge whose index is not current (never
@@ -849,6 +880,15 @@ func (l *Lookup) chooseFor(t *lookupTable, rt *lroute, reqHost, key string, hold
 	zones := []string{rt.r.SiteID}
 	if rt.r.FallbackSiteID != "" {
 		zones = append(zones, rt.r.FallbackSiteID)
+	}
+	if rt.r.Scope == apiv1.ZoneScopeGlobal {
+		zones = order
+	}
+	// home is the site a site_unavailable simulation fails: the route's
+	// own, or a global route's nearest.
+	home := ""
+	if len(zones) > 0 {
+		home = zones[0]
 	}
 	// Last resort: the suspect edges (failed latest probe) of the first
 	// site that had any, with their trace entries.
@@ -958,7 +998,7 @@ func (l *Lookup) chooseFor(t *lookupTable, rt *lroute, reqHost, key string, hold
 				reject(apiv1.RejectHealthExpired, h.lastError)
 				continue
 			}
-			if sim.offline(e.NodeID, e.SiteID, rt.r.SiteID) {
+			if sim.offline(e.NodeID, e.SiteID, home) {
 				reject(apiv1.RejectHealthExpired, "simulated: the edge answers no status probes")
 				tc.Simulated = true
 				continue

@@ -27,6 +27,10 @@ type Inputs struct {
 	// Internal reports edges whose exposure is internal (card PD3); nil:
 	// every edge is public.
 	Internal func(nodeID string) bool
+	// Sites are the sites by ID (global zones, contract v44: names and
+	// locations delivered with the route). nil: global routes carry site
+	// IDs only.
+	Sites map[string]apiv1.Site
 }
 
 // Plan is what every node's snapshot gets from zone routing: lookups their
@@ -39,7 +43,9 @@ type Plan struct {
 
 // Build computes the plan. Routes whose service is missing are skipped;
 // edges without a usable DNS label, or whose host would equal a zone
-// hostname (a redirect loop) or another edge's host, are left out.
+// hostname (a redirect loop) or another edge's host, are left out. A
+// global zone (contract v44) lists the edges of every site it covers and
+// those sites with their locations.
 func Build(in Inputs) *Plan {
 	p := &Plan{lookup: map[string][]apiv1.NodeRoute{}, hosts: map[string]map[string][]string{},
 		lks: map[string]map[string]map[string]bool{}}
@@ -62,11 +68,15 @@ func Build(in Inputs) *Plan {
 			// edge of the service.
 			continue
 		}
+		global := z.Global()
 		nr := apiv1.NodeRoute{RouteID: z.ID, Revision: z.Revision, Hostname: z.Hostname, SiteID: z.SiteID,
 			FallbackSiteID: z.FallbackSiteID, Strategy: z.Strategy, ServiceID: sv.ID, ServiceRevision: sv.Revision,
 			PathPrefix: sv.PathPrefix, Listeners: slices.Clone(sv.Listeners), ShareID: sv.Origin.ShareID,
 			OriginPath: sv.Origin.Path, IndexDocument: sv.IndexDocument, PolicyTTLSeconds: sv.PolicyTTLSeconds,
 			Edges: []apiv1.RouteEdge{}, Proxy: proxy}
+		if global {
+			nr.Scope, nr.SiteID, nr.FallbackSiteID = apiv1.ZoneScopeGlobal, "", ""
+		}
 		if proxy {
 			nr.ShareID, nr.OriginPath = "", ""
 		}
@@ -92,11 +102,11 @@ func Build(in Inputs) *Plan {
 			if len(local)+len(fallback) >= apiv1.MaxRouteEdges {
 				break
 			}
-			inSite := n.SiteID == z.SiteID
-			inFallback := z.FallbackSiteID != "" && n.SiteID == z.FallbackSiteID
-			if n.SiteID == "" || (!inSite && !inFallback) {
+			if !z.InZone(n.SiteID) {
 				continue
 			}
+			// Global zones have no fallback: every site's edges are local.
+			inSite := global || n.SiteID == z.SiteID
 			esv, ok := sv, true
 			if in.Effective != nil {
 				esv, ok = in.Effective(sv, n.ID)
@@ -133,6 +143,9 @@ func Build(in Inputs) *Plan {
 			}
 		}
 		nr.Edges = append(local, fallback...)
+		if global {
+			nr.Sites = routeSites(in, nr.Edges, lookups, byID)
+		}
 		for _, l := range lookups {
 			if len(p.lookup[l]) < apiv1.MaxNodeRoutes {
 				p.lookup[l] = append(p.lookup[l], nr)
@@ -140,6 +153,38 @@ func Build(in Inputs) *Plan {
 		}
 	}
 	return p
+}
+
+// routeSites lists a global route's sites: those of its edges, then those
+// of its lookups (a lookup ranks the others from its own site when a
+// client has no location), in site ID order, with names and locations.
+func routeSites(in Inputs, edges []apiv1.RouteEdge, lookups []string, byID map[string]apiv1.NodeIdentity) []apiv1.RouteSite {
+	ids := map[string]bool{}
+	for _, e := range edges {
+		ids[e.SiteID] = true
+	}
+	for _, l := range lookups {
+		if s := byID[l].SiteID; s != "" {
+			ids[s] = true
+		}
+	}
+	out := make([]apiv1.RouteSite, 0, len(ids))
+	for id := range ids {
+		rs := apiv1.RouteSite{ID: id}
+		if s, ok := in.Sites[id]; ok {
+			s = s.WithLocation()
+			rs.Name, rs.Latitude, rs.Longitude = s.Name, s.Latitude, s.Longitude
+			if rs.Latitude == nil || rs.Longitude == nil {
+				rs.Latitude, rs.Longitude = nil, nil
+			}
+		}
+		out = append(out, rs)
+	}
+	slices.SortFunc(out, func(a, b apiv1.RouteSite) int { return strings.Compare(a.ID, b.ID) })
+	if len(out) > apiv1.MaxZoneSites {
+		out = out[:apiv1.MaxZoneSites]
+	}
+	return out
 }
 
 // edgeState is the controller's view of whether n serves (publish.Resolve

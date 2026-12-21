@@ -66,25 +66,34 @@ func (s RoutingStrategy) Valid() bool {
 	return false
 }
 
-// ZoneRoute routes one service's requests in one site
+// ZoneRoute routes one service's requests in one site, or globally to
+// the nearest site (scope global, contract v44; api/v1/geo.go)
 // (eridian.zone_route/v1, resource "zone").
 type ZoneRoute struct {
 	Schema    string `json:"schema"`
 	ID        string `json:"id"` // zone_...
 	ServiceID string `json:"service_id"`
-	SiteID    string `json:"site_id"`
+	// Scope is site (default; empty in records before v44) or global.
+	Scope ZoneScope `json:"scope,omitempty"`
+	// SiteID is the route's site (scope site); empty for global zones.
+	SiteID string `json:"site_id,omitempty"`
+	// SiteIDs restricts a global zone to these sites (empty: every site
+	// with an eligible edge). Scope site: empty.
+	SiteIDs []string `json:"site_ids,omitempty"`
 	// Hostname is the zone host name the lookups answer (DNS points it at
 	// them), e.g. sfo.cdn.mysite.com.
 	Hostname string `json:"hostname"`
 	// EdgeDomain is the parent domain of the edge host names clients are
 	// redirected to: <edge label>.<edge_domain>, e.g. cdn.mysite.com.
 	EdgeDomain string `json:"edge_domain"`
-	// LookupNodeIDs answer Hostname (lookup role, same site); two or more
-	// avoid a single point of failure.
+	// LookupNodeIDs answer Hostname (lookup role; same site for scope
+	// site, any site for global zones); two or more avoid a single point
+	// of failure.
 	LookupNodeIDs []string        `json:"lookup_node_ids"`
 	Strategy      RoutingStrategy `json:"strategy"`
 	// FallbackSiteID is the one other site used when no local edge can
-	// serve a request; empty: local only.
+	// serve a request; empty: local only. Global zones have none (every
+	// site is a fallback, nearest first).
 	FallbackSiteID string `json:"fallback_site_id,omitempty"`
 	// DNS: the controller keeps the zone's address records through a DNS
 	// provider (v41, zone_dns.go); nil: the operator manages DNS.
@@ -92,13 +101,46 @@ type ZoneRoute struct {
 	Revision uint64   `json:"revision"`
 }
 
+// Global reports whether z is a global zone.
+func (z *ZoneRoute) Global() bool { return z.Scope == ZoneScopeGlobal }
+
+// Normalize fills defaults of records stored before v44 (scope site).
+func (z *ZoneRoute) Normalize() {
+	if z.Scope == "" {
+		z.Scope = ZoneScopeSite
+	}
+}
+
+// InZone reports whether site belongs to z: its site or fallback site
+// (scope site), or any site, or one of SiteIDs (global).
+func (z *ZoneRoute) InZone(site string) bool {
+	if site == "" {
+		return false
+	}
+	if z.Global() {
+		return len(z.SiteIDs) == 0 || contains(z.SiteIDs, site)
+	}
+	return site == z.SiteID || (z.FallbackSiteID != "" && site == z.FallbackSiteID)
+}
+
+func contains(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
 // ZoneRouteRequest creates or replaces a zone route
 // (eridian.zone_route_request/v1). Host names are normalized to lowercase;
-// an empty strategy means least_utilization.
+// an empty strategy means least_utilization, an empty scope site.
 type ZoneRouteRequest struct {
 	Schema         string          `json:"schema"`
 	ServiceID      string          `json:"service_id"`
-	SiteID         string          `json:"site_id"`
+	Scope          ZoneScope       `json:"scope,omitempty"`
+	SiteID         string          `json:"site_id,omitempty"`
+	SiteIDs        []string        `json:"site_ids,omitempty"`
 	Hostname       string          `json:"hostname"`
 	EdgeDomain     string          `json:"edge_domain"`
 	LookupNodeIDs  []string        `json:"lookup_node_ids"`
@@ -110,10 +152,13 @@ type ZoneRouteRequest struct {
 
 // Route builds the normalized route for id at revision rev.
 func (r *ZoneRouteRequest) Route(id string, rev uint64) ZoneRoute {
-	z := ZoneRoute{Schema: SchemaZoneRoute, ID: id, ServiceID: r.ServiceID, SiteID: r.SiteID,
+	z := ZoneRoute{Schema: SchemaZoneRoute, ID: id, ServiceID: r.ServiceID, Scope: r.Scope, SiteID: r.SiteID,
 		Hostname: NormalizeDomain(r.Hostname), EdgeDomain: NormalizeDomain(r.EdgeDomain),
 		LookupNodeIDs: append([]string{}, r.LookupNodeIDs...), Strategy: r.Strategy,
 		FallbackSiteID: r.FallbackSiteID, Revision: rev}
+	if len(r.SiteIDs) > 0 {
+		z.SiteIDs = append([]string{}, r.SiteIDs...)
+	}
 	if r.DNS != nil {
 		d := *r.DNS
 		z.DNS = &d
@@ -121,6 +166,7 @@ func (r *ZoneRouteRequest) Route(id string, rev uint64) ZoneRoute {
 	if z.Strategy == "" {
 		z.Strategy = StrategyLeastUtilization
 	}
+	z.Normalize()
 	return z
 }
 
@@ -135,8 +181,26 @@ func (z *ZoneRoute) Validate() error {
 	if err := ValidateID(z.ServiceID, PrefixService); err != nil {
 		return err.(*Error).WithField("service_id")
 	}
-	if err := ValidateID(z.SiteID, PrefixSite); err != nil {
-		return err.(*Error).WithField("site_id")
+	if !z.Scope.Valid() {
+		return Errorf(CodeInvalidArgument, "scope must be site or global, got %q", z.Scope).WithField("scope")
+	}
+	if z.Global() {
+		if z.SiteID != "" {
+			return NewError(CodeInvalidArgument, "a global zone has no site; restrict it with site_ids").WithField("site_id")
+		}
+		if z.FallbackSiteID != "" {
+			return NewError(CodeInvalidArgument, "a global zone has no fallback site: every site is tried, nearest first").WithField("fallback_site_id")
+		}
+		if err := validateIDList(z.SiteIDs, PrefixSite, "site_ids", MaxZoneSites); err != nil {
+			return err
+		}
+	} else {
+		if err := ValidateID(z.SiteID, PrefixSite); err != nil {
+			return err.(*Error).WithField("site_id")
+		}
+		if len(z.SiteIDs) > 0 {
+			return NewError(CodeInvalidArgument, "site_ids is for global zones; a site zone has site_id").WithField("site_ids")
+		}
 	}
 	if err := ValidateDomain(z.Hostname); err != nil {
 		return err.(*Error).WithField("hostname")
@@ -229,11 +293,17 @@ type RouteEdge struct {
 
 // NodeRoute is a zone route as delivered to one of its lookup nodes in
 // ClusterSnapshot.routes, with the service binding and the candidate
-// edges of the route's site and fallback site.
+// edges of the route's site and fallback site (scope global: of every
+// site of the zone, with the sites' locations in Sites).
 type NodeRoute struct {
-	RouteID         string          `json:"route_id"`
-	Revision        uint64          `json:"revision"`
-	Hostname        string          `json:"hostname"`
+	RouteID  string `json:"route_id"`
+	Revision uint64 `json:"revision"`
+	Hostname string `json:"hostname"`
+	// Scope global (contract v44): SiteID and FallbackSiteID are empty and
+	// Sites lists the sites the lookup ranks by distance. Lookups before
+	// v44 refuse such routes, so lookups of a global zone must be v44.
+	Scope           ZoneScope       `json:"scope,omitempty"`
+	Sites           []RouteSite     `json:"sites,omitempty"`
 	SiteID          string          `json:"site_id"`
 	FallbackSiteID  string          `json:"fallback_site_id,omitempty"`
 	Strategy        RoutingStrategy `json:"strategy"`
@@ -272,12 +342,42 @@ func (r *NodeRoute) validate() error {
 	if err := ValidateDomain(r.Hostname); err != nil {
 		return err.(*Error).WithField("hostname")
 	}
-	if err := ValidateID(r.SiteID, PrefixSite); err != nil {
-		return err.(*Error).WithField("site_id")
-	}
-	if r.FallbackSiteID != "" {
-		if err := ValidateID(r.FallbackSiteID, PrefixSite); err != nil || r.FallbackSiteID == r.SiteID {
-			return NewError(CodeInvalidArgument, "invalid fallback site").WithField("fallback_site_id")
+	global := r.Scope == ZoneScopeGlobal
+	sites := map[string]bool{}
+	switch {
+	case !r.Scope.Valid():
+		return Errorf(CodeInvalidArgument, "unknown scope %q", r.Scope).WithField("scope")
+	case global:
+		if r.SiteID != "" || r.FallbackSiteID != "" {
+			return NewError(CodeInvalidArgument, "a global route has no site or fallback site").WithField("site_id")
+		}
+		if len(r.Sites) > MaxZoneSites {
+			return Errorf(CodeInvalidArgument, "at most %d sites", MaxZoneSites).WithField("sites")
+		}
+		for i, s := range r.Sites {
+			f := fmt.Sprintf("sites[%d]", i)
+			if err := ValidateID(s.ID, PrefixSite); err != nil || sites[s.ID] {
+				return NewError(CodeInvalidArgument, "invalid or duplicate site").WithField(f + ".id")
+			}
+			sites[s.ID] = true
+			if (s.Latitude == nil) != (s.Longitude == nil) || (s.Located() && !validCoord(*s.Latitude, *s.Longitude)) {
+				return NewError(CodeInvalidArgument, "invalid site location").WithField(f + ".latitude")
+			}
+			if !validText(s.Name, 256) {
+				return NewError(CodeInvalidArgument, "site name too long or not printable").WithField(f + ".name")
+			}
+		}
+	default:
+		if err := ValidateID(r.SiteID, PrefixSite); err != nil {
+			return err.(*Error).WithField("site_id")
+		}
+		if len(r.Sites) > 0 {
+			return NewError(CodeInvalidArgument, "sites are for global routes").WithField("sites")
+		}
+		if r.FallbackSiteID != "" {
+			if err := ValidateID(r.FallbackSiteID, PrefixSite); err != nil || r.FallbackSiteID == r.SiteID {
+				return NewError(CodeInvalidArgument, "invalid fallback site").WithField("fallback_site_id")
+			}
 		}
 	}
 	if !r.Strategy.Valid() {
@@ -316,7 +416,10 @@ func (r *NodeRoute) validate() error {
 			return NewError(CodeInvalidArgument, "invalid or duplicate node").WithField(f + ".node_id")
 		}
 		seen[e.NodeID] = true
-		if e.SiteID != r.SiteID && (r.FallbackSiteID == "" || e.SiteID != r.FallbackSiteID) {
+		if global && !sites[e.SiteID] {
+			return NewError(CodeInvalidArgument, "edge is outside the route's sites").WithField(f + ".site_id")
+		}
+		if !global && e.SiteID != r.SiteID && (r.FallbackSiteID == "" || e.SiteID != r.FallbackSiteID) {
 			return NewError(CodeInvalidArgument, "edge is outside the route's site and fallback site").WithField(f + ".site_id")
 		}
 		if err := ValidateDomain(e.Host); err != nil || e.Host == r.Hostname {

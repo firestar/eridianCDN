@@ -46,6 +46,10 @@ type traceClaims struct {
 	// Client is the network the traced request's client is treated as
 	// (card PD3 gap: "public" or "internal"; empty: by address).
 	Client apiv1.ClientNetwork `json:"cn,omitempty"`
+	// Geo stands in for the client of a global zone (contract v44): an
+	// address to locate or coordinates. Its IP also classifies the
+	// client's network unless Client is set.
+	Geo *geoClaims `json:"g,omitempty"`
 }
 
 // simClaims fail edges for one traced request: Offline edges answer no
@@ -144,6 +148,8 @@ type traceRec struct {
 	// client overrides the client's network (card PD3 gap; empty: by
 	// the request's address).
 	client apiv1.ClientNetwork
+	// geo stands in for the client's address or location (contract v44).
+	geo *geoClaims
 }
 
 // publicClient reports whether r's client is treated as on a public
@@ -154,7 +160,7 @@ func (tr *traceRec) publicClient(r *http.Request) bool {
 	if tr != nil && tr.client.Valid() {
 		want = tr.client
 	}
-	cn := apiv1.ClientNetworkOf(want, r.RemoteAddr)
+	cn := apiv1.ClientNetworkOf(want, tr.clientAddr(r))
 	if tr != nil {
 		tr.t.ClientNetwork = cn
 	}

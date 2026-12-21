@@ -193,6 +193,9 @@ type RouteTrace struct {
 	// (public or internal; card PD3 gap, contract v41). A lookup that
 	// predates client_network claims leaves it empty.
 	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
+	// Geo is a global zone's site decision (contract v44): the client's
+	// location, the candidate sites by distance and why.
+	Geo *GeoTrace `json:"geo,omitempty"`
 }
 
 // Route file listings (card 29): the console offers the files a zone can
@@ -343,6 +346,15 @@ type RouteTestRequest struct {
 	// public client is never sent to internal-only edges. Empty: as the
 	// controller itself, which usually connects from the private network.
 	ClientNetwork ClientNetwork `json:"client_network,omitempty"`
+	// ClientIP tests a global zone as a client at this address would get
+	// it (contract v44): the lookup locates it in its geolocation
+	// database. A public address also makes the client public unless
+	// client_network says otherwise.
+	ClientIP string `json:"client_ip,omitempty"`
+	// ClientLocation tests a global zone from these coordinates instead
+	// (e.g. Frankfurt 50.11, 8.68). At most one of client_ip and
+	// client_location.
+	ClientLocation *ClientLocation `json:"client_location,omitempty"`
 }
 
 // SimScenario is a failure a route test simulates.
@@ -461,6 +473,15 @@ func (r *RouteTestRequest) Validate() error {
 	}
 	if !r.ClientNetwork.Valid() {
 		return Errorf(CodeInvalidArgument, "client_network must be public or internal, got %q", r.ClientNetwork).WithField("client_network")
+	}
+	if err := validateClientIP(r.ClientIP); err != nil {
+		return err
+	}
+	if err := r.ClientLocation.validate(); err != nil {
+		return err
+	}
+	if r.ClientIP != "" && r.ClientLocation != nil {
+		return NewError(CodeInvalidArgument, "give client_ip or client_location, not both").WithField("client_location")
 	}
 	return r.Simulate.validate()
 }

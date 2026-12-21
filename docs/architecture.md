@@ -1981,6 +1981,88 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
 - Bounds: TTL changes apply on the next write of a set (equal values are
   not rewritten); records are compared as value sets only.
 
+## Global zones and nearest-site routing (v44, `internal/routing/geo.go`, `internal/geoip`)
+
+IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0.
+
+- Contract: `ZoneRoute.scope` is `site` (default; records before v44 have
+  no scope and are read as site, `ZoneRoute.Normalize`) or `global`. A
+  global zone has no `site_id` and no `fallback_site_id`; optional
+  `site_ids` restricts it, otherwise it covers every site with an eligible
+  edge. Its lookups may be in any site. One global zone per service (site
+  zones of the same service stay allowed); hostname/prefix uniqueness is
+  as before.
+- Delivery: `routing.Build` lists the edges of every covered site
+  (`MaxRouteEdges` overall) and `NodeRoute.sites` (`RouteSite`: ID, name,
+  latitude/longitude from the site override, else the built-in table by
+  name) for the edges' and the lookups' sites. `NodeRoute.scope=global`,
+  `site_id` empty. Lookups before v44 refuse such snapshots, so upgrade
+  lookups before assigning them to a global zone.
+- Selection (`Lookup.siteOrder` + `chooseFor`): the lookup locates the
+  client address (`GeoLocator`, `geoip.Node`) and orders the route's sites
+  by great-circle distance (haversine, km); sites without a location come
+  last, ties by ID. Each site is then tried exactly like a site zone's own
+  site (delivery active, not maintenance, health, replica index, PD3
+  internal-only vs public client, fail fast), and the route's strategy
+  picks inside the first site with an eligible edge. Unknown location
+  (private address, not in the database, no database loaded): the
+  lookup's own site first, then the sites nearest to it. The 307 carries
+  `X-Eridian-Site: <site name>`. Simulations apply: `site_unavailable`
+  fails the nearest site, combined `down_site_ids` any site.
+- Traces: `RouteTrace.geo` (`GeoTrace`): reason `nearest_to_client` or
+  `lookup_site` with a detail, client location (source `ip` with
+  country/city/lat/long, or `request`), every site with its distance in
+  the order tried, the selected site and the database version.
+  Candidates of sites after the selected one are listed as
+  `fallback_not_needed`. Untraced redirects are counted per site
+  (`Lookup.GeoDecisions`, in memory).
+- Route tests: `RouteTestRequest.client_ip` (located by the lookup; also
+  classifies the client network unless `client_network` is set) or
+  `client_location` {latitude, longitude}, signed into the trace token
+  (claim `g`). A lookup that returns no `geo` for a global zone is
+  reported as not supporting it.
+- Database on the controller (`geoip.Controller`, service
+  `controller.geoip`): settings `geoip.enabled` (default on),
+  `geoip.url_template` (default DB-IP City Lite,
+  `https://download.db-ip.com/free/dbip-city-lite-{year}-{month}.mmdb.gz`;
+  the previous month is tried when the current one is not published),
+  `geoip.refresh_interval` (default 168h). Downloads only while a global
+  zone exists, through the standard HTTP proxy environment like the
+  controller's other downloads. The file is gunzipped while hashed into
+  `<data_dir>/controller/geoip/download-*.tmp`, opened and checked (MMDB,
+  City type) and renamed to `<sha256>.mmdb`; a failed or bad download
+  keeps the last good copy (the current and previous files are kept). The
+  record is resource `geoip/current` (`GeoIPRecord`). Backups do not
+  include the file: after a restore it is downloaded again.
+- Database on lookups: snapshots of lookups with a global route carry
+  only `ClusterSnapshot.geoip` {sha256, size, version}. `geoip.Node`
+  (service `lookup.geoip`) fetches `GET /node/v1/geoip/{sha256}` over the
+  agent's control transport (node- or controller-dialed, so a private
+  controller works), resuming `<sha>.mmdb.part` with Range, verifies size
+  and digest, renames, opens and swaps under a lock; the node listener
+  serves only the digest the node's current snapshot names. Failures back
+  off (30 s doubling to 30 min) and keep the previous database.
+- Reader (`internal/geoip/mmdb.go`): a minimal pure-Go MaxMind DB reader
+  (record sizes 24/28/32, IPv4 and IPv6 trees, pointers, maps, arrays,
+  strings, doubles, floats, unsigned/signed ints) decoding only country
+  ISO code, English city name and latitude/longitude. No new module
+  dependency (the build stays pure Go). The file is `mmap`ed read-only
+  (`MADV_RANDOM`) on unix: about 130 MB of reclaimable page cache, not
+  heap, so lookups on 0.5 GiB servers stay within memory; a lookup touches
+  a few tree nodes and one record. Non-unix builds read the file into
+  memory. A corrupt file fails `Open` or yields "not found", never a panic.
+- Status and ops: `GET /api/v1/geoip` (cluster.read, `eridian.geoip_status/v1`:
+  state ok/missing/stale/disabled/not_needed, version, digest, size,
+  source, build/download/check times, error, age, next check,
+  attribution), `POST /api/v1/geoip/refresh` (cluster.edit, 202, runs in
+  the background). Alerts (source `geoip`): `geoip_missing` while needed
+  and none is held, `geoip_stale` when older than 60 days (build time,
+  else download time). MCP `eridian_geoip`, `eridian_geoip_refresh`.
+- Managed DNS: a global zone's hostname gets every lookup's public
+  address (any site); edge host records cover every edge of its sites.
+- Certificates: nothing new. The 1.1.4 colocated handoff (edge listeners
+  hand zone hostnames to the node's lookup) is scope-agnostic and covers
+  the global hostname on 443.
 ## Publishing and route tests (console Delivery)
 
 - Console `web/src/delivery/*`: `/delivery#services` publishes a share

@@ -29,10 +29,13 @@ type ZoneIn struct {
 type ZoneSaveIn struct {
 	ZoneID           string     `json:"zone_id,omitempty" jsonschema:"edit this route (zone_...); omit to create one"`
 	ServiceID        string     `json:"service_id,omitempty" jsonschema:"service routed (svc_...); required to create"`
-	SiteID           string     `json:"site_id,omitempty" jsonschema:"site whose lookups answer (site_...); required to create"`
+	Scope            string     `json:"scope,omitempty" jsonschema:"site (default: lookups of one site route to its edges, one fallback site) or global (lookups in any site send each client to the nearest site with an eligible edge, by IP geolocation)"`
+	SiteID           string     `json:"site_id,omitempty" jsonschema:"site whose lookups answer (site_...); required to create a site zone, not for global zones"`
+	SiteIDs          []string   `json:"site_ids,omitempty" jsonschema:"global zones: only these sites (site_...); default every site with an eligible edge"`
+	ClearSiteIDs     bool       `json:"clear_site_ids,omitempty" jsonschema:"global zones: serve every site again"`
 	Hostname         string     `json:"hostname,omitempty" jsonschema:"zone host name the lookups answer, e.g. sfo.cdn.example.com (DNS changes only with dns)"`
 	EdgeDomain       string     `json:"edge_domain,omitempty" jsonschema:"parent domain of edge host names clients are redirected to"`
-	LookupNodeIDs    []string   `json:"lookup_node_ids,omitempty" jsonschema:"lookup nodes of the site answering the host name (two or more avoid a single point of failure)"`
+	LookupNodeIDs    []string   `json:"lookup_node_ids,omitempty" jsonschema:"lookup nodes answering the host name: of the site (site zones) or of any site (global zones); two or more avoid a single point of failure"`
 	Strategy         string     `json:"strategy,omitempty"`
 	FallbackSiteID   string     `json:"fallback_site_id,omitempty" jsonschema:"one other site used when no local edge can serve"`
 	ClearFallback    bool       `json:"clear_fallback,omitempty" jsonschema:"remove the fallback site"`
@@ -66,16 +69,20 @@ type ZoneDeleteIn struct {
 
 // RouteTestIn tests one URL of a zone.
 type RouteTestIn struct {
-	ZoneID        string   `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
-	Path          string   `json:"path" jsonschema:"request path with optional query, e.g. /share/test/file.jpg?v=2"`
-	Method        string   `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
-	LookupNodeID  string   `json:"lookup_node_id,omitempty" jsonschema:"ask this lookup of the zone (default: the first with a listener)"`
-	TraceOnly     bool     `json:"trace_only,omitempty" jsonschema:"ask the lookup only; do not follow the redirect to the edge"`
-	ClientNetwork string   `json:"client_network,omitempty" jsonschema:"test as a client on this network: public (never sent to internal-only edges; such edges are rejected as internal_only) or internal; default: as the controller, usually internal"`
-	Simulate      string   `json:"simulate,omitempty" jsonschema:"answer as if this failure happened (only this traced request is affected); combined: the failures named in down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids at once"`
-	SimNodeIDs    []string `json:"simulate_node_ids,omitempty" jsonschema:"nodes the simulated failure applies to (default: the normal choice; not with combined)"`
+	ZoneID        string `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
+	Path          string `json:"path" jsonschema:"request path with optional query, e.g. /share/test/file.jpg?v=2"`
+	Method        string `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
+	LookupNodeID  string `json:"lookup_node_id,omitempty" jsonschema:"ask this lookup of the zone (default: the first with a listener)"`
+	TraceOnly     bool   `json:"trace_only,omitempty" jsonschema:"ask the lookup only; do not follow the redirect to the edge"`
+	ClientNetwork string `json:"client_network,omitempty" jsonschema:"test as a client on this network: public (never sent to internal-only edges; such edges are rejected as internal_only) or internal; default: as the controller, usually internal"`
+	Simulate      string `json:"simulate,omitempty" jsonschema:"answer as if this failure happened (only this traced request is affected); combined: the failures named in down_site_ids, offline_edge_ids, stale_edge_ids and offline_lookup_ids at once"`
+	// Global zones (contract v44): a stand-in client.
+	ClientIP        string   `json:"client_ip,omitempty" jsonschema:"global zones: test as a client at this IP address (located in the lookup's geolocation database)"`
+	ClientLatitude  *float64 `json:"client_latitude,omitempty" jsonschema:"global zones: test as a client at this latitude (with client_longitude), e.g. Frankfurt 50.11"`
+	ClientLongitude *float64 `json:"client_longitude,omitempty" jsonschema:"global zones: test as a client at this longitude (with client_latitude), e.g. Frankfurt 8.68"`
+	SimNodeIDs      []string `json:"simulate_node_ids,omitempty" jsonschema:"nodes the simulated failure applies to (default: the normal choice; not with combined)"`
 	// Combined failure sets (simulate=combined, implied when any is set).
-	DownSiteIDs      []string `json:"down_site_ids,omitempty" jsonschema:"combined: sites whose every edge is offline (site_...); only the zone's site and its fallback site matter"`
+	DownSiteIDs      []string `json:"down_site_ids,omitempty" jsonschema:"combined: sites whose every edge is offline (site_...); only the sites the zone consults matter (its site and fallback site, or a global zone's sites)"`
 	OfflineEdgeIDs   []string `json:"offline_edge_ids,omitempty" jsonschema:"combined: edges that answer no status probes (node_...)"`
 	StaleEdgeIDs     []string `json:"stale_edge_ids,omitempty" jsonschema:"combined: edges whose replica index has expired (node_...)"`
 	OfflineLookupIDs []string `json:"offline_lookup_ids,omitempty" jsonschema:"combined: lookups of the zone that do not answer, so another is asked (node_...)"`
@@ -193,8 +200,9 @@ func (m *module) zones(r *mcpserver.Registry) {
 			"Eridian keeps the A/AAAA records of the host name and edge hosts through that DNS provider, otherwise DNS is not changed) " +
 			"or change one (clear_dns stops DNS management and deletes the records Eridian wrote). Changing a live route is disruptive: " +
 			"without confirm it returns the field changes and a confirmation code; call again with confirm=<code> after the user approved " +
-			"(so does creating with dns.adopt=true, which replaces existing records).",
-		Schema: schemas(confirmSchema, enumOf("strategy", strategies...))}, m.zoneSave)
+			"(so does creating with dns.adopt=true, which replaces existing records). scope global (contract v44) creates a global zone: " +
+			"no site_id, lookups in any site, each client sent to the nearest site with an eligible edge (site_ids restricts the sites).",
+		Schema: schemas(confirmSchema, enumOf("strategy", strategies...), enumOf("scope", string(apiv1.ZoneScopeSite), string(apiv1.ZoneScopeGlobal)))}, m.zoneSave)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_delete", Title: "Delete a zone route", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Delete a zone route: its lookups stop answering the host name. Returns the impact and a confirmation code; " +
@@ -204,7 +212,9 @@ func (m *module) zones(r *mcpserver.Registry) {
 		Description: "Send a real request for one URL of a zone to one of its lookups and follow the redirect to the chosen edge: outcome " +
 			"(served, rejected, edge_failed, lookup_unreachable), both hops with status, headers and body digest, and the lookup's trace " +
 			"(candidates, why each was rejected, the selected edge). simulate answers as if edges or lookups had failed without touching production; " +
-			"combined (implied by down_site_ids, offline_edge_ids, stale_edge_ids or offline_lookup_ids) applies several failures at once.",
+			"combined (implied by down_site_ids, offline_edge_ids, stale_edge_ids or offline_lookup_ids) applies several failures at once. " +
+			"Global zones: client_ip or client_latitude/client_longitude test as a client there (trace.geo shows the client location, the " +
+			"sites by distance and why the site was chosen); site_unavailable fails the nearest site.",
 		Schema: schemas(enumOf("method", http.MethodGet, http.MethodHead), enumOf("simulate", string(apiv1.SimEdgeOffline),
 			string(apiv1.SimEdgeStale), string(apiv1.SimSiteUnavailable), string(apiv1.SimLookupOffline), string(apiv1.SimCombined)),
 			enumOf("client_network", clientNetworks...))},
@@ -213,7 +223,13 @@ func (m *module) zones(r *mcpserver.Registry) {
 				return apiv1.RouteTest{}, err
 			}
 			req := apiv1.RouteTestRequest{Schema: apiv1.SchemaRouteTestRequest, Path: in.Path, Method: in.Method,
-				LookupNodeID: in.LookupNodeID, TraceOnly: in.TraceOnly, ClientNetwork: apiv1.ClientNetwork(in.ClientNetwork)}
+				LookupNodeID: in.LookupNodeID, TraceOnly: in.TraceOnly, ClientNetwork: apiv1.ClientNetwork(in.ClientNetwork), ClientIP: in.ClientIP}
+			switch {
+			case in.ClientLatitude != nil && in.ClientLongitude != nil:
+				req.ClientLocation = &apiv1.ClientLocation{Latitude: *in.ClientLatitude, Longitude: *in.ClientLongitude}
+			case in.ClientLatitude != nil || in.ClientLongitude != nil:
+				return apiv1.RouteTest{}, apiv1.NewError(apiv1.CodeInvalidArgument, "give client_latitude and client_longitude together").WithField("client_latitude")
+			}
 			sim, err := in.simulation()
 			if err != nil {
 				return apiv1.RouteTest{}, err
@@ -280,6 +296,7 @@ func (m *module) zones(r *mcpserver.Registry) {
 			return res, err
 		})
 	m.zoneDNS(r)
+	m.geoip(r)
 }
 
 // ZoneFilesIn lists a directory of a zone (card W4).
@@ -290,8 +307,9 @@ type ZoneFilesIn struct {
 }
 
 func zoneRequest(z apiv1.ZoneRoute) apiv1.ZoneRouteRequest {
-	req := apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: z.ServiceID, SiteID: z.SiteID, Hostname: z.Hostname,
-		EdgeDomain: z.EdgeDomain, LookupNodeIDs: z.LookupNodeIDs, Strategy: z.Strategy, FallbackSiteID: z.FallbackSiteID}
+	req := apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: z.ServiceID, Scope: z.Scope, SiteID: z.SiteID,
+		SiteIDs: z.SiteIDs, Hostname: z.Hostname, EdgeDomain: z.EdgeDomain, LookupNodeIDs: z.LookupNodeIDs, Strategy: z.Strategy,
+		FallbackSiteID: z.FallbackSiteID}
 	if z.DNS != nil {
 		d := *z.DNS
 		req.DNS = &d
@@ -328,7 +346,9 @@ func zoneChanges(cur, next apiv1.ZoneRoute) []FieldChange {
 		}
 	}
 	add("service_id", cur.ServiceID, next.ServiceID, cur.ServiceID == next.ServiceID)
-	add("site_id", cur.SiteID, next.SiteID, cur.SiteID == next.SiteID)
+	add("service_id", cur.ServiceID, next.ServiceID, cur.ServiceID == next.ServiceID)
+	add("scope", string(cur.Scope), string(next.Scope), cur.Scope == next.Scope)
+	add("site_ids", cur.SiteIDs, next.SiteIDs, slices.Equal(cur.SiteIDs, next.SiteIDs))
 	add("hostname", cur.Hostname, next.Hostname, cur.Hostname == next.Hostname)
 	add("edge_domain", cur.EdgeDomain, next.EdgeDomain, cur.EdgeDomain == next.EdgeDomain)
 	add("lookup_node_ids", cur.LookupNodeIDs, next.LookupNodeIDs, slices.Equal(cur.LookupNodeIDs, next.LookupNodeIDs))
@@ -356,13 +376,17 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	if in.DNS != nil && in.ClearDNS {
 		return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "set dns or clear_dns, not both").WithField("clear_dns")
 	}
+	if len(in.SiteIDs) > 0 && in.ClearSiteIDs {
+		return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "set site_ids or clear_site_ids, not both").WithField("clear_site_ids")
+	}
 	if in.ZoneID == "" {
 		adopt := in.DNS != nil && in.DNS.Adopt != nil && *in.DNS.Adopt
 		if in.ExpectedRevision != 0 || (in.Confirm != "" && !adopt) {
 			return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "expected_revision and confirm apply when changing a route (zone_id)").WithField("zone_id")
 		}
-		req := apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: in.ServiceID, SiteID: in.SiteID, Hostname: in.Hostname,
-			EdgeDomain: in.EdgeDomain, LookupNodeIDs: in.LookupNodeIDs, Strategy: apiv1.RoutingStrategy(in.Strategy), FallbackSiteID: in.FallbackSiteID}
+		req := apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: in.ServiceID, Scope: apiv1.ZoneScope(in.Scope),
+			SiteID: in.SiteID, SiteIDs: in.SiteIDs, Hostname: in.Hostname, EdgeDomain: in.EdgeDomain, LookupNodeIDs: in.LookupNodeIDs,
+			Strategy: apiv1.RoutingStrategy(in.Strategy), FallbackSiteID: in.FallbackSiteID}
 		if in.DNS != nil {
 			req.DNS = in.DNS.apply(nil)
 		}
@@ -370,8 +394,17 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 			return out{}, err
 		}
 		next := req.Route("", 0)
+		answer := " answer " + next.Hostname + " and redirect to edges under "
+		if next.Global() {
+			sites := "every site with an eligible edge"
+			if len(next.SiteIDs) > 0 {
+				sites = "sites " + strings.Join(next.SiteIDs, ", ")
+			}
+			answer = " answer " + next.Hostname + " globally: each client goes to the nearest of " + sites +
+				" (IP geolocation; the controller downloads DB-IP City Lite) and to edges under "
+		}
 		imp := Impact{Action: "create zone route " + next.Hostname + " for service " + next.ServiceID,
-			Summary: []string{"lookups " + strings.Join(next.LookupNodeIDs, ", ") + " answer " + next.Hostname + " and redirect to edges under " +
+			Summary: []string{"lookups " + strings.Join(next.LookupNodeIDs, ", ") + answer +
 				next.EdgeDomain + " (" + string(next.Strategy) + ")", dnsSummary(next)}}
 		if adopt {
 			// Taking over records someone else wrote needs approval.
@@ -398,6 +431,7 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	if err := expect(apiv1.ResourceZone, cur.ID, in.ExpectedRevision, cur.Revision); err != nil {
 		return out{}, err
 	}
+	cur.Normalize()
 	req := zoneRequest(cur)
 	setIf := func(dst *string, v string) {
 		if v != "" {
@@ -409,6 +443,21 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	setIf(&req.Hostname, in.Hostname)
 	setIf(&req.EdgeDomain, in.EdgeDomain)
 	setIf(&req.FallbackSiteID, in.FallbackSiteID)
+	if in.Scope != "" && apiv1.ZoneScope(in.Scope) != cur.Scope {
+		req.Scope = apiv1.ZoneScope(in.Scope)
+		// Switching scope drops the other kind's sites.
+		if req.Scope == apiv1.ZoneScopeGlobal {
+			req.SiteID, req.FallbackSiteID = in.SiteID, in.FallbackSiteID
+		} else {
+			req.SiteIDs = nil
+		}
+	}
+	if in.SiteIDs != nil {
+		req.SiteIDs = in.SiteIDs
+	}
+	if in.ClearSiteIDs {
+		req.SiteIDs = nil
+	}
 	if in.LookupNodeIDs != nil {
 		req.LookupNodeIDs = in.LookupNodeIDs
 	}
@@ -444,6 +493,9 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	}
 	if next.ServiceID != cur.ServiceID {
 		imp.Warnings = append(imp.Warnings, "the host name starts routing a different service")
+	}
+	if next.Scope != cur.Scope {
+		imp.Warnings = append(imp.Warnings, "the zone changes from "+string(cur.Scope)+" to "+string(next.Scope)+" routing at once")
 	}
 	switch {
 	case cur.DNS != nil && next.DNS == nil:

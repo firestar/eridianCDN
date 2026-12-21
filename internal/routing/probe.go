@@ -70,6 +70,8 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 	}
 	lookupID := pickLookup(z, nodes, req.LookupNodeID, nil)
 	sim := req.Simulate
+	// Global zones (contract v44): a stand-in client address or location.
+	geo := geoClaimsOf(req)
 	var claims *simClaims
 	hc := s.testClient()
 	if sim != nil {
@@ -102,7 +104,7 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 		default:
 			// The edge the lookup chooses without the simulation (baseline)
 			// is the default edge to fail.
-			if base, _, _ := s.askLookup(ctx, hc, signer, nodes[lookupID], z, u, nil, req.ClientNetwork); base != nil {
+			if base, _, _ := s.askLookup(ctx, hc, signer, nodes[lookupID], z, u, nil, req.ClientNetwork, geo); base != nil {
 				out.BaselineNodeID = base.SelectedNodeID
 			}
 			if len(res.NodeIDs) == 0 && sim.Scenario != apiv1.SimSiteUnavailable {
@@ -129,7 +131,7 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 		out.Outcome = apiv1.RouteTestLookupUnreachable
 		return out, nil
 	}
-	trace, res, err := s.askLookup(ctx, hc, signer, ln, z, u, claims, req.ClientNetwork)
+	trace, res, err := s.askLookup(ctx, hc, signer, ln, z, u, claims, req.ClientNetwork, geo)
 	out.Lookup.ElapsedMS = res.elapsed
 	if err != nil {
 		if ae, ok := err.(*apiv1.Error); ok {
@@ -162,6 +164,10 @@ func (s *Service) TestRoute(ctx context.Context, id string, req apiv1.RouteTestR
 				"lookup %s does not support a client network; upgrade it or test without one", ln.Name).WithField("client_network")
 		}
 		out.ClientNetwork = trace.ClientNetwork
+		if geo != nil && z.Global() && trace.Geo == nil {
+			return apiv1.RouteTest{}, apiv1.Errorf(apiv1.CodeFailedPrecondition,
+				"lookup %s does not route global zones by location; upgrade it or test without client_ip/client_location", ln.Name).WithField("client_ip")
+		}
 	}
 	if res.status != http.StatusTemporaryRedirect {
 		out.Outcome = apiv1.RouteTestRejected
@@ -289,13 +295,13 @@ type lookupAnswer struct {
 // simulation; cn: the client's network, empty: by the controller's
 // address). The lookup is always asked with GET: its answer does not
 // depend on the method, and a HEAD answer could not carry the trace.
-func (s *Service) askLookup(ctx context.Context, hc *http.Client, signer crypto.Signer, ln apiv1.NodeIdentity, z apiv1.ZoneRoute, u *url.URL, claims *simClaims, cn apiv1.ClientNetwork) (*apiv1.RouteTrace, lookupAnswer, error) {
+func (s *Service) askLookup(ctx context.Context, hc *http.Client, signer crypto.Signer, ln apiv1.NodeIdentity, z apiv1.ZoneRoute, u *url.URL, claims *simClaims, cn apiv1.ClientNetwork, geo *geoClaims) (*apiv1.RouteTrace, lookupAnswer, error) {
 	var a lookupAnswer
 	addr := s.listener(ln, apiv1.NodeListenerLookupHTTP)
 	if addr == "" {
 		return nil, a, errors.New("the lookup has not reported a lookup listener address")
 	}
-	tok, err := signClaims(signer, traceClaims{Host: z.Hostname, URI: u.RequestURI(), Sim: claims, Client: cn}, s.now())
+	tok, err := signClaims(signer, traceClaims{Host: z.Hostname, URI: u.RequestURI(), Sim: claims, Client: cn, Geo: geo}, s.now())
 	if err != nil {
 		return nil, a, apiv1.Wrap(apiv1.CodeInternal, err, "sign trace token")
 	}
@@ -311,6 +317,19 @@ func (s *Service) askLookup(ctx context.Context, hc *http.Client, signer crypto.
 	}
 	a.preview = preview(res.Header, body)
 	return nil, a, nil
+}
+
+// geoClaimsOf is a route test's stand-in client for global zones
+// (contract v44; nil: none).
+func geoClaimsOf(req apiv1.RouteTestRequest) *geoClaims {
+	switch {
+	case req.ClientLocation != nil:
+		lat, lon := req.ClientLocation.Latitude, req.ClientLocation.Longitude
+		return &geoClaims{Lat: &lat, Lon: &lon}
+	case req.ClientIP != "":
+		return &geoClaims{IP: req.ClientIP}
+	}
+	return nil
 }
 
 // ListFiles lists the entries directly below dir (a request path ending in

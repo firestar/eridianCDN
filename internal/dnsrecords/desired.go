@@ -174,8 +174,11 @@ func desired(st state) []want {
 			switch {
 			case n.SiteID == "" || !eligible(n) || !slices.Contains(n.Roles, apiv1.RoleEdge):
 				continue
-			case n.SiteID == z.SiteID:
-			case z.FallbackSiteID != "" && n.SiteID == z.FallbackSiteID:
+			// A global zone (contract v44): every edge of its sites; its
+			// hostname gets every lookup's address (any site) above.
+			case z.Global() && z.InZone(n.SiteID):
+			case !z.Global() && n.SiteID == z.SiteID:
+			case !z.Global() && z.FallbackSiteID != "" && n.SiteID == z.FallbackSiteID:
 				role = apiv1.ZoneDNSRoleFallbackEdge
 			default:
 				continue

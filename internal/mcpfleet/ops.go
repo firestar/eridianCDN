@@ -120,7 +120,7 @@ func (m *module) operations(r *mcpserver.Registry) {
 		Schema: func(in *jsonschema.Schema) {
 			mcpserver.PageSchema(in)
 			enum(in, "state", apiv1.AlertOpen, apiv1.AlertResolved)
-			enum(in, "source", apiv1.AlertSourceHeartbeat, apiv1.AlertSourceRule, apiv1.AlertSourceZoneDNS)
+			enum(in, "source", apiv1.AlertSourceHeartbeat, apiv1.AlertSourceRule, apiv1.AlertSourceZoneDNS, apiv1.AlertSourceGeoIP)
 			maxLen(in, 64, "node_id", "rule_id")
 		},
 	}, alertList)

@@ -21,7 +21,7 @@ Source: `internal/mcpguide/tools.go` (module `mcpguide.Tools`),
 `eridian mcp stdio` (`internal/cli/mcp.go`) and the controller's `/mcp`
 (`internal/roles/controller/controller.go` → `mcpremote.Options.Modules`)
 both call `mcpmodules.All()`. The guide is last because it writes a page for
-every tool registered before it. 111 tools in total; anonymous tools
+every tool registered before113. 111 tools in total; anonymous tools
 (core and guide) work without a valid credential.
 
 ## `eridian_help`

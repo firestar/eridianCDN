@@ -27,13 +27,15 @@ test seam.
 | `eridian_delivery_purge` | service.edit | `POST /services/{id}/purges?dry_run=1` (preview), `POST /services/{id}/purges` | yes |
 | `eridian_delivery_drift_reconcile` | service.edit | `GET /services/{id}/drift` (preview), `POST /services/{id}/drift/reconcile` (card W4: redelivers to drifted nodes; the code binds revision + drifted set) | yes (not disruptive) |
 | `eridian_zones`, `eridian_zone` | cluster.read | `GET /api/v1/zones[/{id}]` | — |
-| `eridian_zone_save` | cluster.edit | `POST /zones` (create) / `PUT /zones/{id}` (If-Match); `dns` (provider_id, ttl, adopt, families) / `clear_dns` for managed DNS records (v41) | update only |
+| `eridian_zone_save` | cluster.edit | `POST /zones` (create) / `PUT /zones/{id}` (If-Match); `dns` (provider_id, ttl, adopt, families) / `clear_dns` for managed DNS records (v41); `scope` `global` with optional `site_ids` / `clear_site_ids` for global zones (v44: no `site_id`, lookups in any site, nearest site per client) | update only |
 | `eridian_zone_delete` | cluster.edit | `DELETE /zones/{id}` (If-Match) | yes |
-| `eridian_zone_test` | cluster.read | `POST /zones/{id}/test` (real lookup + edge requests, optional simulation incl. `combined`) | — |
+| `eridian_zone_test` | cluster.read | `POST /zones/{id}/test` (real lookup + edge requests, optional simulation incl. `combined`; global zones: `client_ip` or `client_latitude`+`client_longitude`, trace `geo` with the client location, sites by distance and reason) | — |
 | `eridian_zone_route_preview` | cluster.read | `POST /zones/{id}/route-preview` (eridian.route_preview_request/v1 → eridian.route_preview/v1; lookup computes on a private copy, no edge request) | — |
 | `eridian_zone_files` | cluster.read | `GET /zones/{id}/files?dir=&lookup_node_id=` (card W4; one lookup's replica index, live) | — |
 | `eridian_zone_dns` | cluster.read | `GET /zones/{id}/dns` (eridian.zone_dns_status/v1: records, states, counts) | — |
 | `eridian_zone_dns_change` | cluster.edit | `POST /zones/{id}/dns/sync` (action `sync`), `POST /zones/{id}/dns/adopt` (action `adopt`, eridian.zone_dns_adopt/v1) | adopt only |
+| `eridian_geoip` | cluster.read | `GET /geoip` (eridian.geoip_status/v1: state, version, digest, age, last error, next check; "IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0") | — |
+| `eridian_geoip_refresh` | cluster.edit | `POST /geoip/refresh` (eridian.geoip_refresh/v1 → 202; background download, last good copy kept) | no (applies at once) |
 | `eridian_customers`, `eridian_customer` | customer.read | `GET /customers[/{id}]`, `/usage?period=` | — |
 | `eridian_customer_create` | customer.manage | `POST /customers` (infrastructure scope) | no |
 | `eridian_customer_update` | customer.edit | `PUT /customers/{id}` (If-Match) | when removing claims/links, tightening quota or switching to suspend |

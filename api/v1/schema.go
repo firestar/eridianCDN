@@ -157,7 +157,8 @@ var Schemas = []string{
 	SchemaAgentSettings, SchemaGroupAgentSettings, SchemaNodeAgentSettings, SchemaAgentSettingsList, SchemaAgentSettingsValidation,
 	SchemaLinkPolicy, SchemaLinkPolicyRequest, SchemaLinkPolicyPage,
 	SchemaAPICredential, SchemaAPICredentialRequest, SchemaAPICredentialRotate, SchemaAPICredentialSecret, SchemaCredentialIdentity,
-	SchemaOAuthAuthorizationRequest, SchemaOAuthAuthorizationPrompt, SchemaOAuthAuthorizationDecision, SchemaOAuthAuthorizationResult,
+	SchemaMCPGrant,
+	SchemaGeoIPStatus, SchemaGeoIPRefresh,
 	SchemaMCPGrant,
 }
 

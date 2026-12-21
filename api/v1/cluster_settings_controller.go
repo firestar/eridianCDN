@@ -155,8 +155,21 @@ func controllerSettingKeys() []SettingKey {
 		ctl(SettingKey{Key: "acme.accept_terms", Section: "acme", Title: "Accept the CA's terms of service",
 			Help: "Must be on to order certificates.", Type: SettingBool, Default: json.RawMessage(`false`), FileKey: "controller.acme.accept_terms"}),
 		ctl(SettingKey{Key: "acme.ca_pem", Section: "acme", Title: "Extra trusted roots (PEM)",
-			Help: "CA certificates to trust for a private ACME directory, in addition to the system roots. Needs your password.",
 			Type: SettingText, Format: SettingFormatPEM, Default: json.RawMessage(`""`), FileKey: "controller.acme.ca_file", Reauth: true}),
+
+		// ---- IP geolocation (global zones, contract v44) ----
+		ctl(SettingKey{Key: "geoip.enabled", Section: "geoip", Title: "Download the IP geolocation database",
+			Help: "Global zones send each client to the nearest site by locating its IP address in DB-IP's free City Lite database " +
+				"(" + GeoIPAttribution + "). The controller downloads it only while a global zone exists, refreshes it and hands it to " +
+				"the lookups of global zones. Off: lookups route every client from their own site.",
+			Type: SettingBool, Default: json.RawMessage(`true`)}),
+		ctl(SettingKey{Key: "geoip.url_template", Section: "geoip", Title: "Download URL",
+			Help: "Gzipped MMDB file to download; {year} and {month} are replaced by the current month (the previous month is tried " +
+				"when this month's file is not published yet). Downloads go through the controller's outbound proxy settings like other downloads.",
+			Type: SettingURL, Default: json.RawMessage(`"` + DefaultGeoIPURLTemplate + `"`), MaxLen: 1024}),
+		ctl(SettingKey{Key: "geoip.refresh_interval", Section: "geoip", Title: "Refresh interval",
+			Help: "How often the controller checks for a newer database. DB-IP publishes monthly; an alert is raised when the database is older than 60 days.",
+			Type: SettingDuration, Default: json.RawMessage(`"168h"`), Min: i64(3600), Max: i64(90 * 24 * 3600)}),
 
 		// ---- SMTP ----
 		ctl(SettingKey{Key: "smtp.host", Section: "smtp", Title: "Server host",

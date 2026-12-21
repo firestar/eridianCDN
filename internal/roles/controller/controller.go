@@ -36,6 +36,7 @@ import (
 	"eridian/internal/enroll"
 	"eridian/internal/enroll/remote"
 	"eridian/internal/fleet"
+	"eridian/internal/geoip"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
 	"eridian/internal/linkpolicy"
@@ -164,6 +165,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	var cset *clustersettings.Service
 	// Managed zone DNS records (v41).
 	var zdns *dnsrecords.Service
+	// IP geolocation database of global zones (contract v44).
+	var geo *geoip.Controller
 	// Card ST3: node settings import and stored origin credentials.
 	var ags *agentsettings.Service
 	var oc *origincreds.Service
@@ -210,6 +213,18 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			if zdns != nil {
 				zdns.Kick()
 			}
+			// A new global zone starts the geolocation download.
+			if geo != nil {
+				geo.Kick()
+			}
+		},
+		// Lookups of global zones fetch the geolocation database from the
+		// node listener (contract v44).
+		GeoIPFile: func(sum string) string {
+			if geo == nil {
+				return ""
+			}
+			return geo.File(sum)
 		},
 		// Peer link directions (card PD3): direct links seen failing are
 		// reversed when the serving node can dial the puller.
@@ -266,6 +281,13 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			p, _ := auth.PrincipalFrom(r.Context())
 			return a.Reauthenticate(r.Context(), p, password, code, auth.Client(r))
 		}})
+	// Global zones (contract v44): DB-IP City Lite, downloaded while a
+	// global zone exists (settings geoip.*), handed to their lookups.
+	geoOpts := geoip.ControllerOptions{Dir: filepath.Join(backup.ControllerDir(cfg.DataDir), "geoip"),
+		Logger: log.With("component", "geoip")}
+	geoOpts.FromSettings(cset.Value)
+	geo = geoip.NewController(st, geoOpts)
+	cset.OnChange(geo.Kick)
 	ags = agentsettings.New(st, agentsettings.Options{Logger: log.With("component", "agent_settings"), Changed: ctl.Notify,
 		Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds, Config: ctl.NodeConfig})
 	crt = certs.New(st, CertOptions(cfg, ctl, en, log, cset.ACME))
@@ -373,6 +395,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// configured link address (console.link_url), e.g. the LAN console.
 	opsOpts.LiveConsoleURL = func() string { return EmailLinkURL(cset.StringValue("console.link_url"), lsvc.PublicURL()) }
 	opsSvc = ops.New(st, opsOpts)
+	// Missing or stale geolocation database alerts (contract v44).
+	geo.SetAlerts(opsSvc)
 	// Managed zone DNS records (v41): zones with dns set get their address
 	// records written through the DNS provider (outbound only); conflicts
 	// and provider errors are ops alerts.
@@ -457,6 +481,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		dnsp.Routes(mux, a)
 		// Managed zone DNS records (v41).
 		zdns.Routes(mux, a)
+		// IP geolocation database status (contract v44).
+		geo.Routes(mux, a)
 		tel.Routes(mux, a)
 		pub.RolloutRoutes(mux, a)
 		trn.Routes(mux, a)
@@ -476,7 +502,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// (card 37) evaluates both.
 	// Settings (card ST1) import file values once the store is open; the
 	// listen settings (card ST5) load before either listener binds.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns}
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns, geo}
 	if rm != nil {
 		svcs = append(svcs, rm)
 	}

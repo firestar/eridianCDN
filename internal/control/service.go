@@ -142,6 +142,10 @@ type Options struct {
 	// position (any committed write: zones, nodes, reach records, ...);
 	// it must not block (v41: dnsrecords.Service.Kick). nil: ignored.
 	Rebuilt func()
+	// GeoIPFile is the controller's file of the geolocation database with
+	// this SHA-256 (contract v44, geoip.Controller.File); "": not held.
+	// nil: lookups cannot fetch a database.
+	GeoIPFile func(sha256 string) string
 }
 
 // Service is the controller side of the control stream.
@@ -670,6 +674,9 @@ type clusterState struct {
 	failing   map[[2]string]bool
 	// syncPeers are the cache sync candidates by service ID (v42).
 	syncPeers map[string][]apiv1.NodeIdentity
+	// geoip is the controller's IP geolocation database (contract v44),
+	// delivered to lookups of global zones; nil: none yet.
+	geoip *apiv1.NodeGeoIP
 }
 
 func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error) {
@@ -774,12 +781,16 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 			return apiv1.Wrap(apiv1.CodeInternal, err, "decode zone route")
 		}
 		z.Revision = res.Revision
+		z.Normalize()
 		if z.Validate() == nil {
 			cs.zones = append(cs.zones, z)
 		}
 		return nil
 	})
 	if err != nil {
+		return cs, err
+	}
+	if cs.geoip, err = readGeoIP(r); err != nil {
 		return cs, err
 	}
 	cs.planRouting()
@@ -803,7 +814,7 @@ func (cs *clusterState) planRouting() {
 				}
 			}
 			return false
-		}, Internal: cs.internal})
+		}, Internal: cs.internal, Sites: cs.sites})
 }
 
 // listAll pages through every live resource of kind.
@@ -901,6 +912,13 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		}
 		// Reversed, impossible or re-addressed peer links (card PD3).
 		snap.PeerLinks = peerLinks(cs, n, snap.Shares, snap.Services, snap.Routes)
+		// IP geolocation database (contract v44): lookups of global zones.
+		for _, r := range snap.Routes {
+			if r.Scope == apiv1.ZoneScopeGlobal {
+				snap.GeoIP = cs.geoip
+				break
+			}
+		}
 	}
 	content, _ := json.Marshal(struct {
 		Node   apiv1.NodeIdentity `json:"node"`
@@ -935,8 +953,10 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		Reach *apiv1.NodeReachDelivery `json:"reach,omitempty"`
 		// And peer links (card PD3).
 		PeerLinks []apiv1.PeerLink `json:"peer_links,omitempty"`
+		// And the geolocation database (contract v44).
+		GeoIP *apiv1.NodeGeoIP `json:"geoip,omitempty"`
 	}{snap.Node, snap.Site, snap.Groups, snap.Shares, snap.Services, snap.Routes, snap.Certificates, snap.Challenges, snap.Transport, snap.Actions, snap.Agent,
-		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks})
+		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks, snap.GeoIP})
 	sum := sha256.Sum256(content)
 	return snap, hex.EncodeToString(sum[:])
 }

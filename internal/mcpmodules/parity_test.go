@@ -29,6 +29,9 @@ import (
 
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
+	// IP geolocation database of global zones (contract v44)
+	"GET /api/v1/geoip":          "eridian_geoip",
+	"POST /api/v1/geoip/refresh": "eridian_geoip_refresh",
 	// managed zone DNS records (v41, 1.1.4 W1)
 	"GET /api/v1/zones/{id}/dns":        "eridian_zone_dns",
 	"POST /api/v1/zones/{id}/dns/sync":  "eridian_zone_dns_change",

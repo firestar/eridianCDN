@@ -250,6 +250,33 @@ Status per record: `GET /api/v1/zones/{id}/dns` (MCP `eridian_zone_dns`);
 checks run on every change and every 5 minutes, `…/dns/sync` runs one now.
 A DNS provider used by a zone cannot be deleted.
 
+**Global zones (v44).** A zone with scope **global** (no site) answers one
+host name, e.g. `cdn.example.com`, for every site: each lookup locates the
+client's IP address and redirects it to an edge of the **nearest site** that
+has a healthy, eligible edge (next nearest when that site is down), with the
+zone's strategy inside the site; the redirect carries `X-Eridian-Site`.
+`site_ids` restricts the sites. Give it lookups in several regions (any
+site) and point the host name at all of them; with managed DNS the host
+name gets every lookup's public address. Clients without a location
+(private addresses, unknown addresses, no database yet) are routed from the
+lookup's own site. Lookups must run 1.2 or later before they join a global
+zone.
+
+The controller downloads DB-IP's free **IP to City Lite** database (IP
+geolocation by DB-IP, https://db-ip.com, CC BY 4.0; about 130 MB) while a
+global zone exists, refreshes it weekly (settings **IP geolocation**:
+`geoip.enabled`, `geoip.url_template`, `geoip.refresh_interval`) and hands
+it to the lookups of global zones over their control connection; nothing
+has to reach the controller and lookups need no internet access. The
+controller needs outbound HTTPS to `download.db-ip.com` (or set the URL to
+your own mirror); the usual `HTTPS_PROXY` applies. Lookups map the file
+read-only, so it uses reclaimable page cache rather than process memory
+(fine on 0.5 GiB servers). Status: `GET /api/v1/geoip` (MCP
+`eridian_geoip`), refresh now with `POST /api/v1/geoip/refresh`; alerts
+`geoip_missing` and `geoip_stale` (older than 60 days). Test where a client
+goes with a route test's `client_ip` or `client_location` (MCP
+`eridian_zone_test` `client_latitude`/`client_longitude`); the trace lists
+the sites by distance and why one was chosen.
 Certificates (console Delivery → certificates; contract in architecture.md
 "Domains, certificates and listeners"):
 

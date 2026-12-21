@@ -118,6 +118,8 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 	})))
 	// Stored origin credentials for edges (card ST3).
 	s.nodeOriginRoutes(mux, na, from)
+	// IP geolocation database for lookups of global zones (contract v44).
+	s.nodeGeoIPRoutes(mux, na, from)
 }
 
 // ResolvePeerAddress fills in the host of a bare ":port" peer address

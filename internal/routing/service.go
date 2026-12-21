@@ -96,6 +96,7 @@ func decodeRoute(res store.Resource) (apiv1.ZoneRoute, error) {
 		return z, apiv1.Wrap(apiv1.CodeInternal, err, "decode zone route")
 	}
 	z.Revision = res.Revision
+	z.Normalize() // records before v44: scope site
 	return z, nil
 }
 
@@ -159,7 +160,11 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 	if err != nil {
 		return err
 	}
-	for _, f := range []struct{ id, field string }{{z.SiteID, "site_id"}, {z.FallbackSiteID, "fallback_site_id"}} {
+	sites := []struct{ id, field string }{{z.SiteID, "site_id"}, {z.FallbackSiteID, "fallback_site_id"}}
+	for i, id := range z.SiteIDs { // global zones (contract v44)
+		sites = append(sites, struct{ id, field string }{id, fmt.Sprintf("site_ids[%d]", i)})
+	}
+	for _, f := range sites {
 		if f.id == "" {
 			continue
 		}
@@ -186,7 +191,7 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 		switch {
 		case !slices.Contains(n.Roles, apiv1.RoleLookup):
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s does not run the lookup role", id).WithField(field)
-		case n.SiteID != z.SiteID:
+		case !z.Global() && n.SiteID != z.SiteID:
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "lookup node %s is not in site %s", id, z.SiteID).WithField(field)
 		case n.Membership == apiv1.MembershipRevoked || n.Membership == apiv1.MembershipDecommissioned:
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s is %s", id, n.Membership).WithField(field)
@@ -201,7 +206,12 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 		if err != nil || o.ID == z.ID {
 			return err
 		}
-		if o.ServiceID == z.ServiceID && o.SiteID == z.SiteID {
+		o.Normalize()
+		if o.ServiceID == z.ServiceID && o.Global() && z.Global() {
+			return apiv1.Errorf(apiv1.CodeAlreadyExists, "service %s already has a global zone (%s)", z.ServiceID, o.ID).
+				WithField("scope").WithDetail("zone_id", o.ID)
+		}
+		if o.ServiceID == z.ServiceID && !o.Global() && !z.Global() && o.SiteID == z.SiteID {
 			return apiv1.Errorf(apiv1.CodeAlreadyExists, "service %s already has a route in site %s (%s)", z.ServiceID, z.SiteID, o.ID).
 				WithField("site_id").WithDetail("zone_id", o.ID)
 		}
@@ -227,8 +237,8 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 	})
 }
 func eventData(z apiv1.ZoneRoute) json.RawMessage {
-	return mustJSON(map[string]any{"service_id": z.ServiceID, "site_id": z.SiteID, "hostname": z.Hostname,
-		"lookup_node_ids": z.LookupNodeIDs, "strategy": z.Strategy, "fallback_site_id": z.FallbackSiteID, "dns": z.DNS})
+	return mustJSON(map[string]any{"service_id": z.ServiceID, "scope": z.Scope, "site_id": z.SiteID, "site_ids": z.SiteIDs,
+		"hostname": z.Hostname, "lookup_node_ids": z.LookupNodeIDs, "strategy": z.Strategy, "fallback_site_id": z.FallbackSiteID, "dns": z.DNS})
 }
 
 // checkDNS verifies managed DNS (v41): the DNS provider exists and its

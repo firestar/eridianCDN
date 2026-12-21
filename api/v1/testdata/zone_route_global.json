@@ -1,0 +1,18 @@
+{
+  "schema": "eridian.zone_route/v1",
+  "id": "zone_14000000000000000000000014",
+  "service_id": "svc_10000000000000000000000010",
+  "scope": "global",
+  "site_ids": [
+    "site_08000000000000000000000008",
+    "site_1g00000000000000000000001g"
+  ],
+  "hostname": "cdn.mysite.com",
+  "edge_domain": "edge.mysite.com",
+  "lookup_node_ids": [
+    "node_18000000000000000000000018",
+    "node_1c00000000000000000000001c"
+  ],
+  "strategy": "least_utilization",
+  "revision": 1
+}

@@ -178,4 +178,38 @@ func TestZoneDNSTools(t *testing.T) {
 	if !pv.Impact.Disruptive || len(pv.Impact.Warnings) == 0 {
 		t.Fatalf("create with adopt %+v", pv.Impact)
 	}
+
+	// Global zone (contract v44): scope global, no site, managed DNS
+	// publishes the lookups for the hostname and every edge of its sites.
+	if z.Scope != apiv1.ZoneScopeSite {
+		t.Fatalf("site zone scope %q", z.Scope)
+	}
+	reason(t, ed.fail("eridian_zone_save", map[string]any{"service_id": svc, "scope": "global", "site_id": f.site, "hostname": "www.example.test",
+		"edge_domain": "cdn.example.test", "lookup_node_ids": ids(f.lk)}), apiv1.CodeInvalidArgument, "")
+	var gz change
+	ed.call("eridian_zone_save", map[string]any{"service_id": svc, "scope": "global", "hostname": "www.example.test",
+		"edge_domain": "cdn.example.test", "lookup_node_ids": ids(f.lk), "site_ids": ids(f.site), "dns": map[string]any{"provider_id": p.ID}}, &gz)
+	var g apiv1.ZoneRoute
+	must(t, json.Unmarshal(gz.Result, &g))
+	if !gz.Applied || !g.Global() || g.SiteID != "" || !slices.Equal(g.SiteIDs, ids(f.site)) ||
+		!strings.Contains(strings.Join(gz.Impact.Summary, " "), "nearest") {
+		t.Fatalf("global create %+v", gz)
+	}
+	reader.call("eridian_zone_dns", map[string]any{"zone_id": g.ID}, &zs)
+	names := map[string]bool{}
+	for _, r := range zs.Records {
+		names[r.Name+" "+string(r.Role)] = true
+	}
+	if !names["www.example.test "+string(apiv1.ZoneDNSRoleZone)] || !names["sfo-edge-01.cdn.example.test "+string(apiv1.ZoneDNSRoleEdge)] {
+		t.Fatalf("global zone records %v", names)
+	}
+	// A second global zone for the service is refused.
+	reason(t, ed.fail("eridian_zone_save", map[string]any{"service_id": svc, "scope": "global", "hostname": "www2.example.test",
+		"edge_domain": "cdn.example.test", "lookup_node_ids": ids(f.lk)}), apiv1.CodeAlreadyExists, "")
+	// Route tests accept a stand-in client for global zones (this
+	// controller has no trace signer: the request reaches it and is
+	// refused there, not by the schema).
+	reason(t, reader.fail("eridian_zone_test", map[string]any{"zone_id": g.ID, "path": "/a.jpg", "client_latitude": 50.11,
+		"client_longitude": 8.68}), apiv1.CodeUnavailable, "")
+	reason(t, reader.fail("eridian_zone_test", map[string]any{"zone_id": g.ID, "path": "/a.jpg", "client_latitude": 50.11}), apiv1.CodeInvalidArgument, "")
 }

@@ -178,3 +178,27 @@ enrolled before this change omit it.
 Gap items 9, 10, 13–15, 18 (storage price, files served per zone, custom
 headers, ad-hoc outgoing enrollment, setup preflight, link replay) are
 out of scope of this change.
+
+## Global zones and IP geolocation (contract v44)
+
+- Zones: `scope?: "site" | "global"` (absent on records before v44 means
+  site; responses normalize to `site`), `site_ids?: string[]` (global
+  only), `site_id` empty for global zones. Show global zones without a
+  site; offer scope as a dropdown (site, global) and `site_ids` as a
+  searchable multi-select of sites.
+- Route tests: `client_ip?: string` or `client_location?: {latitude,
+  longitude}`; trace `geo?: { reason: "nearest_to_client" | "lookup_site",
+  detail?, client_location?: { source: "ip" | "request", ip?, country?,
+  city?, latitude, longitude }, sites: [{ site_id, name?, distance_km
+  (-1: unknown), selected? }], selected_site_id?, database? }`. Lookups
+  add `X-Eridian-Site: <site name>` to global redirects.
+- `GET /api/v1/geoip` → `eridian.geoip_status/v1`: `state` (ok, missing,
+  stale, disabled, not_needed), `enabled`, `needed`, `version?`,
+  `sha256?`, `size?`, `source_url?`, `built_at?`, `downloaded_at?`,
+  `checked_at?`, `error?`, `age_days?`, `next_check?`, `attribution`.
+  `POST /api/v1/geoip/refresh` (`eridian.geoip_refresh/v1`) → 202 with the
+  status. Settings section `geoip` (keys `geoip.enabled`,
+  `geoip.url_template`, `geoip.refresh_interval`).
+- Attribution (required by the database's CC BY 4.0 licence; show it
+  wherever client locations or the database status appear, as returned in
+  `attribution`): **IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0**.

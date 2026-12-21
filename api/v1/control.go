@@ -392,6 +392,10 @@ type ClusterSnapshot struct {
 	// direct pull at the delivered address (card PD3): reversed or
 	// impossible directions and per-viewer addresses.
 	PeerLinks []PeerLink `json:"peer_links,omitempty"`
+	// GeoIP names the IP geolocation database (contract v44) a lookup of
+	// a global zone fetches from the controller; absent for other nodes
+	// and while the controller has none.
+	GeoIP *NodeGeoIP `json:"geoip,omitempty"`
 }
 
 // Validate checks ClusterSnapshot invariants.
@@ -472,6 +476,11 @@ func (s *ClusterSnapshot) Validate() error {
 	}
 	if err := validatePeerLinks(s.PeerLinks, s.NodeID); err != nil {
 		return err
+	}
+	if s.GeoIP != nil {
+		if err := s.GeoIP.Validate(); err != nil {
+			return err
+		}
 	}
 	return validateNodeRoutes(s.Routes)
 }

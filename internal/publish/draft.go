@@ -446,7 +446,7 @@ func checkRoutes(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service, nodes 
 	edges := func(sv apiv1.Service, members map[string]apiv1.ShareMember, z apiv1.ZoneRoute) int {
 		c := 0
 		for _, n := range nodes {
-			if n.SiteID == "" || (n.SiteID != z.SiteID && (z.FallbackSiteID == "" || n.SiteID != z.FallbackSiteID)) {
+			if !z.InZone(n.SiteID) { // own and fallback site, or a global zone's sites (v44)
 				continue
 			}
 			if _, m := members[n.ID]; Delivers(sv, n, m) {
