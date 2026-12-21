@@ -36,6 +36,7 @@ import (
 	"eridian/internal/ops"
 	"eridian/internal/publish"
 	"eridian/internal/reach"
+	"eridian/internal/roles/controller"
 	"eridian/internal/secrets"
 	"eridian/internal/shares"
 	"eridian/internal/store"
@@ -158,22 +159,13 @@ func newFixture(t *testing.T) *fixture {
 	sec := secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(dir, "controller", secrets.DirName), Reauth: reauth})
 	clustersettings.RegisterKinds(sec)
 	sec.Routes(api, a)
-	// The audit log by subject (roles/controller eventsHandler subset).
-	api.Handle("GET /api/v1/events", a.Require(auth.PermAuditRead, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		evs, err := st.Events(r.Context(), store.EventQuery{Desc: q.Get("order") == "desc",
-			Subject: apiv1.Subject{Kind: apiv1.ResourceKind(q.Get("subject_kind")), ID: q.Get("subject_id")}})
-		if err != nil {
-			httpapi.WriteError(w, err)
-			return
-		}
-		httpapi.WriteJSON(w, http.StatusOK, apiv1.Page[apiv1.Event]{Items: append([]apiv1.Event{}, evs...)})
-	})))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apiv1.Errorf(apiv1.CodeNotFound, "no route for %s %s", r.Method, r.URL.Path))
 	})
 	root := http.NewServeMux()
 	root.Handle("GET /healthz", health)
+	// Exercise the controller's audit query parsing and permission check.
+	root.Handle("GET /api/v1/events", controller.Handler(health, a))
 	root.Handle("/api/", a.Protect(api))
 	f.srv = httptest.NewServer(root)
 	t.Cleanup(f.srv.Close)
@@ -392,10 +384,11 @@ type change[I, R any] = mcpfleet.ChangeResult[I, R]
 // callable; eridian_discover explains the missing permission.
 func TestDiscoveryFollowsGrants(t *testing.T) {
 	f := newFixture(t)
-	reader := f.connect(f.issue("reader", "cluster.read", "service.read").Token)
-	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit").Token)
+	reader := f.connect(f.issue("reader", "cluster.read", "service.read", "audit.read").Token)
+	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit", "audit.read").Token)
 
 	writes := []string{"eridian_share_update", "eridian_share_pause", "eridian_share_member", "eridian_alert_acknowledge",
+		"eridian_automation_rule_change", "eridian_automation_approval_change", "eridian_config_retry_reachable",
 		"eridian_job_control", "eridian_fleet_action", "eridian_settings_set", "eridian_settings_rollback",
 		"eridian_link_policy_change", "eridian_certificate_change", "eridian_remote_enrollment_change", "eridian_credential_change",
 		"eridian_listen_change", "eridian_reach_change", "eridian_reach_enrollment_change", "eridian_site_exposure", "eridian_dns_provider_change"}

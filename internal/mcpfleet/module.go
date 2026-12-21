@@ -5,7 +5,7 @@
 // read tools for the playground APIs (card MCP-PG-F: file versions and
 // decisions, conflicts, placement what-if, catch-up).
 //
-// Reads need cluster.read. Writes need cluster.read and cluster.edit and
+// Reads need cluster.read (audit.read for events). Writes need cluster.read and cluster.edit and
 // run in two steps (see ChangeResult): a preview that changes nothing and
 // reports the impact, then an apply that carries the preview's single-use
 // confirmation. Disruptive changes (node trust and delivery, pausing or
@@ -45,7 +45,7 @@ var (
 	writePerms = []string{permRead, permEdit}
 )
 
-const instructions = `Fleet tools (eridian_fleet_*, eridian_node_*, eridian_enrollment_*, eridian_share_*, eridian_transfer_*, eridian_telemetry, eridian_alert_*, eridian_job_*) read and change the controller's servers, shares and operations.
+const instructions = `Fleet tools (eridian_fleet_*, eridian_node_*, eridian_enrollment_*, eridian_share_*, eridian_transfer_*, eridian_telemetry, eridian_alert_*, eridian_job_*, eridian_automation_*, eridian_config_retry_reachable, eridian_events) read and change the controller's servers, shares and operations.
 Write tools default to mode "preview": nothing changes, the result shows the impact and a single-use confirmation. Show disruptive previews (disruptive: true) to the user and apply (same arguments, mode "apply", the confirmation) only after they explicitly approve. A revision_mismatch means something changed since the preview: preview again. Approving nodes needs the key fingerprint the user confirmed on the node itself; never copy it from the preview without their confirmation.`
 
 // Options configure Module.
@@ -68,9 +68,12 @@ func Module(o Options) mcpserver.Module {
 		m.playground(r)
 		m.transfers(r)
 		m.operations(r)
+		m.automation(r)
+		m.health(r)
+		events(r)
 		m.fleetAction(r)
 		m.settings(r)
-		m.resources(r)    // card ST4
+		m.resources(r)            // card ST4
 		m.listen(r)               // card ST5
 		m.reach(r)                // card PD1
 		m.siteExposure(r)         // card PD3
@@ -92,6 +95,8 @@ var ToolNames = append([]string{
 	"eridian_transfer_list", "eridian_telemetry",
 	"eridian_alert_list", "eridian_alert_get", "eridian_alert_acknowledge",
 	"eridian_job_list", "eridian_job_get", "eridian_job_control",
+	"eridian_automation_rules", "eridian_automation_rule_change", "eridian_automation_approvals", "eridian_automation_approval_change",
+	"eridian_fleet_health", "eridian_node_actions", "eridian_config_retry_reachable", "eridian_events",
 	"eridian_fleet_action",
 	"eridian_settings_get", "eridian_settings_validate", "eridian_settings_set", "eridian_settings_history", "eridian_settings_rollback",
 }, append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness")...)

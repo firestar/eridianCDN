@@ -564,6 +564,8 @@ type AutomationApproval struct {
 type ApprovalDecision struct {
 	Schema string `json:"schema"`
 	Note   string `json:"note,omitempty"`
+	// RuleRevision pins the timed action parameters shown at preview.
+	RuleRevision uint64 `json:"rule_revision,omitempty"`
 }
 
 // Validate checks ApprovalDecision invariants.

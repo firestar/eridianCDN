@@ -79,7 +79,7 @@ type JobIDInput struct {
 	JobID string `json:"job_id"`
 }
 
-// TimelineEvent is one audit event of a job.
+// TimelineEvent contains the audit fields shared by job timelines and the event log.
 type TimelineEvent struct {
 	Time    time.Time   `json:"time"`
 	Type    string      `json:"type"`

@@ -16,11 +16,28 @@ The controller evaluates alerts every 30 s.
   (`link_failing`, `link_degraded`, `link_high_latency`, `link_unknown`) or
   node health (`node_heartbeat_overdue`, `node_failing`) over a scope of
   sites, groups, nodes or links, held for `consecutive` samples and cleared
-  after `recovery` samples. Actions `alert`, `maintenance`, `drain`, with
+  after `recovery` samples. Actions include `alert`, `maintenance`, `drain`,
+  `redial`, `alternate_path`, `throttle` and `rescan`, with
   per-target cooldown and budget, per-rule and cluster hourly limits,
   optional `require_approval`, and dry runs that write nothing.
 - **Notifications** go to a shared inbox; per rule or heartbeat setting they
   are in-app, email (inbox + email) or disabled.
+
+Use `eridian_fleet_health` to check connectivity and `eridian_node_actions`
+to inspect agent outcomes. For pending configuration, preview
+`eridian_config_retry_reachable` with explicit `node_ids`. Omitting the
+list selects every non-decommissioned node.
+
+Use `eridian_automation_rules` to list or get rules, simulate a stored
+rule with `dry_run`, or try an unsaved `rule` with `dry_run_draft`.
+Preview creation, replacement or deletion with `eridian_automation_rule_change`.
+An empty scope watches the whole fleet.
+
+List pending requests with `eridian_automation_approvals`. Before applying
+`eridian_automation_approval_change`, review the target, peer and any rate
+or duration. Approval queues a real job. Rejection closes the request.
+Use `eridian_events` with `audit.read` and type prefix `automation.`
+to review decisions.
 
 **Email** needs `controller.smtp` (restart the controller after setting it):
 `host`, `from`, optional `port` (default by `security`: 587 starttls, 465
