@@ -1782,6 +1782,9 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   addresses (`internal/reach`, role lookup_http / edge_http first, then
   any role); IPv6 -> AAAA unless `families=ipv4`. A name wanted by several
   zones gets the union. No address: state `no_address`, nothing written.
+  Servers whose exposure is internal (`apiv1.ResolveExposure`: own or
+  group reach record, else site) are left out: their addresses never go
+  into public DNS.
 - Provider side: `acmedns.Service.AddressRecords` / `SetAddressRecords`
   (whole A/AAAA set replaced; empty deletes) / `Covers` on every provider
   kind: Cloudflare (one record per value, `proxied=false`, comment

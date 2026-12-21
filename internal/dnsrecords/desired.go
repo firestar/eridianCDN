@@ -35,6 +35,7 @@ type state struct {
 	nodes map[string]apiv1.NodeIdentity
 	order []string // node IDs in ID order
 	reach map[string]apiv1.NodeReach
+	sites map[string]apiv1.Site // for exposure (internal servers get no public records)
 	rows  map[recKey]row
 }
 
@@ -61,6 +62,18 @@ func readState(r *store.ReadTx, readReach func(*store.ReadTx) (map[string]apiv1.
 		}
 		st.nodes[n.ID] = n
 		st.order = append(st.order, n.ID)
+		return nil
+	})
+	if err != nil {
+		return st, err
+	}
+	st.sites = map[string]apiv1.Site{}
+	err = listAll(r, apiv1.ResourceSite, func(res store.Resource) error {
+		var s apiv1.Site
+		if err := json.Unmarshal(res.Data, &s); err != nil {
+			return apiv1.Wrap(apiv1.CodeInternal, err, "decode site")
+		}
+		st.sites[s.ID] = s
 		return nil
 	})
 	if err != nil {
@@ -177,7 +190,17 @@ func desired(st state) []want {
 		for _, g := range groups {
 			var v4, v6, ids, names []string
 			for _, n := range g.nodes {
-				a4, a6 := publicAddrs(apiv1.ResolveReach(st.reach, n.ID, n.GroupIDs), g.preferred)
+				res := apiv1.ResolveReach(st.reach, n.ID, n.GroupIDs)
+				// Internal servers only take clients on private networks:
+				// their addresses never go into public DNS.
+				var site *apiv1.Site
+				if s, ok := st.sites[n.SiteID]; ok {
+					site = &s
+				}
+				if e, _ := apiv1.ResolveExposure(res, site); e == apiv1.ExposureInternal {
+					continue
+				}
+				a4, a6 := publicAddrs(res, g.preferred)
 				if a4 != "" && !slices.Contains(v4, a4) {
 					v4 = append(v4, a4)
 				}

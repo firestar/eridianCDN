@@ -287,6 +287,33 @@ func TestDesiredCreateFamiliesAndStale(t *testing.T) {
 	}
 }
 
+// TestInternalServersStayOutOfPublicDNS: servers whose exposure is
+// internal (their site's, group's or own reach record) take clients on
+// private networks only, so their addresses are never published; public
+// servers of the same zone still are.
+func TestInternalServersStayOutOfPublicDNS(t *testing.T) {
+	f := newFixture(t)
+	lk := f.node("sfo-lookup-01", f.sfo, apiv1.RoleLookup, "203.0.113.10", "")
+	pub := f.node("sfo-edge-01", f.sfo, apiv1.RoleEdge, "203.0.113.11", "")
+	priv := f.node("sfo-edge-02", f.sfo, apiv1.RoleEdge, "203.0.113.12", "")
+	rec := f.reach[priv.ID]
+	rec.Exposure = apiv1.ExposureInternal
+	f.reach[priv.ID] = rec
+	// The whole fallback site is internal.
+	f.put(apiv1.ResourceSite, f.lax, apiv1.Site{Schema: apiv1.SchemaSite, ID: f.lax, Name: "lax", Exposure: apiv1.ExposureInternal})
+	f.node("lax-edge-01", f.lax, apiv1.RoleEdge, "203.0.113.20", "")
+	zid := apiv1.NewID(apiv1.PrefixZone)
+	f.zone(zid, []string{lk.ID}, &apiv1.ZoneDNS{ProviderID: f.prov.ID})
+	f.pass(false)
+	if got := f.dns.Address("sfo-edge-01.cdn.example.com", "A"); !slices.Equal(got, []string{"203.0.113.11"}) || pub.ID == "" {
+		t.Fatalf("public edge %v", got)
+	}
+	for _, n := range []string{"sfo-edge-02.cdn.example.com", "lax-edge-01.cdn.example.com"} {
+		if got := f.dns.Address(n, "A"); len(got) != 0 {
+			t.Fatalf("internal server published at %s: %v", n, got)
+		}
+	}
+}
 // TestConflictAdoptAndOff: records with other values Eridian did not
 // write are conflicts (alert, left alone) until the operator adopts one
 // record or the zone adopts all; equal values are adopted silently. DNS
