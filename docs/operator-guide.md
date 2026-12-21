@@ -173,6 +173,25 @@ Edge exposure: mark a site (Sites and groups), group or server internal so its
 edges only get clients on private networks (RFC 1918, unique local, loopback,
 link-local, 100.64/10); lookups never send public clients there, whatever the
 route's strategy. MCP: `eridian_site_exposure`, `eridian_reach_change exposure`.
+
+### 4c. Cache sync between edges (v42)
+
+A proxy service can share origin fills between its edges: set the cache
+policy's `sync.mode` to `push` (MCP `eridian_delivery_draft_save` with
+`cache.sync`). When one edge fetches a cacheable object from the origin, the
+service's other edges (one per other site first) pull it from that edge over
+the peer listener (7401, mutual TLS, reversed across private networks like
+replication) and answer their first visitor with `X-Cache: HIT` and
+`X-Cache-Fill: peer` without contacting the origin. Only edges that also run
+the agent role with `agent.listen` take part; draft previews warn about the
+others. Defaults: objects up to 64 MiB (`sync.max_object_bytes`) with at least
+60 s of freshness left (`sync.min_ttl_seconds`); the original expiry is kept.
+Answers that set cookies, are private or no-store, vary on headers outside the
+key, or were requested with `Authorization` are never synced. Purges apply to
+synced copies like to any other. Each edge's telemetry reports
+`cache_sync_out`, `cache_sync_in`, `cache_sync_dropped` and `peer_hits`; the
+node transfer cap also limits sync downloads.
+
 ## 5. DNS and TLS
 
 DNS you own:

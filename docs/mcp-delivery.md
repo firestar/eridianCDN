@@ -51,6 +51,8 @@ test seam.
 
 Draft origins (card W4): `origin_kind` share|proxy switches the origin explicitly (default: the base's kind, share for a new service); share fields (`share_id`, `origin_path`) on a proxy draft and proxy fields (`endpoints`, `health_check`, `cache`) on a share draft are refused. `endpoints` (name, kind upstream|object, url, host_header, bucket, region, key_prefix, `auth_ref`, timeout_seconds) replace the list; `health_check`, `cache` (every `CachePolicy` field) and `tls` (certificate_id, redirect_http, http2, http3) change only the fields given; `clear` takes `health_check`, `cache`, `tls`.
 
+Cache sync (v42): `cache.sync` {`mode` off|push (schema enum), `max_object_bytes` (0: 64 MiB, at most the policy's), `min_ttl_seconds` (0: 60)} is partial like the rest of `cache`; with push, edges that fill an object from the origin push it to the service's other agent-role edges (one per other site first). The draft preview (`problems`, severity warning, field `cache.sync`) names delivering edges without the agent role and warns when fewer than two can sync. Reads (`eridian_delivery_service`, drafts) show `cache.sync` in the spec; edges report `cache_sync_out`, `cache_sync_in`, `cache_sync_dropped`, `peer_hits` in telemetry. No `/api/v1` route was added (peer routes are `/peer/v1/cache/...`).
+
 Enums are schema enums: listeners (`http`, `https`), routing strategy (also
 the items of route preview `strategies`), route-test method and simulation
 scenario, rollout action and `disconnected` policy, quota action, cloud roles

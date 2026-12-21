@@ -57,6 +57,15 @@ type CacheEdit struct {
 	QueryParams                 []string `json:"query_params,omitempty" jsonschema:"allowlist: the parameters kept (replaces the list)"`
 	KeyHeaders                  []string `json:"key_headers,omitempty" jsonschema:"request headers added to the key (replaces the list)"`
 	MaxObjectBytes              *int64   `json:"max_object_bytes,omitempty" jsonschema:"larger responses are streamed, not stored (0: 1 GiB)"`
+	// Sync is cache sync between the service's edges (v42).
+	Sync *CacheSyncEdit `json:"sync,omitempty" jsonschema:"cache sync: edges push fresh origin fills to the service's other edges (v42)"`
+}
+
+// CacheSyncEdit changes cache sync of a proxy service (v42).
+type CacheSyncEdit struct {
+	Mode           *string `json:"mode,omitempty" jsonschema:"off (default) or push: an edge that fills an object from the origin pushes it to the other edges (other sites first)"`
+	MaxObjectBytes *int64  `json:"max_object_bytes,omitempty" jsonschema:"larger entries are not synced (0: 64 MiB, at most the policy's max_object_bytes)"`
+	MinTTLSeconds  *int    `json:"min_ttl_seconds,omitempty" jsonschema:"only entries with at least this much freshness left are synced (0: 60)"`
 }
 
 // TLSEdit changes a service's HTTPS options.
@@ -106,6 +115,18 @@ func (e *CacheEdit) apply(c *apiv1.CachePolicy) *apiv1.CachePolicy {
 		out.KeyHeaders = e.KeyHeaders
 	}
 	setp(&out.MaxObjectBytes, e.MaxObjectBytes)
+	if e.Sync != nil {
+		s := apiv1.CacheSync{}
+		if out.Sync != nil {
+			s = *out.Sync
+		}
+		if e.Sync.Mode != nil {
+			s.Mode = apiv1.CacheSyncMode(*e.Sync.Mode)
+		}
+		setp(&s.MaxObjectBytes, e.Sync.MaxObjectBytes)
+		setp(&s.MinTTLSeconds, e.Sync.MinTTLSeconds)
+		out.Sync = &s
+	}
 	return &out
 }
 
@@ -189,8 +210,11 @@ func draftOriginSchema(in *jsonschema.Schema) {
 	ep.MaxItems = &n
 	if ep.Items != nil && ep.Items.Properties["kind"] != nil {
 		ep.Items.Properties["kind"].Enum = []any{string(apiv1.EndpointUpstream), string(apiv1.EndpointObject)}
-	}
 	if c := in.Properties["cache"]; c != nil && c.Properties["query"] != nil {
 		c.Properties["query"].Enum = []any{string(apiv1.CacheQueryAll), string(apiv1.CacheQueryIgnore), string(apiv1.CacheQueryAllowlist)}
+		if s := c.Properties["sync"]; s != nil && s.Properties["mode"] != nil {
+			s.Properties["mode"].Enum = []any{string(apiv1.CacheSyncOff), string(apiv1.CacheSyncPush)}
+		}
 	}
+}
 }

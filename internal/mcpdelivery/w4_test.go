@@ -36,6 +36,16 @@ func TestProxyDrafts(t *testing.T) {
 		t.Fatalf("partial edit %s", jsonOf(sp))
 	}
 	// Share fields on a proxy draft are refused; an explicit switch works.
+	// Cache sync (v42): partial like the rest of the cache policy.
+	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "cache": map[string]any{"sync": map[string]any{"mode": "push"}}}, &dv)
+	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "cache": map[string]any{"sync": map[string]any{"min_ttl_seconds": 300}}}, &dv)
+	if sp = dv.Draft.Spec; sp.Cache.Sync == nil || sp.Cache.Sync.Mode != apiv1.CacheSyncPush || sp.Cache.Sync.MinTTLSeconds != 300 ||
+		sp.Cache.DefaultTTLSeconds != 120 {
+		t.Fatalf("cache sync edit %s", jsonOf(sp))
+	}
+	if e := ed.fail("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "cache": map[string]any{"sync": map[string]any{"mode": "pull"}}}); e.Code != apiv1.CodeInvalidArgument {
+		t.Fatalf("bad sync mode %+v", e)
+	}
 	reason(t, ed.fail("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "share_id": "share_x"}), apiv1.CodeInvalidArgument, "")
 	dv = mcpdelivery.DraftView{} // decode fresh: omitted fields must not linger
 	ed.call("eridian_delivery_draft_save", map[string]any{"draft_id": dv.Draft.ID, "origin_kind": "share", "share_id": "share_media"}, &dv)

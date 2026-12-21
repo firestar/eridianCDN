@@ -1476,6 +1476,76 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
 - Not done here: HTTP/2-specific tuning, negative caching, per-edge origin
   health in heartbeats/console.
 
+## Cache sync (v42, `internal/publish/cachesync.go`)
+
+Push on fill: when an edge fills a cacheable object of a proxy service from
+the origin, the service's other edges (other sites first) get the same
+object, so their first visitor is a HIT.
+
+- Contract (`api/v1/cachesync.go`, goldens `cache_announce.json`,
+  `cache_announce_result.json`): `CachePolicy.sync`
+  {`mode` off (default) | push, `max_object_bytes` (0: 64 MiB, capped at
+  the policy's `max_object_bytes`; at most that), `min_ttl_seconds` (0:
+  60; 1-30 days)}. Only inside a cache policy, so only for proxy services.
+  `NodeService.cache_sync_peers` [{`node_id`, `name`, `site_id`,
+  `address`}] (at most 64; only with sync push) and the peer messages
+  `eridian.cache_announce/v1` / `eridian.cache_announce_result/v1`.
+  `CacheCounters` gained `cache_sync_out`, `cache_sync_in`,
+  `cache_sync_dropped`, `peer_hits` (omitempty; heartbeat telemetry).
+- Controller (`control.readState` -> `publish.CacheSyncCandidates`,
+  `buildMode` -> `publish.DecorateCacheSync`): candidates are the nodes a
+  syncing service is delivered to that run the agent role (peer
+  listener). Each such edge gets the others ordered one per other site
+  first, then the rest; the order inside is a hash of both node IDs, so
+  edges pick different representatives. Edges without the agent role get
+  no peers. `peerLinks` adds cache sync peers in both directions (PD3:
+  reversed or no-path links apply like replication). Draft previews warn
+  (`publish.CacheSyncWarnings`, field `cache.sync`) per delivering edge
+  without the agent role and when fewer than two have it.
+- Announcer: `Proxy.fetchAndStore` hashes the body (SHA-256) while it
+  stores a 200 answer of a syncing service and, after commit, calls
+  `CacheSync.filled`. Never synced: requests with `Authorization`,
+  `Set-Cookie`, `Cache-Control` private/no-store, `Vary` beyond key headers
+  (Accept-Encoding aside), size over `sync.max_object_bytes`, less than
+  `min_ttl_seconds` freshness left, entries received by sync (no echo).
+  Dedupe by key + ETag while the announced copy is fresh (8192 remembered).
+  One queue per peer (256, drop-oldest, counted as dropped), one worker per
+  peer; revalidations (304) are not announced.
+- Peer protocol on the agent peer listener (mutual TLS, node certificates;
+  `CacheSync.Routes` joins the `agent.transfer` mux via roles.Build):
+  `POST /peer/v1/cache/announce` {service_id, key (the cache key, hex
+  SHA-256, also the object name), path, object_path, query, key_headers,
+  size, sha256, header (stored headers), etag, last_modified, stored_at,
+  expires_at, purge_mark} -> 202 {decision pull|skip, reason}. The caller
+  must be in the service's `cache_sync_peers` in the receiver's own
+  snapshot and the receiver must serve the service (`Edge.ServiceStatus`),
+  else 403/503. The receiver recomputes the key from object_path, query and
+  key_headers under its copy of the service (a different spec skips) and
+  skips when: sync off, too large, too little freshness, path outside the
+  prefix, private/no-store, purged (floor or later purge against
+  `purge_mark`), same ETag with expiry >= announced, a newer fresh local
+  copy, a fill in flight, or a pull already queued. Pulls: one queue per
+  announcer, `GET /peer/v1/cache/objects/{service}/{key}` (same
+  authorization on the announcer; fresh, unpurged entries of that service
+  only), streamed into the cache's tmp/ through the node transfer cap
+  (`snapshot.agent.transfer_cap_mib_per_second`), size and SHA-256
+  verified, purges and spec re-checked under the snapshot applied after
+  the download, then committed with the announced headers,
+  `fresh_till = expires_at` (never extended), mark = purge_mark and
+  `synced: true`. Peers are reached like replication: direct at the
+  peer_links/`address`, reversed over `transfer.Reverse` connections, none
+  = dropped.
+- Serving: synced entries answer `X-Cache: HIT` plus `X-Cache-Fill: peer`
+  (also on STALE) and count `peer_hits`; a 304 revalidation from the
+  origin clears `synced`. Later purges reach synced entries like local
+  ones (purge fan-out, serve-time check and sweep).
+- Lifecycle: `edge.cache_sync` (agent + edge with `agent.listen`), after
+  `edge.origins`. Announcements arriving before it runs are skipped.
+- Not done here: console display of the sync counters (fields are in
+  telemetry reports; series storage unchanged), per-service sync counters,
+  excluding held/maintenance edges from peer lists (they answer 503, the
+  announcer counts a drop).
+
 ## Domains, certificates and listeners (`internal/certs`)
 
 Contract `api/v1/certificate.go` (goldens `certificate.json`,
