@@ -105,8 +105,9 @@ type ListIn struct {
 var ToolNames = []string{
 	"eridian_delivery_services", "eridian_delivery_service", "eridian_delivery_drafts", "eridian_delivery_draft_preview",
 	"eridian_delivery_draft_save", "eridian_delivery_draft_delete", "eridian_delivery_rollout_preview", "eridian_delivery_publish",
-	"eridian_delivery_rollout_action", "eridian_delivery_unpublish", "eridian_delivery_purge",
+	"eridian_delivery_rollout_action", "eridian_delivery_unpublish", "eridian_delivery_purge", "eridian_delivery_drift_reconcile",
 	"eridian_zones", "eridian_zone", "eridian_zone_save", "eridian_zone_delete", "eridian_zone_test", "eridian_zone_route_preview",
+	"eridian_zone_files",
 	"eridian_customers", "eridian_customer", "eridian_customer_create", "eridian_customer_update",
 	"eridian_customer_suspension", "eridian_customer_delete",
 	"eridian_cloud_accounts", "eridian_cloud_account", "eridian_cloud_account_action", "eridian_cloud_provision",

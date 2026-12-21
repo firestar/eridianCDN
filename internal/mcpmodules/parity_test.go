@@ -29,6 +29,36 @@ import (
 
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
+	// sites, groups, shares, invitations, rename, notifications, telemetry, delivery (1.1.4 W4)
+	"GET /api/v1/sites":                          "eridian_sites",
+	"GET /api/v1/sites/{id}":                     "eridian_sites",
+	"POST /api/v1/sites":                         "eridian_site_change",
+	"PUT /api/v1/sites/{id}":                     "eridian_site_change",
+	"DELETE /api/v1/sites/{id}":                  "eridian_site_change",
+	"GET /api/v1/groups":                         "eridian_groups",
+	"GET /api/v1/groups/{id}":                    "eridian_groups",
+	"POST /api/v1/groups":                        "eridian_group_change",
+	"PUT /api/v1/groups/{id}":                    "eridian_group_change",
+	"DELETE /api/v1/groups/{id}":                 "eridian_group_change",
+	"POST /api/v1/shares":                        "eridian_share_change",
+	"DELETE /api/v1/shares/{id}":                 "eridian_share_change",
+	"POST /api/v1/shares/{id}/assignments":       "eridian_share_change",
+	"GET /api/v1/shares/{id}/actions":            "eridian_share_actions",
+	"GET /api/v1/shares/{id}/actions/{action}":   "eridian_share_actions",
+	"POST /api/v1/shares/{id}/actions":           "eridian_share_action",
+	"GET /api/v1/invitations":                    "eridian_invitations",
+	"POST /api/v1/invitations":                   "eridian_invitation_change",
+	"DELETE /api/v1/invitations/{id}":            "eridian_invitation_change",
+	"PUT /api/v1/nodes/{id}/name":                "eridian_node_rename",
+	"GET /api/v1/zones/{id}/files":               "eridian_zone_files",
+	"POST /api/v1/services/{id}/drift/reconcile": "eridian_delivery_drift_reconcile",
+	"GET /api/v1/services/{id}/purges":           "eridian_delivery_service",
+	"GET /api/v1/telemetry/services":             "eridian_telemetry",
+	"GET /api/v1/telemetry/shares":               "eridian_telemetry",
+	"GET /api/v1/telemetry/events":               "eridian_telemetry",
+	"GET /api/v1/notifications":                  "eridian_notifications",
+	"POST /api/v1/notifications/read":            "eridian_notifications_mark_read",
+	"POST /api/v1/ops/test-email":                "eridian_ops_test_email",
 	// automation, fleet health, audit log (1.1.4 W5)
 	"GET /api/v1/automation/rules":                   "eridian_automation_rules",
 	"GET /api/v1/automation/rules/{id}":              "eridian_automation_rules",
@@ -322,43 +352,8 @@ var public = map[string]string{
 // knownGaps: routes with no MCP tool yet. TEMPORARY: remove an entry when
 // its tool exists (and add the route to mcpRoutes).
 var knownGaps = map[string]string{
-	// sites CRUD (eridian_site_exposure only flips a site's exposure)
-	"GET /api/v1/sites":         "sites CRUD tool",
-	"GET /api/v1/sites/{id}":    "sites CRUD tool",
-	"POST /api/v1/sites":        "sites CRUD tool",
-	"PUT /api/v1/sites/{id}":    "sites CRUD tool (eridian_site_exposure covers exposure only)",
-	"DELETE /api/v1/sites/{id}": "sites CRUD tool",
-	// groups CRUD
-	"GET /api/v1/groups":         "groups CRUD tool",
-	"GET /api/v1/groups/{id}":    "groups CRUD tool",
-	"POST /api/v1/groups":        "groups CRUD tool",
-	"PUT /api/v1/groups/{id}":    "groups CRUD tool",
-	"DELETE /api/v1/groups/{id}": "groups CRUD tool",
-	// shares
-	"POST /api/v1/shares":                      "share create tool",
-	"DELETE /api/v1/shares/{id}":               "share delete tool",
-	"POST /api/v1/shares/{id}/assignments":     "share assignments tool",
-	"GET /api/v1/shares/{id}/actions":          "share actions tool",
-	"GET /api/v1/shares/{id}/actions/{action}": "share actions tool",
-	"POST /api/v1/shares/{id}/actions":         "share actions tool",
-	// enrollment invitations
-	"GET /api/v1/invitations":         "enrollment invitations tool",
-	"POST /api/v1/invitations":        "enrollment invitations tool",
-	"DELETE /api/v1/invitations/{id}": "enrollment invitations tool",
-	// delivery
-	"GET /api/v1/zones/{id}/files":               "zone files tool",
-	"POST /api/v1/services/{id}/drift/reconcile": "service drift reconcile tool",
-	"GET /api/v1/services/{id}/purges":           "service purge history tool",
 	// telemetry
-	"GET /api/v1/telemetry/services":   "telemetry services tool",
-	"GET /api/v1/telemetry/shares":     "telemetry shares tool",
-	"GET /api/v1/telemetry/events":     "telemetry events tool",
 	"GET /api/v1/telemetry/site-links": "site-link list (eridian_telemetry reads one pair)",
-	// ops
-	"GET /api/v1/notifications":       "ops notifications tool",
-	"POST /api/v1/notifications/read": "ops notifications tool",
-	"POST /api/v1/ops/test-email":     "ops test email tool",
-	// servers
 }
 
 func servedTools() map[string]mcpserver.ToolDoc {

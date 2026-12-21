@@ -242,6 +242,37 @@ func (m *module) zones(r *mcpserver.Registry) {
 			}
 			return res, nil
 		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_files", Title: "Files a zone serves", Group: g,
+		Permissions: []string{permClusterRead}, ReadOnly: true,
+		Description: "List the entries directly below a directory of a zone's request paths (dir, e.g. / or /img/), as one of the " +
+			"zone's lookups has them in its replica index: each request path, whether it is a directory and how many edges hold it " +
+			"(at most 500, truncated beyond). Use it to find real paths for " +
+			"eridian_zone_test and eridian_zone_route_preview. The controller holds no file lists; the lookup is asked live."},
+		func(ctx context.Context, c *mcpserver.Call, in ZoneFilesIn) (apiv1.RouteFiles, error) {
+			if err := validID(in.ZoneID, apiv1.PrefixZone, "zone_id"); err != nil {
+				return apiv1.RouteFiles{}, err
+			}
+			q := url.Values{}
+			if in.Dir != "" {
+				q.Set("dir", in.Dir)
+			}
+			if in.LookupNodeID != "" {
+				if err := validID(in.LookupNodeID, apiv1.PrefixNode, "lookup_node_id"); err != nil {
+					return apiv1.RouteFiles{}, err
+				}
+				q.Set("lookup_node_id", in.LookupNodeID)
+			}
+			var res apiv1.RouteFiles
+			err := get(ctx, c, "/api/v1/zones/"+esc(in.ZoneID)+"/files", q, &res)
+			return res, err
+		})
+}
+
+// ZoneFilesIn lists a directory of a zone (card W4).
+type ZoneFilesIn struct {
+	ZoneID       string `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
+	Dir          string `json:"dir,omitempty" jsonschema:"request path of the directory, starting and ending with / (default /)"`
+	LookupNodeID string `json:"lookup_node_id,omitempty" jsonschema:"ask this lookup of the zone (default: the first with a listener)"`
 }
 
 func zoneRequest(z apiv1.ZoneRoute) apiv1.ZoneRouteRequest {

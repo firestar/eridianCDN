@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/store"
@@ -497,6 +498,50 @@ func (s *Service) SetDelivery(ctx context.Context, actor apiv1.Actor, id string,
 		prev := n.Delivery
 		n.Delivery = d.Delivery
 		ev := nodeEvent("node.delivery_changed", actor, n.ID, map[string]any{"from": prev, "to": d.Delivery, "reason": d.Reason})
+		return &ev, nil
+	})
+}
+
+// RenameNode changes node id's operator-facing name. The name must not
+// match another node's name (case-insensitively; decommissioned nodes
+// aside) nor, when it is a DNS label, another node's edge label: edge host
+// names derive from node names (apiv1.EdgeLabel), so renaming an edge
+// changes <name>.<edge domain> on the next snapshot. Decommissioned nodes
+// cannot be renamed. Audited node.renamed.
+func (s *Service) RenameNode(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.NodeRename) (apiv1.NodeIdentity, error) {
+	if err := req.Validate(); err != nil {
+		return apiv1.NodeIdentity{}, err
+	}
+	return s.updateNode(ctx, actor, id, expected, "node renamed", func(r *store.ReadTx, n *apiv1.NodeIdentity) (*apiv1.Event, error) {
+		if n.Membership == apiv1.MembershipDecommissioned {
+			return nil, apiv1.NewError(apiv1.CodeFailedPrecondition, "node is decommissioned").WithDetail("membership", string(n.Membership))
+		}
+		if n.Name == req.Name {
+			return nil, nil
+		}
+		next := *n
+		next.Name = req.Name
+		label := apiv1.EdgeLabel(next)
+		if label != strings.ToLower(req.Name) {
+			label = "" // the name is no DNS label: the host name's label stays
+		}
+		err := listAll(r, apiv1.ResourceNode, func(res store.Resource) error {
+			o, err := decodeNode(res)
+			if err != nil || o.ID == n.ID || o.Membership == apiv1.MembershipDecommissioned {
+				return err
+			}
+			if strings.EqualFold(o.Name, req.Name) || (label != "" && apiv1.EdgeLabel(o) == label) {
+				return apiv1.Errorf(apiv1.CodeAlreadyExists, "node %s is already named %q (or has that edge label)", o.ID, o.Name).
+					WithField("name").WithDetail("node_id", o.ID)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		prev := n.Name
+		n.Name = req.Name
+		ev := nodeEvent("node.renamed", actor, n.ID, map[string]any{"from": prev, "to": req.Name})
 		return &ev, nil
 	})
 }

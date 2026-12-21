@@ -16,7 +16,7 @@ test seam.
 | Tool | Needs | Controller route(s) | Confirm |
 | --- | --- | --- | --- |
 | `eridian_delivery_services` | service.read | `GET /api/v1/services` (paged) | — |
-| `eridian_delivery_service` | service.read | `GET /services/{id}`, `/targets`, `/rollout`, `/drift` (opt), `GET /zones?service_id` (with cluster.read) | — |
+| `eridian_delivery_service` | service.read | `GET /services/{id}`, `/targets`, `/rollout`, `/drift` (opt), `/purges` (opt `purges`, card W4: cache policy, purge sequence, history), `GET /zones?service_id` (with cluster.read) | — |
 | `eridian_delivery_drafts` | service.read | `GET /api/v1/drafts` (paged, `service_id`) | — |
 | `eridian_delivery_draft_preview` | service.read | `GET /drafts/{id}`, `/preview` | — |
 | `eridian_delivery_draft_save` | service.edit | `GET /services/{id}` or `/drafts/{id}`, `POST /drafts` or `PUT /drafts/{id}` (If-Match), `/preview` | no (drafts serve nothing) |
@@ -25,11 +25,13 @@ test seam.
 | `eridian_delivery_rollout_action` | service.edit | `GET/POST /services/{id}/rollout/{advance,pause,resume,rollback}` (If-Match) | all but pause |
 | `eridian_delivery_unpublish` | service.edit | `/services/{id}`, `/targets`, zones, `DELETE /services/{id}` (If-Match) | yes |
 | `eridian_delivery_purge` | service.edit | `POST /services/{id}/purges?dry_run=1` (preview), `POST /services/{id}/purges` | yes |
+| `eridian_delivery_drift_reconcile` | service.edit | `GET /services/{id}/drift` (preview), `POST /services/{id}/drift/reconcile` (card W4: redelivers to drifted nodes; the code binds revision + drifted set) | yes (not disruptive) |
 | `eridian_zones`, `eridian_zone` | cluster.read | `GET /api/v1/zones[/{id}]` | — |
 | `eridian_zone_save` | cluster.edit | `POST /zones` (create) / `PUT /zones/{id}` (If-Match) | update only |
 | `eridian_zone_delete` | cluster.edit | `DELETE /zones/{id}` (If-Match) | yes |
 | `eridian_zone_test` | cluster.read | `POST /zones/{id}/test` (real lookup + edge requests, optional simulation incl. `combined`) | — |
 | `eridian_zone_route_preview` | cluster.read | `POST /zones/{id}/route-preview` (eridian.route_preview_request/v1 → eridian.route_preview/v1; lookup computes on a private copy, no edge request) | — |
+| `eridian_zone_files` | cluster.read | `GET /zones/{id}/files?dir=&lookup_node_id=` (card W4; one lookup's replica index, live) | — |
 | `eridian_customers`, `eridian_customer` | customer.read | `GET /customers[/{id}]`, `/usage?period=` | — |
 | `eridian_customer_create` | customer.manage | `POST /customers` (infrastructure scope) | no |
 | `eridian_customer_update` | customer.edit | `PUT /customers/{id}` (If-Match) | when removing claims/links, tightening quota or switching to suspend |
@@ -44,6 +46,8 @@ test seam.
 | `eridian_cloud_provision` | cluster.edit | `POST /cloud-provisions/estimate`, `POST /cloud-provisions` (`confirm_high_cost=true` needed above the high-cost threshold). The preview lists the inbound firewall (v34 `estimate.firewall`; `impact.summary` lines `inbound firewall: <create\|reuse\|unknown> <security_group\|nsg\|firewall_rule> <name>: tcp <port> from <sources> (open to the internet)`; a planning note becomes a warning) | yes (billable) |
 | `eridian_cloud_provisions`, `eridian_cloud_provision_status` | cluster.read | `GET /cloud-provisions[/{id}]`; `firewall` is the plan reviewed at creation (v34) | — |
 | `eridian_cloud_provision_action` | cluster.edit | `POST /cloud-provisions/{id}/{cancel,retry}`, `/servers/{n}/remove` (If-Match) | yes |
+
+Draft origins (card W4): `origin_kind` share|proxy switches the origin explicitly (default: the base's kind, share for a new service); share fields (`share_id`, `origin_path`) on a proxy draft and proxy fields (`endpoints`, `health_check`, `cache`) on a share draft are refused. `endpoints` (name, kind upstream|object, url, host_header, bucket, region, key_prefix, `auth_ref`, timeout_seconds) replace the list; `health_check`, `cache` (every `CachePolicy` field) and `tls` (certificate_id, redirect_http, http2, http3) change only the fields given; `clear` takes `health_check`, `cache`, `tls`.
 
 Enums are schema enums: listeners (`http`, `https`), routing strategy (also
 the items of route preview `strategies`), route-test method and simulation
@@ -131,9 +135,9 @@ if the code verifies; the answer is `applied: true` with `result`.
 
 No input takes a secret (the registry refuses secret-like names). Cloud
 accounts are connected in the console (credential references name controller
-configuration, never contents); proxy origin endpoints, cache and TLS are
-kept from the base spec by `eridian_delivery_draft_save` and edited in the
-console. Outputs pass through the core's credential screening.
+configuration, never contents). Proxy origin endpoints name their stored
+origin credential by `auth_ref` (the spec's `credential_ref`; card W4), never
+the secret. Outputs pass through the core's credential screening.
 
 ## Tests
 

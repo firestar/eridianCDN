@@ -40,6 +40,8 @@ type fakeLookup struct {
 	mu   sync.Mutex
 	reqs []apiv1.RoutePreviewRequest
 	host string
+	// files answers signed GET listings (card W4 zone files) when set.
+	files *apiv1.RouteFiles
 }
 
 func (l *fakeLookup) last(t *testing.T) apiv1.RoutePreviewRequest {
@@ -57,6 +59,16 @@ func (f *fixture) startLookup() *fakeLookup {
 	l := &fakeLookup{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		l.mu.Lock()
+		files := l.files
+		l.mu.Unlock()
+		if r.Method == http.MethodGet && files != nil && r.Header.Get(apiv1.TraceHeader) != "" {
+			out := *files
+			out.Dir = r.URL.Path
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(out)
+			return
+		}
 		var req apiv1.RoutePreviewRequest
 		if r.Method != http.MethodPost || r.Header.Get(apiv1.TraceHeader) == "" || apiv1.Decode(body, apiv1.SchemaRoutePreviewRequest, &req) != nil {
 			http.Error(w, "not a signed preview", http.StatusBadRequest)

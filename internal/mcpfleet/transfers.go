@@ -59,12 +59,14 @@ type TransferListOutput struct {
 
 // TelemetryInput selects a history.
 type TelemetryInput struct {
-	Scope         string `json:"scope" jsonschema:"fleet, node, link (node to node) or site_link"`
-	Range         string `json:"range,omitempty" jsonschema:"1h (default), 6h or 24h"`
+	Scope         string `json:"scope" jsonschema:"fleet, node, link (node to node), site_link, services (live rates), shares (live rates) or events (latency incidents)"`
+	Range         string `json:"range,omitempty" jsonschema:"1h (default), 6h or 24h (histories only)"`
 	NodeID        string `json:"node_id,omitempty" jsonschema:"scope node"`
 	From          string `json:"from,omitempty" jsonschema:"scope link: sending node ID; site_link: site ID or none"`
 	To            string `json:"to,omitempty" jsonschema:"scope link: receiving node ID; site_link: site ID or none"`
 	IncludePoints bool   `json:"include_points,omitempty" jsonschema:"also return every bucket (default: totals only)"`
+	Cursor        string `json:"cursor,omitempty" jsonschema:"scope events: next_cursor of the previous page"`
+	Limit         int    `json:"limit,omitempty" jsonschema:"scope events: page size"`
 }
 
 // Totals sums a history's buckets.
@@ -106,6 +108,10 @@ type TelemetryOutput struct {
 	Link          *apiv1.LinkHealth    `json:"link,omitempty"`
 	NodePoints    []apiv1.NodePoint    `json:"node_points,omitempty"`
 	LinkPoints    []apiv1.LinkPoint    `json:"link_points,omitempty"`
+	// Live figures (scopes services, shares, events).
+	ServiceRates *apiv1.ServiceRates `json:"service_rates,omitempty" jsonschema:"scope services: request rate and egress per service over the last five minutes"`
+	ShareRates   *apiv1.ShareRates   `json:"share_rates,omitempty" jsonschema:"scope shares: receive rate per share over the last five minutes"`
+	Events       *apiv1.CDNEventPage `json:"events,omitempty" jsonschema:"scope events: site latency incidents, newest first"`
 }
 
 func (m *module) transfers(r *mcpserver.Registry) {
@@ -123,9 +129,12 @@ func (m *module) transfers(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_telemetry", Title: "Telemetry history", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "Read request, cache, replication, disk and in-flight history over 1h, 6h or 24h for the fleet, one node, one node-to-node link " +
-			"or one site-to-site link. Returns totals over the range (and every bucket with include_points). Missing buckets mean no report, not zero.",
+			"or one site-to-site link. Returns totals over the range (and every bucket with include_points). Missing buckets mean no report, not zero. " +
+			"Scopes services and shares return live rates per service (requests/s, egress) and per share (bytes/s received); events " +
+			"returns site latency incidents (open, escalate, recover) newest first, paginated.",
 		Schema: func(in *jsonschema.Schema) {
-			enum(in, "scope", "fleet", "node", "link", "site_link")
+			mcpserver.PageSchema(in)
+			enum(in, "scope", "fleet", "node", "link", "site_link", "services", "shares", "events")
 			enum(in, "range", string(apiv1.Range1h), string(apiv1.Range6h), string(apiv1.Range24h))
 			maxLen(in, 64, "node_id", "from", "to")
 		},
@@ -247,7 +256,43 @@ func telemetryTool(ctx context.Context, c *mcpserver.Call, in TelemetryInput) (T
 		}
 		return nil
 	}
+	if (in.Cursor != "" || in.Limit != 0) && in.Scope != "events" {
+		return out, apiv1.NewError(apiv1.CodeInvalidArgument, "cursor and limit apply to scope events").WithField("cursor")
+	}
 	switch in.Scope {
+	case "services", "shares", "events":
+		if err := need(in.NodeID == "" && in.From == "" && in.To == "" && !in.IncludePoints, "scope",
+			"scope "+in.Scope+" takes no node_id, from, to or include_points"); err != nil {
+			return out, err
+		}
+		out.Range = ""
+		switch in.Scope {
+		case "services":
+			var v apiv1.ServiceRates
+			if err := get(ctx, c, "/api/v1/telemetry/services", nil, &v); err != nil {
+				return out, err
+			}
+			v.Items = nonNilSlice(v.Items)
+			out.ServiceRates = &v
+		case "shares":
+			var v apiv1.ShareRates
+			if err := get(ctx, c, "/api/v1/telemetry/shares", nil, &v); err != nil {
+				return out, err
+			}
+			v.Items = nonNilSlice(v.Items)
+			out.ShareRates = &v
+		default:
+			eq := url.Values{}
+			if err := pageQuery(eq, "after", in.Cursor, in.Limit); err != nil {
+				return out, err
+			}
+			var v apiv1.CDNEventPage
+			if err := get(ctx, c, "/api/v1/telemetry/events", eq, &v); err != nil {
+				return out, err
+			}
+			v.Items = nonNilSlice(v.Items)
+			out.Events = &v
+		}
 	case "fleet":
 		if err := need(in.NodeID == "" && in.From == "" && in.To == "", "scope", "scope fleet takes no node_id, from or to"); err != nil {
 			return out, err
@@ -307,7 +352,7 @@ func telemetryTool(ctx context.Context, c *mcpserver.Call, in TelemetryInput) (T
 			out.LinkPoints = nonNilSlice(l.Points)
 		}
 	default:
-		return out, apiv1.NewError(apiv1.CodeInvalidArgument, "scope must be fleet, node, link or site_link").WithField("scope")
+		return out, apiv1.NewError(apiv1.CodeInvalidArgument, "scope must be fleet, node, link, site_link, services, shares or events").WithField("scope")
 	}
 	return out, nil
 }
