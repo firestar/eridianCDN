@@ -44,6 +44,11 @@ export interface NodePoint {
   cache_hits: number;
   cache_misses: number;
   cache_bypass: number;
+  /** Cache sync (v42); absent while zero: fills pushed to peer edges, objects stored from peers, pushes and pulls lost, and cache hits served from synced objects (part of cache_hits). */
+  cache_sync_out?: number;
+  cache_sync_in?: number;
+  cache_sync_dropped?: number;
+  peer_hits?: number;
   replicated_files: number;
   replicated_bytes: number;
   replication_failures: number;
@@ -80,6 +85,11 @@ export interface SiteTelemetry {
   latency_p95_ms?: number;
   cache_hits: number;
   cache_misses: number;
+  /** Cache sync (v42), as in NodePoint; absent while zero. */
+  cache_sync_out?: number;
+  cache_sync_in?: number;
+  cache_sync_dropped?: number;
+  peer_hits?: number;
   replicated_bytes: number;
   replication_failures: number;
   disk_used_ratio: number;

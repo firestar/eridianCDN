@@ -3,13 +3,14 @@
 // TLS options and placement targets. Used to publish a new service and to
 // edit drafts of existing ones (changes then go out as a staged rollout).
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { api, type ApiError } from "../api/client";
 import type { FleetNode } from "../api/types";
 import { Combobox } from "../components/Combobox";
 import type { Labels } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type EndpointKind } from "./api";
+import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type EndpointKind, type ValidationProblem } from "./api";
+import { policyMaxBytes, SYNC_MODES, syncFreshnessOptions, syncProblems, syncSizeOptions } from "./cacheSync";
 import { MultiPick } from "./MultiPick";
 import { missing, newEndpoint, type EndpointRow, type ServiceFormState } from "./serviceModel";
 
@@ -40,6 +41,8 @@ export interface SectionProps {
   labels: Labels;
   certificates: Certificate[];
   edges: FleetNode[];
+  /** The saved draft's preview problems (drafts only); undefined: no preview. */
+  problems?: readonly ValidationProblem[] | undefined;
 }
 
 /** Name, domains, path prefix, policy lifetime and listeners. */
@@ -81,7 +84,7 @@ export function ServiceBasics({ f, up, error }: SectionProps) {
 }
 
 /** Origin type with the share folder or the proxy endpoints, health check and cache. */
-export function ServiceOriginFields({ f, up, error, labels }: SectionProps) {
+export function ServiceOriginFields({ f, up, error, labels, problems }: SectionProps) {
   const fe = (k: string) => errFor(error, k);
   return (
     <>
@@ -125,7 +128,7 @@ export function ServiceOriginFields({ f, up, error, labels }: SectionProps) {
           </>
         ) : null}
       </div>
-      {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} /> : null}
+      {f.originKind === "proxy" ? <ProxyOrigin f={f} up={up} error={error} problems={problems} /> : null}
     </>
   );
 }
@@ -216,6 +219,7 @@ export function ServiceForm({
   onSubmit,
   idPrefix,
   extraActions,
+  problems,
 }: {
   labels: Labels;
   certificates: Certificate[];
@@ -227,6 +231,8 @@ export function ServiceForm({
   onSubmit: (f: ServiceFormState) => Promise<void>;
   idPrefix: string;
   extraActions?: ReactNode;
+  /** The saved draft's preview problems; the cache sync section shows its own. */
+  problems?: readonly ValidationProblem[] | undefined;
 }) {
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -247,7 +253,7 @@ export function ServiceForm({
     }
   };
   const lacking = missing(f);
-  const sp: SectionProps = { f, up, error, labels, certificates, edges };
+  const sp: SectionProps = { f, up, error, labels, certificates, edges, problems };
   const h = `${idPrefix}-form-h`;
 
   return (
@@ -288,7 +294,17 @@ export function ServiceForm({
     </form>
   );
 }
-function ProxyOrigin({ f, up, error }: { f: ServiceFormState; up: (p: Partial<ServiceFormState>) => void; error: ApiError | null }) {
+function ProxyOrigin({
+  f,
+  up,
+  error,
+  problems,
+}: {
+  f: ServiceFormState;
+  up: (p: Partial<ServiceFormState>) => void;
+  error: ApiError | null;
+  problems: readonly ValidationProblem[] | undefined;
+}) {
   const setRow = (key: number, patch: Partial<EndpointRow>) => up({ endpoints: f.endpoints.map((r) => (r.key === key ? { ...r, ...patch } : r)) });
   const move = (i: number, d: number) => {
     const a = [...f.endpoints];
@@ -452,6 +468,95 @@ function ProxyOrigin({ f, up, error }: { f: ServiceFormState; up: (p: Partial<Se
           </fieldset>
         </div>
       ) : null}
+      {f.cacheOn ? <CacheSyncFields f={f} up={up} error={error} problems={problems} /> : null}
+    </div>
+  );
+}
+
+/**
+ * Cache sync (v42): push fresh origin fills to the service's edges in other
+ * sites. The warnings are the saved draft's preview problems for field
+ * cache.sync (edges without the agent role, fewer than two edges).
+ */
+function CacheSyncFields({
+  f,
+  up,
+  error,
+  problems,
+}: {
+  f: ServiceFormState;
+  up: (p: Partial<ServiceFormState>) => void;
+  error: ApiError | null;
+  problems: readonly ValidationProblem[] | undefined;
+}) {
+  const fe = (k: string) => errFor(error, k);
+  const h = useId();
+  const on = f.cacheSyncMode === "push";
+  const warnings = on ? syncProblems(problems) : [];
+  const policyMax = policyMaxBytes(f.cacheMaxBytes);
+  return (
+    <div className="dl-sync" role="group" aria-labelledby={h}>
+      <h4 id={h}>Sync cached objects to other zones</h4>
+      <p className="muted small">
+        When an edge fetches an object from the origin, it pushes the object to this service's edges in the other sites, so their first visitor gets a cache hit instead of
+        another origin request.
+      </p>
+      <div className="form-grid">
+        <Field label="Sync mode" error={fe("cache.sync.mode") ?? fe("cache.sync")}>
+          {(p) => (
+            <select {...p} value={f.cacheSyncMode} onChange={(e) => up({ cacheSyncMode: e.target.value as ServiceFormState["cacheSyncMode"] })}>
+              {SYNC_MODES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+        {on ? (
+          <>
+            <Field label="Max object size" hint="Larger objects are not synced; each edge fetches them itself." error={fe("cache.sync.max_object_bytes")}>
+              {(p) => (
+                <select {...p} value={f.cacheSyncMaxBytes} onChange={(e) => up({ cacheSyncMaxBytes: e.target.value })}>
+                  {syncSizeOptions(policyMax, f.cacheSyncMaxBytes).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Minimum freshness" hint="Objects that expire sooner are not sent." error={fe("cache.sync.min_ttl_seconds")}>
+              {(p) => (
+                <select {...p} value={f.cacheSyncMinTTL} onChange={(e) => up({ cacheSyncMinTTL: e.target.value })}>
+                  {syncFreshnessOptions(f.cacheSyncMinTTL).map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          </>
+        ) : null}
+      </div>
+      {on ? (
+        <p className="muted small">
+          Never synced: responses that set cookies, <code>Cache-Control: private</code> or <code>no-store</code>, requests with <code>Authorization</code>, responses that{" "}
+          <code>Vary</code> beyond the cache key headers, and objects over the size limit. Only edges with the agent role take part.
+        </p>
+      ) : null}
+      {warnings.length ? (
+        <div className="notice dl-sync-warn" role="status">
+          <strong>{warnings.length === 1 ? "Cache sync warning" : `${warnings.length} cache sync warnings`}</strong> <span className="muted small">· from the saved draft</span>
+          <ul>
+            {warnings.map((w, i) => (
+              <li key={i}>{w.message}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {on && problems === undefined ? <p className="muted small">Save as a draft to preview which edges take part.</p> : null}
     </div>
   );
 }

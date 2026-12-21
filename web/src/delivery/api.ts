@@ -87,6 +87,17 @@ export const CACHE_QUERY: { value: CacheQuery; label: string }[] = [
   { value: "allowlist", label: "Only listed parameters" },
 ];
 
+/** Cache sync (v42): "push" shares fresh origin fills with the service's other edges. */
+export type CacheSyncMode = "off" | "push";
+
+export interface CacheSync {
+  mode: CacheSyncMode;
+  /** Larger entries are not synced. 0 on requests: 64 MiB, at most the policy's max_object_bytes. */
+  max_object_bytes: number;
+  /** Freshness an entry must have left to be synced. 0 on requests: 60. */
+  min_ttl_seconds: number;
+}
+
 export interface CachePolicy {
   default_ttl_seconds: number;
   max_ttl_seconds: number;
@@ -97,6 +108,24 @@ export interface CachePolicy {
   query_params?: string[];
   key_headers?: string[];
   max_object_bytes: number;
+  sync?: CacheSync;
+}
+
+/** One edge's cache sync counters over the summary's window (all its services). */
+export interface CacheSyncNode {
+  node_id: string;
+  cache_sync_out: number;
+  cache_sync_in: number;
+  cache_sync_dropped: number;
+  /** Cache hits served from entries a peer filled (part of cache_hits). */
+  peer_hits: number;
+  cache_hits: number;
+}
+
+/** GET /api/v1/telemetry/services `cache_sync`: per-edge cache sync counters over the last hour. */
+export interface CacheSyncSummary {
+  window_seconds: number;
+  nodes: CacheSyncNode[];
 }
 
 export interface ServiceTLS {
@@ -643,6 +672,9 @@ export const delivery = {
   },
   resolution: (id: string, signal?: AbortSignal) =>
     api.get<ServiceResolution>(`/api/v1/services/${enc(id)}/targets`, { schema: DeliverySchemas.serviceResolution, ...sig(signal) }),
+  /** Per-edge cache sync counters over the last hour (cluster.read); null when no edge reported cache activity or the controller is older. */
+  cacheSync: (signal?: AbortSignal) =>
+    api.get<{ cache_sync?: CacheSyncSummary }>("/api/v1/telemetry/services", sig(signal)).then((d) => d.cache_sync ?? null),
 
   // Drafts and rollouts: every change to a published service goes through
   // a draft, its preview and a staged rollout.

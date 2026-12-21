@@ -845,6 +845,11 @@ export interface ServiceRatesDoc {
   schema: string;
   window_seconds: number;
   items: ServiceRateDoc[];
+  /** Per-edge cache sync counters (v42) over window_seconds (the last hour); absent when no edge reported cache activity. Edges count all their services together. */
+  cache_sync?: {
+    window_seconds: number;
+    nodes: { node_id: string; cache_sync_out: number; cache_sync_in: number; cache_sync_dropped: number; peer_hits: number; cache_hits: number }[];
+  };
 }
 
 /** GET /api/v1/telemetry/events items (eridian.cdn_event_page/v1), newest first. */

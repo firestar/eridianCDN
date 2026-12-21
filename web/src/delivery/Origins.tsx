@@ -22,6 +22,7 @@ import {
   type ServiceCache,
   type ZoneRoute,
 } from "./api";
+import { syncSummary } from "./cacheSync";
 import { zoneTestHref } from "./serviceModel";
 import type { DeliveryData } from "./DeliveryPage";
 import { OriginCredentialsPanel } from "./OriginCredentials";
@@ -160,6 +161,12 @@ function OriginDetail({ s, labels }: { s: DeliveryService; labels: Labels }) {
               {c.query === "allowlist" ? ` (${(c.query_params ?? []).join(", ")})` : ""}
               {c.key_headers?.length ? ` · headers ${c.key_headers.join(", ")}` : ""} · objects up to {c.max_object_bytes} bytes
             </dd>
+          </div>
+        ) : null}
+        {c ? (
+          <div>
+            <dt>Cache sync</dt>
+            <dd>{syncSummary(c)}</dd>
           </div>
         ) : null}
       </dl>
