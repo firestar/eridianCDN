@@ -20,6 +20,9 @@ type TransferListInput struct {
 	State    string `json:"state,omitempty"`
 	Cursor   string `json:"cursor,omitempty"`
 	Limit    int    `json:"limit,omitempty"`
+	// Sites lists site-to-site links (GET /api/v1/telemetry/site-links)
+	// instead of node-to-node links.
+	Sites bool `json:"sites,omitempty" jsonschema:"list site-to-site links (aggregated per site pair) instead of node links; takes site_id, from_site, to_site, state, cursor, limit but no share_id or node_id"`
 }
 
 // MemberBacklog is one share member's replication backlog.
@@ -119,7 +122,7 @@ func (m *module) transfers(r *mcpserver.Registry) {
 		Name: "eridian_transfer_list", Title: "Replication transfers", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "Show replication traffic between nodes: each directional link's health as seen by the receiver (state, requests, failures, bytes, " +
 			"latency, last error) with counts per state. With share_id, only links between that share's members, plus each member's backlog " +
-			"(pending paths, surplus copies, reported files and bytes). Paginated.",
+			"(pending paths, surplus copies, reported files and bytes). With sites, site-to-site links aggregated per site pair instead. Paginated.",
 		Schema: func(in *jsonschema.Schema) {
 			mcpserver.PageSchema(in)
 			enum(in, "state", string(apiv1.LinkHealthy), string(apiv1.LinkDegraded), string(apiv1.LinkFailing), string(apiv1.LinkIdle), string(apiv1.LinkUnknown))
@@ -170,8 +173,15 @@ func transferList(ctx context.Context, c *mcpserver.Call, in TransferListInput) 
 	if err := pageQuery(q, "after", in.Cursor, in.Limit); err != nil {
 		return TransferListOutput{}, err
 	}
+	path := "/api/v1/telemetry/links"
+	if in.Sites {
+		if in.ShareID != "" || in.NodeID != "" {
+			return TransferListOutput{}, apiv1.NewError(apiv1.CodeInvalidArgument, "sites lists site pairs: it takes no share_id or node_id").WithField("sites")
+		}
+		path = "/api/v1/telemetry/site-links"
+	}
 	var p apiv1.LinkHealthPage
-	if err := get(ctx, c, "/api/v1/telemetry/links", q, &p); err != nil {
+	if err := get(ctx, c, path, q, &p); err != nil {
 		return TransferListOutput{}, err
 	}
 	out := TransferListOutput{Items: nonNilSlice(p.Items), Counts: p.Counts, NextCursor: p.NextCursor, HasMore: p.NextCursor != "", Untracked: p.Untracked}

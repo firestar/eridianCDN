@@ -29,6 +29,7 @@ import (
 
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
+	"GET /api/v1/telemetry/site-links": "eridian_transfer_list", // sites: true
 	// sites, groups, shares, invitations, rename, notifications, telemetry, delivery (1.1.4 W4)
 	"GET /api/v1/sites":                          "eridian_sites",
 	"GET /api/v1/sites/{id}":                     "eridian_sites",
@@ -349,12 +350,9 @@ var public = map[string]string{
 	"POST /api/v1/team/invitations/accept": "invitee accepts the invitation",
 }
 
-// knownGaps: routes with no MCP tool yet. TEMPORARY: remove an entry when
-// its tool exists (and add the route to mcpRoutes).
-var knownGaps = map[string]string{
-	// telemetry
-	"GET /api/v1/telemetry/site-links": "site-link list (eridian_telemetry reads one pair)",
-}
+// knownGaps: routes with no MCP tool yet. Keep it empty: a new route needs
+// a tool (mcpRoutes) or a reason not to have one (consoleOnly, public).
+var knownGaps = map[string]string{}
 
 func servedTools() map[string]mcpserver.ToolDoc {
 	out := map[string]mcpserver.ToolDoc{}

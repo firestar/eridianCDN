@@ -721,6 +721,13 @@ func TestSharesReplicationPlacement(t *testing.T) {
 	if e := callErr(t, cs, "eridian_transfer_list", map[string]any{"state": "flapping"}); e.Code != apiv1.CodeInvalidArgument {
 		t.Fatalf("bad state: %+v", e)
 	}
+	// Site-to-site links (GET /api/v1/telemetry/site-links).
+	if sl := call[mcpfleet.TransferListOutput](t, cs, "eridian_transfer_list", map[string]any{"sites": true}); sl.Items == nil || sl.Backlog != nil {
+		t.Fatalf("site links = %+v", sl)
+	}
+	if e := callErr(t, cs, "eridian_transfer_list", map[string]any{"sites": true, "share_id": sh.ID}); e.Code != apiv1.CodeInvalidArgument {
+		t.Fatalf("sites with share_id: %+v", e)
+	}
 	// Telemetry.
 	tf := call[mcpfleet.TelemetryOutput](t, cs, "eridian_telemetry", map[string]any{"scope": "fleet", "range": "6h", "include_points": true})
 	if tf.Fleet == nil || tf.Range != "6h" || tf.BucketSeconds == 0 || tf.Totals.Buckets == 0 || len(tf.NodePoints) != tf.Totals.Buckets {
