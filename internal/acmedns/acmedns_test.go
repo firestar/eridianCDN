@@ -39,7 +39,10 @@ func newFixture(t *testing.T) *fixture {
 	f.st = st
 	f.sec = secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(t.TempDir(), "secrets")})
 	f.svc = acmedns.New(auth.Static(st), acmedns.Options{Secrets: f.sec, Endpoints: f.dns.Endpoints(), Poll: 20 * time.Millisecond,
-		LookupNS: func(context.Context, string) ([]string, error) { t.Error("NS lookup with nameservers set"); return nil, nil }})
+		LookupNS: func(context.Context, string) ([]string, error) {
+			t.Error("NS lookup with nameservers set")
+			return nil, nil
+		}})
 	f.svc.Register()
 	return f
 }

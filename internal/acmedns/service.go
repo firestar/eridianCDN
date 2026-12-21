@@ -546,7 +546,7 @@ func (s *Service) Test(ctx context.Context, actor apiv1.Actor, id string) (apiv1
 		}
 		cur.LastTest = &res
 		rev, err := tx.Update(apiv1.ResourceDNSProvider, id, cur.Revision, mustJSON(stored(cur)), store.Change{Actor: actor,
-			Summary: map[bool]string{true: "DNS provider test passed", false: "DNS provider test failed"}[res.OK],
+			Summary:   map[bool]string{true: "DNS provider test passed", false: "DNS provider test failed"}[res.OK],
 			EventData: mustJSON(map[string]any{"ok": res.OK, "message": res.Message})})
 		cur.Revision = rev.Number
 		p = cur

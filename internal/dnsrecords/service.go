@@ -99,7 +99,7 @@ func New(src auth.StoreSource, opts Options) *Service {
 }
 
 // Name is the lifecycle service name.
-func (s *Service) Name() string { return "zone_dns" }
+func (s *Service) Name() string { return "controller.zone_dns" }
 
 // Kick asks Run for a pass soon (control.Options.Rebuilt); it never
 // blocks. The pass is skipped when the wanted records did not change and
