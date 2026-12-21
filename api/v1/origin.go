@@ -181,6 +181,9 @@ type CachePolicy struct {
 	// MaxObjectBytes: larger responses are streamed, not stored (0 on
 	// requests means DefaultMaxObjectBytes).
 	MaxObjectBytes int64 `json:"max_object_bytes"`
+	// Sync shares fresh origin fills with the service's other edges
+	// (v42, cachesync.go; nil: off).
+	Sync *CacheSync `json:"sync,omitempty"`
 }
 
 // IsProxy reports whether o is a proxy origin.
@@ -241,6 +244,7 @@ func normalizeCache(c *CachePolicy) *CachePolicy {
 	for _, h := range c.KeyHeaders {
 		n.KeyHeaders = append(n.KeyHeaders, http.CanonicalHeaderKey(strings.TrimSpace(h)))
 	}
+	n.Sync = normalizeSync(c.Sync, n.MaxObjectBytes)
 	return &n
 }
 
@@ -527,6 +531,9 @@ func (c *CachePolicy) Validate() error {
 			return Errorf(CodeInvalidArgument, "header %q cannot be part of the cache key", h).WithField(f)
 		}
 		seen["h:"+h] = true
+	}
+	if c.Sync != nil {
+		return c.Sync.validate(c.MaxObjectBytes)
 	}
 	return nil
 }

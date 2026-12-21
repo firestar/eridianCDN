@@ -1,0 +1,27 @@
+{
+  "schema": "eridian.cache_announce/v1",
+  "service_id": "svc_10000000000000000000000010",
+  "key": "abababababababababababababababababababababababababababababababab",
+  "path": "/v/a.mp4",
+  "object_path": "a.mp4",
+  "query": "w=10",
+  "key_headers": {
+    "Accept-Language": [
+      "de"
+    ]
+  },
+  "size": 1024,
+  "sha256": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+  "header": {
+    "Content-Type": [
+      "video/mp4"
+    ],
+    "Etag": [
+      "\"v1\""
+    ]
+  },
+  "etag": "\"v1\"",
+  "stored_at": "2026-12-18T10:30:00Z",
+  "expires_at": "2026-12-18T11:30:00Z",
+  "purge_mark": 5
+}

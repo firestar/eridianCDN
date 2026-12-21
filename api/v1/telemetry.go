@@ -123,6 +123,15 @@ type CacheCounters struct {
 	Bypass      uint64 `json:"bypass"`
 	Entries     int64  `json:"entries"` // gauge
 	Bytes       int64  `json:"bytes"`   // gauge
+	// Cache sync (v42; omitted by older agents and edges without it):
+	// SyncOut are fills announced to peer edges (accepted announcements),
+	// SyncIn entries stored from peers, SyncDropped announcements and
+	// pulls lost (queue full, peer unreachable, verification failed) and
+	// PeerHits HITs served from entries a peer filled.
+	SyncOut     uint64 `json:"cache_sync_out,omitempty"`
+	SyncIn      uint64 `json:"cache_sync_in,omitempty"`
+	SyncDropped uint64 `json:"cache_sync_dropped,omitempty"`
+	PeerHits    uint64 `json:"peer_hits,omitempty"`
 }
 
 // ReplicationCounters meter the receiving side of replication (card 10).

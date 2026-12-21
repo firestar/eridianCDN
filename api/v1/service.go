@@ -229,6 +229,11 @@ type NodeService struct {
 	// TLS are the service's HTTPS options (card 27); the certificate, when
 	// set and issued, is in the snapshot's certificates.
 	TLS *ServiceTLS `json:"tls,omitempty"`
+	// CacheSyncPeers are the service's other delivering edges with a peer
+	// listener this edge announces its fills to and accepts announcements
+	// from (v42 cache sync; only with cache.sync.mode push): one per other
+	// site first, then the rest.
+	CacheSyncPeers []CacheSyncPeer `json:"cache_sync_peers,omitempty"`
 }
 
 // ---- validation ----
@@ -440,6 +445,9 @@ func (s *NodeService) validate() error {
 		return err
 	}
 	if err := validateNodeProxy(s); err != nil {
+		return err
+	}
+	if err := validateCacheSyncPeers(s); err != nil {
 		return err
 	}
 	if err := s.TLS.validate(s.Listeners); err != nil {

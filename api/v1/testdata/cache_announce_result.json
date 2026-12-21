@@ -1,0 +1,5 @@
+{
+  "schema": "eridian.cache_announce_result/v1",
+  "decision": "skip",
+  "reason": "already cached"
+}
