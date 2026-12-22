@@ -43,7 +43,7 @@
       "fixture": "fleet",
       "route": "/servers",
       "viewport": "1440x981",
-      "alt": "Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, its control connection (Server dials, OK 6s ago), and its site, group, OS, version, config revision and share count, starting at ams-edge-004.",
+      "alt": "Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10; the header counts the same 498 servers in 13 sites. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, its control connection (Server dials, OK 12s ago), and its site, group, OS, version, config revision and share count, starting at ams-edge-004.",
       "caption": "Fleet health: every enrolled server with its status, control connection, site, group, version and config revision, filterable by site, group and share."
     },
     {
@@ -56,7 +56,7 @@
       "fixture": "fleet",
       "route": "/overview",
       "viewport": "1440x880",
-      "alt": "Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last 15 minutes the Performance card shows 925 requests per second, 1.33 Gbps egress, 84.21% cache hit and 11.6 ms mean latency above a requests chart, next to the busiest sites FRA, SYD, YYZ, LON and TYO. No latency incidents are listed. Totals below: 291 of 410 servers online, 4 shares, 46 degraded links and 0 pending updates.",
+      "alt": "Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last 15 minutes the Performance card shows 929 requests per second, 1.34 Gbps egress, 84.21% cache hit and 11.5 ms mean latency above a requests chart, next to the busiest sites FRA, SYD, YYZ, LON and TYO. No latency incidents are listed. Totals below: 291 of 498 servers online, 4 shares, 45 degraded links and 0 pending updates. The header counts the same 498 servers in 13 sites.",
       "caption": "Overview: live requests, egress, cache hits and latency from the agents' own reports, with the busiest sites and fleet totals."
     },
     {
@@ -69,7 +69,7 @@
       "fixture": "fleet",
       "route": "/network",
       "viewport": "1440x1000",
-      "alt": "Network page, Routes tab, with a world map of the fleet's sites and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy forward with 5,328 requests at 25.0 ms, and NYC as healthy forward but failing in reverse, marked asymmetric, with 5,040 requests at 80.0 ms. The header shows 99+ alerts.",
+      "alt": "Network page, Routes tab, with a world map of the fleet's sites, each with its own label, and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy forward with 2,820 requests at 25.0 ms, and NYC as healthy forward but failing in reverse, marked asymmetric, with 2,688 requests at 80.0 ms. The header shows 498 servers in 13 sites and 99+ alerts.",
       "caption": "Network: site links on a world map; the one-way NYC to FRA failure shows up as an asymmetric link."
     },
     {
@@ -89,13 +89,13 @@
       "id": "share-placement",
       "file": "share-placement.png",
       "width": 1216,
-      "height": 974,
+      "height": 980,
       "slot": "placement",
       "primary": true,
       "fixture": "fleet",
       "route": "/shares/{media}#placement",
-      "viewport": "1440x1080",
-      "alt": "Placement for share media, hashed: 2 copies per zone on a stable hash across all zones and groups, marked Under-replicated. Storage cost is 89% lower: 82 GiB for the current policy against 720 GiB for full replication of 3.1 GiB in 1,287 files. A What-if storage dry run for 2 copies per zone shows full replication 720 GiB, this plan 82 GiB with 26 copies of each file, 88.6% saved and 0 sites short over 163 servers in 13 sites, then a side-by-side table of Full, 1 copy and 2 copies.",
+      "viewport": "1440x1180",
+      "alt": "Placement for share media, hashed: 2 copies per zone on a stable hash across all zones and groups, marked Under-replicated. Storage cost is 84% lower: 106 GiB for the current policy against 665 GiB for full replication of 4.1 GiB in 1,672 files. A What-if storage dry run for 2 copies per zone shows full replication 665 GiB, this plan 106 GiB with 26 copies of each file, 84% saved and 0 sites short over 163 servers in 13 sites, then a table of copies side by side: Full 665 GiB, 1 copy 53 GiB and 2 copies 106 GiB.",
       "caption": "Share placement: two copies per zone instead of everywhere, with a dry-run comparison of what other policies would store."
     },
     {
@@ -108,7 +108,7 @@
       "fixture": "fleet",
       "route": "/shares",
       "viewport": "1440x720",
-      "alt": "Shares page in the Eridian console with an inventory of four shares: docs (active, conflict, under-replicated, 26,145 paths in repair, 294 members, 4.6 GiB in 1,868 files, 7 conflicts), downloads (active, 229 members, 2.1 GiB in 860 files), media (active, under-replicated, 1,874 paths in repair, 229 members, 3.1 GiB in 1,287 files, 2 copies per zone) and web-assets (active, under-replicated, 11,200 paths in repair, 294 members, 2.0 GiB in 802 files), each with a continuous sync policy and a Manage button.",
+      "alt": "Shares page in the Eridian console with an inventory of four shares: docs (active, conflict, under-replicated, 15,948 paths in repair, 294 members, 2.7 GiB in 1,109 files, 7 conflicts), downloads (active, 229 members, 3.7 GiB in 1,500 files), media (active, under-replicated, 2,523 paths in repair, 229 members, 4.1 GiB in 1,672 files, 2 copies per zone) and web-assets (active, under-replicated, 22,032 paths in repair, 294 members, 3.7 GiB in 1,532 files), each with a continuous sync policy and a Manage button. The header shows 498 servers in 13 sites.",
       "caption": "Shares: every replicated folder with its members, size, repair backlog, conflicts and placement policy."
     },
     {
@@ -199,27 +199,27 @@
       "fixture": "route",
       "route": "/zones",
       "viewport": "1440x800",
-      "alt": "Lookup redundancy dialog for sfo.cdn.route.test with path /docs/guide.txt: 2 of 2 answering. Lookups sfo-lookup-01 and sfo-lookup-02 are both online, seen 8s ago, and each answers HTTP 307 to sfo-edge-01.cdn.route.test in 0 ms.",
+      "alt": "Lookup redundancy dialog for sfo.cdn.route.test with path /docs/guide.txt: 2 of 2 answering. Under the caption Lookup hosts of sfo.cdn.route.test, sfo-lookup-01 and sfo-lookup-02 are both online, seen 17s ago, and each answers HTTP 307 to sfo-edge-01.cdn.route.test, in 1 ms and 0 ms.",
       "caption": "Redundancy check: every lookup server of a zone is asked the same path and must agree."
     },
     {
       "id": "route-test",
       "file": "route-test.png",
       "width": 1216,
-      "height": 1874,
+      "height": 1872,
       "slot": "route-test",
       "primary": true,
       "fixture": "route",
       "route": "/zones#test",
       "viewport": "1440x2000",
-      "alt": "URL tester on the Zones page: a request for http://sfo.cdn.route.test/assets/app.css in zone SFO with failure scenario Normal is served. An Edge cache card for this session counts 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01. Zone lookup: answered by sfo-lookup-01 in 1 ms, strategy Least utilization, 1 replica ready and 1 not ready in SFO. Of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test.",
+      "alt": "Zones page, Test URL tab, with the URL tester: a request for http://sfo.cdn.route.test/assets/app.css in zone SFO with failure scenario Normal is served. An Edge cache card for this session counts 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01. Zone lookup: answered by sfo-lookup-01 in 0 ms, strategy Least utilization, 1 replica ready and 1 not ready in SFO. Of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test.",
       "caption": "Route test: one real request through a lookup, with the decision and why every other edge was passed over."
     },
     {
       "id": "route-test-fallback",
       "file": "route-test-fallback.png",
       "width": 1216,
-      "height": 2074,
+      "height": 2052,
       "slot": "route-test",
       "primary": false,
       "fixture": "route",
@@ -232,7 +232,7 @@
       "id": "route-test-global",
       "file": "route-test-global.png",
       "width": 1216,
-      "height": 1884,
+      "height": 1896,
       "slot": "route-test",
       "primary": false,
       "fixture": "route",
@@ -284,13 +284,13 @@
       "id": "account-api-credential",
       "file": "account-api-credential.png",
       "width": 1216,
-      "height": 975,
+      "height": 1002,
       "slot": "settings",
       "primary": false,
       "fixture": "mcp",
       "route": "/me",
       "viewport": "1440x2160",
-      "alt": "API credentials card on the My account page: bearer secrets for scripts and the MCP bridge; a credential never does more than the account can do right now and cannot sign in, change the account or manage credentials. A New API credential form is filled in with the name ops-assistant and read-only permissions ticked: Read the audit log, Read servers, shares and cluster state, and Read published services; the editing permissions and Store and rotate secrets without a password are unticked. It expires after 90 days and asks for the current password, which is still empty, so Create credential is disabled.",
+      "alt": "API credentials card on the My account page: bearer secrets for scripts and the MCP bridge; a credential never does more than the account can do right now and cannot sign in, change the account or manage credentials. A New API credential form is filled in with the name ops-assistant and read-only permissions ticked: Read the audit log, Read servers, shares and cluster state, and Read published services; the editing permissions, Store and rotate secrets without a password and Read the contents of share files are unticked. It expires after 90 days and asks for the current password, which is still empty, so Create credential is disabled.",
       "caption": "AI agent access: an API credential for a script or the MCP bridge is read-only by default, limited to the permissions you tick, and always expires."
     },
     {

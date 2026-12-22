@@ -49,8 +49,10 @@ Fleet console `http://127.0.0.5:7480`:
 - `fleet-network.png`: `/network` (Routes tab, outbound from FRA) at 1440×1000.
 - `shares-list.png`: `/shares` at 1440×720.
 - `share-placement-tall.png` (*crop*): `/shares` → `media` → Placement at
-  1440×1000, then viewport 1440×1080.
-- `fleet-overview.png`: `/overview` at 1440×880, range **15m**, taken last:
+- `share-placement-tall.png` (*crop*): `/shares` → `media` → Placement at
+  1440×1000, then viewport 1440×1180 (ends on the `2 copies` row).
+  Take it right after `shares-list.png`: the fixture's share sizes grow, and
+  the two images should show the same figures for `media`.
   the chart needs 15 minutes of fixture telemetry (about 45 for the 1h range).
 
 Route console `http://127.0.0.6:7490`:
@@ -62,14 +64,16 @@ Route console `http://127.0.0.6:7490`:
   Publish.
 - `zones.png` (→ `delivery-zones.png`): `/zones` at 1440×1250.
 - `zone-redundancy.png`: `/zones` at 1440×800 → Check on `sfo.cdn.route.test`
-  → path `/docs/guide.txt` → Check every lookup.
 - `route-test-tall.png` (*crop*): `/zones#test` at 1440×2000, request URL
   `http://sfo.cdn.route.test/assets/app.css`, scenario Normal → Run test.
+  The tab opens at the page title, so the crops start there.
 - `route-test-fallback-tall.png` (*crop*): the same with scenario All local
   edges unavailable → Run simulated test, viewport 1440×2160.
 - `route-test-global-tall.png` (*crop*): scenario Normal, request URL
   `http://global.cdn.route.test/assets/app.css`, Client `IP address`
   `198.51.100.24` → Run test, viewport 1440×2160.
+- `mobile-route-test-tall.png` (*crop*): the same state at 390×2100, scrolled
+  to the top.
 - `mobile-route-test-tall.png` (*crop*): the same state at 390×2100.
 - `delivery-services.png`: `/delivery` at 1440×720, after publishing `docs`
   and running the route tests (so `www.route.test` reports traffic).
@@ -84,14 +88,17 @@ MCP console `http://127.0.0.7:7590`:
 
 - `settings-mcp.png`: `/settings/mcp` at 1440×1400.
 - `account-api-credential-tall.png` (*crop*): My account (`/me`) at
+- `account-api-credential-tall.png` (*crop*): My account (`/me`) at
   1440×2160 → New API credential, name `ops-assistant`, untick team and
-  customer read; leave the password empty and do not create it.
+  customer read; leave `Read the contents of share files` unticked (it is
+  never preselected) and the password empty, and do not create it.
 
 ACME console `http://127.0.0.81:7591`:
 
 - `certificates-dns01.png` (→ `delivery-certificates.png`): `/delivery` →
-  Domains at 1440×1560 after deleting the `www` certificate (its HTTP-01
-  order fails on purpose in this fixture: no edge is enrolled); scroll to top.
+  Domains at 1440×1560, delete the `www` certificate (its HTTP-01 order fails
+  on purpose in this fixture: no edge is enrolled), then open
+  `/delivery#domains` again so the page starts at its title.
 
 Cloud console `http://127.0.0.8:7490`:
 
@@ -100,6 +107,20 @@ Cloud console `http://127.0.0.8:7490`:
   HTTPS 443, site `FRA` → Review provisioning. Capture, then provision and
   Approve all 2.
 - `server-reachability.png`: `/servers` → `fra-edge-01` at 1440×1076.
+
+Opening `/provisioning` on the cloud fixture leaves loopback once more: the
+page asks for the provisioning readiness, and its egress check has the
+controller look up its own public address at `cloud.egress_probe_url`
+(default `https://checkip.amazonaws.com`), even though `-egress` already sets
+`cloud.egress_addresses`. The fixture has no flag for the probe. To keep a
+capture on loopback, clear the probe URL first (Settings → Cloud
+provisioning → Egress probe URL, or `cloud.egress_probe_url` set to an empty
+value; empty turns detection off and the `-egress` address is used), and only
+then open `/provisioning`. That route is from the setting's own description
+and has not been tried for a capture. The retake after the 1.1.13 console
+fixes did not start the cloud fixture: `cloud-review.png` and
+`server-reachability.png` are the earlier captures (both servers of that
+fixture are approved, so its header count is the same before and after).
 
 Save the raw PNGs as `.fixture/raw/<name>.png`, then crop and optimize:
 
