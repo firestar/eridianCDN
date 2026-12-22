@@ -298,7 +298,7 @@ zone's strategy inside the site; the redirect carries `X-Eridian-Site`.
 site) and point the host name at all of them; with managed DNS the host
 name gets every lookup's public address. Clients without a location
 (private addresses, unknown addresses, no database yet) are routed from the
-lookup's own site. Lookups must run 1.2 or later before they join a global
+lookup's own site. Lookups must run 1.1.11 or later before they join a global
 zone.
 
 The controller downloads DB-IP's free **IP to City Lite** database (IP
