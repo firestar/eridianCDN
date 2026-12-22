@@ -13,11 +13,14 @@ Tools: `eridian backup create|verify|restore`, `eridian upgrade check`
 | `controller/<database file>` | consistent copy of the controller database (`VACUUM INTO`, one read transaction; safe while the controller runs) |
 | `controller/ca/ca.crt` | cluster CA certificate |
 | `controller/ca/ca.key.enc` | cluster CA private key, AES-256-GCM, key from PBKDF2-SHA256 (600k iterations) of your passphrase, bound to the CA pin |
+| `controller/secrets.enc` | stored credentials (cloud, SMTP, SSH/WinRM, DNS and origin keys) and their master key, sealed with the same passphrase. Only present when credentials are stored |
 
 **The CA key is the cluster identity.** Nodes pin it. Without it a
 replacement controller has a new CA and every node must enroll again. Keep the
 passphrase (at least 12 characters) apart from the archive. A lost passphrase
-cannot be recovered. `--no-keys` leaves the key out. You can restore such an
+cannot be recovered. `--no-keys` leaves out the CA key and the stored
+credentials; restoring such an archive keeps the credentials already on the
+host. You can restore such an
 archive only onto a controller that still has the same CA, for example an
 in-place rollback.
 
@@ -26,7 +29,8 @@ node-local state (identity keys, inventories and share content stay on the
 nodes), logs, and the first-boot token.
 
 Password hashes, session-token hashes and invitation-token hashes are in the
-database. No plaintext secrets are stored. Keep the archive private anyway.
+database. Stored credentials are never in it and never in plain text in the
+archive. Keep the archive private anyway.
 
 ## Routine backup
 
@@ -209,6 +213,16 @@ exact checksums):
 | 2 | auth (bootstrap, credentials, sessions) | first boot |
 | 3 | enroll (invitations, keys, certificates) | node enrollment |
 | 4 | control (per-node snapshot and health) | cluster state |
+| 5 | tenancy (customer usage and quotas) | customers |
+| 6 | team (invitations, MFA) | team access |
+| 7 | ops (alerts, automation, notifications) | operations |
+| 8 | ops_peer_actions (approvals name the other server of a link) | operations |
+| 9 | control_peer_sets (peer sets for large fleets) | cluster state |
+| 10 | api_credentials | API credentials |
+| 11 | mcp_oauth (remote MCP clients, grants and signing keys) | remote MCP |
+| 12 | control_origin_imports (pending origin credential imports) | origin credentials |
+| 13 | dns_managed_records (DNS records Eridian manages for zones) | managed zone DNS |
 
-Each later feature adds the next version. A release lists its schema version
-in its notes.
+A feature that needs new tables adds the next version. The list in the code is
+`migrations` in `internal/store/migrate.go`; `eridian upgrade check` shows the
+version a build supports.

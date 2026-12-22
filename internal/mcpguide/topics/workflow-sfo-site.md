@@ -25,25 +25,30 @@ Node file essentials:
 }
 ```
 
-Firewall on sfo1: 80→7403, 443→7443 (tcp; udp too only with
-`edge.quic_listen`), 7402 open to clients, 7401 open to peers.
+Firewall on sfo1: 80→7403 and 443→7443 (tcp; also udp with `edge.quic_listen`)
+open to clients, 7401 open to peers. 7402 may stay closed: sfo1 has both the
+lookup and edge roles, so it answers the zone hostname on 80 and 443 too.
 
-Enroll sfo1 (`workflow-enroll-node`), then in the console:
+Enroll sfo1 (`workflow-enroll-node`), then in the console (for the same steps
+over MCP see `workflow-mcp-publish`):
 
-1. **Approve** `sfo1` after matching the fingerprint.
+1. **Approve** `sfo1` after matching the fingerprint, then **release** it so it
+   may serve clients.
 2. **Sites:** create site `sfo`; set sfo1's site to `sfo`.
 3. **Shares:** create share `assets`; place it on sfo1 at `/srv/eridian/assets`.
-4. **Delivery:** publish a service for `assets` bound to `files.example.net`
-   (http and https). Issue a managed certificate for `files.example.net` and
-   `sfo1.cdn.example.net` (add `sfo.cdn.example.net` only if a lookup runs
-   `lookup.tls_listen`).
-5. **Zone:** hostname `sfo.cdn.example.net`, edge domain `cdn.example.net`,
+4. **Certificate:** order a managed certificate for `files.example.net`,
+   `sfo.cdn.example.net` and `sfo1.cdn.example.net`. Use DNS-01: the zone
+   hostname cannot be validated with HTTP-01.
+5. **Delivery:** publish a service for `assets` bound to `files.example.net`
+   (http and https) with that certificate.
+6. **Zone:** hostname `sfo.cdn.example.net`, edge domain `cdn.example.net`,
    site `sfo`, lookup sfo1, strategy `least_utilization`.
-6. **DNS:** `sfo.cdn.example.net` and `sfo1.cdn.example.net` → sfo1's public IP.
-   Clients fetch `http://sfo.cdn.example.net:7402/…` (lookup.listen; 443 on
-   this host is the edge, which does not answer the zone hostname). For
-   `https://` at the lookup, set `lookup.tls_listen` on an address whose 443
-   is not the edge's. No CNAME from `files.example.net`: lookups match zone
-   hostnames only (404 otherwise); to route it through the lookup, make it
-   the zone hostname.
-7. **Route test** in Delivery: expect `307` to `https://sfo1.cdn.example.net/…`.
+7. **DNS:** `sfo.cdn.example.net` and `sfo1.cdn.example.net` → sfo1's public IP
+   (or let the zone manage them, see `zones-routing`). Clients fetch
+   `https://sfo.cdn.example.net/…`. No CNAME from `files.example.net`: lookups
+   match zone hostnames only (404 otherwise). To use that name, make it the
+   zone hostname.
+8. **Route test** in Delivery: expect `307` to `https://sfo1.cdn.example.net/…`.
+
+With a separate lookup server, clients use its own `lookup.listen` and
+`lookup.tls_listen`; forward 80 and 443 to those instead.

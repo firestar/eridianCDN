@@ -7,8 +7,22 @@ keywords: remote enroll, ssh, winrm, install, push, preinstalled, target, host k
 related: controller.remote_enroll, controller.remote_enroll.targets, controller.remote_enroll.credentials, accept_enrollment, accept_enrollment.controller_ca, control_listener, workflow-enroll-node
 sources: internal/config/remote.go, docs/architecture.md, docs/operator-guide.md
 ---
-Only hosts listed in `controller.remote_enroll.targets` can be enrolled; the
-API starts an enrollment by target name and never accepts an address.
+Eridian enrolls only hosts listed in the setting `remote.targets`; an enrollment
+is started by target name, never by address.
+
+**Over MCP:**
+
+1. Store the login: `eridian_credential_change`, kind `remote.ssh_key`,
+   `remote.ssh_password` or `remote.winrm_basic`.
+2. `eridian_settings_set` with `remote.targets`, `remote.package_dir` and
+   `remote.trusted_keys`. They need `credentials.secret_write`. `remote.targets`
+   is a complete list: include the targets already there.
+3. `eridian_remote_enrollments` lists targets and attempts.
+   `eridian_remote_enrollment_change` starts, cancels or retries one.
+4. Approve and release the server (`workflow-enroll-node`).
+
+Console: **Settings › Remote enrollment**. The file section
+`controller.remote_enroll` is only imported once.
 
 | Transport | Installs | Credential | Host key pin |
 | --- | --- | --- | --- |
@@ -34,9 +48,10 @@ For ssh and winrm targets you need `package_dir` with signed packages
 (`ed25519:<base64>`). `become: "sudo"` runs the installer with
 non-interactive sudo for non-root SSH users. `roles` defaults to agent.
 
-Credentials are files on the controller (`key_file`, `passphrase_file`,
-`password_file`) or stored credentials, read when an attempt runs, never
-stored or returned.
+Use stored credentials. Credentials that are still files on the controller
+(`key_file`, `passphrase_file`, `password_file`) keep working; move them with
+`eridian_credential_change` `action: "import_file"`. They are read when an
+attempt runs and never returned.
 
 `agent` targets on the LAN: the node's own file needs `accept_enrollment`
 with `listen` (mutual TLS) and `controller_ca` (the cluster CA pin), so
@@ -46,6 +61,5 @@ are never pushed an invitation (that would make them dial the
 controller): their `address` is their `control_listener` and the
 controller enrolls them over its own connection, pinned to `host_key`.
 
-Concurrency: `controller.remote_enroll.concurrency` (default 4, max 64).
-Enrolled hosts start held like any other node.
+`remote.concurrency` sets how many enrollments run at once (default 4, max 64).
 Enrolled hosts start held like any other node.

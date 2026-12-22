@@ -7,6 +7,15 @@ keywords: enroll, enrollment, invitation, token, join, node, server, approve, ap
 related: controller_url, controller.node_listen, env.ERIDIAN_ENROLL_TOKEN, remote-enrollment, troubleshoot-enrollment
 sources: docs/operator-guide.md, internal/cli/cli.go, docs/architecture.md
 ---
+**Over MCP:** `eridian_invitation_change` creates the invitation (the token is
+shown once), the user runs `eridian enroll` on the server,
+`eridian_enrollment_status` shows it waiting, and `eridian_fleet_action` approves
+and then releases it. `eridian_invitations` lists invitations.
+
+This is for a server on the controller's network. For a server elsewhere, which
+the controller dials, see `reachability`; for new cloud servers,
+`cloud-provisioning`.
+
 1. **Node configuration.** Install the package with node roles and the
    controller's node listener URL, without starting:
 
@@ -17,7 +26,7 @@ sources: docs/operator-guide.md, internal/cli/cli.go, docs/architecture.md
    ```
 
    On Windows use the MSI (service `EridianNode`).
-2. **Invitation.** In the console create an invitation and copy its token.
+2. **Invitation.** Create an invitation (console: Add server) and copy its token.
 3. **Enroll** as the service user, keeping the token out of shell history:
 
    ```sh
@@ -28,10 +37,15 @@ sources: docs/operator-guide.md, internal/cli/cli.go, docs/architecture.md
 
    `--token-file FILE` also works; avoid `--token`. `--force` discards an
    existing identity and enrolls with a new key.
-4. **Approve.** The node is **held**: it receives no content or service.
+4. **Approve.** A new node is **held**: it receives no content or service.
    Compare the fingerprint shown in the console with `eridian node status`
    on the node, then approve. `eridian node status` exits 0 once approved
    and ready.
+5. **Release.** An approved node replicates files, but serves no clients until
+   you release it.
+6. Optional: `eridian_node_rename`, `eridian_sites` and `eridian_groups` to name
+   and place it; `eridian_node_get` shows the result.
 
-Cloud-provisioned servers and remotely enrolled hosts are held the same way
-and are never auto-approved.
+Remotely enrolled hosts wait for approval the same way. Cloud servers do too,
+unless they were created with `approval: auto`: Eridian then approves them with
+the fingerprint it read during the install. They still need to be released.

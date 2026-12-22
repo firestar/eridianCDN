@@ -10,10 +10,25 @@ sources: docs/architecture.md, docs/operator-guide.md, internal/config/config.go
 A **share** is a named set of files kept in sync on its member servers.
 Replication never publishes anything; see `publishing`.
 
+## Tools, by task
+
+- **Look:** `eridian_share_list`, then `eridian_share_get` for the members.
+- **Create, delete, place:** `eridian_share_change` (`create`, `assign`,
+  `delete`). For one server only, `eridian_share_member`.
+- **Change the policy** (schedule, bandwidth, retention, exclusions, copies):
+  `eridian_share_update`. Stop or continue transfers: `eridian_share_pause`.
+- **Plan copies:** `eridian_share_placement` shows where copies are and tests
+  another policy. `eridian_share_placement_whatif` adds servers you do not have
+  yet.
+- **Files, versions and conflicts:** see `share-files`.
+- **Limits between two servers:** `eridian_link_policies` and
+  `eridian_link_policy_change` (allow, deny, bandwidth, schedule).
+- **Is it in sync?** See `troubleshoot-replication`.
+
 ## Placement
 
-In the console (**Shares**) create a share and place it on servers, each with
-a local folder (for example `/srv/eridian/assets`) and a role:
+Place a share on servers, each with a local folder (for example
+`/srv/eridian/assets`) and a role:
 `read_write` (sends and receives), `receive_only`, or `send_only` (an origin,
 never a holder). The folder must be absolute, outside `data_dir` and not
 overlap the server's other shares; a missing leaf folder is created for a
@@ -40,5 +55,5 @@ per-server transfer caps from agent settings.
 
 Multi-writer shares order versions by version vector, not clocks, so clock
 skew or a member rejoining after an outage cannot overwrite content it has not
-seen. Deletions travel as tombstones; concurrent edits keep a conflict copy,
-and retained versions can be restored from the console.
+seen. Deletions replicate too. Concurrent edits keep a conflict copy. To restore
+an old version or settle a conflict, use `eridian_share_action` (`share-files`).

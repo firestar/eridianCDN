@@ -7,6 +7,10 @@ keywords: transport, protocols, concurrency, poll, timeout, handshake, idle, poo
 related: transport.concurrency, transport.poll_interval_seconds, transport.handshake_timeout_seconds, transport.response_timeout_seconds, transport.idle_timeout_seconds, transport.max_idle_per_peer, config-precedence, shares-replication
 sources: api/v1/transport.go, internal/transfer/replicator.go, docs/architecture.md
 ---
+Change them with `eridian_settings_set` and `document: "transport"` (preview,
+ask the user, apply). `eridian_settings_get` shows them and
+`eridian_settings_rollback` restores an earlier version.
+
 One versioned document, stored by the controller and delivered to every
 approved node in its cluster snapshot.
 
@@ -21,6 +25,11 @@ approved node in its cluster snapshot.
 
 Until the first save nothing is delivered and nodes use their own values
 (`agent.transfer.concurrency` and the built-ins).
+
+**Concurrency has two settings.** The server setting
+`agent.transfer.concurrency` (`agent-settings`) wins over `concurrency` here. If
+one server does not follow the cluster value, look there: a value from its
+configuration file may have been imported.
 
 **Workflow (console Network → Protocols):** edit → server validation →
 review the diff, warnings and affected nodes → apply (If-Match on the

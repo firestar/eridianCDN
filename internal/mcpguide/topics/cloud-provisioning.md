@@ -7,10 +7,37 @@ keywords: cloud, aws, azure, gcp, provision, instance, cost, estimate, billing, 
 related: controller.cloud, controller.cloud.credentials, controller.cloud.packages, controller.cloud.enroll_timeout, control_listener, workflow-enroll-node
 sources: docs/operator-guide.md, internal/config/cloud.go, docs/architecture.md
 ---
-Provisioning creates **real, billed** cloud servers. The controller is
-private: **nothing connects to it**. It dials every new server itself.
+Provisioning creates **real, billed** cloud servers. Never confirm a cost the
+user has not seen and accepted.
 
-**How a server comes up (card PD2):**
+**Create servers over MCP:**
+
+1. `eridian_cloud_accounts`: connected accounts and readiness; a blocking check
+   refuses every provision. Connecting an account is done in the console.
+   `eridian_cloud_account` shows one account.
+2. `eridian_cloud_catalog`: pick region, size, image and network.
+3. `eridian_cloud_provision`: the first call returns the monthly cost and the
+   firewall and creates nothing. Show both to the user, then call again with
+   `confirm`. A high cost also needs `confirm_high_cost`. If the price moved
+   since then, it fails with `reason=cost_changed`: preview again.
+4. `eridian_cloud_provision_status` until the servers are enrolled
+   (`eridian_cloud_provisions` lists all requests).
+5. Approve each by fingerprint, or create them with `approval: "auto"`. Either
+   way, release them before they serve clients (`workflow-enroll-node`).
+
+Delete servers with `eridian_cloud_provision_action` (`cancel` or
+`remove_server`). Ask the user to confirm in the provider's console that they
+are gone.
+
+Limits and options: `eridian_cloud_settings` (high-cost threshold, cache times),
+`eridian_cloud_account_settings` (allowed regions and sizes),
+`eridian_cloud_account_options` (Azure disk and public IP),
+`eridian_cloud_account_action` (check, reconnect, disconnect, delete).
+
+The controller is private: **nothing connects to it**. It dials every new server
+itself.
+
+**How a server comes up:**
 
 1. The controller makes a one-time credential per server (Linux: an SSH key
    for the user `eridian-bootstrap`; Windows: a local administrator password
@@ -51,11 +78,5 @@ private: **nothing connects to it**. It dials every new server itself.
   `allowed_regions`); no key rotation is needed. Region, location or zone
   lists inside credentials are ignored.
 
-**Workflow (console Cloud):** connect an account (an access check lists
-missing permissions) → choose region, size, disk and quantity → review the
-cost estimate and inbound firewall → create. If the price moved since you
-looked, create fails with `reason=cost_changed`.
-
-Servers enroll **held**; with the default `approval: manual` approve each by
-fingerprint. Use **cancel** or **remove server** to delete instances. Always
-confirm in the provider console that deleted instances are gone.
+In the console, **Cloud** offers the same steps, including connecting an account
+(an access check lists missing permissions).

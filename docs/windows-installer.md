@@ -18,7 +18,12 @@ Needs the WiX CLI, pinned to 5.0.2 (`dotnet tool install --global wix --version 
 
 Interactive: wizard pages Welcome → Install folder → Node setup (roles, agent pre-checked; controller
 `https://host:port`; optional invitation token) → Ready → install. There is no license page. Next on Node
-setup builds `ROLES` from the check boxes and refuses to continue without a role and controller address.
+setup builds `ROLES` from the check boxes. It refuses to continue without a role, or with neither a
+controller address nor `CONTROL_LISTEN`. The wizard has no field for `CONTROL_LISTEN`: for a server the
+controller dials, pass it and `CONTROLLER_CA` on the command line.
+
+The MSI is part of a release only when it was tested on a Windows machine; each release's notes say so.
+Without it, use `eridian.exe` from the `.zip` and the CLI commands below.
 
 Unattended:
 
@@ -27,10 +32,20 @@ msiexec /i Eridian-Node-1.2.3-x64.msi /qn /l*v install.log ROLES=agent,edge ^
   CONTROLLER_URL=https://ctl.example.internal:7404 ENROLL_TOKEN_FILE=C:\temp\invite.txt
 ```
 
+A server outside the controller's network never dials the controller. Give it a control listener instead
+of `CONTROLLER_URL`; the controller then dials and enrolls it (operator guide, section 4a):
+
+```
+msiexec /i Eridian-Node-1.2.3-x64.msi /qn /l*v install.log ROLES=agent,edge ^
+  CONTROL_LISTEN=:7405 CONTROLLER_CA=sha256:<cluster CA fingerprint>
+```
+
 | Property | Meaning |
 | --- | --- |
 | `ROLES` | comma list of `agent`, `lookup`, `edge` |
-| `CONTROLLER_URL` | controller node listener, `https://host:7404` |
+| `CONTROLLER_URL` | controller node listener, `https://host:7404`. Needed for a server that dials the controller; leave it out with `CONTROL_LISTEN` |
+| `CONTROL_LISTEN` | control listener the controller dials, for example `:7405`. Open it to the controller's outgoing address only |
+| `CONTROLLER_CA` | cluster CA fingerprint `sha256:<hex>` (Add server shows it). Only that cluster's controller can connect to `CONTROL_LISTEN` |
 | `ENROLL_TOKEN_FILE` / `ENROLL_TOKEN` | invitation token. `ENROLL_TOKEN` is hidden (`**********` in `/l*v` logs); prefer the file, since msiexec command lines are visible to administrators |
 | `AGENT_LISTEN`, `LOOKUP_LISTEN`, `EDGE_LISTEN` | listener addresses |
 | `SERVICE_ACCOUNT` | `NT AUTHORITY\NetworkService` or `NT AUTHORITY\LocalService`; default LocalSystem |
@@ -38,8 +53,8 @@ msiexec /i Eridian-Node-1.2.3-x64.msi /qn /l*v install.log ROLES=agent,edge ^
 | `REMOVE_DATA=1` | uninstall only: also delete config, identity, indexes and logs |
 | `INSTALLFOLDER`, `DATADIR` | program and data locations |
 
-All properties are Secure, so they reach the elevated install. Enrolled nodes stay delivery-held until an
-operator approves them.
+All properties are Secure, so they reach the elevated install. Enrolled nodes stay held until an
+operator approves them, and serve no clients until they are released.
 
 ## What it does
 

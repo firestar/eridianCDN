@@ -14,7 +14,9 @@ MCP server, except the small files `eridian_share_file_upload` carries
 
 ## Tools
 
-Reads need `cluster.read` except `eridian_events`, which needs `audit.read`. Writes need
+Reads need `cluster.read`, except `eridian_events` (`audit.read`) and the
+certificate and DNS provider reads (`service.read`). Certificate changes need
+`service.read` + `service.edit`. All other writes need
 `cluster.read` + `cluster.edit`; tools a credential cannot use are not
 listed (`eridian_discover` says which permission is missing).
 
@@ -53,6 +55,9 @@ listed (`eridian_discover` says which permission is missing).
 | `eridian_settings_rollback` | `POST /api/v1/settings/cluster/rollback`, `POST /api/v1/transport/rollback`, `POST /api/v1/settings/node/rollback`, `POST /api/v1/{groups,nodes}/{id}/agent-settings/rollback`, `POST /api/v1/ops/settings/rollback` (If-Match) | restore an earlier version of any settings document (0: built-in state) as a new revision; preview → confirm → apply; a version that no longer validates is refused. |
 | `eridian_link_policy_change` | `POST`/`PUT`/`DELETE /api/v1/link-policies[/{id}]` (If-Match) | create, update, delete a link policy (`fields` = the request document). |
 | `eridian_certificate_change` | `POST`/`PUT`/`DELETE /api/v1/certificates[/{id}]`, `POST .../renew`, `.../rollback` | `service.edit`; imported key PEM accepted as input, redacted in previews, never returned. |
+| `eridian_certificate_readiness` | `GET /api/v1/certificates/readiness`; with `domains` `POST` the same path | `service.read`: per domain whether its challenge (`http-01`, `dns-01`) can succeed and what blocks it; without `domains`, every managed certificate. Call it before creating a certificate. |
+| `eridian_dns_providers` | `GET /api/v1/dns-providers[/{id}]` | `service.read`: DNS providers for ACME DNS-01 and managed zone records, with their last test; the list names each kind's credential fields. Never returns the secret. |
+| `eridian_dns_provider_change` | `POST`/`PUT`/`DELETE /api/v1/dns-providers[/{id}]` (If-Match), test | create, update, delete, `test` (signs in and finds every zone). `auth_ref` names a stored credential of kind `dns.<kind>` (store it first with `eridian_credential_change`). |
 | `eridian_remote_enrollment_change` | `POST /api/v1/remote-enrollments`, `.../{id}/cancel\|retry` (If-Match) | enroll a configured target by name; cancel or retry. |
 | `eridian_credential_change` | `POST /api/v1/credentials`, `POST /api/v1/credentials/{id}/rotate` (If-Match), `POST /api/v1/credentials/test`, `DELETE /api/v1/credentials/{id}` (If-Match), `POST /api/v1/settings/file-credentials/import`, `POST /api/v1/origin-credentials/import` | create (`kind`, `name`, `secret_data`), rotate (`id`, `secret_data`; disruptive when in use), test (`kind`, `secret_data`; stores nothing, no confirmation), delete (`id`), `import_file` (`source`, `name`[, `stored_name`]), `import_origin` (`node_id`, `name`). All but delete need `credentials.secret_write` (replaces the console's password). `secret_data` is write-only: previews list field names, results/errors that would repeat it are withheld. |
 | `eridian_listen_change` | `GET /api/v1/settings/listen`, `POST .../validate`, `POST /api/v1/settings/listen`, `.../confirm`, `.../revert` | controller listen addresses (card ST5): `apply` starts a trial (new listeners next to the old, nodes told the new URL first) that reverts unless confirmed; `confirm` once every changed listener saw its client reconnect (API listener: from the new address; new public URL: only from a browser signed in on it, Origin header = new URL, so MCP cannot keep a public URL change — it reverts unless kept from the console); `revert`. Disruptive: always preview → confirm → apply. |
@@ -79,7 +84,7 @@ Settings documents (card ST4; `document` argument of `eridian_settings_get`, `_v
 
 | Document | API | Keys |
 | --- | --- | --- |
-| `cluster` (default) | `/api/v1/settings/cluster` + `/catalog` | catalog keys (`origins.allow_networks`, `smtp.host`, ...); re-auth keys refused for MCP |
+| `cluster` (default) | `/api/v1/settings/cluster` + `/catalog` | catalog keys (`origins.allow_networks`, `smtp.host`, ...); keys marked re-auth need `credentials.secret_write` |
 | `node_defaults` | `/api/v1/settings/node` | node catalog keys (`log.level`, `agent.transfer_cap_mib_per_second`, ...) |
 | `group` (`group_id`) | `/api/v1/groups/{id}/agent-settings` | node catalog keys |
 | `server` (`node_id`) | `/api/v1/nodes/{id}/agent-settings` | node catalog keys + `defaults_group_id` |
@@ -97,7 +102,9 @@ the field) and path-escaped.
 
 ## Preview, confirmation and concurrency
 
-Write tools (except `eridian_alert_acknowledge`) take `mode` (`preview`,
+Write tools (except `eridian_alert_acknowledge`,
+`eridian_notifications_mark_read` and `eridian_ops_test_email`, which apply
+directly) take `mode` (`preview`,
 the default, or `apply`) and `confirmation`, and return
 `ChangeResult{mode, applied, disruptive, disruptive_reasons,
 requires_confirmation, impact, warnings, confirmation,
@@ -147,9 +154,15 @@ under a secret-named key (password, secret, token, credential, api_key,
 authorization, cookie, private_key, otp, csrf, …) becomes `[redacted]`;
 credential-shaped strings (`erdk1_…`) anywhere in job text, remote
 enrollment errors and link errors are replaced too, so the core's
-whole-result withholding is not triggered by one field. Invitation tokens
-are never read. No tool takes a secret argument (the core refuses
-secret-named inputs).
+whole-result withholding is not triggered by one field. Invitation tokens are
+returned once, by `eridian_invitation_change` `create`, and never listed.
+
+The core refuses inputs named like a secret. The one exception is
+`secret_data` of `eridian_credential_change` (`ToolSpec.SecretInputs`): it is
+write-only, never logged, and a result or error that would repeat it is
+withheld. The controller accepts it only with `credentials.secret_write`.
+`eridian_certificate_change` takes an imported private key in `fields`; previews
+redact it.
 
 ## Tests
 
@@ -157,7 +170,7 @@ secret-named inputs).
 real controller services (auth, enroll, control, shares, fleet,
 telemetry, publish, ops) on httptest with a temp store:
 
-- `TestDiscoveryFollowsGrants` — reader lists only reads, editor all 23;
+- `TestDiscoveryFollowsGrants` — reader lists only reads, editor all tools;
   hidden write not callable; discover reports `cluster.edit` missing;
   schema enums/bounds, destructive annotation.
 - `TestInventoryAndFleetActions` — enrollment status, paged inventory,

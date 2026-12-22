@@ -16,28 +16,29 @@ the official Go SDK `github.com/modelcontextprotocol/go-sdk` v1.9.1
 
 ## Turning it on
 
-Off by default. In the controller's `eridian.json`:
+Off by default. In the console: **Settings › Remote MCP › Remote MCP endpoint**.
+It applies at once and asks for your password. The controller needs an https
+public URL (**Settings › Listen addresses**).
 
-```json
-"controller": {
-  "listen": "127.0.0.1:7400",
-  "public_url": "https://eridian.example.net",
-  "mcp": {"enabled": true}
-}
-```
+Over MCP or the API, change the settings below with `eridian_settings_set` or
+`PUT /api/v1/settings/cluster`. Keys marked * need
+`credentials.secret_write`.
 
-| Key | Default | Meaning |
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `controller.mcp.enabled` | `false` | Endpoint, OAuth endpoints and consent page. Needs `public_url`: `https://` (http only to a loopback host, for local tests), no path. |
-| `controller.mcp.allowed_origins` | none | Extra browser origins for `/mcp` and the token/registration/revocation endpoints. Any other `Origin` → 403. Requests without `Origin` (desktop/CLI clients) pass. |
-| `controller.mcp.access_token_ttl` | `1h` | 5m–24h. |
-| `controller.mcp.refresh_token_ttl` | `720h` | 1h–2160h; sliding (each refresh extends it). |
-| `controller.mcp.dynamic_registration` | `true` | RFC 7591 at `/oauth/register`. `false`: only `clients`. |
-| `controller.mcp.clients[]` | none | Pre-registered public clients: `id` (3–64 of `a-z0-9._-`), `name`, `redirect_uris` (https or http loopback). |
+| `mcp.enabled` * | `false` | Endpoint, OAuth endpoints and consent page. Needs the public URL: `https://` (http only to a loopback host, for local tests), no path. |
+| `mcp.allowed_origins` * | none | Extra browser origins for `/mcp` and the token/registration/revocation endpoints. Any other `Origin` → 403. Requests without `Origin` (desktop/CLI clients) pass. |
+| `mcp.access_token_ttl` | `1h` | 5m–24h. |
+| `mcp.refresh_token_ttl` | `720h` | 1h–2160h; sliding (each refresh extends it). |
+| `mcp.dynamic_registration` * | `true` | RFC 7591 at `/oauth/register`. `false`: only `mcp.clients`. |
+| `mcp.clients` * | none | Pre-registered public clients: `id` (3–64 of `a-z0-9._-`), `name`, `redirect_uris` (https or http loopback). |
 
-Restart the controller after changing it. TLS is terminated by the proxy
-in front of the controller (as for the console); every URL the server
-advertises uses `public_url`.
+For an unattended install the same keys exist as `controller.mcp.*` in the
+configuration file ([example](examples/mcp/controller.json)). They are imported
+once, on the first start; after that only the settings count.
+
+TLS is terminated by the proxy in front of the controller (as for the console);
+every URL the server advertises uses the public URL.
 
 ## Endpoints
 
@@ -132,7 +133,7 @@ cannot use are hidden and refused by the tool layer instead.
 
 ## Client setup
 
-1. Enable `controller.mcp` and restart.
+1. Turn on **Settings › Remote MCP** (above). No restart is needed.
 2. Add the server to an MCP client as a remote (Streamable HTTP) server:
    `https://eridian.example.net/mcp`. Clients that support MCP OAuth
    discover everything from the 401 challenge, register (or use a
@@ -149,12 +150,12 @@ Example (Claude Code style):
 {"mcpServers": {"eridian": {"type": "http", "url": "https://eridian.example.net/mcp"}}}
 ```
 
-A pre-registered client for a tool without dynamic registration:
+A pre-registered client for a tool without dynamic registration (setting
+`mcp.clients`):
 
 ```json
-"mcp": {"enabled": true, "dynamic_registration": false,
-        "clients": [{"id": "desk-agent", "name": "Desk agent",
-                     "redirect_uris": ["http://127.0.0.1/callback"]}]}
+[{"id": "desk-agent", "name": "Desk agent",
+  "redirect_uris": ["http://127.0.0.1/callback"]}]
 ```
 
 ## Audit events

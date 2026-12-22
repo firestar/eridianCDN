@@ -7,14 +7,33 @@ keywords: publish, service, delivery, edge, domain, path prefix, unpublish, roll
 related: edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, certificates, zones-routing, proxy-origins, troubleshoot-delivery
 sources: docs/architecture.md, docs/operator-guide.md, internal/roles/edge/edge.go
 ---
+## Publish or change a service over MCP
+
+1. `eridian_delivery_services` lists services; `eridian_delivery_service` shows
+   one with its servers.
+2. `eridian_delivery_draft_save`: with a `service_id` to change it, or without
+   for a new one. A draft changes nothing that is served.
+   `eridian_delivery_drafts` lists drafts; `eridian_delivery_draft_delete`
+   removes one.
+3. `eridian_delivery_draft_preview`: problems, and which servers start or stop.
+   `eridian_delivery_rollout_preview`: which servers go in which stage.
+4. `eridian_delivery_publish`: first the impact, then again with `confirm` after
+   the user agrees.
+5. `eridian_delivery_rollout_action`: advance, pause, resume or roll back.
+
+`eridian_delivery_unpublish` takes a service offline. From an empty cluster,
+follow `workflow-mcp-publish`.
+
+## What a service is
+
 Publication is explicit: content leaves only through a **service**. A service
 names its origin (a share, or proxy endpoints), the sites, groups or servers
 that deliver it (minus exclusions), and bindings of (domain, path prefix,
 listener `http`/`https`). A binding belongs to one service.
 
-A server delivers a share service only if it is approved, has the edge role
-and holds a delivered membership of that share; edge-only servers (no agent
-role) serve proxy services only.
+A server delivers a share service only if it is approved, released, has the edge
+role and is a member of that share; edge-only servers (no agent role) serve
+proxy services only.
 
 ## Request handling on the edge
 
@@ -30,5 +49,5 @@ hidden `.eridian*` names and share exclusions are `404`.
 ## Changing a published service
 
 Edits go draft → preview → staged rollout (canary stages, bake time, max
-failures). Rollback restores the previous spec on every node at once; for a
+failures). Rollback restores the previous version on every server at once; for a
 new service it unpublishes it. Console: **Delivery**.
