@@ -814,7 +814,8 @@ animate()
 }
 ;[fleet,sites,copies,size].forEach(el=>{el.addEventListener('input',update);el.addEventListener('change',update)})
 get('reset').addEventListener('click',()=>{fleet.value=300;sites.value='12';copies.value='2';size.value='100';update()})
-if(window.ResizeObserver)new ResizeObserver(fit).observe(canvas.parentNode)
+// In the next frame: resizing the canvas inside the callback makes Safari report a loop.
+if(window.ResizeObserver)new ResizeObserver(()=>requestAnimationFrame(()=>fit())).observe(canvas.parentNode)
 update()
 })();
 
