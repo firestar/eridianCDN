@@ -71,17 +71,17 @@
 <figure class="pg-fig pgo-map panel">
 <svg id="pgo-scene" class="w-scene w-live" viewBox="0 0 390 300" role="img" aria-label="Route map: a visitor reaches the lookup, which has a line to SFO, the primary site, and a line to LAX, the one fallback site. SEA is a third site with no route.">
 <g id="pgo-sea"></g>
-<path class="pgo-l pgo-l-sea" d="M148 142L186 228"/>
+<path class="pgo-l pgo-l-sea" d="M164 142L192 230"/>
 <path class="pgo-l pgo-l-lax" id="pgo-p-lax" d="M168 130Q226 170 284 176"/>
 <path class="pgo-l pgo-l-sfo" id="pgo-p-sfo" d="M166 112Q226 64 284 58"/>
 <path class="pgo-l pgo-l-trunk" id="pgo-p-trunk" d="M60 132L110 125"/>
 <g id="pgo-base"></g><g id="pgo-isles"></g>
 <text class="w-label" x="40" y="162" text-anchor="middle"><tspan class="w-code">VISITOR</tspan></text>
-<text class="w-label" x="140" y="172" text-anchor="middle"><tspan class="w-code">LOOKUP</tspan></text>
+<text class="w-label" x="124" y="171" text-anchor="middle"><tspan class="w-code">LOOKUP</tspan></text>
 <rect class="pgo-pill" x="121" y="58" width="38" height="20" rx="10"/>
 <text class="pgo-pillt" id="pgo-pill" x="140" y="72.500" text-anchor="middle">307</text>
-<text class="w-label pgo-lb-sfo" x="318" y="94" text-anchor="middle"><tspan class="w-code">SFO &#183; primary</tspan><tspan class="w-state" id="pgo-m-sfo" x="318" dy="1.3em">SERVING</tspan></text>
-<text class="w-label pgo-lb-lax" x="318" y="214" text-anchor="middle"><tspan class="w-code">LAX &#183; fallback</tspan><tspan class="w-state" id="pgo-m-lax" x="318" dy="1.3em">STANDBY</tspan></text>
+<text class="w-label pgo-lb-sfo" x="318" y="98" text-anchor="middle"><tspan class="w-code">SFO &#183; primary</tspan><tspan class="w-state" id="pgo-m-sfo" x="318" dy="1.3em">SERVING</tspan></text>
+<text class="w-label pgo-lb-lax" x="318" y="218" text-anchor="middle"><tspan class="w-code">LAX &#183; fallback</tspan><tspan class="w-state" id="pgo-m-lax" x="318" dy="1.3em">STANDBY</tspan></text>
 <text class="w-label w-quiet" x="250" y="258" text-anchor="start"><tspan class="w-code">SEA</tspan><tspan class="w-state" x="250" dy="1.3em">not in this zone</tspan></text>
 <circle class="pgo-dot" id="pgo-dot" cx="60" cy="132" r="5.500" opacity="0"/>
 </svg>
@@ -107,7 +107,7 @@
 <p class="pg-task pgconflict-lead">Two servers share <b>fares.csv</b>. Save a different fare on each before they sync, then sync, pick a resolution and restore a retained version.</p>
 <ol class="pg-steps pgconflict-steps" id="pgconflict-steps" aria-label="Steps"><li>1 Edit both</li><li>2 Sync</li><li>3 Resolve</li><li>4 Restore</li></ol>
 <figure class="pg-fig pgconflict-fig"><svg id="pgconflict-scene" class="w-scene w-live" viewBox="0 0 640 214" role="img" aria-label="Two server islands, Oslo and Lisbon, that share fares.csv"></svg>
-<figcaption><ul class="w-key"><li><svg aria-hidden="true" data-key="boat"></svg>Boat: a version the other server has not seen</li><li><svg aria-hidden="true" data-key="file"></svg>Paper: fares.csv; a second paper is a conflict copy</li></ul></figcaption></figure>
+<figcaption><ul class="w-key"><li><svg aria-hidden="true" data-key="boat"></svg>Boat: one server's version, not yet on the other</li><li><svg aria-hidden="true" data-key="file"></svg>Paper: fares.csv; a second paper is a conflict copy</li></ul></figcaption></figure>
 <div class="pgconflict-board">
 <div class="pgconflict-stn panel" role="group" aria-label="Server osl-01, Oslo">
 <div class="pgconflict-head p-head"><span class="pgconflict-code" aria-hidden="true">OSL</span><b>osl-01</b><span>Oslo</span></div>
@@ -185,7 +185,7 @@
 <div class="pgrollout-map panel">
 <div class="pgrollout-head p-head"><span class="pgrollout-pill" id="pgrollout-state">Ready</span><span id="pgrollout-stage"></span><span id="pgrollout-count"></span><span id="pgrollout-failed"></span><span class="pgrollout-svc">service docs-site &middot; r7 &rarr; r8</span></div>
 <figure class="pg-fig pgrollout-fig"><svg id="pgrollout-scene" class="w-scene w-live" viewBox="0 0 640 212" role="img" aria-label="One island per stage, one house per edge"></svg>
-<figcaption><ul class="w-key"><li><svg aria-hidden="true" data-key="file"></svg>Paper: the new spec is applied</li><li><i class="pgrollout-k-mark" aria-hidden="true"></i>Amber mark: the edge rejected it</li></ul></figcaption></figure>
+<figcaption><ul class="w-key"><li><svg aria-hidden="true" data-key="flag"></svg>Flag and paper: the new spec is applied</li><li><i class="pgrollout-k-mark" aria-hidden="true"></i>Amber mark: the edge rejected it</li></ul></figcaption></figure>
 <ol class="pgrollout-line" id="pgrollout-line" aria-label="Edges in rollout order"></ol>
 <p class="pgrollout-legend" aria-hidden="true"><span><i></i>previous spec</span><span><i class="pgrollout-k-new"></i>new spec applied</span><span><i class="pgrollout-k-bad"></i>failed</span><span><i class="pgrollout-k-back"></i>restored</span><span><i class="pgrollout-k-fault"></i>will reject the change</span></p>
 </div>

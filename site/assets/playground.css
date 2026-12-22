@@ -41,7 +41,12 @@
 .pg-next a{color:var(--ink);font-weight:600;font-size:15.5px;text-decoration:none;border-bottom:1px solid var(--line2);padding-bottom:2px}
 .pg-next a:hover{border-color:var(--ink)}
 #pg-app button.btn{font-family:var(--sans)}
-#pg-app .w-key svg{width:26px;height:24px}
+#pg-app .w-key svg{width:28px;height:28px}
+/* The drawings are enlarged on wide screens, so their labels are set smaller. */
+@media (min-width:721px){
+#pg-app .w-scene .w-label{font-size:12.5px}
+#pg-app .w-scene .w-label .w-city,#pg-app .w-scene .w-label .w-state{font-size:11.5px}
+}
 #pg-app .w-key i{flex:none}
 body.pg-still #pg-app *,body.pg-still #pg-app *::before,body.pg-still #pg-app *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 @media (prefers-reduced-motion:reduce){#pg-app *,#pg-app *::before,#pg-app *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
@@ -409,4 +414,12 @@ body.pg-still #pg-app *,body.pg-still #pg-app *::before,body.pg-still #pg-app *:
 #pg-reconnect .pgrc-stops{grid-column:1/-1;margin-top:8px}
 #pg-reconnect .pgrc-ctl>*{flex:1 1 140px}
 #pg-reconnect .pgrc-reset{margin-left:0}
+}
+@media (max-width:480px){
+#pg-routes .pgr-edge{font-size:10.5px;padding:8px 0}
+#pg-routes .pgr-edge b{font-size:14px}
+#pg-rollout .pgrollout-controls select{font-size:14px;padding-left:9px;padding-right:26px;background-position:right 9px center}
+}
+@media (max-width:720px){
+#pg-conflict .pgconflict-edit select{flex-basis:100%}
 }
