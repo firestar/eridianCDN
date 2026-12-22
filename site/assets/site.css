@@ -26,7 +26,7 @@ html{scroll-padding-top:136px}
 .grp{padding:72px 0 80px}
 .sc-nav+.grp{border-top:0}
 .grp .head{margin-bottom:36px}
-.shots{display:grid;gap:44px 32px;margin-top:52px}
+.shots{display:grid;gap:44px 32px;margin-top:52px;align-items:start}
 .shots.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .shots.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
 
@@ -35,8 +35,9 @@ html{scroll-padding-top:136px}
 .shot{margin:0;min-width:0}
 .shot-view{border:1px solid var(--line2);border-radius:var(--r-lg);overflow:hidden;background:#12161c;box-shadow:var(--shadow)}
 .shot-view:has(a.frame:focus-visible){outline:2px solid var(--acc);outline-offset:3px}
-.shot-bar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:2px 14px;min-height:38px;padding:7px 14px;background:#fff;border-bottom:1px solid var(--line);font:12.5px/1.4 var(--mono);color:var(--muted)}
-.shot-path{color:var(--ink);overflow-wrap:anywhere;min-width:0}
+.shot-bar{display:flex;justify-content:space-between;align-items:center;gap:14px;min-height:38px;padding:7px 14px;background:#fff;border-bottom:1px solid var(--line);font:12.5px/1.4 var(--mono);color:var(--muted)}
+.shot-path{color:var(--ink);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shot-dim{flex:none;white-space:nowrap}
 a.frame{position:relative;display:block;aspect-ratio:16/10;overflow:hidden;background:#12161c}
 a.frame img{display:block;width:100%;height:auto}
 a.frame:focus-visible{outline:2px solid #fff;outline-offset:-5px;border-radius:0}
@@ -95,10 +96,12 @@ html.lb-open{overflow:hidden}
 html{scroll-padding-top:120px}
 .sc-hero{grid-template-columns:1fr;gap:16px;align-items:start}
 .sc-hero h1{font-size:46px}
-.sc-nav ol{display:flex;overflow-x:auto;scrollbar-width:thin}
+.sc-nav ol{display:flex;overflow-x:auto;scrollbar-width:none}
+.sc-nav ol::-webkit-scrollbar{display:none}
 .sc-nav li{flex:none}
 .sc-nav a{white-space:nowrap;padding:12px 16px 13px}
-.sc-nav b{display:inline;margin-right:8px}
+.sc-nav b{display:inline;margin-right:4px}
+.shots.c3 .shot-dim{display:none}
 .phones .shot{grid-template-columns:1fr;gap:16px}
 .phones .shot-view{max-width:248px}
 }
