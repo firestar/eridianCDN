@@ -41,7 +41,7 @@ const at=cities.map(c=>[Math.round(c[2]*1.36+30),Math.round(c[3]*1.36+24)])
 const seat=[[716,318,'b',-1],[252,112,'a',1],[265,290,'b',1],[452,222,'b',1],[708,304,'b',1],[985,462,'b',1],[770,150,'a',-1],[132,92,'a',-1]]
 const order=cities.map((_,i)=>i).sort((i,j)=>at[i][1]-at[j][1])
 const lane=(i,j)=>{const [x,y]=at[i],[a,b]=at[j];return 'M'+x+' '+(y+12)+' Q'+(x+a)/2+' '+((y+b)/2+12-Math.min(34,Math.abs(a-x)*.16))+' '+a+' '+(b+12)}
-el('links').innerHTML=[[0,1],[1,3],[1,2],[2,5],[3,4],[4,6],[6,7],[7,8],[6,8],[5,6]].map(([i,j])=>'<path class="w-lane" d="'+lane(i,j)+'"/>').join('')
+el('links').innerHTML=W.waves(20,40,1000,440,22,11)+[[0,1],[1,3],[1,2],[2,5],[3,4],[4,6],[6,7],[7,8],[6,8],[5,6]].map(([i,j])=>'<path class="w-lane" d="'+lane(i,j)+'"/>').join('')
 el('packet-in').innerHTML='<g class="w-bob">'+W.boat()+'</g>'
 el('mini-dots').innerHTML=at.map(p=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="16" fill="#0b1b26"/>').join('')
 ;[].forEach.call(document.querySelectorAll('#world-key [data-key]'),s=>{const k=s.getAttribute('data-key')

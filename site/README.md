@@ -29,7 +29,7 @@ Rules for the drawings: they appear only where they explain something, and every
 ## Homepage and playground
 
 Each homepage section keeps its own CSS prefix (`#atlas`, `#sync .v22s-*`, `#publish .e22p-*`, `#console .eck-*`), each experiment its own (`#pg-routes`, `#pg-outage`, ...). In `home.js` the demo logic and the drawing code are separate: the delivery world places the nine server islands at their cities' map positions (on narrow screens it shows the part of the world the delivery happens in, with a locator), sync shows one boat per member beside the progress table, publish shows one harbour per folder. The console tours use framed screenshots and no drawings.
-
+The homepage keeps the visitor's demo choices (city, offline edge, file version, share members, publish switches, reduced motion, scroll position) in `sessionStorage` under `eridian.home`. The playground's Home links (`data-home`) set `back`, so returning shows the homepage as it was left and puts focus back on its Playground link (`#open-pg`). Nothing is sent anywhere.
 The homepage keeps the visitor's demo choices (city, offline edge, file version, share members, publish switches, reduced motion, scroll position) in `sessionStorage` under `eridian.home`. The playground's Home links (`data-home`) set `back`, so returning shows the homepage as it was left and puts focus back on Open Playground. Nothing is sent anywhere.
 
 ## Content
