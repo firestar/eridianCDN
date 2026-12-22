@@ -37,12 +37,16 @@ type FileReads interface {
 }
 
 const (
-	// maxAskedMembers bounds the members asked about one page or path,
-	// askAtOnce how many of them at a time.
+	// maxAskedMembers bounds the members merged into one list page,
+	// askAtOnce how many of them are asked at a time.
 	maxAskedMembers = 64
 	askAtOnce       = 16
-	// maxDownloads bounds the downloads running at once.
-	maxDownloads = 16
+	// statAtOnce is askAtOnce for looking one path up, where every member
+	// is asked and answers are tiny.
+	statAtOnce = 64
+	// maxWholeTries bounds the members asked whether they can answer a
+	// list alone before the pages are merged.
+	maxWholeTries = 3
 	// maxListRounds bounds the member pages read for one answer when
 	// everything on them was deleted.
 	maxListRounds = 10
@@ -53,15 +57,16 @@ const (
 var (
 	// memberAnswer bounds a member's answer to list and stat.
 	memberAnswer = 10 * time.Second
-	// clientIdle ends a download whose caller takes no bytes for this long.
-	clientIdle = time.Minute
+	// findTime bounds looking one path up on all members together.
+	findTime = 30 * time.Second
 )
 
 // fileReader is a member that can be asked.
 type fileReader struct {
 	m      apiv1.ShareMember
 	paused bool
-	// whole: it holds every file of the share (as far as it reported).
+	// whole: by its last report it should hold every file of the share;
+	// its answer must confirm it (ShareFileOpResult.Whole).
 	whole bool
 }
 
@@ -81,6 +86,7 @@ func (s *Service) readers(ctx context.Context, shareID string) ([]fileReader, []
 	}
 	pl := sh.Policy.Placement
 	everywhere := pl == nil || (pl.Copies == 0 && len(pl.SiteIDs) == 0 && len(pl.GroupIDs) == 0)
+	inWindow := sh.Policy.Schedule.Allows(time.Now())
 	var out []fileReader
 	var skipped []apiv1.ShareFileListSkip
 	for _, m := range ms {
@@ -94,18 +100,14 @@ func (s *Service) readers(ctx context.Context, shareID string) ([]fileReader, []
 			continue
 		}
 		r := fileReader{m: m, paused: sh.Paused || m.Paused}
-		r.whole = everywhere && reported && m.Role.Receives() && !r.paused && rep.State == apiv1.MemberActive && rep.Pending == 0
+		r.whole = everywhere && inWindow && reported && m.Role.Receives() && !r.paused && rep.State == apiv1.MemberActive && rep.Pending == 0
 		out = append(out, r)
 	}
 	if len(ms) == 0 {
 		return nil, nil, apiv1.Errorf(apiv1.CodeFailedPrecondition, "share %s has no members", shareID)
 	}
 	if len(out) == 0 {
-		var why []string
-		for _, k := range skipped {
-			why = append(why, k.Reason)
-		}
-		return nil, nil, apiv1.Errorf(apiv1.CodeFailedPrecondition, "no member of share %s can show its files now: %s", shareID, strings.Join(why, "; "))
+		return nil, nil, apiv1.Errorf(apiv1.CodeFailedPrecondition, "no member of share %s can show its files now: %s", shareID, reasons(skipped))
 	}
 	rank := func(r fileReader) int {
 		switch {
@@ -126,6 +128,19 @@ func skip(node string, err error) apiv1.ShareFileListSkip {
 	return apiv1.ShareFileListSkip{NodeID: node, Reason: strings.TrimPrefix(err.Error(), string(apiv1.CodeOf(err))+": ")}
 }
 
+// reasons joins why members were skipped, a handful of them.
+func reasons(skipped []apiv1.ShareFileListSkip) string {
+	const most = 5
+	var why []string
+	for _, k := range skipped[:min(len(skipped), most)] {
+		why = append(why, k.Reason)
+	}
+	if n := len(skipped) - most; n > 0 {
+		why = append(why, "and "+strconv.Itoa(n)+" more")
+	}
+	return strings.Join(why, "; ")
+}
+
 // answer is one member's reply.
 type answer struct {
 	node string
@@ -133,27 +148,44 @@ type answer struct {
 	err  error
 }
 
-// ask runs op on every reader (a few at a time) and returns the replies in
-// order.
-func (s *Service) ask(ctx context.Context, rs []fileReader, op apiv1.ShareFileOp) []answer {
-	out := make([]answer, len(rs))
-	sem := make(chan struct{}, askAtOnce)
+// ask runs op on every reader, atOnce at a time, and hands each reply with
+// the reader's index to each, one after another.
+func (s *Service) ask(ctx context.Context, rs []fileReader, op apiv1.ShareFileOp, atOnce int, each func(i int, a answer)) {
+	sem := make(chan struct{}, atOnce)
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for i, r := range rs {
+		sem <- struct{}{}
 		wg.Go(func() {
-			sem <- struct{}{}
 			defer func() { <-sem }()
-			octx, cancel := context.WithTimeout(ctx, memberAnswer)
-			defer cancel()
-			res, err := s.opts.FileReads.ShareFileOp(octx, r.m.NodeID, op, nil)
-			if err != nil && ctx.Err() == nil && octx.Err() != nil {
-				err = apiv1.Errorf(apiv1.CodeUnavailable, "member %s did not answer within %s", r.m.NodeID, memberAnswer)
+			if op.Kind == apiv1.ShareFileOpList {
+				// Until its reply was used up.
+				select {
+				case s.listAnswers <- struct{}{}:
+					defer func() { <-s.listAnswers }()
+				case <-ctx.Done(): // askOne says so
+				}
 			}
-			out[i] = answer{r.m.NodeID, res, err}
+			a := s.askOne(ctx, r.m.NodeID, op)
+			mu.Lock()
+			defer mu.Unlock()
+			each(i, a)
 		})
 	}
 	wg.Wait()
-	return out
+}
+
+func (s *Service) askOne(ctx context.Context, node string, op apiv1.ShareFileOp) answer {
+	if err := ctx.Err(); err != nil {
+		return answer{node: node, err: apiv1.Wrap(apiv1.CodeCanceled, err, "request canceled")}
+	}
+	octx, cancel := context.WithTimeout(ctx, memberAnswer)
+	defer cancel()
+	res, err := s.opts.FileReads.ShareFileOp(octx, node, op, nil)
+	if err != nil && ctx.Err() == nil && octx.Err() != nil {
+		err = apiv1.Errorf(apiv1.CodeUnavailable, "member %s did not answer within %s", node, memberAnswer)
+	}
+	return answer{node, res, err}
 }
 
 // held is a member's copy of a path.
@@ -190,8 +222,9 @@ func current(copies []held) (cur held, holders []string, ok bool) {
 	return cur, holders, ok
 }
 
-// ListFiles returns a page of the share's current files.
-func (s *Service) ListFiles(ctx context.Context, shareID, folder, after string, limit int) (apiv1.ShareFileList, error) {
+// ListFiles returns a page of the share's current files. A user runs at
+// most maxUserLists at once.
+func (s *Service) ListFiles(ctx context.Context, actor apiv1.Actor, shareID, folder, after string, limit int) (apiv1.ShareFileList, error) {
 	out := apiv1.ShareFileList{Schema: apiv1.SchemaShareFileList, ShareID: shareID, Folder: folder, Items: []apiv1.ShareFileEntry{}, Members: []string{}}
 	if limit == 0 {
 		limit = apiv1.DefaultShareFileListPage
@@ -199,19 +232,31 @@ func (s *Service) ListFiles(ctx context.Context, shareID, folder, after string, 
 	if err := apiv1.ValidateShareFileList(folder, after, limit); err != nil {
 		return out, err
 	}
+	release, err := s.lists.take(actor)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	rs, skipped, err := s.readers(ctx, shareID)
 	if err != nil {
 		return out, err
 	}
 	op := apiv1.ShareFileOp{Kind: apiv1.ShareFileOpList, ShareID: shareID, Folder: folder, After: after, Limit: limit}
-	// A member holding everything answers alone.
-	for _, r := range rs {
+	// A member that vouches for holding everything answers alone. One that
+	// does not is asked again below, with its tombstones; one that failed
+	// is not.
+	var failed []string
+	for _, r := range rs[:min(len(rs), maxWholeTries)] {
 		if !r.whole {
 			break
 		}
-		a := s.ask(ctx, []fileReader{r}, op)[0]
+		var a answer
+		s.ask(ctx, []fileReader{r}, op, 1, func(_ int, got answer) { a = got })
 		if a.err != nil {
-			skipped = append(skipped, skip(a.node, a.err))
+			skipped, failed = append(skipped, skip(a.node, a.err)), append(failed, a.node)
+			continue
+		}
+		if !a.res.Whole {
 			continue
 		}
 		for _, f := range a.res.Files {
@@ -225,6 +270,10 @@ func (s *Service) ListFiles(ctx context.Context, shareID, folder, after string, 
 		out.Members = []string{a.node}
 		return out, nil
 	}
+	rs = slices.DeleteFunc(rs, func(r fileReader) bool { return slices.Contains(failed, r.m.NodeID) })
+	if len(rs) == 0 {
+		return out, apiv1.Errorf(apiv1.CodeUnavailable, "no member of share %s could list its files: %s", shareID, reasons(skipped))
+	}
 	if len(rs) > maxAskedMembers {
 		for _, r := range rs[maxAskedMembers:] {
 			skipped = append(skipped, apiv1.ShareFileListSkip{NodeID: r.m.NodeID, Reason: "not asked: at most " + strconv.Itoa(maxAskedMembers) + " members are"})
@@ -233,24 +282,26 @@ func (s *Service) ListFiles(ctx context.Context, shareID, folder, after string, 
 	}
 	op.Tombstones = true
 	for range maxListRounds {
-		var next string
-		var items []apiv1.ShareFileEntry
-		as := s.ask(ctx, rs, op)
+		merge, errs := newPageMerge(limit), make([]error, len(rs))
+		s.ask(ctx, rs, op, askAtOnce, func(i int, a answer) {
+			if errs[i] = a.err; a.err == nil {
+				merge.add(a)
+			}
+		})
 		// Members that fail are not asked again: the answer says so.
 		var keep []fileReader
-		var ok []answer
-		for i, a := range as {
-			if a.err != nil {
-				skipped = append(skipped, skip(a.node, a.err))
+		for i, r := range rs {
+			if errs[i] != nil {
+				skipped = append(skipped, skip(r.m.NodeID, errs[i]))
 				continue
 			}
-			keep, ok = append(keep, rs[i]), append(ok, a)
+			keep = append(keep, r)
 		}
-		if len(ok) == 0 {
-			return out, as[0].err
+		if len(keep) == 0 {
+			return out, errs[0]
 		}
 		rs = keep
-		items, next = mergePage(ok, limit)
+		items, next := merge.page()
 		out.Items, op.After, out.NextCursor = items, next, next
 		if len(items) > 0 || next == "" {
 			break
@@ -269,66 +320,46 @@ func public(f apiv1.ShareFileEntry) apiv1.ShareFileEntry {
 	return f
 }
 
-// mergePage merges member pages (path order, same start) into the share's
-// current files and the cursor of the next page ("" at the end). Paths
-// beyond the end of a page that goes on are left for the next one: that
-// member may know them.
-func mergePage(as []answer, limit int) (items []apiv1.ShareFileEntry, next string) {
-	copies := map[string][]held{}
-	horizon := ""
-	for _, a := range as {
-		for _, f := range a.res.Files {
-			copies[f.Path] = append(copies[f.Path], held{a.node, f})
-		}
-		if n := len(a.res.Files); a.res.More && n > 0 {
-			if last := a.res.Files[n-1].Path; horizon == "" || last < horizon {
-				horizon = last
-			}
-		}
-	}
-	var paths []string
-	for p := range copies {
-		if horizon == "" || p <= horizon {
-			paths = append(paths, p)
-		}
-	}
-	slices.Sort(paths)
-	if len(paths) > limit {
-		paths = paths[:limit]
-		horizon = paths[limit-1]
-	}
-	items = []apiv1.ShareFileEntry{}
-	for _, p := range paths {
-		if cur, _, ok := current(copies[p]); ok {
-			items = append(items, public(cur.ShareFileEntry))
-		}
-	}
-	return items, horizon
+// Found is a file's current version.
+type Found struct {
+	apiv1.ShareFileEntry
+	Holders  []string // members holding it
+	NotAsked int
 }
 
 // FindFile looks path up on the share's members: its current version and
-// the members holding it.
-func (s *Service) FindFile(ctx context.Context, shareID, p string) (apiv1.ShareFileEntry, []string, error) {
-	var none apiv1.ShareFileEntry
+// the members holding it. Every member is asked; Found.NotAsked counts
+// those that could not be, one of which may hold a newer version.
+func (s *Service) FindFile(ctx context.Context, shareID, p string) (Found, error) {
+	var none Found
 	if err := apiv1.ValidateShareFilePath(p); err != nil {
-		return none, nil, err.(*apiv1.Error).WithField("path")
+		return none, err.(*apiv1.Error).WithField("path")
 	}
 	rs, skipped, err := s.readers(ctx, shareID)
 	if err != nil {
-		return none, nil, err
+		return none, err
 	}
-	rs = rs[:min(len(rs), maxAskedMembers)]
 	var copies []held
-	for _, a := range s.ask(ctx, rs, apiv1.ShareFileOp{Kind: apiv1.ShareFileOpStat, ShareID: shareID, Path: p}) {
+	fctx, cancel := context.WithTimeout(ctx, findTime)
+	defer cancel()
+	errs := make([]error, len(rs))
+	s.ask(fctx, rs, apiv1.ShareFileOp{Kind: apiv1.ShareFileOpStat, ShareID: shareID, Path: p}, statAtOnce, func(i int, a answer) {
 		switch {
 		case a.err == nil && len(a.res.Files) == 1 && a.res.Files[0].Path == p:
 			copies = append(copies, held{a.node, a.res.Files[0]})
+		case a.err != nil && fctx.Err() != nil:
+			errs[i] = apiv1.Errorf(apiv1.CodeUnavailable, "member %s did not answer within %s", a.node, findTime)
 		case a.err != nil && apiv1.CodeOf(a.err) != apiv1.CodeNotFound:
-			skipped = append(skipped, skip(a.node, a.err))
+			errs[i] = a.err
+		}
+	})
+	for i, err := range errs {
+		if err != nil {
+			skipped = append(skipped, skip(rs[i].m.NodeID, err))
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		return none, nil, apiv1.Wrap(apiv1.CodeCanceled, err, "request canceled")
+		return none, apiv1.Wrap(apiv1.CodeCanceled, err, "request canceled")
 	}
 	// What members that could not be asked last reported about the path
 	// still counts: an older copy must not pass for the current one.
@@ -351,21 +382,17 @@ func (s *Service) FindFile(ctx context.Context, shareID, p string) (apiv1.ShareF
 	if ok {
 		all := slices.Clone(holders)
 		if holders = slices.DeleteFunc(holders, func(n string) bool { return absent[n] }); len(holders) == 0 {
-			return none, nil, apiv1.Errorf(apiv1.CodeUnavailable, "the current version of %s is only on %s, which cannot be asked now", p,
+			return none, apiv1.Errorf(apiv1.CodeUnavailable, "the current version of %s is only on %s, which cannot be asked now", p,
 				strings.Join(all, ", ")).WithField("path")
 		}
 	}
 	if !ok {
-		if len(copies) == 0 && len(skipped) > 0 {
-			var why []string
-			for _, k := range skipped {
-				why = append(why, k.Reason)
-			}
-			return none, nil, apiv1.Errorf(apiv1.CodeNotFound, "no member that could be asked holds %s; not asked: %s", p, strings.Join(why, "; ")).WithField("path")
+		if len(skipped) > 0 {
+			return none, apiv1.Errorf(apiv1.CodeNotFound, "no member that could be asked holds a current %s; not asked: %s", p, reasons(skipped)).WithField("path")
 		}
-		return none, nil, apiv1.Errorf(apiv1.CodeNotFound, "share %s has no current file %s", shareID, p).WithField("path")
+		return none, apiv1.Errorf(apiv1.CodeNotFound, "share %s has no current file %s", shareID, p).WithField("path")
 	}
-	return cur.ShareFileEntry, holders, nil
+	return Found{ShareFileEntry: cur.ShareFileEntry, Holders: holders, NotAsked: len(skipped)}, nil
 }
 
 // Download is an open download: Body yields exactly File.Size bytes, not
@@ -373,15 +400,17 @@ func (s *Service) FindFile(ctx context.Context, shareID, p string) (apiv1.ShareF
 type Download struct {
 	File   apiv1.ShareFileEntry
 	Member string
-	Body   io.Reader
-	Close  func()
+	// NotAsked: see Found.
+	NotAsked int
+	Body     io.Reader
+	Close    func()
 }
 
 // OpenFile opens the current version of a share file on a member holding
 // it and records the download in the audit log; nothing is handed out when
 // that fails. maxBytes (0: none) refuses larger files.
 func (s *Service) OpenFile(ctx context.Context, actor apiv1.Actor, shareID, p string, maxBytes int64) (*Download, error) {
-	f, holders, err := s.FindFile(ctx, shareID, p)
+	f, err := s.FindFile(ctx, shareID, p)
 	if err != nil {
 		return nil, err
 	}
@@ -390,13 +419,11 @@ func (s *Service) OpenFile(ctx context.Context, actor apiv1.Actor, shareID, p st
 			WithField("path").WithDetail("reason", "too_large").WithDetail("size", strconv.FormatInt(f.Size, 10)).
 			WithDetail("max_bytes", strconv.FormatInt(maxBytes, 10))
 	}
-	select {
-	case s.reads <- struct{}{}:
-	default:
-		return nil, apiv1.Errorf(apiv1.CodeResourceExhausted, "%d downloads are already running; try again shortly", maxDownloads)
+	release, err := s.downloads.take(actor)
+	if err != nil {
+		return nil, err
 	}
-	release := func() { <-s.reads }
-	for _, node := range holders {
+	for _, node := range f.Holders {
 		var body io.ReadCloser
 		body, err = s.opts.FileReads.ShareFileRead(ctx, node, apiv1.ShareFileOp{ShareID: shareID, Path: p, Size: f.Size, SHA256: f.SHA256})
 		if err != nil {
@@ -405,11 +432,11 @@ func (s *Service) OpenFile(ctx context.Context, actor apiv1.Actor, shareID, p st
 			}
 			continue // another member may still have it
 		}
-		if err = s.auditDownload(ctx, actor, shareID, node, f); err != nil {
+		if err = s.auditDownload(ctx, actor, shareID, node, f.ShareFileEntry); err != nil {
 			body.Close()
 			break
 		}
-		return &Download{File: public(f), Member: node, Body: body, Close: func() { body.Close(); release() }}, nil
+		return &Download{File: public(f.ShareFileEntry), Member: node, NotAsked: f.NotAsked, Body: body, Close: func() { body.Close(); release() }}, nil
 	}
 	release()
 	return nil, err
@@ -434,8 +461,8 @@ var errBadContent = apiv1.NewError(apiv1.CodeUnavailable, "the file's content do
 // copyVerified copies d to w through two fixed buffers. The last chunk is
 // written only after size and SHA-256 were checked, so a caller never gets
 // a complete file with wrong content. begin runs before the first write;
-// started reports whether it did.
-func copyVerified(w io.Writer, d *Download, begin, beforeWrite func()) (started bool, err error) {
+// started reports whether it did. beforeWrite gets the length of each write.
+func copyVerified(w io.Writer, d *Download, begin func(), beforeWrite func(n int)) (started bool, err error) {
 	h := sha256.New()
 	cur, held := make([]byte, copyChunk), make([]byte, 0, copyChunk)
 	var total int64
@@ -447,7 +474,7 @@ func copyVerified(w io.Writer, d *Download, begin, beforeWrite func()) (started 
 		if len(b) == 0 {
 			return nil
 		}
-		beforeWrite()
+		beforeWrite(len(b))
 		_, err := w.Write(b)
 		return err
 	}
@@ -484,15 +511,19 @@ func copyVerified(w io.Writer, d *Download, begin, beforeWrite func()) (started 
 //	                                           (max_bytes refuses larger files); HEAD answers its headers only
 //
 // A download carries Content-Length, X-Eridian-Sha256, X-Eridian-Mtime and
-// X-Eridian-Member. The connection is cut before the end when the content
-// does not match the hash.
+// X-Eridian-Member, and X-Eridian-Members-Not-Asked (a count) when members
+// that may hold a newer version could not be asked. The connection is cut
+// before the end when the content does not match the hash, when the caller
+// takes nothing for clientIdle or, after rateGrace, less than minRate on
+// average. Too many lists or downloads at once: resource_exhausted (429).
 func (s *Service) readRoutes(mux *http.ServeMux, a *auth.Service) {
 	mux.Handle("GET /api/v1/shares/{id}/file-list", a.Require(auth.PermClusterRead, handler(func(w http.ResponseWriter, r *http.Request) error {
 		after, limit, err := pageParams(r)
 		if err != nil {
 			return err
 		}
-		out, err := s.ListFiles(r.Context(), r.PathValue("id"), r.URL.Query().Get("folder"), after, limit)
+		pr, _ := auth.PrincipalFrom(r.Context())
+		out, err := s.ListFiles(r.Context(), pr.Actor(), r.PathValue("id"), r.URL.Query().Get("folder"), after, limit)
 		if err != nil {
 			return err
 		}
@@ -514,7 +545,7 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request) error {
 		}
 		maxBytes = n
 	}
-	head := func(f apiv1.ShareFileEntry, member string) {
+	head := func(f apiv1.ShareFileEntry, member string, notAsked int) {
 		h := w.Header()
 		// Never rendered or sniffed: the content is whatever was put in
 		// the share.
@@ -527,14 +558,17 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request) error {
 		h.Set(apiv1.HeaderShareFileSHA256, f.SHA256)
 		h.Set(apiv1.HeaderShareFileMtime, f.ModTime.Format(time.RFC3339Nano))
 		h.Set(apiv1.HeaderShareFileMember, member)
+		if notAsked > 0 {
+			h.Set(apiv1.HeaderShareFileNotAsked, strconv.Itoa(notAsked))
+		}
 		w.WriteHeader(http.StatusOK)
 	}
 	if r.Method == http.MethodHead {
-		f, holders, err := s.FindFile(r.Context(), id, p)
+		f, err := s.FindFile(r.Context(), id, p)
 		if err != nil {
 			return err
 		}
-		head(f, holders[0])
+		head(f.ShareFileEntry, f.Holders[0], f.NotAsked)
 		return nil
 	}
 	pr, _ := auth.PrincipalFrom(r.Context())
@@ -544,8 +578,11 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request) error {
 	}
 	defer d.Close()
 	rc := http.NewResponseController(w)
-	started, err := copyVerified(w, d, func() { head(d.File, d.Member) },
-		func() { _ = rc.SetWriteDeadline(time.Now().Add(clientIdle)) })
+	start, sent := time.Now(), int64(0)
+	started, err := copyVerified(w, d, func() { head(d.File, d.Member, d.NotAsked) }, func(n int) {
+		sent += int64(n)
+		_ = rc.SetWriteDeadline(writeDeadline(start, time.Now(), sent))
+	})
 	_ = rc.SetWriteDeadline(time.Time{})
 	if err == nil {
 		return nil
