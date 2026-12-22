@@ -6,12 +6,12 @@
 // the page or keeps state. Light comes from the upper left: tops are the
 // lightest face, the left wall is lit and the right wall is in shade. Every
 // solid has the same 0.8 ink outline. The palette is the one in ui.css:
-// soft sea, a land green related to the emerald accent, slate roofs, and
-// one warm colour (amber) used only for lit windows and for files.
+// soft sea, a land green related to the emerald accent, emerald roofs, and
+// one warm colour (amber) for lit windows, files and small signal marks.
 (function(){
 var C={ink:'#0b1b26',sea:'#e7f2f3',seaD:'#cfe3e6',shoal:'#f5fafa',shoalLine:'#a9c8cc',foam:'#ffffff',
 stone:'#f0f3f2',cliffL:'#d6dfe2',cliffR:'#b3c2c8',grass:'#a9d9be',grassD:'#74b796',leaf:'#4fa27e',
-wallL:'#ffffff',wallR:'#dbe4e8',roofL:'#3b5a6a',roofR:'#1c3442',door:'#365464',
+wallL:'#ffffff',wallR:'#dbe4e8',roofL:'#23936f',roofR:'#075f42',door:'#365464',
 lit:'#f5b53f',dark:'#5b6b76',acc:'#0a7a55',accL:'#2fa57c',wood:'#e6ebed',woodL:'#cbd5d9',woodR:'#a9b8bf',
 hull:'#1c3442',hullL:'#4c6878',skin:'#fbeedd',shade:'rgba(11,27,38,.13)'};
 var INK=' stroke="'+C.ink+'" stroke-width=".8" stroke-linejoin="round"';
@@ -118,5 +118,31 @@ q+='<g class="w-bar" style="transform-origin:'+n(L[0])+'px '+n(L[1]-7)+'px"><rec
 q+='<path d="M'+n(L[0])+' '+n(L[1])+'v-11" stroke="'+C.ink+'" stroke-width="2.400" stroke-linecap="round"/><circle class="w-lamp" cx="'+n(L[0])+'" cy="'+n(L[1]-12.5)+'" r="2.600" fill="'+C.dark+'"'+INK+'/>';
 return q}
 
-window.EridianWorld={C:C,P:P,n:n,poly:poly,ell:ell,box:box,onWall:onWall,island:island,tree:tree,house:house,file:file,boat:boat,visitor:visitor,label:label,server:server,wave:wave,waves:waves,harbour:harbour};
+// ---- Props for the smaller drawings (the playground's seven experiments) ----
+
+// Crate: one stored copy. paper: a white crate with an amber band.
+function crate(x,y,z,paper){z=z||0;
+return box(x,y,11,11,9,paper?C.foam:C.wood,paper?'#f3f6f7':C.woodL,paper?C.wallR:C.woodR,z)+(paper?onWall(x,y,[-5.5,5.5],[5.5,5.5],.15,.85,z+3.5,z+5.8,C.lit,''):'')}
+
+// Signpost with three arms: the ways a request can go.
+function signpost(x,y){
+return ell(x+5,y+1,8,2.5,C.shade)+'<path d="M'+n(x)+' '+n(y)+'v-41" stroke="'+C.ink+'" stroke-width="1.600" stroke-linecap="round"/>'
++'<path d="M'+n(x+1)+' '+n(y-39)+'h17l5 4.500-5 4.500h-17z" fill="'+C.acc+'"'+INK+'/><path d="M'+n(x-1)+' '+n(y-28)+'h-15l-5 4.500 5 4.500h15z" fill="'+C.accL+'"'+INK+'/><path d="M'+n(x+1)+' '+n(y-17)+'h12l5 4.500-5 4.500h-12z" fill="'+C.lit+'"'+INK+'/>'}
+
+// Lighthouse: what a server that was away steers back to.
+function lighthouse(x,y){
+return ell(x+10,y+2,15,4.5,C.shade)+poly([[x-9,y],[x+9,y],[x+6,y-42],[x-6,y-42]],C.foam)+poly([[x-8.1,y-12],[x+8.1,y-12],[x+7.4,y-22],[x-7.4,y-22]],C.acc)
++poly([[x,y],[x+9,y],[x+6,y-42],[x,y-42]],C.shade,'')+'<path d="M'+n(x-8)+' '+n(y-42)+'h16" stroke="'+C.ink+'" stroke-width="1.600" stroke-linecap="round"/>'
++'<circle cx="'+n(x)+'" cy="'+n(y-48)+'" r="12" fill="'+C.lit+'" opacity=".3"/><rect x="'+n(x-5)+'" y="'+n(y-53)+'" width="10" height="11" fill="'+C.lit+'"'+INK+'/>'+poly([[x-7.5,y-53],[x+7.5,y-53],[x,y-62]],C.roofR)}
+
+// Bird: the canary of a canary rollout.
+function bird(x,y){
+return '<g transform="translate('+n(x)+' '+n(y)+')"><path d="M-6 0l-5-2.500 1 4z" fill="'+C.lit+'"'+INK+'/><ellipse cx="-1" cy="0" rx="6" ry="4.400" fill="'+C.lit+'"'+INK+'/><circle cx="4" cy="-3.400" r="3.600" fill="'+C.lit+'"'+INK+'/>'
++'<path d="M7.200-4l4 1.200-4 1.200z" fill="'+C.ink+'"/><circle cx="5" cy="-4.200" r=".800" fill="'+C.ink+'"/><path d="M-1 4.400v2.600M1.500 4.400v2.600" stroke="'+C.ink+'" stroke-width=".8"/></g>'}
+
+// Buoy: a mark between two boats.
+function buoy(x,y){
+return '<g transform="translate('+n(x)+' '+n(y)+')">'+ell(1,4,9,3,C.seaD)+'<path d="M-6 3a6 7 0 0 1 12 0z" fill="'+C.acc+'"'+INK+'/><path d="M0-4v-12" stroke="'+C.ink+'" stroke-width="1.200"/><circle cx="0" cy="-18.500" r="3.200" fill="'+C.lit+'"'+INK+'/></g>'}
+
+window.EridianWorld={C:C,P:P,n:n,poly:poly,ell:ell,box:box,onWall:onWall,island:island,tree:tree,house:house,file:file,boat:boat,visitor:visitor,label:label,server:server,wave:wave,waves:waves,harbour:harbour,crate:crate,signpost:signpost,lighthouse:lighthouse,bird:bird,buoy:buoy};
 })();

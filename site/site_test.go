@@ -185,3 +185,28 @@ func TestHomeDesignSystem(t *testing.T) {
 		t.Error("stylesheets must not load fonts or other files from elsewhere")
 	}
 }
+
+// TestHomePlaygroundStrip: the homepage offers the playground's seven
+// experiments, each linked to the playground, and the shared header, footer
+// and homepage carry no version number (the release script does not update
+// them; console screenshots' alt texts may quote what they show).
+func TestHomePlaygroundStrip(t *testing.T) {
+	page := read(t, "index.html")
+	strip := regexp.MustCompile(`(?s)<ol class="exps"[^>]*>(.*?)</ol>`).FindStringSubmatch(page)
+	if strip == nil {
+		t.Fatal("index.html: no playground strip (ol.exps)")
+	}
+	if n := strings.Count(strip[1], `<li><a href="playground/index.html">`); n != 7 {
+		t.Errorf("playground strip: %d experiments linked to the playground, want 7", n)
+	}
+	pg := read(t, filepath.Join("assets", "playground.js")) + read(t, filepath.Join("playground", "index.html"))
+	for _, m := range regexp.MustCompile(`<b>([^<]+)</b><span class="do">([^<]+)</span>`).FindAllStringSubmatch(strip[1], -1) {
+		if !strings.Contains(pg, m[1]) || !strings.Contains(pg, m[2]) {
+			t.Errorf("playground strip: %q / %q is not what the playground calls it", m[1], m[2])
+		}
+	}
+	text := regexp.MustCompile(`\salt="[^"]*"`).ReplaceAllString(page, "")
+	if m := regexp.MustCompile(`\b\d+\.\d+\.\d+\b`).FindString(text); m != "" {
+		t.Errorf("index.html mentions version %s; only download/ and guide/index.html are updated at release", m)
+	}
+}

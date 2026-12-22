@@ -505,6 +505,23 @@ all('[data-eck-kind="approve"]').forEach(function(fig){
 });
 })();
 
+// ---- Playground strip: one small drawing per experiment ----
+(function(){
+var W=window.EridianWorld,list=document.querySelectorAll('#pg-strip svg');
+if(!W||!list.length)return;
+function sea(){return W.ell(85,90,82,32,W.C.sea)}
+function small(x,y,s,inner){return '<g transform="translate('+x+' '+y+') scale('+s+')">'+inner+'</g>'}
+var draw=[
+function(){return sea()+W.island(85,80,48)+W.tree(56,82,.8)+W.signpost(88,84)+W.tree(118,76,.7)},
+function(){return sea()+W.island(85,80,54)+small(62,76,.74,W.house(0,0,{lit:false}))+small(108,84,.74,W.house(0,0,{lit:true,flag:true}))},
+function(){return sea()+W.waves(24,70,110,34,5,3)+small(44,96,1,W.boat())+small(126,96,1,'<g transform="scale(-1 1)">'+W.boat()+'</g>')+W.buoy(85,100)},
+function(){return sea()+W.island(85,80,54)+W.tree(48,82,.7)+W.house(76,76,{lit:true})+W.crate(112,86)+W.crate(122,81,0,true)+W.crate(112,86,9,true)},
+function(){return sea()+W.island(85,80,50)+W.tree(118,78,.75)+W.house(82,78,{lit:true,flag:true})+W.bird(93,47)+W.tree(52,86,.6)},
+function(){return sea()+W.island(85,80,54)+W.tree(48,80,.7)+[0,1,2].map(function(k){var p=W.P(88,78,(k-1)*18,(1-k)*3),s='';for(var z=0;z<=k;z++)s+=W.crate(p[0],p[1],z*9,(z+k)%2===1);return s}).join('')},
+function(){return sea()+W.island(78,80,46)+W.tree(52,84,.7)+W.lighthouse(82,82)+small(142,100,.7,'<g transform="scale(-1 1)">'+W.boat()+'</g>')}
+];
+[].forEach.call(list,function(svg,i){if(draw[i])svg.innerHTML=draw[i]()});
+})();
 // ---- Return from the playground ----
 home.booting=false;
 window.addEventListener('pagehide',function(){home.save({y:window.scrollY})});
