@@ -133,3 +133,55 @@ func TestDemoStatuses(t *testing.T) {
 		t.Errorf("%q must be shown by home.js and written by lookup.go", msg)
 	}
 }
+
+// TestHomeDesignSystem: the homepage is built on the shared stylesheet and
+// drawing parts (README, "Design system"), every demo control is present,
+// and each drawing has a text alternative.
+func TestHomeDesignSystem(t *testing.T) {
+	page := read(t, "index.html")
+	for _, want := range []string{
+		`<link rel="stylesheet" href="assets/ui.css">`,
+		`<script src="assets/world.js" defer></script>`,
+		`id="place"`, `id="play"`, `id="toggle"`, `id="still-mode"`, `id="republish"`,
+		`id="v22s-change"`, `id="v22s-set"`, `id="v22s-rows"`, `id="v22s-delta"`,
+		`data-e22p-switch="atlas"`, `data-e22p-switch="notes"`, `data-e22p-test="atlas"`, `data-e22p-test="notes"`, `data-e22p-result`,
+		`data-eck-do="preview"`, `data-eck-do="approve"`, `data-eck-do="decline"`, `data-eck-do="reset"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html lacks %s", want)
+		}
+	}
+	if i, j := strings.Index(page, `src="assets/world.js"`), strings.Index(page, `src="assets/home.js"`); i < 0 || j < i {
+		t.Error("index.html must load assets/world.js before assets/home.js")
+	}
+	for what, n := range map[string]int{`role="tab"`: 3, `class="eck-step"`: 9, `class="eck-zoom"`: 6, `data-eck-tool=`: 5} {
+		if got := strings.Count(page, what); got != n {
+			t.Errorf("index.html: %d of %s, want %d", got, what, n)
+		}
+	}
+	drawings := regexp.MustCompile(`<svg[^>]*role="img"[^>]*>`).FindAllString(page, -1)
+	if len(drawings) < 4 {
+		t.Errorf("index.html: %d named drawings, want the delivery world, the sync scene, the file preview and the harbours", len(drawings))
+	}
+	for _, tag := range drawings {
+		if !strings.Contains(tag, "aria-label") {
+			t.Errorf("drawing without a text alternative: %s", tag)
+		}
+	}
+	world := read(t, filepath.Join("assets", "world.js"))
+	js := read(t, filepath.Join("assets", "home.js"))
+	for _, part := range []string{"server", "boat", "visitor", "harbour", "label"} {
+		if !strings.Contains(world, "function "+part+"(") || !strings.Contains(js, "."+part+"(") {
+			t.Errorf("drawing part %s must be defined in world.js and used by home.js", part)
+		}
+	}
+	css := read(t, filepath.Join("assets", "ui.css"))
+	for _, rule := range []string{":root{", ".top{", ".nav{", ".btn{", ".panel{", ".tbl{", ".note{", ".foot{", ".w-scene{", "prefers-reduced-motion"} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("ui.css lacks %s", rule)
+		}
+	}
+	if regexp.MustCompile(`url\(["']?https?:|@import|@font-face`).MatchString(css + read(t, filepath.Join("assets", "home.css"))) {
+		t.Error("stylesheets must not load fonts or other files from elsewhere")
+	}
+}

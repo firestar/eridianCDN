@@ -35,7 +35,7 @@ var publicPages = map[string]string{
 }
 
 // publicScripts are the scripts those pages load.
-var publicScripts = []string{"assets/site.js", "assets/home.js", "assets/playground.js", "guide/guide.js", "download/download.js"}
+var publicScripts = []string{"assets/site.js", "assets/world.js", "assets/home.js", "assets/playground.js", "guide/guide.js", "download/download.js"}
 
 type shot struct {
 	ID, File, Slot, Alt, Caption string
