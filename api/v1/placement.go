@@ -153,8 +153,10 @@ type SharePlacementStatus struct {
 	// LogicalBytes/Files: the largest content any member reports.
 	LogicalBytes int64 `json:"logical_bytes"`
 	LogicalFiles int64 `json:"logical_files"`
-	// FullBytes is what keeping every file on every receiving member
-	// would store; PlannedBytes what the policy stores.
+	// FullBytes is what keeping every file on every available receiving
+	// member would store, whatever the policy's filters; PlannedBytes what
+	// the policy stores. Both leave out lost members, so in full mode
+	// without filters they are equal.
 	FullBytes    int64 `json:"full_bytes"`
 	PlannedBytes int64 `json:"planned_bytes"`
 	// UnderReplicated: some zone is insufficient or a planned copy is

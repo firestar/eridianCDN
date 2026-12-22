@@ -15,7 +15,7 @@ import {
   stateTone,
   writes,
 } from "./credentials";
-import { describeEvent } from "./model";
+import { describeEvent, permissionLabel } from "./model";
 
 const cred = (over: Partial<APICredential>): APICredential => ({
   schema: "eridian.api_credential/v1",
@@ -38,6 +38,14 @@ describe("API credential helpers", () => {
     expect(defaultGrants(owner)).toEqual(["audit.read", "team.read", "cluster.read", "service.read"]);
     expect(defaultGrants(["customer.read", "service.read", "service.edit"])).toEqual(["customer.read", "service.read"]);
     expect(grantableFor(undefined)).toEqual([]);
+  });
+  it("offers share file contents but never selects it by default", () => {
+    const operator = ["audit.read", "team.read", "cluster.read", "cluster.edit", "service.read", "credentials.secret_write", "share_content.read"];
+    expect(grantableFor(operator)).toContain("share_content.read");
+    expect(defaultGrants(operator)).toEqual(["audit.read", "team.read", "cluster.read", "service.read"]);
+    expect(grantableFor(["audit.read", "cluster.read"])).not.toContain("share_content.read");
+    expect(writes(["cluster.read", "share_content.read"])).toBe(false);
+    expect(permissionLabel("share_content.read")).toBe("Read the contents of share files");
   });
   it("flags write grants and dormant grants", () => {
     expect(writes(["cluster.read"])).toBe(false);

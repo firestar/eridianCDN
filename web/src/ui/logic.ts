@@ -144,3 +144,67 @@ export function arcPath(a: { x: number; y: number }, b: { x: number; y: number }
   const cy = (a.y + b.y) / 2 - lift;
   return `M${r1(a.x)} ${r1(a.y)}Q${r1(cx)} ${r1(cy)} ${r1(b.x)} ${r1(b.y)}`;
 }
+
+/** Where a site's label sits relative to its dot. */
+export type LabelSide = "right" | "left" | "above" | "below";
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+/** The space a label of the given width takes on one side of the dot at (x, y), in map units. */
+function labelBox(x: number, y: number, width: number, side: LabelSide): Box {
+  switch (side) {
+    case "right":
+      return { x0: x + 8, y0: y - 7, x1: x + 10 + width, y1: y + 7 };
+    case "left":
+      return { x0: x - 10 - width, y0: y - 7, x1: x - 8, y1: y + 7 };
+    case "above":
+      return { x0: x - width / 2, y0: y - 21, x1: x + width / 2, y1: y - 8 };
+    case "below":
+      return { x0: x - width / 2, y0: y + 8, x1: x + width / 2, y1: y + 21 };
+  }
+}
+
+const LABEL_SIDES: readonly LabelSide[] = ["right", "left", "above", "below"];
+
+/**
+ * A side for every site's label so that it covers no other site's dot or
+ * label and stays on the map: right of the dot when that is free, else left,
+ * above or below, whichever collides least. Sites close together in a row
+ * (LON, AMS, FRA) used to flip left one after another, and the middle label
+ * ended up under its neighbour. Points with width 0 have no label but their
+ * dots are still kept clear.
+ */
+export function labelSides(points: readonly { x: number; y: number; width: number }[]): LabelSide[] {
+  const dots = points.map((p): Box => ({ x0: p.x - 6, y0: p.y - 6, x1: p.x + 6, y1: p.y + 6 }));
+  const placed: Box[] = [];
+  const out: LabelSide[] = points.map(() => "right");
+  // West to east, so a row of neighbours is settled in reading order.
+  const order = points.map((_, i) => i).sort((a, b) => points[a]!.x - points[b]!.x || a - b);
+  for (const i of order) {
+    const p = points[i]!;
+    if (p.width <= 0) continue;
+    let best: { side: LabelSide; box: Box; cost: number } | null = null;
+    for (const side of LABEL_SIDES) {
+      const box = labelBox(p.x, p.y, p.width, side);
+      let cost = box.x0 < 0 || box.x1 > MAP_W ? 2 : 0;
+      dots.forEach((d, j) => {
+        if (j !== i && overlaps(box, d)) cost += 1;
+      });
+      for (const l of placed) if (overlaps(box, l)) cost += 1;
+      if (!best || cost < best.cost) best = { side, box, cost };
+      if (cost === 0) break;
+    }
+    if (best) {
+      out[i] = best.side;
+      placed.push(best.box);
+    }
+  }
+  return out;
+}

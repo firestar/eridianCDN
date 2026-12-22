@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { Tone } from "./components";
-import { arcPath, hasCoords, MAP_W, project, rovingIndex } from "./logic";
+import { arcPath, hasCoords, labelSides, MAP_W, project, rovingIndex, type LabelSide } from "./logic";
 import { LAND_PATH } from "./worldLand";
 
 export interface MapSite {
@@ -43,6 +43,15 @@ const TOP = project(84, 0).y;
 const HEIGHT = project(-58, 0).y - TOP;
 /** Labels are drawn for every site up to this many; beyond it only for the selected one. */
 const LABEL_LIMIT = 14;
+/** Width of one label character in map units (11px text), for collision estimates. */
+const CHAR_W = 6.8;
+/** Text position and anchor for each label side, relative to the dot. */
+const LABEL_AT: Record<LabelSide, { x: number; y: number; anchor: "start" | "end" | "middle" }> = {
+  right: { x: 10, y: 4, anchor: "start" },
+  left: { x: -10, y: 4, anchor: "end" },
+  above: { x: 0, y: -11, anchor: "middle" },
+  below: { x: 0, y: 18, anchor: "middle" },
+};
 
 /** Equirectangular world map with site dots and route arcs. */
 export function WorldMap({ sites, routes = [], selected, onSelect, label = "Site map" }: WorldMapProps) {
@@ -57,6 +66,18 @@ export function WorldMap({ sites, routes = [], selected, onSelect, label = "Site
   const missing = sites.length - placed.length;
   const byId = useMemo(() => new Map(placed.map((p) => [p.site.id, p])), [placed]);
   const [focusId, setFocusId] = useState<string | null>(null);
+  // Labels sit right of the dot, or on another side when a neighbouring site or the map edge is in the way.
+  const sides = useMemo(
+    () =>
+      labelSides(
+        placed.map((p) => {
+          const shown = p.site.id === selected || placed.length <= LABEL_LIMIT;
+          const text = p.site.value !== undefined ? `${p.site.label} ${p.site.value}` : p.site.label;
+          return { x: p.x, y: p.y, width: shown ? text.length * CHAR_W : 0 };
+        }),
+      ),
+    [placed, selected],
+  );
   // One tab stop: the last focused site, else the selected one, else the first.
   const stop = placed.find((p) => p.site.id === focusId) ?? placed.find((p) => p.site.id === selected) ?? placed[0];
 
@@ -105,10 +126,7 @@ export function WorldMap({ sites, routes = [], selected, onSelect, label = "Site
             const on = s.id === selected;
             const name = s.value !== undefined ? `${s.label}, ${s.value}` : s.label;
             const showLabel = on || placed.length <= LABEL_LIMIT;
-            // Labels sit right of the dot; they flip left near the right edge or
-            // when another site is close by on the right (FRA beside LHR).
-            const crowded = placed.some((q) => q !== p && q.x > p.x && q.x - p.x < 70 && Math.abs(q.y - p.y) < 14);
-            const left = p.x > MAP_W - 130 || crowded;
+            const at = LABEL_AT[sides[i] ?? "right"];
             return (
               <g
                 key={s.id}
@@ -131,7 +149,7 @@ export function WorldMap({ sites, routes = [], selected, onSelect, label = "Site
                 {on ? <circle className="ui-map-ring" r="9" /> : null}
                 <circle className="ui-map-dot" r={on ? 5.5 : 4.5} />
                 {showLabel ? (
-                  <text x={left ? -10 : 10} y="4" textAnchor={left ? "end" : "start"} aria-hidden="true">
+                  <text x={at.x} y={at.y} textAnchor={at.anchor} aria-hidden="true">
                     {s.label}
                     {s.value !== undefined ? <tspan className="ui-map-value"> {s.value}</tspan> : null}
                   </text>

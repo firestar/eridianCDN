@@ -228,7 +228,8 @@ export type Permission =
   | "service.read"
   | "service.edit"
   | "setup.manage"
-  | "credentials.secret_write";
+  | "credentials.secret_write"
+  | "share_content.read";
 
 export interface User {
   schema: string;

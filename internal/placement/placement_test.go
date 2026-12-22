@@ -205,7 +205,8 @@ func TestInsufficientMembers(t *testing.T) {
 		pz.Available != 2 || pz.Lost != 1 || pz.SiteName != "SFO" || st.Mode != apiv1.PlacementHashed {
 		t.Fatalf("status %+v", st)
 	}
-	if st.LogicalBytes != 1000 || pz.PlannedBytes != 2000 || st.FullBytes != 3000 || pz.Nodes[0].ExpectedBytes != 1000 || pz.Nodes[1].ExpectedBytes != 0 {
+	// Full replication is priced over the two available members, like the plan.
+	if st.LogicalBytes != 1000 || pz.PlannedBytes != 2000 || st.FullBytes != 2000 || pz.Nodes[0].ExpectedBytes != 1000 || pz.Nodes[1].ExpectedBytes != 0 {
 		t.Fatalf("capacity %+v", st)
 	}
 }

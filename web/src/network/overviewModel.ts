@@ -39,6 +39,34 @@ export function fmtMs(v: number): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
+/** The connectivity counts of api/v1 FleetCounts. */
+export interface ConnCounts {
+  online: number;
+  stale: number;
+  offline: number;
+  unknown: number;
+}
+
+/**
+ * Every server the controller lists (all but decommissioned ones): the
+ * population its connectivity counts cover, and the total on the Servers
+ * page. Not the approved count: pending and revoked servers are listed and
+ * counted as unknown or offline too, so "online / approved" beside
+ * "offline · unknown" never added up.
+ */
+export function listedServers(c: ConnCounts): number {
+  return c.online + c.stale + c.offline + c.unknown;
+}
+
+/** The "Servers online" figure: online of listed, and where the rest are. */
+export function serversOnline(c: ConnCounts): { value: string; sub: string } {
+  const n = (v: number) => v.toLocaleString();
+  return {
+    value: `${n(c.online)} / ${n(listedServers(c))}`,
+    sub: `${n(c.offline)} offline · ${n(c.unknown)} unknown${c.stale ? ` · ${n(c.stale)} stale` : ""}`,
+  };
+}
+
 /** Top sites by requests per second over the range; sites without traffic are left out. */
 export function busiestSites(sites: readonly SiteTelemetry[], rangeSeconds: number, name: (id: string) => string, n = 5): RankedItem[] {
   if (rangeSeconds <= 0) return [];
