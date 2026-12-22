@@ -88,6 +88,11 @@ func TestShareUploadOverControllerDialedLink(t *testing.T) {
 	os.MkdirAll(folder, 0o755)
 	listen := freeTCP(t)
 	ndir := filepath.Join(dir, "node")
+	// As roles.Build does before any service starts: the inventory cannot
+	// open its index in a missing directory.
+	if err := os.MkdirAll(ndir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	node := startReachNodeWith(t, ndir, listen, pin, "", func(n *reachNode) []func(context.Context) error {
 		index := &inventory.Service{IndexPath: filepath.Join(ndir, inventory.IndexFile), Interval: time.Hour}
 		mgr := &shares.Node{DataDir: ndir, Snapshots: n.ag, Nudge: n.ag.Nudge, Touched: index.Touch, Index: index.Index}
