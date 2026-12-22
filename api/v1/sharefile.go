@@ -72,6 +72,15 @@ const (
 	HeaderShareFileSHA256 = "X-Eridian-Sha256"
 	// HeaderShareFileMember names the member a download came from.
 	HeaderShareFileMember = "X-Eridian-Member"
+	// HeaderShareFileNotAsked, on a download or HEAD, counts the share's
+	// members that could not be asked about the file (offline, agent too
+	// old, no answer): one of them may hold a newer version. Absent when
+	// every member answered.
+	HeaderShareFileNotAsked = "X-Eridian-Members-Not-Asked"
+	// MinShareDownloadRate is the average rate (bytes per second) a
+	// download through the controller must reach once its grace period is
+	// over; slower ones are ended.
+	MinShareDownloadRate = 8 << 10
 	// PrefixShareFileOp identifies share file operations (memory only).
 	PrefixShareFileOp = "sfop"
 )
@@ -288,6 +297,12 @@ type ShareFileOpResult struct {
 	// the last one.
 	Files []ShareFileEntry `json:"files,omitempty"`
 	More  bool             `json:"more,omitempty"`
+	// Whole (list): the member vouches that this page is the share's
+	// complete current state there: it receives the share, is inside its
+	// transfer window, followed every sending peer moments ago with no work
+	// left, and hides no local edit in the page's range. Absent (also from
+	// agents that do not know the field): other members must be asked too.
+	Whole bool `json:"whole,omitempty"`
 }
 
 var sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)

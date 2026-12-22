@@ -29,7 +29,8 @@ type mcpFileOps struct {
 	// sent overrides the bytes a read sends.
 	files map[string][]byte
 	sent  []byte
-	old   bool // members run an agent without the capability
+	old   bool   // members run an agent without the capability
+	down  string // this member is offline
 }
 
 func (o *mcpFileOps) entry(p string) apiv1.ShareFileEntry {
@@ -38,6 +39,9 @@ func (o *mcpFileOps) entry(p string) apiv1.ShareFileEntry {
 }
 
 func (o *mcpFileOps) ShareFileReadReady(node string) error {
+	if node == o.down {
+		return apiv1.Errorf(apiv1.CodeUnavailable, "member %s is not online", node)
+	}
 	if o.old {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "member %s runs an agent that cannot list or send share files; upgrade it", node)
 	}
@@ -257,6 +261,14 @@ func TestShareFileReadTools(t *testing.T) {
 			t.Fatalf("%s: %+v", p, e)
 		}
 	}
+	// A server that cannot be asked is counted, and the file still read.
+	if c := read("b.bin"); c.NotAsked != 0 {
+		t.Fatalf("all servers asked %+v", c)
+	}
+	f.fops.down = f.member(sh, "web-b", apiv1.ShareReadWrite).ID
+	if c := read("b.bin"); c.NotAsked != 1 || c.Member != n.ID {
+		t.Fatalf("one server down %+v", c)
+	}
 	f.fops.sent = []byte("héllo <i>\n")
 	if e := fails("a.txt"); e.Code != apiv1.CodeUnavailable || strings.Contains(e.Message, "<i>") {
 		t.Fatalf("other content %+v", e)
@@ -269,7 +281,7 @@ func TestShareFileReadTools(t *testing.T) {
 		t.Fatalf("old member list %+v", e)
 	}
 	evs, err := f.st.Events(f.ctx, store.EventQuery{Type: "share.file_downloaded", Limit: 100})
-	if err != nil || len(evs) != 5 || evs[0].Actor.ID != f.owner.ID {
+	if err != nil || len(evs) != 7 || evs[0].Actor.ID != f.owner.ID {
 		t.Fatalf("audit %d %v", len(evs), err)
 	}
 }

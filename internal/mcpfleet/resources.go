@@ -423,6 +423,11 @@ func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res reso
 	if !withBody && len(in.Fields) > 0 {
 		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "%s takes no fields", in.Action).WithField("fields")
 	}
+	if res.secret == privateKeyField {
+		if err := checkCertificatePEM(in.Fields); err != nil {
+			return R{}, err
+		}
+	}
 	key := struct {
 		Action, ID, Secret string
 		Fields             map[string]any
