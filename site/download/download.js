@@ -1,11 +1,13 @@
-/* Eridian downloads page: tabs, OS detection, architecture switch, copy
-   buttons and the size/SHA-256 cells. Runs offline; makes no requests. */
+/* Eridian downloads page: platform tabs, OS detection, processor switch (it
+   marks the file to download and rewrites the commands), copy buttons and
+   the size/SHA-256 cells. Runs offline; makes no requests. */
 (function () {
   "use strict";
   var root = document.documentElement;
   var tabs = [].slice.call(document.querySelectorAll('[role="tab"]'));
   var panels = tabs.map(function (t) { return document.getElementById(t.getAttribute("aria-controls")); });
 
+  var archSet = document.querySelector("fieldset.arch");
   function select(i, focus) {
     tabs.forEach(function (t, j) {
       var on = j === i;
@@ -13,6 +15,8 @@
       t.tabIndex = on ? 0 : -1;
       panels[j].hidden = !on;
     });
+    /* Windows has one file (x64), so the processor choice does not apply. */
+    if (archSet) archSet.disabled = tabs[i].getAttribute("data-os") === "windows";
     if (focus) tabs[i].focus();
   }
   function indexOf(os) {
@@ -44,12 +48,29 @@
     return null;
   }
 
-  /* Architecture switch: file names inside commands carry both spellings. */
+  /* Processor switch: file names inside commands carry both spellings, and
+     the table row of the chosen processor becomes the download button. */
   var names = [].slice.call(document.querySelectorAll("[data-arm64]"));
   names.forEach(function (el) { el.setAttribute("data-amd64", el.textContent); });
+  var archRe = { amd64: /amd64|x86_64/, arm64: /arm64|aarch64/ };
   function setArch(a) {
     names.forEach(function (el) { el.textContent = el.getAttribute("data-" + a); });
+    panels.forEach(function (p) {
+      var rows = [].slice.call(p.querySelectorAll("tr[data-file]"));
+      rows.forEach(function (row) {
+        var on = rows.length === 1 || archRe[a].test(row.getAttribute("data-file"));
+        var cell = row.children[1], tag = row.querySelector(".tag");
+        row.classList.toggle("chosen", on);
+        if (tag) tag.parentNode.removeChild(tag);
+        if (on && rows.length > 1 && cell) {
+          tag = document.createElement("span");
+          tag.className = "tag"; tag.textContent = "Selected";
+          cell.appendChild(tag);
+        }
+      });
+    });
   }
+  setArch("amd64");
   var radios = [].slice.call(document.querySelectorAll('input[name="arch"]'));
   radios.forEach(function (r) {
     r.addEventListener("change", function () { if (r.checked) setArch(r.value); });
@@ -83,6 +104,43 @@
     if (i >= 0) select(i, false);
   });
 
+  /* Copy buttons. */
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    return new Promise(function (ok, fail) {
+      var ta = document.createElement("textarea");
+      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      document.body.removeChild(ta);
+      if (done) ok(); else fail(new Error("copy failed"));
+    });
+  }
+  var said = document.createElement("p");
+  said.className = "sr-only"; said.setAttribute("role", "status");
+  document.body.appendChild(said);
+  /* A Copy button for the text of el (read when pressed, so it follows the
+     processor switch). what names the thing for screen readers. */
+  function copyButton(el, what, mini) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = mini ? "copy mini" : "copy"; b.textContent = "Copy";
+    if (what) b.setAttribute("aria-label", "Copy " + what);
+    b.addEventListener("click", function () {
+      copyText(el.textContent.replace(/\n$/, "")).then(function () {
+        b.textContent = "Copied"; b.classList.add("done");
+        said.textContent = "Copied" + (what ? " " + what : "");
+      }, function () {
+        b.textContent = "Select and copy";
+        var r = document.createRange(); r.selectNodeContents(el);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      }).then(function () {
+        setTimeout(function () { b.textContent = "Copy"; b.classList.remove("done"); said.textContent = ""; }, 1800);
+      });
+    });
+    return b;
+  }
+
   /* Sizes, digests and the signing key from the data block in the page. */
   var data = {};
   try { data = JSON.parse(document.getElementById("release-data").textContent); } catch (e) { data = {}; }
@@ -97,42 +155,22 @@
     if (!row) return;
     var s = row.querySelector("[data-size]"), h = row.querySelector("[data-sha]");
     if (s && known(f.size_bytes)) s.textContent = size(Number(f.size_bytes));
-    if (h && known(f.sha256)) { h.textContent = ""; var c = document.createElement("code"); c.textContent = f.sha256; h.appendChild(c); }
+    if (h && known(f.sha256)) {
+      h.textContent = "";
+      var c = document.createElement("code"); c.textContent = f.sha256; h.appendChild(c);
+      h.appendChild(copyButton(c, "the SHA-256 of " + f.file, true));
+    }
   });
   [["key", data.public_key], ["fingerprint", data.key_fingerprint]].forEach(function (p) {
     if (!known(p[1])) return;
     [].forEach.call(document.querySelectorAll('[data-key="' + p[0] + '"]'), function (el) { el.textContent = p[1]; });
   });
+  [].forEach.call(document.querySelectorAll("[data-key]"), function (el) {
+    el.parentNode.appendChild(copyButton(el, el.getAttribute("data-key") === "key" ? "the public key" : "the key fingerprint", true));
+  });
 
-  /* Copy buttons. */
-  function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
-    return new Promise(function (ok, fail) {
-      var ta = document.createElement("textarea");
-      ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select();
-      var done = false;
-      try { done = document.execCommand("copy"); } catch (e) { done = false; }
-      document.body.removeChild(ta);
-      if (done) ok(); else fail(new Error("copy failed"));
-    });
-  }
   [].forEach.call(document.querySelectorAll(".cmd"), function (box) {
-    var pre = box.querySelector("pre");
-    var b = document.createElement("button");
-    b.type = "button"; b.className = "copy"; b.textContent = "Copy";
-    b.addEventListener("click", function () {
-      copyText(pre.textContent.replace(/\n$/, "")).then(function () {
-        b.textContent = "Copied"; b.classList.add("done");
-      }, function () {
-        b.textContent = "Select and copy";
-        var r = document.createRange(); r.selectNodeContents(pre);
-        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
-      }).then(function () {
-        setTimeout(function () { b.textContent = "Copy"; b.classList.remove("done"); }, 1800);
-      });
-    });
-    box.appendChild(b);
+    box.appendChild(copyButton(box.querySelector("pre"), "", false));
   });
 
   root.classList.remove("no-js");

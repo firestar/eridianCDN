@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="no-js">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,181 +7,242 @@
 <meta name="description" content="Real captures of the Eridian console with disposable sample data: fleet health, share placement, delivery, route testing, cloud provisioning and settings.">
 <link rel="canonical" href="https://eridian.cloud/screens/">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/ui.css">
 <link rel="stylesheet" href="../assets/site.css">
-<script>document.documentElement.classList.remove("no-js");</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap bar"><a class="brand" href="../index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="../index.html">Home</a><a href="../playground/index.html">Playground</a><a href="../guide/index.html">Docs</a><a href="index.html" aria-current="page">Screens</a><a class="btn" href="../download/index.html">Download</a></nav></div></header>
+<main id="main" data-gallery="screens">
+<div class="wrap sc-hero">
+<h1>The console, <em>in 22 screenshots.</em></h1>
+<div><p class="lead">A sample fleet, a six-node delivery cluster and mock cloud accounts, captured from the running console. Each picture says what to look for; select one to enlarge it.</p>
+<p class="fine">Captured 2026-12-22 from console version 1.1.13. Sample data only: no customer data is shown.</p></div>
+</div>
+<nav class="sc-nav" aria-label="Screenshot groups"><div class="wrap"><ol>
+<li><a href="#fleet"><b>01</b> Fleet health</a></li>
+<li><a href="#placement"><b>02</b> Shares and placement</a></li>
+<li><a href="#delivery"><b>03</b> Delivery</a></li>
+<li><a href="#route-test"><b>04</b> Route testing</a></li>
+<li><a href="#provisioning"><b>05</b> Cloud provisioning</a></li>
+<li><a href="#settings"><b>06</b> Settings and access</a></li>
+<li><a href="#phone"><b>07</b> On a phone</a></li>
+</ol></div></nav>
 
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="../index.html" aria-label="Eridian home">
-      <img src="../assets/logo.svg" alt="" width="32" height="32">
-      <span>Eridian</span>
-    </a>
-    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">
-      <span aria-hidden="true">&#9776;</span> Menu
-    </button>
-    <nav class="nav" id="site-nav" aria-label="Main">
-      <ul>
-        <li><a href="../index.html">Home</a></li>
-        <li><a href="../playground/index.html">Playground</a></li>
-        <li><a href="index.html" aria-current="page">Screens</a></li>
-        <li><a href="../guide/index.html">Tutorial</a></li>
-        <li><a href="../guide/reference.html">Reference</a></li>
-        <li><a href="../guide/mcp.html">AI assistants</a></li>
-        <li><a class="nav-cta" href="../download/index.html">Download</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+<section class="sec grp" id="fleet" aria-labelledby="fleet-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">01 &#183; 4 screenshots</p><h2 id="fleet-h">Fleet health</h2></div><p>A sample fleet of 498 servers in 13 sites. One link, NYC to FRA, is broken on purpose so you can see how a one-way failure is shown.</p></div>
+<figure class="shot lead">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / servers</span><span class="shot-dim">1440 &#215; 981</span></div>
+<a class="frame zoom" href="fleet-servers.png"><img src="fleet-servers.png" width="1440" height="981" loading="lazy" alt="Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10; the header counts the same 498 servers in 13 sites. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, its control connection (Server dials, OK 12s ago), and its site, group, OS, version, config revision and share count, starting at ams-edge-004."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Fleet health:</strong> every enrolled server with its status, control connection, site, group, version and config revision, filterable by site, group and share.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>498 of 498 servers, page 1 of 10</li><li>Badges: Online, Awaiting approval, Maintenance, Delivery held</li><li>Control connection: Server dials, OK 12s ago</li></ul></figcaption>
+</figure>
+<div class="shots c3">
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / overview</span><span class="shot-dim">1440 &#215; 880</span></div>
+<a class="frame zoom" href="fleet-overview.png"><img src="fleet-overview.png" width="1440" height="880" loading="lazy" alt="Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last 15 minutes the Performance card shows 929 requests per second, 1.34 Gbps egress, 84.21% cache hit and 11.5 ms mean latency above a requests chart, next to the busiest sites FRA, SYD, YYZ, LON and TYO. No latency incidents are listed. Totals below: 291 of 498 servers online, 4 shares, 45 degraded links and 0 pending updates. The header counts the same 498 servers in 13 sites."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Overview:</strong> live requests, egress, cache hits and latency from the agents' own reports, with the busiest sites and fleet totals.</span><ul class="facts" aria-label="What to notice"><li>9 of 300 servers not reporting: missing, not zero</li><li>929 requests/s, 1.34 Gbps egress</li><li>84.21% cache hit, 11.5 ms mean latency</li></ul></figcaption>
+</figure>
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / network / routes</span><span class="shot-dim">1440 &#215; 1000</span></div>
+<a class="frame zoom" href="fleet-network.png"><img src="fleet-network.png" width="1440" height="1000" loading="lazy" alt="Network page, Routes tab, with a world map of the fleet's sites, each with its own label, and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy forward with 2,820 requests at 25.0 ms, and NYC as healthy forward but failing in reverse, marked asymmetric, with 2,688 requests at 80.0 ms. The header shows 498 servers in 13 sites and 99+ alerts."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Network:</strong> site links on a world map; the one-way NYC to FRA failure shows up as an asymmetric link.</span><ul class="facts" aria-label="What to notice"><li>Outbound from FRA: 3 affected of 41 observed</li><li>NYC: healthy forward, failing in reverse</li><li>Marked asymmetric</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / servers / fra-edge-01</span><span class="shot-dim">1440 &#215; 1076</span></div>
+<a class="frame zoom" href="server-reachability.png"><img src="server-reachability.png" width="1440" height="1076" loading="lazy" alt="Server page for fra-edge-01: Online, Delivery held, roles Agent and Edge. Management connection: Eridian to server, the controller opens the connection; last heartbeat 11s ago, configuration r3 in sync. The Reachability card reads Controller dials the server, set for this server: control listener 127.0.0.1:43837, no connection from the server, controller to server 11s ago with 2 open, network Private network (with the controller), edge exposure Public by default, one address in use and every peer link direct, with Edit reachability and Reset to inherited buttons."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Reachability:</strong> a server the controller dials, so the controller needs no inbound port and can stay on a private network.</span><ul class="facts" aria-label="What to notice"><li>Controller dials the server</li><li>Controller to server 11s ago, 2 open</li><li>Configuration r3 in sync</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 
-<main id="main">
-<section>
-  <div class="wrap" data-gallery="screens">
-    <p class="eyebrow">The console</p>
-    <h1>Eridian console screenshots</h1>
-    <p class="lede">Explore a sample fleet, a six-node delivery cluster and mock cloud accounts. Select any screenshot to see how Eridian tracks servers, places replicas, routes requests, provisions servers and is configured.</p>
-    <nav aria-label="Screenshot sections">
-      <ul class="page-nav">
-        <li><a href="#fleet">Fleet health</a></li>
-        <li><a href="#placement">Shares and placement</a></li>
-        <li><a href="#delivery">Delivery</a></li>
-        <li><a href="#route-test">Route testing</a></li>
-        <li><a href="#provisioning">Cloud provisioning</a></li>
-        <li><a href="#settings">Settings and access</a></li>
-        <li><a href="#phone">On a phone</a></li>
-      </ul>
-    </nav>
+<section class="sec grp" id="placement" aria-labelledby="placement-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">02 &#183; 3 screenshots</p><h2 id="placement-h">Shares and placement</h2></div><p>Which servers hold which files, how far a repair has come, and what a placement policy costs in storage before you apply it.</p></div>
+<figure class="shot lead cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / shares / media / placement</span><span class="shot-dim">1216 &#215; 980</span></div>
+<a class="frame zoom" href="share-placement.png"><img src="share-placement.png" width="1216" height="980" loading="lazy" alt="Placement for share media, hashed: 2 copies per zone on a stable hash across all zones and groups, marked Under-replicated. Storage cost is 84% lower: 106 GiB for the current policy against 665 GiB for full replication of 4.1 GiB in 1,672 files. A What-if storage dry run for 2 copies per zone shows full replication 665 GiB, this plan 106 GiB with 26 copies of each file, 84% saved and 0 sites short over 163 servers in 13 sites, then a table of copies side by side: Full 665 GiB, 1 copy 53 GiB and 2 copies 106 GiB."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Share placement:</strong> two copies per zone instead of everywhere, with a dry-run comparison of what other policies would store.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>2 copies per zone</li><li>106 GiB against 665 GiB for full replication</li><li>84% lower</li><li>Marked Under-replicated</li></ul></figcaption>
+</figure>
+<div class="shots c2">
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / shares</span><span class="shot-dim">1440 &#215; 720</span></div>
+<a class="frame zoom" href="shares-list.png"><img src="shares-list.png" width="1440" height="720" loading="lazy" alt="Shares page in the Eridian console with an inventory of four shares: docs (active, conflict, under-replicated, 15,948 paths in repair, 294 members, 2.7 GiB in 1,109 files, 7 conflicts), downloads (active, 229 members, 3.7 GiB in 1,500 files), media (active, under-replicated, 2,523 paths in repair, 229 members, 4.1 GiB in 1,672 files, 2 copies per zone) and web-assets (active, under-replicated, 22,032 paths in repair, 294 members, 3.7 GiB in 1,532 files), each with a continuous sync policy and a Manage button. The header shows 498 servers in 13 sites."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Shares:</strong> every replicated folder with its members, size, repair backlog, conflicts and placement policy.</span><ul class="facts" aria-label="What to notice"><li>4 shares</li><li>docs: 7 conflicts, 15,948 paths in repair</li><li>media: 2 copies per zone</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / shares / files</span><span class="shot-dim">1216 &#215; 990</span></div>
+<a class="frame zoom" href="share-files.png"><img src="share-files.png" width="1216" height="990" loading="lazy" alt="Files across servers on a share's page: 9 files, 3 servers reporting. An upload area with folder assets and an Upload files button says files can also be dropped there, up to 512 MiB each. Below it, 2 uploaded: assets/hero.svg (313 B) and assets/release-notes.txt (93 B), both written on sfo-edge-01. The file table lists all nine files, the two uploads first, each In sync on 3 servers with 1 version and a Delete button."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Share files:</strong> upload from the browser into a share and watch every server report the new files in sync.</span><ul class="facts" aria-label="What to notice"><li>9 files, 3 servers reporting</li><li>Up to 512 MiB per file</li><li>Each file In sync on 3 servers</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 
-    <h2 class="gallery-h" id="fleet">Fleet health</h2>
-    <div class="shots">
-      <figure class="shot filled">
-        <a class="frame zoom" href="fleet-servers.png"><img src="fleet-servers.png" width="1440" height="981" loading="lazy" alt="Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10; the header counts the same 498 servers in 13 sites. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, its control connection (Server dials, OK 12s ago), and its site, group, OS, version, config revision and share count, starting at ams-edge-004."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Servers.</strong> Every enrolled server with its status, control connection, site, group, version and config revision, filterable by site, group and share.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="fleet-overview.png"><img src="fleet-overview.png" width="1440" height="880" loading="lazy" alt="Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last 15 minutes the Performance card shows 929 requests per second, 1.34 Gbps egress, 84.21% cache hit and 11.5 ms mean latency above a requests chart, next to the busiest sites FRA, SYD, YYZ, LON and TYO. No latency incidents are listed. Totals below: 291 of 498 servers online, 4 shares, 45 degraded links and 0 pending updates. The header counts the same 498 servers in 13 sites."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Overview.</strong> Live requests, egress, cache hits and latency from the agents' own reports, with the busiest sites and fleet totals.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="fleet-network.png"><img src="fleet-network.png" width="1440" height="1000" loading="lazy" alt="Network page, Routes tab, with a world map of the fleet's sites, each with its own label, and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy forward with 2,820 requests at 25.0 ms, and NYC as healthy forward but failing in reverse, marked asymmetric, with 2,688 requests at 80.0 ms. The header shows 498 servers in 13 sites and 99+ alerts."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Network.</strong> Site links on a world map; the one-way NYC to FRA failure shows up as an asymmetric link.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="server-reachability.png"><img src="server-reachability.png" width="1440" height="1076" loading="lazy" alt="Server page for fra-edge-01: Online, Delivery held, roles Agent and Edge. Management connection: Eridian to server, the controller opens the connection; last heartbeat 11s ago, configuration r3 in sync. The Reachability card reads Controller dials the server, set for this server: control listener 127.0.0.1:43837, no connection from the server, controller to server 11s ago with 2 open, network Private network (with the controller), edge exposure Public by default, one address in use and every peer link direct, with Edit reachability and Reset to inherited buttons."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Reachability.</strong> A server the controller dials, so the controller needs no inbound port and can stay on a private network.</figcaption>
-      </figure>
-    </div>
+<section class="sec grp" id="delivery" aria-labelledby="delivery-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">03 &#183; 5 screenshots</p><h2 id="delivery-h">Delivery</h2></div><p>Publishing is a separate step from syncing. These screens follow a service from the review dialog to its cache, certificate and zones.</p></div>
+<figure class="shot lead">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / publish</span><span class="shot-dim">1440 &#215; 1000</span></div>
+<a class="frame zoom" href="delivery-publish.png"><img src="delivery-publish.png" width="1440" height="1000" loading="lazy" alt="Publish docs review dialog over the Delivery page in the Eridian console: service docs, URL docs.route.test/, listener HTTP, origin share web-assets / docs, placement site LAX and site SFO. An impact note says edges in the placement start serving as soon as they receive the service, shares keep replicating either way, and a zone route added afterwards sends lookup traffic to it."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Delivery:</strong> review a service before it goes live, a share folder under your domain on chosen sites; replication alone never serves files.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>URL docs.route.test/</li><li>Origin: share web-assets / docs</li><li>Placement: site LAX and site SFO</li><li>Shares keep replicating either way</li></ul></figcaption>
+</figure>
+<div class="shots c2">
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / services</span><span class="shot-dim">1440 &#215; 720</span></div>
+<a class="frame zoom" href="delivery-services.png"><img src="delivery-services.png" width="1440" height="720" loading="lazy" alt="Delivery page, Services tab, listing three CDN services: docs.route.test/ (docs, revision r1, share origin, 2 of 6 edges ready), media.route.test/ (media, r1, proxy origin, 3 of 6 edges ready, 0.18 requests per second, 11 B/s egress, cache TTL 1 min, with Trace and Purge buttons) and www.route.test/ (web, r1, share origin, 2 of 6 edges ready, 0.01 requests per second). All use HTTP and are Partly serving."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>After publishing:</strong> each service shows its URL, listener, ready edges, traffic, cache TTL and status.</span><ul class="facts" aria-label="What to notice"><li>3 services, all Partly serving</li><li>media: 3 of 6 edges ready</li><li>Trace and Purge on the proxy service</li></ul></figcaption>
+</figure>
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / media</span><span class="shot-dim">1440 &#215; 920</span></div>
+<a class="frame zoom" href="delivery-cache-share.png"><img src="delivery-cache-share.png" width="1440" height="920" loading="lazy" alt="Service page for media.route.test/ (media, r1): Partly serving with 3 of 6 edges ready, 0.18 RPS and 11 B/s egress over the last 5 minutes. Origin and cache: proxy origin local-origin, passive health check, cache TTL 1 min (max 30 d), cache key query all, cache sync off, and cache to share Saved to share media-cache with objects up to 64 MiB and a 4 GiB cap. The Cache to share card for the last hour, 2 of 4 edges with cache activity, shows 36 fills written to the share, 56 share hits (100% of 56 cache hits), 0 dropped and 0 evicted."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Cache to share:</strong> a proxy service saves what it fetches into a replicated share, so other edges serve it without asking the origin again.</span><ul class="facts" aria-label="What to notice"><li>36 fills written to the share</li><li>56 share hits, 100% of 56 cache hits</li><li>Objects up to 64 MiB, 4 GiB cap</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / domains</span><span class="shot-dim">1440 &#215; 1560</span></div>
+<a class="frame zoom" href="delivery-certificates.png"><img src="delivery-certificates.png" width="1440" height="1560" loading="lazy" alt="Delivery page, Domains tab. Domain bindings: cdn.example.net/ (assets, HTTP only), shop.example.test/ (shop, HTTP + HTTPS, certificate wildcard active, validation DNS-01 for *.example.test Ready, HTTP to HTTPS redirect and HTTP/2) and www.example.test/ (www, HTTP + HTTPS, edge-local certificate). An Add a certificate form follows. Certificates (1): wildcard, active, managed (ACME), for example.test and *.example.test, each proven with DNS-01 via cloudflare-main and Ready, issued by the fixture's Fake ACME CA, valid until 3/22/2027 and used by shop. DNS providers (2): bind-lab (RFC 2136, example.net) and cloudflare-main (Cloudflare, example.test, used by 1 certificate), both test passed."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Certificates:</strong> a wildcard certificate proven with DNS-01 through a DNS provider, with no inbound port on the controller or the edges.</span><ul class="facts" aria-label="What to notice"><li>*.example.test: DNS-01, Ready</li><li>Managed (ACME), valid until 3/22/2027</li><li>Issued by the fixture's Fake ACME CA</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / zones / zone routing</span><span class="shot-dim">1440 &#215; 1250</span></div>
+<a class="frame zoom" href="delivery-zones.png"><img src="delivery-zones.png" width="1440" height="1250" loading="lazy" alt="Zones page, Zone routing tab, explaining that DNS points each zone hostname at its lookup servers, which pick an eligible replica in the same zone, recheck it and redirect with HTTP 307, never proxying content, and that a global zone has no site: its lookups send each client to the nearest site with an eligible replica. Three routed zones are listed, all on lookup servers sfo-lookup-01 and sfo-lookup-02 with DNS not managed: Global (every site) for www.route.test/ at global.cdn.route.test, least utilization, nearest site, 2 ready; SFO for media.route.test/ at media.sfo.route.test, fallback LAX, 1 ready; and SFO for www.route.test/ at sfo.cdn.route.test, fallback LAX, 1 ready. An IP geolocation card below reads Up to date, version 2026-12, 2 days old, with its download and check times."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Zones:</strong> lookup servers answer DNS-routed requests with a redirect to the best ready edge; a global zone picks the nearest site by client location.</span><ul class="facts" aria-label="What to notice"><li>3 routed zones on 2 lookup servers</li><li>Global zone: nearest site</li><li>SFO zones fall back to LAX</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 
-    <h2 class="gallery-h" id="placement">Shares and placement</h2>
-    <div class="shots">
-      <figure class="shot filled">
-        <a class="frame zoom" href="share-placement.png"><img src="share-placement.png" width="1216" height="980" loading="lazy" alt="Placement for share media, hashed: 2 copies per zone on a stable hash across all zones and groups, marked Under-replicated. Storage cost is 84% lower: 106 GiB for the current policy against 665 GiB for full replication of 4.1 GiB in 1,672 files. A What-if storage dry run for 2 copies per zone shows full replication 665 GiB, this plan 106 GiB with 26 copies of each file, 84% saved and 0 sites short over 163 servers in 13 sites, then a table of copies side by side: Full 665 GiB, 1 copy 53 GiB and 2 copies 106 GiB."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Placement.</strong> Two copies per zone instead of everywhere, with a dry-run comparison of what other policies would store.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="shares-list.png"><img src="shares-list.png" width="1440" height="720" loading="lazy" alt="Shares page in the Eridian console with an inventory of four shares: docs (active, conflict, under-replicated, 15,948 paths in repair, 294 members, 2.7 GiB in 1,109 files, 7 conflicts), downloads (active, 229 members, 3.7 GiB in 1,500 files), media (active, under-replicated, 2,523 paths in repair, 229 members, 4.1 GiB in 1,672 files, 2 copies per zone) and web-assets (active, under-replicated, 22,032 paths in repair, 294 members, 3.7 GiB in 1,532 files), each with a continuous sync policy and a Manage button. The header shows 498 servers in 13 sites."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Shares.</strong> Every replicated folder with its members, size, repair backlog, conflicts and placement policy.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="share-files.png"><img src="share-files.png" width="1216" height="990" loading="lazy" alt="Files across servers on a share's page: 9 files, 3 servers reporting. An upload area with folder assets and an Upload files button says files can also be dropped there, up to 512 MiB each. Below it, 2 uploaded: assets/hero.svg (313 B) and assets/release-notes.txt (93 B), both written on sfo-edge-01. The file table lists all nine files, the two uploads first, each In sync on 3 servers with 1 version and a Delete button."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Files and upload.</strong> Upload from the browser into a share and watch every server report the new files in sync.</figcaption>
-      </figure>
-    </div>
+<section class="sec grp" id="route-test" aria-labelledby="route-test-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">04 &#183; 4 screenshots</p><h2 id="route-test-h">Route testing</h2></div><p>One request traced through a lookup, with the reason for every decision. The cluster behind it is six real node processes on one machine.</p></div>
+<figure class="shot lead cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / zones / test URL</span><span class="shot-dim">1216 &#215; 1872</span></div>
+<a class="frame zoom" href="route-test.png"><img src="route-test.png" width="1216" height="1872" loading="lazy" alt="Zones page, Test URL tab, with the URL tester: a request for http://sfo.cdn.route.test/assets/app.css in zone SFO with failure scenario Normal is served. An Edge cache card for this session counts 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01. Zone lookup: answered by sfo-lookup-01 in 0 ms, strategy Least utilization, 1 replica ready and 1 not ready in SFO. Of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Route test:</strong> one real request through a lookup, with the decision and why every other edge was passed over.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>307 Temporary Redirect to sfo-edge-01</li><li>sfo-edge-02 rejected: delivery is held on it</li><li>lax-edge-01 not consulted</li><li>Answered by sfo-lookup-01 in 0 ms</li></ul></figcaption>
+</figure>
+<div class="shots c3">
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / zones / test URL</span><span class="shot-dim">1216 &#215; 2052</span></div>
+<a class="frame zoom" href="route-test-fallback.png"><img src="route-test-fallback.png" width="1216" height="2052" loading="lazy" alt="URL tester with failure scenario All local edges unavailable, applied to this request only. Result Served, simulated: every edge of SFO failed for this request only, 0 replicas ready and 2 not ready in SFO, production traffic unchanged. lax-edge-01 in fallback site LAX is selected, sfo-edge-01 is a simulated failure with an expired edge status probe and sfo-edge-02 is rejected because delivery is held on it. The lookup response is a 307 Temporary Redirect to lax-edge-01.cdn.route.test, marked Fallback; the session tally shows 2 requests served from local share copies."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Failure rehearsal:</strong> with every SFO edge down for one test request, the zone falls back to LAX.</span><ul class="facts" aria-label="What to notice"><li>Scenario: All local edges unavailable</li><li>307 to lax-edge-01, marked Fallback</li><li>Production traffic unchanged</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / zones / test URL</span><span class="shot-dim">1216 &#215; 1896</span></div>
+<a class="frame zoom" href="route-test-global.png"><img src="route-test-global.png" width="1216" height="1896" loading="lazy" alt="URL tester for http://global.cdn.route.test/assets/app.css in the Global zone with client IP address 198.51.100.24. Zone lookup: served, fallback Every site, nearest first, client network Public (internet), answered by sfo-lookup-01 in 1 ms. The Site decision card reads Chosen site SFO, reason Nearest site to the client, client location 198.51.100.24 in Tokyo, JP (35.68, 139.69), database version 2026-12, and ranks the sites in the order tried by distance from the client: 1 SFO at 8,284 km, Selected; 2 LAX at 8,811 km, Not needed."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Global zone:</strong> a test request with a client address shows where the client is and the sites ranked by distance, nearest first.</span><ul class="facts" aria-label="What to notice"><li>Client 198.51.100.24 placed in Tokyo, JP</li><li>1 SFO at 8,284 km: Selected</li><li>2 LAX at 8,811 km: Not needed</li></ul></figcaption>
+</figure>
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / zones / redundancy</span><span class="shot-dim">1440 &#215; 800</span></div>
+<a class="frame zoom" href="zone-redundancy.png"><img src="zone-redundancy.png" width="1440" height="800" loading="lazy" alt="Lookup redundancy dialog for sfo.cdn.route.test with path /docs/guide.txt: 2 of 2 answering. Under the caption Lookup hosts of sfo.cdn.route.test, sfo-lookup-01 and sfo-lookup-02 are both online, seen 17s ago, and each answers HTTP 307 to sfo-edge-01.cdn.route.test, in 1 ms and 0 ms."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Redundancy check:</strong> every lookup server of a zone is asked the same path and must agree.</span><ul class="facts" aria-label="What to notice"><li>2 of 2 answering</li><li>Both answer HTTP 307 to sfo-edge-01</li><li>In 1 ms and 0 ms</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 
-    <h2 class="gallery-h" id="delivery">Delivery</h2>
-    <div class="shots">
-      <figure class="shot filled">
-        <a class="frame zoom" href="delivery-publish.png"><img src="delivery-publish.png" width="1440" height="1000" loading="lazy" alt="Publish docs review dialog over the Delivery page in the Eridian console: service docs, URL docs.route.test/, listener HTTP, origin share web-assets / docs, placement site LAX and site SFO. An impact note says edges in the placement start serving as soon as they receive the service, shares keep replicating either way, and a zone route added afterwards sends lookup traffic to it."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Publish a service.</strong> Review a service before it goes live, a share folder under your domain on chosen sites; replication alone never serves files.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="delivery-services.png"><img src="delivery-services.png" width="1440" height="720" loading="lazy" alt="Delivery page, Services tab, listing three CDN services: docs.route.test/ (docs, revision r1, share origin, 2 of 6 edges ready), media.route.test/ (media, r1, proxy origin, 3 of 6 edges ready, 0.18 requests per second, 11 B/s egress, cache TTL 1 min, with Trace and Purge buttons) and www.route.test/ (web, r1, share origin, 2 of 6 edges ready, 0.01 requests per second). All use HTTP and are Partly serving."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Published services.</strong> Each service shows its URL, listener, ready edges, traffic, cache TTL and status.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="delivery-cache-share.png"><img src="delivery-cache-share.png" width="1440" height="920" loading="lazy" alt="Service page for media.route.test/ (media, r1): Partly serving with 3 of 6 edges ready, 0.18 RPS and 11 B/s egress over the last 5 minutes. Origin and cache: proxy origin local-origin, passive health check, cache TTL 1 min (max 30 d), cache key query all, cache sync off, and cache to share Saved to share media-cache with objects up to 64 MiB and a 4 GiB cap. The Cache to share card for the last hour, 2 of 4 edges with cache activity, shows 36 fills written to the share, 56 share hits (100% of 56 cache hits), 0 dropped and 0 evicted."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Cache to share.</strong> A proxy service saves what it fetches into a replicated share, so other edges serve it without asking the origin again.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="delivery-certificates.png"><img src="delivery-certificates.png" width="1440" height="1560" loading="lazy" alt="Delivery page, Domains tab. Domain bindings: cdn.example.net/ (assets, HTTP only), shop.example.test/ (shop, HTTP + HTTPS, certificate wildcard active, validation DNS-01 for *.example.test Ready, HTTP to HTTPS redirect and HTTP/2) and www.example.test/ (www, HTTP + HTTPS, edge-local certificate). An Add a certificate form follows. Certificates (1): wildcard, active, managed (ACME), for example.test and *.example.test, each proven with DNS-01 via cloudflare-main and Ready, issued by the fixture's Fake ACME CA, valid until 3/22/2027 and used by shop. DNS providers (2): bind-lab (RFC 2136, example.net) and cloudflare-main (Cloudflare, example.test, used by 1 certificate), both test passed."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Certificates.</strong> A wildcard certificate proven with DNS-01 through a DNS provider, with no inbound port on the controller or the edges.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="delivery-zones.png"><img src="delivery-zones.png" width="1440" height="1250" loading="lazy" alt="Zones page, Zone routing tab, explaining that DNS points each zone hostname at its lookup servers, which pick an eligible replica in the same zone, recheck it and redirect with HTTP 307, never proxying content, and that a global zone has no site: its lookups send each client to the nearest site with an eligible replica. Three routed zones are listed, all on lookup servers sfo-lookup-01 and sfo-lookup-02 with DNS not managed: Global (every site) for www.route.test/ at global.cdn.route.test, least utilization, nearest site, 2 ready; SFO for media.route.test/ at media.sfo.route.test, fallback LAX, 1 ready; and SFO for www.route.test/ at sfo.cdn.route.test, fallback LAX, 1 ready. An IP geolocation card below reads Up to date, version 2026-12, 2 days old, with its download and check times."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Zones.</strong> Lookup servers answer DNS-routed requests with a redirect to the best ready edge; a global zone picks the nearest site by client location.</figcaption>
-      </figure>
-    </div>
+<section class="sec grp" id="provisioning" aria-labelledby="provisioning-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">05 &#183; 1 screenshot</p><h2 id="provisioning-h">Cloud provisioning</h2></div><p>The review step before servers are created. The account is invented and the provider API is a local mock: nothing is created anywhere.</p></div>
+<figure class="shot lead cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / provisioning / review</span><span class="shot-dim">1440 &#215; 1400</span></div>
+<a class="frame zoom" href="cloud-review.png"><img src="cloud-review.png" width="1440" height="1400" loading="lazy" alt="Review dialog Provision 2, AWS, Europe (Frankfurt) over the Provisioning page: account AWS Sandbox, servers 2 x t3.medium with AlmaLinux 9 amd64 and 64 GiB gp3, subnet fra-a (public, eu-central-1a, 10.1.1.0/24), names from fra-edge-01 with roles agent and edge. Inbound firewall: four security groups to create, eridian-nodes-agent (TCP 7401 from anywhere, open to the internet), eridian-nodes-edge (TCP 7403 from anywhere), eridian-nodes-control (TCP 22 and 7405 from 198.51.100.7/32 only) and eridian-nodes-web (TCP 80 and 443 from anywhere); shared rules are kept when the servers are deleted. Placement FRA with no groups, no shares, monthly estimate $82.27. An impact note says new servers enroll pending with delivery disabled and cost money from creation until removed. Buttons: Cancel and Provision 2 for $82.27/month."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Cloud provisioning:</strong> review the servers, the firewall rules that will be created and the monthly estimate before anything is launched.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>2 x t3.medium, AlmaLinux 9, Europe (Frankfurt)</li><li>4 security groups to create</li><li>TCP 22 and 7405 from 198.51.100.7/32 only</li><li>Monthly estimate $82.27</li></ul></figcaption>
+</figure>
+</div>
+</section>
 
-    <h2 class="gallery-h" id="route-test">Route testing</h2>
-    <div class="shots">
-      <figure class="shot filled">
-        <a class="frame zoom" href="route-test.png"><img src="route-test.png" width="1216" height="1872" loading="lazy" alt="Zones page, Test URL tab, with the URL tester: a request for http://sfo.cdn.route.test/assets/app.css in zone SFO with failure scenario Normal is served. An Edge cache card for this session counts 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01. Zone lookup: answered by sfo-lookup-01 in 0 ms, strategy Least utilization, 1 replica ready and 1 not ready in SFO. Of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Route test.</strong> One real request through a lookup, with the decision and why every other edge was passed over.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="route-test-fallback.png"><img src="route-test-fallback.png" width="1216" height="2052" loading="lazy" alt="URL tester with failure scenario All local edges unavailable, applied to this request only. Result Served, simulated: every edge of SFO failed for this request only, 0 replicas ready and 2 not ready in SFO, production traffic unchanged. lax-edge-01 in fallback site LAX is selected, sfo-edge-01 is a simulated failure with an expired edge status probe and sfo-edge-02 is rejected because delivery is held on it. The lookup response is a 307 Temporary Redirect to lax-edge-01.cdn.route.test, marked Fallback; the session tally shows 2 requests served from local share copies."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Failure rehearsal.</strong> With every SFO edge down for one test request, the zone falls back to LAX.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="route-test-global.png"><img src="route-test-global.png" width="1216" height="1896" loading="lazy" alt="URL tester for http://global.cdn.route.test/assets/app.css in the Global zone with client IP address 198.51.100.24. Zone lookup: served, fallback Every site, nearest first, client network Public (internet), answered by sfo-lookup-01 in 1 ms. The Site decision card reads Chosen site SFO, reason Nearest site to the client, client location 198.51.100.24 in Tokyo, JP (35.68, 139.69), database version 2026-12, and ranks the sites in the order tried by distance from the client: 1 SFO at 8,284 km, Selected; 2 LAX at 8,811 km, Not needed."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Global zone.</strong> A test request with a client address shows where the client is and the sites ranked by distance, nearest first.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="zone-redundancy.png"><img src="zone-redundancy.png" width="1440" height="800" loading="lazy" alt="Lookup redundancy dialog for sfo.cdn.route.test with path /docs/guide.txt: 2 of 2 answering. Under the caption Lookup hosts of sfo.cdn.route.test, sfo-lookup-01 and sfo-lookup-02 are both online, seen 17s ago, and each answers HTTP 307 to sfo-edge-01.cdn.route.test, in 1 ms and 0 ms."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Redundancy check.</strong> Every lookup server of a zone is asked the same path and must agree.</figcaption>
-      </figure>
-    </div>
+<section class="sec grp" id="settings" aria-labelledby="settings-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">06 &#183; 3 screenshots</p><h2 id="settings-h">Settings and access</h2></div><p>Listen addresses, the endpoint for AI agents and API credentials, all changed from the console.</p></div>
+<figure class="shot lead cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / settings / listen addresses</span><span class="shot-dim">1440 &#215; 1400</span></div>
+<a class="frame zoom" href="settings-listen.png"><img src="settings-listen.png" width="1440" height="1400" loading="lazy" alt="Settings, Listen addresses page, with the settings sections listed in the sidebar under Controller, Delivery, Servers, Provisioning and Audit. The page explains that address changes run as a trial with automatic revert: the new address opens next to the old one and nothing is kept until confirmed from a client that reached the new address. Fields: Console and API listener 127.0.0.6:7490, Node listener 127.0.0.6:7491, Public URL http://127.0.0.6:7490, an empty Node URL, and Revert if not confirmed within 2 minutes. A History table has one imported entry from the configuration file seed."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Settings:</strong> the controller's own addresses are changed from the console as a trial that reverts by itself unless confirmed.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>The new address opens next to the old one</li><li>Reverts if not confirmed within 2 minutes</li><li>History: one entry, imported from the file seed</li></ul></figcaption>
+</figure>
+<div class="shots c2">
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / settings / remote MCP</span><span class="shot-dim">1440 &#215; 1400</span></div>
+<a class="frame zoom" href="settings-mcp.png"><img src="settings-mcp.png" width="1440" height="1400" loading="lazy" alt="Settings, Remote MCP page: the /mcp endpoint for AI agents on your network (or over stdio) and its OAuth authorization server; changes apply without a restart. Endpoint: Remote MCP endpoint is On (cluster value, needs password, imported from the file seed) and Allowed browser origins uses the default, none. Tokens: access token lifetime default 1h and idle authorization lifetime default 720h. Clients: dynamic client registration default true, followed by pre-registered clients. The sidebar lists every settings section."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Remote MCP:</strong> switch the endpoint for AI agents on or off and set token lifetimes and allowed clients, without a restart.</span><ul class="facts" aria-label="What to notice"><li>Remote MCP endpoint: On</li><li>Access token lifetime 1h</li><li>Idle authorization lifetime 720h</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / my account</span><span class="shot-dim">1216 &#215; 1002</span></div>
+<a class="frame zoom" href="account-api-credential.png"><img src="account-api-credential.png" width="1216" height="1002" loading="lazy" alt="API credentials card on the My account page: bearer secrets for scripts and the MCP bridge; a credential never does more than the account can do right now and cannot sign in, change the account or manage credentials. A New API credential form is filled in with the name ops-assistant and read-only permissions ticked: Read the audit log, Read servers, shares and cluster state, and Read published services; the editing permissions, Store and rotate secrets without a password and Read the contents of share files are unticked. It expires after 90 days and asks for the current password, which is still empty, so Create credential is disabled."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>AI agent access:</strong> an API credential for a script or the MCP bridge is read-only by default, limited to the permissions you tick, and always expires.</span><ul class="facts" aria-label="What to notice"><li>Name ops-assistant, read-only permissions ticked</li><li>Expires after 90 days</li><li>Create stays disabled until the password is entered</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 
-    <h2 class="gallery-h" id="provisioning">Cloud provisioning</h2>
-    <div class="shots">
-      <figure class="shot filled">
-        <a class="frame zoom" href="cloud-review.png"><img src="cloud-review.png" width="1440" height="1400" loading="lazy" alt="Review dialog Provision 2, AWS, Europe (Frankfurt) over the Provisioning page: account AWS Sandbox, servers 2 x t3.medium with AlmaLinux 9 amd64 and 64 GiB gp3, subnet fra-a (public, eu-central-1a, 10.1.1.0/24), names from fra-edge-01 with roles agent and edge. Inbound firewall: four security groups to create, eridian-nodes-agent (TCP 7401 from anywhere, open to the internet), eridian-nodes-edge (TCP 7403 from anywhere), eridian-nodes-control (TCP 22 and 7405 from 198.51.100.7/32 only) and eridian-nodes-web (TCP 80 and 443 from anywhere); shared rules are kept when the servers are deleted. Placement FRA with no groups, no shares, monthly estimate $82.27. An impact note says new servers enroll pending with delivery disabled and cost money from creation until removed. Buttons: Cancel and Provision 2 for $82.27/month."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Provisioning review.</strong> Review the servers, the firewall rules that will be created and the monthly estimate before anything is launched.</figcaption>
-      </figure>
-    </div>
+<section class="sec grp" id="phone" aria-labelledby="phone-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">07 &#183; 2 screenshots</p><h2 id="phone-h">On a phone</h2></div><p>The same console at phone width, 390 pixels. Nothing is a separate mobile app.</p></div>
+<div class="shots phones">
+<figure class="shot">
+<div class="shot-view">
+<a class="frame tall zoom" href="mobile-servers.png"><img src="mobile-servers.png" width="390" height="844" loading="lazy" alt="Servers page on a phone-width screen: 498 of 498 servers, 99+ alerts, stacked filters and the first rows of the server table: ams-edge-004 Online and Maintenance, ams-edge-017 Awaiting approval, ams-edge-030 Online."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap">The same console on a phone.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>Stacked filters</li><li>ams-edge-004: Online and Maintenance</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<a class="frame tall zoom" href="mobile-route-test.png"><img src="mobile-route-test.png" width="390" height="1706" loading="lazy" alt="URL tester on a phone-width screen for http://global.cdn.route.test/assets/app.css in the Global zone with scenario Normal and client IP address 198.51.100.24. The Edge cache card for this session shows 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap">A global-zone route test with a client address, run from a phone.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>Global zone, client 198.51.100.24</li><li>1 local share serve on sfo-edge-01</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 
-    <h2 class="gallery-h" id="settings">Settings and access</h2>
-    <div class="shots">
-      <figure class="shot filled">
-        <a class="frame zoom" href="settings-listen.png"><img src="settings-listen.png" width="1440" height="1400" loading="lazy" alt="Settings, Listen addresses page, with the settings sections listed in the sidebar under Controller, Delivery, Servers, Provisioning and Audit. The page explains that address changes run as a trial with automatic revert: the new address opens next to the old one and nothing is kept until confirmed from a client that reached the new address. Fields: Console and API listener 127.0.0.6:7490, Node listener 127.0.0.6:7491, Public URL http://127.0.0.6:7490, an empty Node URL, and Revert if not confirmed within 2 minutes. A History table has one imported entry from the configuration file seed."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Listen addresses.</strong> The controller's own addresses are changed from the console as a trial that reverts by itself unless confirmed.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="settings-mcp.png"><img src="settings-mcp.png" width="1440" height="1400" loading="lazy" alt="Settings, Remote MCP page: the /mcp endpoint for AI agents on your network (or over stdio) and its OAuth authorization server; changes apply without a restart. Endpoint: Remote MCP endpoint is On (cluster value, needs password, imported from the file seed) and Allowed browser origins uses the default, none. Tokens: access token lifetime default 1h and idle authorization lifetime default 720h. Clients: dynamic client registration default true, followed by pre-registered clients. The sidebar lists every settings section."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Remote MCP.</strong> Switch the endpoint for AI agents on or off and set token lifetimes and allowed clients, without a restart.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame zoom" href="account-api-credential.png"><img src="account-api-credential.png" width="1216" height="1002" loading="lazy" alt="API credentials card on the My account page: bearer secrets for scripts and the MCP bridge; a credential never does more than the account can do right now and cannot sign in, change the account or manage credentials. A New API credential form is filled in with the name ops-assistant and read-only permissions ticked: Read the audit log, Read servers, shares and cluster state, and Read published services; the editing permissions, Store and rotate secrets without a password and Read the contents of share files are unticked. It expires after 90 days and asks for the current password, which is still empty, so Create credential is disabled."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>API credentials.</strong> An API credential for a script or the MCP bridge is read-only by default, limited to the permissions you tick, and always expires.</figcaption>
-      </figure>
-    </div>
-
-    <h2 class="gallery-h" id="phone">On a phone</h2>
-    <div class="shots phones">
-      <figure class="shot filled">
-        <a class="frame tall zoom" href="mobile-servers.png"><img src="mobile-servers.png" width="390" height="844" loading="lazy" alt="Servers page on a phone-width screen: 498 of 498 servers, 99+ alerts, stacked filters and the first rows of the server table: ams-edge-004 Online and Maintenance, ams-edge-017 Awaiting approval, ams-edge-030 Online."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Servers.</strong> The same console on a phone.</figcaption>
-      </figure>
-      <figure class="shot filled">
-        <a class="frame tall zoom" href="mobile-route-test.png"><img src="mobile-route-test.png" width="390" height="1706" loading="lazy" alt="URL tester on a phone-width screen for http://global.cdn.route.test/assets/app.css in the Global zone with scenario Normal and client IP address 198.51.100.24. The Edge cache card for this session shows 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01."><span class="zoom-hint">Enlarge</span></a>
-        <figcaption><strong>Route test.</strong> A global-zone route test with a client address, run from a phone.</figcaption>
-      </figure>
-    </div>
-    <p style="margin-top:32px"><a class="btn btn-line" href="../guide/index.html">Try it yourself: the tutorial</a></p>
-  </div>
+<section class="sec sc-end" aria-labelledby="next-h">
+<div class="wrap">
+<div class="head"><h2 id="next-h">Try it yourself</h2><p>The tutorial builds a small fleet like this one step by step. The playground runs seven simulated experiments in your browser, with nothing to install.</p></div>
+<p class="sc-cta"><a class="btn big" href="../guide/index.html">Start the tutorial</a><a class="btn big quiet" href="../playground/index.html">Open Playground</a><a class="link" href="../download/index.html">Download Eridian &#8594;</a></p>
+</div>
 </section>
 </main>
-
-<footer>
-  <div class="wrap">
-    <div><strong>Eridian</strong> · eridian.cloud<br>Self-hosted file sync and CDN.</div>
-    <div>Captured 2026-12-22 from console version 1.1.13.<br>Sample data only: no customer data is shown.</div>
-    <div><a href="../index.html">Home</a> · <a href="../playground/index.html">Playground</a> · <a href="../download/index.html">Download</a> · <a href="#main">Back to top</a></div>
-  </div>
-</footer>
-
+<footer class="foot" id="end"><div class="wrap"><strong>Eridian</strong><span>Self-hosted file sync and CDN</span><a href="#main">Back to top &#8593;</a><nav aria-label="Site"><a href="../playground/index.html">Playground</a><a href="index.html">Screens</a><a href="../guide/index.html">Tutorial</a><a href="../guide/reference.html">Reference</a><a href="../guide/mcp.html">AI assistants</a><a href="../download/index.html">Download</a></nav></div></footer>
 <script src="../assets/site.js" defer></script>
 </body>
 </html>

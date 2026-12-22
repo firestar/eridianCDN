@@ -7,37 +7,23 @@
 <meta name="description" content="Download Eridian 1.1.12: .deb and .rpm packages, a Linux archive and the Windows zip. Install commands, checksums and signatures.">
 <link rel="canonical" href="https://eridian.cloud/download/">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/ui.css">
 <link rel="stylesheet" href="download.css">
 <script src="download.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-
-<header class="top">
-  <div class="wrap">
-    <a class="brand" href="../" aria-label="Eridian home"><img src="../assets/logo.svg" alt="" width="36" height="36">Eridian</a>
-    <nav class="nav" aria-label="Main">
-      <ul>
-        <li><a href="../index.html">Home</a></li>
-        <li><a href="../playground/index.html">Playground</a></li>
-        <li><a href="../screens/index.html">Screens</a></li>
-        <li><a href="../guide/index.html">Tutorial</a></li>
-        <li><a href="../guide/reference.html">Reference</a></li>
-        <li><a href="../guide/mcp.html">AI assistants</a></li>
-        <li><a href="index.html" aria-current="page">Download</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+<header class="top"><div class="wrap bar"><a class="brand" href="../index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="../index.html">Home</a><a href="../playground/index.html">Playground</a><a href="../guide/index.html">Docs</a><a href="../screens/index.html">Screens</a><a class="btn" href="index.html" aria-current="page">Download</a></nav></div></header>
 
 <main id="main">
 
-<div class="intro wrap">
-  <p class="kicker">Release 1.1.12</p>
+<div class="wrap dl-hero">
   <h1>Download Eridian <em>1.1.12</em></h1>
-  <p class="lede">One program, <code>eridian</code>, is the command line, the control plane and every server role. Install it as the control plane on one Linux host, then as a node on each server that stores or serves files.</p>
-  <div class="note" id="upgrade" role="note" style="max-width:680px;margin:18px auto 0;text-align:left"><p><strong>1.1.12 upgrades 1.1.11 in place.</strong> Install the new package over the old one; controllers and nodes keep their data. 1.0.0 remains withdrawn: installs of 1.0.0 or earlier must be reinstalled.</p></div>
-  <p class="detect" id="detect" role="status" hidden></p>
+  <div>
+    <p class="lead">One program, <code>eridian</code>, is the command line, the control plane and every server role. Install it as the control plane on one Linux host, then as a node on each server that stores or serves files.</p>
+    <p class="dl-cta"><a class="btn big" href="#packages">Choose your package &#8595;</a><a class="link" href="#verify">Verify a download</a></p>
+  </div>
+  <div class="note" id="upgrade" role="note"><p><strong>1.1.12 upgrades 1.1.11 in place.</strong> Install the new package over the old one; controllers and nodes keep their data. 1.0.0 remains withdrawn: installs of 1.0.0 or earlier must be reinstalled.</p></div>
 </div>
 
 <!--
@@ -64,27 +50,36 @@
 }
 </script>
 
-<section class="stop wrap" id="packages" aria-labelledby="packages-h">
-  <div class="stop-h"><b>01</b><h2 id="packages-h">Choose your platform</h2></div>
+<section class="sec" id="packages" aria-labelledby="packages-h">
+<div class="wrap">
+  <div class="head"><div><p class="sec-n">01</p><h2 id="packages-h">Choose your package</h2></div><p>Pick the platform of the server you are installing on, then its processor. The file to download and every command below follow your choice.</p></div>
 
-  <fieldset class="arch">
-    <legend>Linux processor</legend>
-    <label><input type="radio" name="arch" value="amd64" checked> x86-64 (amd64)</label>
-    <label><input type="radio" name="arch" value="arm64"> ARM64 (aarch64)</label>
-  </fieldset>
-
-  <div class="tabs" role="tablist" aria-label="Platform">
-    <button type="button" role="tab" id="tab-deb" data-os="deb" aria-controls="deb" aria-selected="true">Debian / Ubuntu<small>.deb</small></button>
-    <button type="button" role="tab" id="tab-rpm" data-os="rpm" aria-controls="rpm" aria-selected="false" tabindex="-1">RHEL / Fedora family<small>.rpm</small></button>
-    <button type="button" role="tab" id="tab-linux" data-os="linux" aria-controls="linux" aria-selected="false" tabindex="-1">Other Linux<small>.tar.gz</small></button>
-    <button type="button" role="tab" id="tab-windows" data-os="windows" aria-controls="windows" aria-selected="false" tabindex="-1">Windows<small>.zip</small></button>
+  <p class="detect" id="detect" role="status" hidden></p>
+  <div class="pick">
+    <div class="pick-step">
+      <p class="pick-h" id="pick-os"><b>1</b>Platform</p>
+      <div class="tabs" role="tablist" aria-labelledby="pick-os">
+        <button type="button" role="tab" id="tab-deb" data-os="deb" aria-controls="deb" aria-selected="true"><strong>Debian / Ubuntu</strong><small>.deb</small></button>
+        <button type="button" role="tab" id="tab-rpm" data-os="rpm" aria-controls="rpm" aria-selected="false" tabindex="-1"><strong>RHEL / Fedora family</strong><small>.rpm</small></button>
+        <button type="button" role="tab" id="tab-linux" data-os="linux" aria-controls="linux" aria-selected="false" tabindex="-1"><strong>Other Linux</strong><small>.tar.gz</small></button>
+        <button type="button" role="tab" id="tab-windows" data-os="windows" aria-controls="windows" aria-selected="false" tabindex="-1"><strong>Windows</strong><small>.zip</small></button>
+      </div>
+    </div>
+    <fieldset class="pick-step arch" aria-describedby="arch-hint">
+      <legend class="pick-h"><b>2</b>Linux processor</legend>
+      <div class="arch-opts">
+        <label><input type="radio" name="arch" value="amd64" checked> x86-64 (amd64)</label>
+        <label><input type="radio" name="arch" value="arm64"> ARM64 (aarch64)</label>
+      </div>
+      <p class="hint" id="arch-hint">Not sure? Run <code>uname -m</code> on the server: <code>x86_64</code> means x86-64, <code>aarch64</code> means ARM64. Windows has one file, for x64.</p>
+    </fieldset>
   </div>
 
   <!-- Debian / Ubuntu -->
   <div class="panel" role="tabpanel" id="deb" aria-labelledby="tab-deb" tabindex="0">
     <h3>Debian and Ubuntu</h3>
     <p class="muted">The package installs the program, the <code>eridian.service</code> systemd unit and the <code>eridian</code> service user. Configuration is in <code>/etc/eridian/eridian.json</code> and data in <code>/var/lib/eridian</code>.</p>
-    <div class="table-wrap"><table class="stack">
+    <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Processor</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
         <tr data-file="eridian_1.1.12_amd64.deb"><td class="file" data-th="File"><a href="1.1.12/eridian_1.1.12_amd64.deb" download>eridian_1.1.12_amd64.deb</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian_1.1.12_amd64.deb.sig">.sig</a></td></tr>
@@ -93,7 +88,7 @@
     </table></div>
     <div class="paths">
       <div class="path">
-        <h3>Control plane</h3>
+        <h4>Control plane</h4>
         <p class="muted small">One Linux host. It runs the console and tells the nodes what to do. File contents never pass through it.</p>
         <ol>
           <li><p>Download the package.</p>
@@ -108,7 +103,7 @@
         <p class="small muted">The console listens on <code>127.0.0.1:7400</code>. From your own computer, run <code>ssh -L 7400:127.0.0.1:7400 user@host</code> and open <code>http://127.0.0.1:7400/</code>.</p>
       </div>
       <div class="path node">
-        <h3>Server node / CLI</h3>
+        <h4>Server node / CLI</h4>
         <p class="muted small">Each server that stores or serves files. Create an invitation in the console first; it gives you the token.</p>
         <ol>
           <li><p>Install as an agent and point it at the control plane. The service stays stopped for now.</p>
@@ -129,7 +124,7 @@
   <div class="panel" role="tabpanel" id="rpm" aria-labelledby="tab-rpm" tabindex="0">
     <h3>RHEL, CentOS Stream, Rocky Linux, AlmaLinux and Fedora</h3>
     <p class="muted">The package installs the program, the <code>eridian.service</code> systemd unit and the <code>eridian</code> service user. Configuration is in <code>/etc/eridian/eridian.json</code> and data in <code>/var/lib/eridian</code>.</p>
-    <div class="table-wrap"><table class="stack">
+    <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Processor</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
         <tr data-file="eridian-1.1.12-1.x86_64.rpm"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-1.x86_64.rpm" download>eridian-1.1.12-1.x86_64.rpm</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-1.x86_64.rpm.sig">.sig</a></td></tr>
@@ -138,7 +133,7 @@
     </table></div>
     <div class="paths">
       <div class="path">
-        <h3>Control plane</h3>
+        <h4>Control plane</h4>
         <p class="muted small">One Linux host. It runs the console and tells the nodes what to do. File contents never pass through it.</p>
         <ol>
           <li><p>Download the package.</p>
@@ -153,7 +148,7 @@
         <p class="small muted">The console listens on <code>127.0.0.1:7400</code>. From your own computer, run <code>ssh -L 7400:127.0.0.1:7400 user@host</code> and open <code>http://127.0.0.1:7400/</code>.</p>
       </div>
       <div class="path node">
-        <h3>Server node / CLI</h3>
+        <h4>Server node / CLI</h4>
         <p class="muted small">Each server that stores or serves files. Create an invitation in the console first; it gives you the token.</p>
         <ol>
           <li><p>Install as an agent and point it at the control plane. The service stays stopped for now.</p>
@@ -174,7 +169,7 @@
   <div class="panel" role="tabpanel" id="linux" aria-labelledby="tab-linux" tabindex="0">
     <h3>Other Linux distributions</h3>
     <p class="muted">The archive holds the statically linked <code>eridian</code> program only. It adds no systemd unit and no service user, so you write the configuration file and start the program yourself.</p>
-    <div class="table-wrap"><table class="stack">
+    <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Processor</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
         <tr data-file="eridian-1.1.12-linux-amd64.tar.gz"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-linux-amd64.tar.gz" download>eridian-1.1.12-linux-amd64.tar.gz</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-linux-amd64.tar.gz.sig">.sig</a></td></tr>
@@ -183,7 +178,7 @@
     </table></div>
     <div class="paths">
       <div class="path">
-        <h3>Control plane</h3>
+        <h4>Control plane</h4>
         <p class="muted small">One Linux host. It runs the console and tells the nodes what to do. File contents never pass through it.</p>
         <ol>
           <li><p>Download and unpack the archive.</p>
@@ -202,7 +197,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
         <p class="small muted">The one-time owner token is in <code>controller/bootstrap-token</code> under the data directory.</p>
       </div>
       <div class="path node">
-        <h3>Server node / CLI</h3>
+        <h4>Server node / CLI</h4>
         <p class="muted small">Each server that stores or serves files. Create an invitation in the console first; it gives you the token.</p>
         <ol>
           <li><p>Unpack the archive and install the program as shown for the control plane.</p></li>
@@ -221,10 +216,10 @@ eridian config validate --config eridian.json</code></pre></div></li>
   <!-- Windows -->
   <div class="panel" role="tabpanel" id="windows" aria-labelledby="tab-windows" tabindex="0">
     <h3>Windows (x64)</h3>
-    <div class="note" id="windows-controller">
+    <div class="note warn" id="windows-controller">
       <p><strong>The controller is not packaged for Windows.</strong> On Windows, Eridian runs as a server node only (agent, lookup and edge roles). Run the control plane on a Linux host, then enroll Windows servers into it.</p>
     </div>
-    <div class="table-wrap"><table class="stack">
+    <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Contents</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
         <tr data-file="eridian-1.1.12-windows-amd64.zip"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-windows-amd64.zip" download>eridian-1.1.12-windows-amd64.zip</a></td><td data-th="Contents"><code>eridian.exe</code>: server node, Windows service and command line</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-windows-amd64.zip.sig">.sig</a></td></tr>
@@ -232,7 +227,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
     </table></div>
     <div class="paths">
       <div class="path node">
-        <h3>Server node (zip)</h3>
+        <h4>Server node (zip)</h4>
         <p class="muted small">In PowerShell as Administrator. Create an invitation in the console first; it gives you the token. The Windows MSI installer will return in a later release.</p>
         <ol>
           <li><p>Unpack the program into Program Files.</p>
@@ -247,7 +242,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
         <p class="small muted"><code>--roles</code> takes a comma list of <code>agent</code>, <code>lookup</code> and <code>edge</code>. The service is <code>EridianNode</code>; configuration is in <code>%ProgramData%\Eridian\eridian.json</code> and the log in <code>%ProgramData%\Eridian\logs\eridian.log</code>.</p>
       </div>
       <div class="path">
-        <h3>Command line only</h3>
+        <h4>Command line only</h4>
         <p class="muted small">The same <code>eridian.exe</code>, without the service.</p>
         <ol>
           <li><p>Unpack the archive.</p>
@@ -258,17 +253,19 @@ eridian config validate --config eridian.json</code></pre></div></li>
       </div>
     </div>
   </div>
+</div>
 </section>
 
-<section class="stop wrap" id="verify" aria-labelledby="verify-h">
-  <div class="stop-h"><b>02</b><h2 id="verify-h">Verify your download</h2></div>
+<section class="sec" id="verify" aria-labelledby="verify-h">
+<div class="wrap">
+  <div class="head"><div><p class="sec-n">02</p><h2 id="verify-h">Verify your download</h2></div><p>Checksums show that a file arrived intact. The signature shows that the checksum list itself was written with the Eridian release key.</p></div>
   <div class="two">
     <div>
       <h3>Checksums</h3>
       <p><a href="1.1.12/SHA256SUMS">SHA256SUMS</a> lists the SHA-256 digest of every file in this release (<a href="1.1.12/SHA256SUMS.sig">signature</a>). Download it into the same directory as your files, then:</p>
       <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.12/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
-      <p class="small muted" style="margin-top:10px">Each file you downloaded must be reported as <code>OK</code>. On Windows, print the digest and compare it with the line in SHA256SUMS:</p>
+      <p class="small muted">Each file you downloaded must be reported as <code>OK</code>. On Windows, print the digest and compare it with the line in SHA256SUMS:</p>
       <div class="cmd"><pre><code>(Get-FileHash .\eridian-1.1.12-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()</code></pre></div>
     </div>
     <div>
@@ -287,13 +284,15 @@ curl -fLO https://eridian.cloud/download/1.1.12/SHA256SUMS.ed25519.sig
 openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin \
   -in SHA256SUMS -sigfile SHA256SUMS.ed25519.sig
 sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
-      <p class="small muted" style="margin-top:10px">Check a single file the same way: <code>openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin -in eridian_1.1.12_amd64.deb -sigfile eridian_1.1.12_amd64.deb.ed25519.sig</code>. The <code>.sig</code> files in the tables use the <code>eridian.package/v1</code> format that Eridian checks itself when it installs packages on remote servers. The packages carry no GPG or Authenticode signature.</p>
+      <p class="small muted">Check a single file the same way: <code>openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin -in eridian_1.1.12_amd64.deb -sigfile eridian_1.1.12_amd64.deb.ed25519.sig</code>. The <code>.sig</code> files in the tables use the <code>eridian.package/v1</code> format that Eridian checks itself when it installs packages on remote servers. The packages carry no GPG or Authenticode signature.</p>
     </div>
   </div>
+</div>
 </section>
 
-<section class="stop wrap" id="requirements" aria-labelledby="requirements-h">
-  <div class="stop-h"><b>03</b><h2 id="requirements-h">System requirements</h2></div>
+<section class="sec" id="requirements" aria-labelledby="requirements-h">
+<div class="wrap">
+  <div class="head"><div><p class="sec-n">03</p><h2 id="requirements-h">System requirements</h2></div><p>What a host needs, and which ports are used between operators, the controller, nodes and clients.</p></div>
   <div class="two">
     <div>
       <ul class="req">
@@ -305,7 +304,7 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
       </ul>
     </div>
     <div>
-      <div class="table-wrap" style="margin-top:0"><table>
+      <div class="table-wrap"><table class="tbl ports">
         <thead><tr><th>Port</th><th>Who connects</th></tr></thead>
         <tbody>
           <tr><td>7400</td><td>Operators: console and API. Loopback by default.</td></tr>
@@ -319,25 +318,14 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
     </div>
   </div>
   <div class="next">
-    <a class="btn" href="../guide/">Follow the tutorial</a>
-    <a class="btn line" href="../guide/reference.html">Usage reference</a>
-    <a class="btn line" href="../screens/">See the console</a>
+    <a class="btn" href="../guide/index.html">Follow the tutorial</a>
+    <a class="btn quiet" href="../guide/reference.html">Usage reference</a>
+    <a class="btn quiet" href="../screens/index.html">See the console</a>
   </div>
+</div>
 </section>
 
 </main>
-
-<footer class="rail">
-  <div class="wrap">
-    <span>Eridian 1.1.12</span>
-    <ul>
-      <li><a href="../index.html">Home</a></li>
-      <li><a href="../playground/index.html">Playground</a></li>
-      <li><a href="../guide/index.html">Tutorial</a></li>
-      <li><a href="../guide/reference.html">Reference</a></li>
-      <li><a href="#packages">Back to downloads ↑</a></li>
-    </ul>
-  </div>
-</footer>
+<footer class="foot" id="end"><div class="wrap"><strong>Eridian</strong><span>Self-hosted file sync and CDN</span><a href="#packages">Back to downloads &#8593;</a><nav aria-label="Site"><a href="../playground/index.html">Playground</a><a href="../screens/index.html">Screens</a><a href="../guide/index.html">Tutorial</a><a href="../guide/reference.html">Reference</a><a href="../guide/mcp.html">AI assistants</a><a href="index.html">Download</a></nav></div></footer>
 </body>
 </html>

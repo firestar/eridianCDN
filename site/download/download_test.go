@@ -204,6 +204,47 @@ func TestPageFacts(t *testing.T) {
 	}
 }
 
+// TestDesignAndReleaseScript: the page is built on the shared stylesheet,
+// keeps the anchors other pages and the script use, names no version in the
+// shared header or footer, and still has the exact text the release script
+// (dist/scratch/site-bump.py) rewrites: the upgrade sentence once and one
+// single-line release-data row per file.
+func TestDesignAndReleaseScript(t *testing.T) {
+	page := read(t, "index.html")
+	ui, own := strings.Index(page, `<link rel="stylesheet" href="../assets/ui.css">`), strings.Index(page, `<link rel="stylesheet" href="download.css">`)
+	if ui < 0 || own < ui {
+		t.Error("the page must load ../assets/ui.css, then download.css")
+	}
+	for _, id := range []string{"packages", "verify", "requirements", "upgrade", "detect", "windows-controller", "release-data"} {
+		if !strings.Contains(page, `id="`+id+`"`) {
+			t.Errorf("no element with id %q", id)
+		}
+	}
+	for _, want := range []string{`<fieldset class="pick-step arch"`, `name="arch" value="amd64" checked`, `name="arch" value="arm64"`, `<code>uname -m</code>`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("package chooser lacks %s", want)
+		}
+	}
+	for _, part := range []string{`(?s)<header class="top">.*?</header>`, `(?s)<footer class="foot".*?</footer>`} {
+		m := regexp.MustCompile(part).FindString(page)
+		if m == "" {
+			t.Errorf("no match for %s", part)
+		}
+		if v := regexp.MustCompile(`\d+\.\d+\.\d+`).FindString(m); v != "" {
+			t.Errorf("version %s in the shared header or footer", v)
+		}
+	}
+	if n := len(regexp.MustCompile(`<strong>`+regexp.QuoteMeta(version)+` upgrades [0-9.]+ in place\.</strong>`).FindAllString(page, -1)); n != 1 {
+		t.Errorf("upgrade sentence found %d times, the release script needs exactly 1", n)
+	}
+	rows := regexp.MustCompile(`\{"file": "([^"]+)", [^}]*"size_bytes": (\d+), "sha256": "([0-9a-f]{64})"\}`).FindAllString(page, -1)
+	if len(rows) != 7 || len(rows) != len(data(t, page).Files) {
+		t.Errorf("%d release-data rows in the form the release script rewrites, want 7 (one per file)", len(rows))
+	}
+	if !strings.Contains(read(t, "download.js"), `classList.toggle("chosen"`) || !strings.Contains(read(t, "download.css"), "tr.chosen td.file a") {
+		t.Error("the processor choice no longer marks the file to download")
+	}
+}
 // TestNoOldName: the product name is Eridian everywhere; the retired name
 // (spelled in pieces so this file does not contain it) appears nowhere.
 func TestNoOldName(t *testing.T) {
