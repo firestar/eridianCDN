@@ -187,7 +187,7 @@ func TestHomeDesignSystem(t *testing.T) {
 }
 
 // TestHomePlaygroundStrip: the homepage offers the playground's seven
-// experiments, each linked to the playground, and the shared header, footer
+// experiments, each linked to its own experiment, and the shared header, footer
 // and homepage carry no version number (the release script does not update
 // them; console screenshots' alt texts may quote what they show).
 func TestHomePlaygroundStrip(t *testing.T) {
@@ -196,8 +196,14 @@ func TestHomePlaygroundStrip(t *testing.T) {
 	if strip == nil {
 		t.Fatal("index.html: no playground strip (ol.exps)")
 	}
-	if n := strings.Count(strip[1], `<li><a href="playground/index.html">`); n != 7 {
-		t.Errorf("playground strip: %d experiments linked to the playground, want 7", n)
+	links := regexp.MustCompile(`<li><a href="playground/index\.html#play/([a-z]+)">`).FindAllStringSubmatch(strip[1], -1)
+	if len(links) != 7 {
+		t.Errorf("playground strip: %d experiments linked to the playground, want 7", len(links))
+	}
+	for _, l := range links {
+		if !strings.Contains(read(t, filepath.Join("playground", "index.html")), `id="`+anchorID("play/"+l[1])+`"`) {
+			t.Errorf("playground strip links to experiment %q, which the playground does not offer", l[1])
+		}
 	}
 	pg := read(t, filepath.Join("assets", "playground.js")) + read(t, filepath.Join("playground", "index.html"))
 	for _, m := range regexp.MustCompile(`<b>([^<]+)</b><span class="do">([^<]+)</span>`).FindAllStringSubmatch(strip[1], -1) {

@@ -245,6 +245,7 @@ func TestDesignAndReleaseScript(t *testing.T) {
 		t.Error("the processor choice no longer marks the file to download")
 	}
 }
+
 // TestNoOldName: the product name is Eridian everywhere; the retired name
 // (spelled in pieces so this file does not contain it) appears nowhere.
 func TestNoOldName(t *testing.T) {

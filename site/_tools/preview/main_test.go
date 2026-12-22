@@ -47,6 +47,9 @@ func TestBundleIsSelfContained(t *testing.T) {
 				t.Errorf("%s: link to unbundled page %q", page, target)
 				continue
 			}
+			if x, ok := strings.CutPrefix(frag, "play/"); ok {
+				frag = "pg-screen-" + x // playground route, see site/gallery_test.go
+			}
 			if frag != "" {
 				found := false
 				for _, id := range idRE.FindAllStringSubmatch(tdoc, -1) {

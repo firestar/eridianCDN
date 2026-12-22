@@ -191,6 +191,7 @@ const shellScript = `<script>
   var scrollTo = function (f, frag) {
     var d = f.contentDocument;
     if (!d) return;
+    if (/^play\//.test(frag || "")) { f.contentWindow.location.hash = frag; return; } // playground route
     var t = frag && d.getElementById(frag);
     if (t) t.scrollIntoView(); else f.contentWindow.scrollTo(0, 0);
   };
