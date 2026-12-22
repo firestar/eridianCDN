@@ -7,27 +7,22 @@
 <meta name="description" content="Connect an MCP client such as Claude Desktop, Claude Code or VS Code to Eridian: local stdio with an API credential, or remote with OAuth consent. Safe, checked examples.">
 <link rel="canonical" href="https://eridian.cloud/guide/mcp.html">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/ui.css">
 <link rel="stylesheet" href="guide.css">
+<script src="../assets/world.js" defer></script>
 <script src="guide.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="top">
-  <nav class="wrap bar" aria-label="Main">
-    <a class="brand" href="../index.html"><img src="../assets/logo.svg" alt="" width="32" height="32">Eridian</a>
-    <a href="index.html">Tutorial</a>
-    <a href="reference.html">Usage reference</a>
-    <span aria-current="page">AI assistants</span>
-    <a href="../screens/index.html">Screens</a>
-    <a href="../playground/index.html">Playground</a>
-    <a class="cta" href="../download/index.html">Download</a>
-  </nav>
-</header>
+<header class="top"><div class="wrap bar"><a class="brand" href="../index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="../index.html">Home</a><a href="../playground/index.html">Playground</a><a href="index.html" aria-current="true">Docs</a><a href="../screens/index.html">Screens</a><a class="btn" href="../download/index.html">Download</a></nav></div></header>
 
-<div class="wrap layout">
-<nav class="toc" aria-label="AI assistant sections">
-  <strong>AI assistants</strong>
-  <ol>
+<div class="docs-bar"><div class="wrap"><nav class="docs-nav" aria-label="Documentation"><a href="index.html">Tutorial</a><a href="reference.html">Reference</a><a href="mcp.html" aria-current="page">AI assistants</a></nav></div></div>
+
+<div class="wrap docs">
+<nav class="toc" aria-label="On this page">
+  <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="toc-list" hidden><span class="toc-k">On this page</span><span class="toc-now"></span></button>
+  <p class="toc-h">On this page</p>
+  <ol id="toc-list" class="toc-list">
     <li><a href="#overview">What it does</a></li>
     <li><a href="#safety">Safety rules</a></li>
     <li><a href="#local">Local: API credential</a></li>
@@ -47,14 +42,14 @@
 
 <h2 id="overview">What it does</h2>
 <p>There are two ways to connect. Both serve the same <span data-tool-count>119</span> tools and the same built-in guide.</p>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Transport</th><th>How the client signs in</th><th>Where it runs</th></tr></thead>
 <tbody>
 <tr><td><strong>Local</strong> (<code>eridian mcp stdio</code>)</td><td>An API credential that you create in the console and keep in a protected file</td><td>On your computer. The client starts the binary, which calls the controller API over HTTPS.</td></tr>
 <tr><td><strong>Remote</strong> (<code>&lt;public_url&gt;/mcp</code>)</td><td>OAuth: you approve the client and its permissions on the console consent page</td><td>On the controller (Streamable HTTP). Off by default.</td></tr>
 </tbody></table></div>
 <p>Tools are grouped as fleet, shares and replication, delivery, zones and route tests, customers, cloud, and guide. The client only sees the tools that its permissions allow. <code>eridian_help</code> and <code>eridian_config_check</code> work without any permission.</p>
-<p class="small muted" data-src="internal/mcpguide/tools.go|eridian_help" data-src-2="docs/mcp-guide.md|`eridian_discover` lists every tool and counts">Source: <code>internal/mcpmodules/modules.go</code>, <code>internal/mcpguide/tools.go</code>, <code>docs/mcp-guide.md</code>.</p>
+<p class="fine" data-src="internal/mcpguide/tools.go|eridian_help" data-src-2="docs/mcp-guide.md|`eridian_discover` lists every tool and counts">Source: <code>internal/mcpmodules/modules.go</code>, <code>internal/mcpguide/tools.go</code>, <code>docs/mcp-guide.md</code>.</p>
 
 <h2 id="safety">Safety rules</h2>
 <ul>
@@ -66,7 +61,7 @@
 <li><strong>Reading file contents is a separate permission.</strong> An assistant can list a share's files with read access, but it can open one only if its credential has <code>share_content.read</code>. It is never granted by default, and every read is in the audit log.</li>
 <li><strong>Customer scope holds.</strong> An account limited to one customer sees and changes only that customer through MCP, exactly as in the console.</li>
 </ul>
-<p class="small muted" data-src="docs/mcp.md|never a flag or a tool argument">Source: <code>docs/mcp.md</code> (Secret handling), <code>docs/api-credentials.md</code>.</p>
+<p class="fine" data-src="docs/mcp.md|never a flag or a tool argument">Source: <code>docs/mcp.md</code> (Secret handling), <code>docs/api-credentials.md</code>.</p>
 
 <h2 id="local">Local: API credential</h2>
 <ol>
@@ -78,7 +73,7 @@ cat &gt; ~/.config/eridian/mcp.credential   # paste, Enter, Ctrl-D</code></pre>
 On Unix the file must have no group or other access (<code>chmod 600</code>). Otherwise the server starts with only the status tools and says why.</li>
 <li>Add the server to your client. Replace <code>https://eridian.example.net</code> with your console address and <code>YOU</code> with your user name. Use the full path of the binary if it is not on <code>PATH</code>.</li>
 </ol>
-<h3>Claude Desktop or Claude Code (<code>mcpServers</code>)</h3>
+<h3 id="local-claude">Claude Desktop or Claude Code (<code>mcpServers</code>)</h3>
 <pre data-sample="docs/mcp-clients/claude-desktop-stdio.json"><code>{
   "mcpServers": {
     "eridian": {
@@ -91,7 +86,7 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
     }
   }
 }</code></pre>
-<h3>VS Code (<code>.vscode/mcp.json</code>)</h3>
+<h3 id="local-vscode">VS Code (<code>.vscode/mcp.json</code>)</h3>
 <pre data-sample="docs/mcp-clients/vscode-stdio.json"><code>{
   "servers": {
     "eridian": {
@@ -105,14 +100,14 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
     }
   }
 }</code></pre>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Variable</th><th>Meaning</th></tr></thead>
 <tbody>
 <tr><td><code>ERIDIAN_API_URL</code></td><td>Console and API address. <code>https://…</code>, or <code>http://</code> only to a loopback address on the controller host.</td></tr>
 <tr><td><code>ERIDIAN_API_CREDENTIAL_FILE</code></td><td>Path of the credential file (preferred).</td></tr>
 <tr><td><code>ERIDIAN_API_CA_FILE</code></td><td>PEM bundle of a private CA. TLS is always verified; there is no insecure mode.</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="internal/mcpguide/topics/mcp-stdio-setup.md|Never paste the secret" data-src-2="docs/mcp.md|there is no insecure mode">Source: <code>docs/mcp.md</code>, topic <code>mcp-stdio-setup</code>. The two samples are the files in <code>docs/mcp-clients/</code>; the end-to-end test starts <code>eridian mcp stdio</code> exactly as they configure it.</p>
+<p class="fine" data-src="internal/mcpguide/topics/mcp-stdio-setup.md|Never paste the secret" data-src-2="docs/mcp.md|there is no insecure mode">Source: <code>docs/mcp.md</code>, topic <code>mcp-stdio-setup</code>. The two samples are the files in <code>docs/mcp-clients/</code>; the end-to-end test starts <code>eridian mcp stdio</code> exactly as they configure it.</p>
 
 <h2 id="remote">Remote: OAuth</h2>
 <ol>
@@ -120,20 +115,20 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <li>Add the address ending in <code>/mcp</code> to the client. No token or header goes into the configuration.</li>
 <li>The client opens the consent page in your browser. Check the client name and redirect host, untick permissions it does not need, and approve.</li>
 </ol>
-<h3>Claude Code or another <code>mcpServers</code> client</h3>
+<h3 id="remote-claude">Claude Code or another <code>mcpServers</code> client</h3>
 <pre data-sample="docs/mcp-clients/claude-code-remote.json"><code>{
   "mcpServers": {
     "eridian": {"type": "http", "url": "https://eridian.example.net/mcp"}
   }
 }</code></pre>
-<h3>VS Code</h3>
+<h3 id="remote-vscode">VS Code</h3>
 <pre data-sample="docs/mcp-clients/vscode-remote.json"><code>{
   "servers": {
     "eridian": {"type": "http", "url": "https://eridian.example.net/mcp"}
   }
 }</code></pre>
 <p>Access tokens last an hour by default and are limited to the approved scopes and to what your account may do at that moment. Optional settings: <code>mcp.allowed_origins</code>, <code>mcp.access_token_ttl</code>, <code>mcp.refresh_token_ttl</code>, <code>mcp.dynamic_registration</code> and <code>mcp.clients</code> (pre-registered clients).</p>
-<p class="small muted" data-src="docs/examples/mcp/controller.json|&quot;enabled&quot;: true" data-src-2="internal/config/mcp.go|public_url">Source: <code>docs/mcp-remote.md</code>, <code>internal/config/mcp.go</code>, topic <code>mcp-remote-setup</code>, example <code>docs/examples/mcp/controller.json</code>.</p>
+<p class="fine" data-src="docs/examples/mcp/controller.json|&quot;enabled&quot;: true" data-src-2="internal/config/mcp.go|public_url">Source: <code>docs/mcp-remote.md</code>, <code>internal/config/mcp.go</code>, topic <code>mcp-remote-setup</code>, example <code>docs/examples/mcp/controller.json</code>.</p>
 
 <h2 id="check">Check the connection</h2>
 <p>Ask the assistant to run these first. They need no permission and change nothing.</p>
@@ -142,11 +137,11 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <pre data-tool="eridian_identity" data-read-only="true"><code>{}</code></pre>
 <p><code>eridian_identity</code> shows the owner, role, customer scope and effective permissions, and warns about an expiry within 14 days.</p>
 <pre data-tool="eridian_discover" data-read-only="true"><code>{"available_only":true}</code></pre>
-<p class="small muted" data-src="docs/mcp.md|Works without a credential.">Source: <code>docs/mcp.md</code> (Tools served by the core).</p>
+<p class="fine" data-src="docs/mcp.md|Works without a credential.">Source: <code>docs/mcp.md</code> (Tools served by the core).</p>
 
 <h2 id="examples">Example calls</h2>
 <p>These are typical requests you can make in plain words, with the arguments the assistant sends. IDs are placeholders. All of these only read.</p>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>You ask</th><th>Tool and arguments</th></tr></thead>
 <tbody>
 <tr><td>“How do I connect with an API credential?”</td><td><code>eridian_help</code><pre data-tool="eridian_help" data-read-only="true"><code>{"query":"api credential"}</code></pre></td></tr>
@@ -162,7 +157,7 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <tr><td>“Trace a request for /img/logo.png.”</td><td><code>eridian_zone_test</code><pre data-tool="eridian_zone_test" data-read-only="true"><code>{"zone_id":"zone_sfo_web","path":"/img/logo.png"}</code></pre></td></tr>
 <tr><td>“Is this agent configuration right?”</td><td><code>eridian_config_check</code> (runs locally, withholds secret values)<pre data-tool="eridian_config_check" data-read-only="true"><code>{"document":{"schema":"eridian.config/v1","roles":["agent"],"data_dir":"/var/lib/eridian","controller_url":"https://eridian.example.net:7404","agent":{"listen":":7401"}},"only_set":true}</code></pre></td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="internal/mcpguide/examples.go|toolCatalog">Every argument block on this page is validated against the tool's live input schema, and its read-only mark against the tool definition, by <code>site/guide/guide_test.go</code>.</p>
+<p class="fine" data-src="internal/mcpguide/examples.go|toolCatalog">Every argument block on this page is validated against the tool's live input schema, and its read-only mark against the tool definition, by <code>site/guide/guide_test.go</code>.</p>
 
 <h2 id="publish">Publish a site step by step</h2>
 <p>An assistant can take you from an empty installation to a working HTTPS address. Ask: “Follow the guide topic workflow-mcp-publish and publish www.example.com.” These are the main steps, each with a typical call. The assistant shows you a preview of every risky change and waits for your answer.</p>
@@ -187,15 +182,20 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <pre data-tool="eridian_zone_test" data-read-only="true"><code>{"zone_id":"zone_sfo_web","path":"/index.html"}</code></pre></li>
 </ol>
 <p>The assistant needs the permissions <code>cluster.read</code>, <code>cluster.edit</code>, <code>service.read</code> and <code>service.edit</code>, and <code>credentials.secret_write</code> if it should store the DNS provider's secret.</p>
-<p class="small muted" data-src="internal/mcpguide/topics/workflow-mcp-publish.md|An approved" data-src-2="internal/mcpfleet/fleet_action.go|they start replicating; delivery stays held">Source: topic <code>workflow-mcp-publish</code>, <code>internal/mcpfleet/</code>, <code>internal/mcpdelivery/</code>.</p>
+<p class="fine" data-src="internal/mcpguide/topics/workflow-mcp-publish.md|An approved" data-src-2="internal/mcpfleet/fleet_action.go|they start replicating; delivery stays held">Source: topic <code>workflow-mcp-publish</code>, <code>internal/mcpfleet/</code>, <code>internal/mcpdelivery/</code>.</p>
+
 <h2 id="changes">Changes need a preview</h2>
 <p>Changes that can interrupt delivery, delete something or cost money work in two steps. The first call returns the impact and a confirmation code, and changes nothing. Show the impact to the person in charge. Only after they approve does the assistant repeat the call with the code. Other changes, such as saving a draft or creating a customer, can apply at once.</p>
-<h3>1. Preview</h3>
+<figure class="fig">
+<svg class="w-scene" data-scene="approval" role="img" aria-label="An assistant sends a preview call to the controller, a person approves the impact, and the assistant sends the call again with the confirmation code" hidden></svg>
+<figcaption><strong>Two calls, one approval.</strong> The assistant's first call returns the impact and a confirmation code, and nothing changes (1). You read the impact and approve it (2). The assistant repeats the call with the code, and the controller applies the change (3).</figcaption>
+</figure>
+<h3 id="change-preview">1. Preview</h3>
 <pre data-tool="eridian_customer_suspension" data-read-only="false"><code>{"customer_id":"cust_acme","suspended":true,"reason":"unpaid invoice"}</code></pre>
-<h3>2. Apply after approval</h3>
+<h3 id="change-apply">2. Apply after approval</h3>
 <pre data-tool="eridian_customer_suspension" data-read-only="false"><code>{"customer_id":"cust_acme","suspended":true,"reason":"unpaid invoice","confirm":"mcf1.AbC123"}</code></pre>
 <p>The code is bound to the tool, the credential or grant, the exact arguments and the state it was computed from. It expires, works once, and is refused for any other change, another credential, or after the state changed. Every tool also accepts <code>"mode":"apply"</code> with <code>"confirmation"</code>; <code>eridian_help</code> with <code>{"tool":"…"}</code> shows each tool's arguments and examples.</p>
-<p class="small muted" data-src="internal/mcpdelivery/confirm.go|so a code cannot be" data-src-2="internal/mcpfleet/confirm.go|single-use confirmation">Source: <code>internal/mcpdelivery/confirm.go</code>, <code>internal/mcpfleet/confirm.go</code>.</p>
+<p class="fine" data-src="internal/mcpdelivery/confirm.go|so a code cannot be" data-src-2="internal/mcpfleet/confirm.go|single-use confirmation">Source: <code>internal/mcpdelivery/confirm.go</code>, <code>internal/mcpfleet/confirm.go</code>.</p>
 
 <h2 id="revoke">Revoke access</h2>
 <ul>
@@ -203,10 +203,10 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <li><strong>Remote:</strong> <strong>My account → Connected MCP clients</strong>, Disconnect. Its tokens stop working at once.</li>
 <li>Demoting, disabling or removing the user applies to every credential and grant: hidden tools disappear at the next list refresh (within a minute) and the controller refuses at once.</li>
 </ul>
-<p class="small muted" data-src="internal/mcpguide/topics/mcp-remote-setup.md|Connected MCP clients">Source: topics <code>mcp-stdio-setup</code> and <code>mcp-remote-setup</code>.</p>
+<p class="fine" data-src="internal/mcpguide/topics/mcp-remote-setup.md|Connected MCP clients">Source: topics <code>mcp-stdio-setup</code> and <code>mcp-remote-setup</code>.</p>
 
 <h2 id="mcp-troubleshooting">Troubleshooting</h2>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Symptom</th><th>Cause and fix</th></tr></thead>
 <tbody>
 <tr><td>Only <code>eridian_status</code>, <code>eridian_identity</code> and <code>eridian_discover</code> appear</td><td>The credential is missing, malformed, readable by others or rejected. <code>eridian_status</code> says which. Fix the file mode or create a new credential.</td></tr>
@@ -216,10 +216,10 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <tr><td>Remote: <code>401</code> on every request</td><td>The endpoint is off (<strong>Settings → Remote MCP</strong>), or the client sent an API credential. MCP tokens and API credentials are not interchangeable.</td></tr>
 <tr><td>Remote: <code>insufficient_scope</code></td><td>The tool needs a scope you did not grant. Approve again with that scope.</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="internal/mcpguide/topics/mcp-remote-setup.md|MCP tokens and API credentials are not interchangeable">Source: <code>docs/mcp.md</code>, topic <code>mcp-remote-setup</code>.</p>
+<p class="fine" data-src="internal/mcpguide/topics/mcp-remote-setup.md|MCP tokens and API credentials are not interchangeable">Source: <code>docs/mcp.md</code>, topic <code>mcp-remote-setup</code>.</p>
 
 </main>
 </div>
-<footer><div class="wrap"><a href="../index.html">Eridian</a> · <a href="index.html">Tutorial</a> · <a href="reference.html">Usage reference</a> · <a href="../screens/index.html">Screens</a> · <a href="../playground/index.html">Playground</a> · <a href="../download/index.html">Download</a></div></footer>
+<footer class="foot"><div class="wrap"><strong>Eridian</strong><span>Self-hosted file sync and CDN</span><nav aria-label="Site"><a href="../playground/index.html">Playground</a><a href="../screens/index.html">Screens</a><a href="index.html">Tutorial</a><a href="reference.html">Reference</a><a href="mcp.html">AI assistants</a><a href="../download/index.html">Download</a></nav></div></footer>
 </body>
 </html>
