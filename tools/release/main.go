@@ -2,13 +2,16 @@
 // Local only: it never uploads, tags or deploys anything.
 //
 //	go run ./tools/release sbom -version V -lock web/package-lock.json -out sbom.spdx.json ARTIFACT...
-//	go run ./tools/release manifest -dir DIR -version V -pub ed25519:... -key-kind test -checks checks.tsv [-notes FILE]
-//	go run ./tools/release verify -dir DIR -pub ed25519:...
+//	go run ./tools/release manifest -dir DIR -version V -pub ed25519:... -key-kind test|release -checks checks.tsv [-notes FILE] [-approve-publication]
+//	go run ./tools/release verify -dir DIR -pub ed25519:... [-published]
 //
 // manifest writes DIR/release-manifest.json (eridian.release_manifest/v1)
-// and DIR/RELEASE-NOTES.md. verify checks SHA256SUMS, every detached .sig
-// and that the manifest still says publication "withheld". See
-// docs/release.md for the whole workflow (scripts/release-candidate.sh).
+// and DIR/RELEASE-NOTES.md; -approve-publication records the release
+// owner's approval as publication "published" and needs -key-kind release.
+// verify checks SHA256SUMS, every detached .sig and that the manifest still
+// says publication "withheld", or with -published that it is an approved
+// release signed with the release key. See docs/release.md for the whole
+// workflow (scripts/release-candidate.sh).
 package main
 
 import (

@@ -155,7 +155,6 @@ type SettingKey struct {
 	// SecretKind is the stored-credential kind a secret_ref key names.
 	SecretKind string `json:"secret_kind,omitempty"`
 	// FileKey is the configuration-file key that seeds it (imported once).
-	// FileKey is the configuration-file key that seeds it (imported once).
 	FileKey string `json:"file_key,omitempty"`
 	// AppliesTo says who reads it (SettingsApplies*).
 	AppliesTo string `json:"applies_to"`
@@ -166,8 +165,8 @@ type SettingKey struct {
 	Format string `json:"format,omitempty"`
 	// Reauth: changing this key is a trust or secret change and needs the
 	// signed-in user's current password (and MFA code) in the PUT
-	// (SettingsDocument.Reauth). API-credential and MCP callers cannot
-	// re-authenticate, so they cannot change it (ST2).
+	// (SettingsDocument.Reauth). API-credential and MCP callers cannot type
+	// a password: they need the credentials.secret_write grant (ST2).
 	Reauth bool `json:"reauth,omitempty"`
 }
 

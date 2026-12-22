@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	apiv1 "eridian/api/v1"
 	"eridian/internal/mcpmodules"
 	"eridian/internal/mcpserver"
 )
@@ -327,7 +328,37 @@ func TestMCPExamples(t *testing.T) {
 
 	// Placeholders only: a secret prefix may appear as "erdk1_…" but never
 	// followed by key material.
-	if m := regexp.MustCompile(`mrd[kcr]1_[A-Za-z0-9]`).FindString(page); m != "" {
+	if m := secretShaped.FindString(page); m != "" {
 		t.Errorf("page contains secret-shaped text %q", m)
+	}
+}
+
+// secretShaped matches the secrets Eridian issues: API credentials and
+// OAuth refresh tokens and codes (erdk1_, erdr1_, erdc1_) and enrollment
+// tokens (erdn1.), with key material after the prefix.
+var secretShaped = regexp.MustCompile(`erd(?:[kcr]1_|n1\.)[A-Za-z0-9_-]`)
+
+// TestSecretShaped: the pattern matches every prefix the code issues, and
+// not the placeholders pages use.
+func TestSecretShaped(t *testing.T) {
+	token := read(t, filepath.Join(root, "internal", "mcpremote", "token.go"))
+	prefixes := []string{apiv1.APICredentialTokenPrefix}
+	for _, name := range []string{"refreshPrefix", "codePrefix"} {
+		m := regexp.MustCompile(name + `\s*= "([^"]+)"`).FindStringSubmatch(token)
+		if m == nil {
+			t.Fatalf("no %s in internal/mcpremote/token.go", name)
+		}
+		prefixes = append(prefixes, m[1])
+	}
+	if !strings.Contains(read(t, filepath.Join(root, "internal", "enroll", "token.go")), `"erdn1"`) {
+		t.Error("enrollment tokens no longer start with erdn1")
+	}
+	for _, p := range append(prefixes, "erdn1.") {
+		if !secretShaped.MatchString("token " + p + "Zz09") {
+			t.Errorf("pattern misses %s secrets", p)
+		}
+		if secretShaped.MatchString(p + "…") {
+			t.Errorf("pattern flags the placeholder %s…", p)
+		}
 	}
 }
