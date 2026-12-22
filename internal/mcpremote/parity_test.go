@@ -135,7 +135,7 @@ func TestTransportParity(t *testing.T) {
 		t.Fatalf("owner grant effective permissions %v", perms)
 	}
 	remote, local := discover(t, full.cs), discover(t, stdioSession(t, perms))
-	if len(remote.tools) != 113 || len(remote.resources) < 200 || len(remote.templates) != 2 {
+	if len(remote.tools) != 11115| len(remote.resources) < 200 || len(remote.templates) != 2 {
 		t.Fatalf("remote surface: %d tools, %d resources, %d templates", len(remote.tools), len(remote.resources), len(remote.templates))
 	}
 	diffSurface(t, "all scopes", remote, local)

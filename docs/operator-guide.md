@@ -214,6 +214,45 @@ least recently used files beyond it). The same filters as cache sync apply.
 Anyone able to write into the share folder can change what the service serves,
 so grant write access to it like to the origin. Telemetry: `cache_share_written`,
 `cache_share_hits`, `cache_share_dropped`, `cache_share_evicted`.
+
+### 4e. Uploading files into a share (v45)
+
+Put a file into a share without logging in to a server: the controller
+streams it to one writing member over that member's control link (either
+reach mode; nothing connects to the controller for it) and replication
+copies it to the others.
+
+```sh
+# write (201 new, 200 replaced); Content-Length is required
+curl -sS -X PUT -H "Authorization: Bearer $ERIDIAN_TOKEN" \
+  --data-binary @index.html \
+  "https://ctl.example.com/api/v1/shares/$SHARE/files/site/index.html"
+# refuse to overwrite, pin a member, set the mtime, check the hash
+curl -sS -X PUT -H "Authorization: Bearer $ERIDIAN_TOKEN" -H 'If-None-Match: *' \
+  -H 'X-Eridian-Mtime: 2026-12-01T10:00:00Z' -H "X-Eridian-Sha256: $(sha256sum report.pdf | cut -d' ' -f1)" \
+  --data-binary @report.pdf "https://ctl.example.com/api/v1/shares/$SHARE/files/docs/report.pdf?member=$NODE"
+# delete (the deletion replicates)
+curl -sS -X DELETE -H "Authorization: Bearer $ERIDIAN_TOKEN" \
+  "https://ctl.example.com/api/v1/shares/$SHARE/files/site/old.html"
+```
+
+- Needs `cluster.edit`. The answer names the member that wrote, the size and
+  the SHA-256; the audit log records `share.file_uploaded` /
+  `share.file_deleted`.
+- The writer is `?member` or the first online `read_write`/`send_only`
+  member that is not paused and reports its folder active. Receive-only
+  members never write; with no usable member the API answers 422 and says
+  why for each member. Upgrade older agents (they do not advertise
+  `share_files`).
+- Limit: setting `shares.upload_max_bytes` (Settings › Shares; default
+  512 MiB, at most 4 GiB). Larger bodies get 413 before any byte is read.
+  MCP (`eridian_share_file_upload`) takes up to 8 MiB as base64.
+- Paths are share-relative with `/`; no `..`, absolute paths, names Windows
+  cannot store or `.eridian*` names; excluded paths are refused. The folder
+  must be writable by the service (systemd `ReadWritePaths`).
+- The member writes a `.eridian-partial-*` file, verifies size and SHA-256,
+  fsyncs and renames it into place, so readers and replication never see a
+  half-written file. A client that disconnects mid-upload leaves nothing.
 ## 5. DNS and TLS
 
 DNS you own:

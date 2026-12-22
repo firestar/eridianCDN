@@ -1200,6 +1200,74 @@ two read endpoints (`api/v1/catchup.go`).
   file edits; staged chunks are counted by size and re-verified when the
   transfer resumes.
 
+## Share file upload (v45, `internal/shares/files.go`, `internal/control/sharefiles.go`)
+
+Operators write or delete one file in a share through the controller; the
+controller stores nothing and never accepts a connection from a node for
+it.
+
+- **API** (cluster.edit; session + CSRF or API credential):
+  `PUT /api/v1/shares/{id}/files/{path...}` with the raw file as body
+  (Content-Length required: chunked → 411; above the cluster setting
+  `shares.upload_max_bytes`, default 512 MiB, hard max 4 GiB → 413, body
+  never read) → `eridian.share_file_upload/v1` `{share_id, path,
+  member_node_id, size, sha256, replaced}` (201 new, 200 replaced).
+  Optional `?member=<node_id>`, `If-None-Match: *` (409 already_exists,
+  enforced on the member with link(2), so no race), `X-Eridian-Mtime`
+  (RFC 3339 or Unix seconds), `X-Eridian-Sha256` (hex; a mismatch cuts the
+  stream at its end, 400, nothing is written).
+  `DELETE /api/v1/shares/{id}/files/{path...}` → `eridian.share_file_delete/v1`
+  `{share_id, path, member_node_id, size}` (404 when the member has no
+  such file; folders are refused). Paths: `apiv1.ValidateShareFilePath` =
+  `ValidatePath` (relative, clean, portable on every platform) plus no
+  `.eridian*` segment.
+- **Writer**: `?member` when given, else the first member in node ID order
+  whose role sends changes (read_write, send_only), is not paused, last
+  reported its folder `active` and is online with an agent advertising
+  `share_files`. Without one: 422 failed_precondition listing why each
+  member was passed over. A paused share is refused.
+- **Transport** (both reach modes; the node is always the HTTP client of
+  the control protocol): `control.Service.ShareFileOp` registers the
+  operation in memory (`sfop_` ID) and wakes the member's held poll; the
+  control response carries it in `share_file_ops` (only to agents with
+  `CapabilityShareFiles`; repeated until claimed). The agent fetches
+  `GET /node/v1/share-file-ops/{id}/content` on the node listener —
+  over its own connection or, for `controller_dials` nodes, over a
+  controller-opened one (`reach.Dialer` serves the same routes) — which
+  claims the operation once and copies the API request body through while
+  hashing it; the SHA-256 arrives as HTTP trailer `X-Eridian-Sha256`.
+  Headers are flushed first, and a short or failed caller body aborts the
+  stream, so the member never sees a clean end of a truncated file.
+  Deletes are claimed by their result. Results:
+  `POST /node/v1/share-file-ops/{id}/result` (`eridian.share_file_op_result/v1`,
+  member error codes are passed through). Timeouts: 30 s to claim, 5 min
+  for the outcome after the stream; the member aborts a stream idle for
+  1 min. Memory: one 32 KiB copy buffer per upload (test
+  `TestShareFileOpStreamsWithoutBuffering`: 64 MiB with a few MiB in
+  flight).
+- **Member** (`shares.Node.FileOp`): refuses unless the membership is
+  accepted and active, neither share nor member is paused, the role sends,
+  the path is not excluded by the share's exclusions and the folder's
+  mount is writable (ST2 ReadWritePaths check). It writes through `os.Root`
+  on the accepted folder (no `..`, absolute or symlink escape), creates
+  parent folders, writes `.eridian-partial-upload-*` next to the target
+  (ignored by the inventory), verifies size and SHA-256, fsyncs, sets the
+  mtime, renames (or links for no-replace) into place, fsyncs the folder
+  and calls `inventory.Service.Touch(share, dir)` so the directory is
+  rescanned at once; replication then treats it as a local edit. A
+  replaced file keeps its mode; folders and symlinks at the path are
+  never replaced.
+- **Audit**: `share.file_uploaded` (path, node_id, size, sha256, replaced)
+  and `share.file_deleted` (path, node_id, size), actor = caller, subject
+  the share.
+- **MCP**: `eridian_share_file_upload` (base64 ≤ 8 MiB; preview binds the
+  content hash; replacing is disruptive) and `eridian_share_file_delete`
+  (disruptive). `mcpserver.Request` gained `Raw` and `Header`.
+- Tests: `api/v1/sharefile_test.go`, `internal/control/sharefiles_test.go`,
+  `internal/shares/{nodefiles,upload}_test.go`,
+  `internal/roles/controller/share_upload_e2e_test.go` (controller with no
+  node listener, member reached by dialing), milestone e2e step
+  "uploaded" (upload on node-a replicates to node-b, delete too).
 
 ## Share management and placement views (console Shares)
 

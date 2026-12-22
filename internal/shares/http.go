@@ -86,6 +86,8 @@ func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerF
 //	POST   /api/v1/shares/{id}/placement/whatif        eridian.placement_whatif_request/v1 -> eridian.placement_whatif/v1 (PG6 dry run: hypothetical servers, copies compare)
 //	GET    /api/v1/shares/{id}/catchup                 eridian.share_catchup/v1 (PG7: per-server catch-up; node_id)
 //	GET    /api/v1/nodes/{id}/catchup                  eridian.node_catchup/v1 (PG7: the server's catch-up per share)
+//	PUT    /api/v1/shares/{id}/files/{path...}         raw body -> eridian.share_file_upload/v1 (v45; see fileRoutes)
+//	DELETE /api/v1/shares/{id}/files/{path...}         -> eridian.share_file_delete/v1 (v45)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -316,4 +318,6 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	s.conflictRoutes(mux, a)
 	// Per-server catch-up status (PG7).
 	s.catchupRoutes(mux, a)
+	// File upload and delete through the controller (contract v45).
+	s.fileRoutes(mux, a)
 }

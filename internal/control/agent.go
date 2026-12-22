@@ -98,6 +98,10 @@ type Agent struct {
 	// ReachMode receives the reach mode of the applied snapshot (card PD1:
 	// reach.Pool.SetMode); nil: ignored.
 	ReachMode func(apiv1.ReachMode)
+	// ShareFileOps executes share file uploads and deletes (contract v45,
+	// shares.Node.FileOp); set, the agent advertises
+	// apiv1.CapabilityShareFiles. nil: none.
+	ShareFileOps ShareFileHandler
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
@@ -133,6 +137,12 @@ type Agent struct {
 	// without dialing again.
 	probeResults []apiv1.ListenProbeResult
 	probeDone    map[string]apiv1.ListenProbeResult
+	// fileOpsSeen are the share file operations started (by ID), so a
+	// repeated delivery never runs one twice.
+	fileOpsSeen map[string]time.Time
+	// runCtx is Run's context (operations started by one exchange keep
+	// running after it ends).
+	runCtx context.Context
 }
 
 // NewAgent returns an agent using identity, keeping state in dir.
@@ -473,6 +483,9 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	}
 	// Listen probes (ST5 follow-up): every agent runs them.
 	hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityListenProbe)
+	if a.ShareFileOps != nil {
+		hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityShareFiles)
+	}
 	hb.ListenProbeResults, a.probeResults = a.probeResults, nil
 	a.mu.Unlock()
 	body, err := json.Marshal(hb)
@@ -566,6 +579,8 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 	if a.runListenProbes(ctx, resp.ListenProbes) {
 		peerAcks = true
 	}
+	// Share file operations (contract v45) run in the background.
+	a.runShareFileOps(ctx, resp.ShareFileOps)
 	if applied || peerView {
 		a.mu.Lock()
 		a.refreshViewLocked()
@@ -668,6 +683,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.mu.Lock()
 	a.initLocked()
 	nudge := a.nudge
+	a.runCtx = ctx // share file operations outlive one exchange
 	a.mu.Unlock()
 	var (
 		backoff  time.Duration

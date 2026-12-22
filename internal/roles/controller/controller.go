@@ -8,6 +8,7 @@ package controller
 import (
 	"context"
 	"crypto"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
@@ -294,8 +295,11 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	ten = tenancy.New(st, tenancy.Options{Logger: log.With("component", "tenancy"), Changed: ctl.Notify})
 	// Live share transfer rates and stalled members (v25 console) come
 	// from telemetry.
+	// File uploads and deletes (contract v45) stream to a writing member
+	// over its control link; the size limit is a live cluster setting.
 	sh = shares.New(st, shares.Options{Logger: log.With("component", "shares"), Reports: ctl, Changed: ctl.Notify,
-		TransferRate: tel.ShareRate, MovedAt: tel.ShareMovedAt})
+		TransferRate: tel.ShareRate, MovedAt: tel.ShareMovedAt, FileOps: ctl,
+		UploadLimit: func() int64 { return UploadLimit(cset) }})
 	pubOpts := PublishOptions(ctl, log)
 	pubOpts.Tenancy = ten
 	// Proxy origins by IP literal (card 26): the live cluster setting
@@ -565,6 +569,21 @@ func EmailLinkURL(linkURL, publicURL string) string {
 		return linkURL
 	}
 	return publicURL
+}
+
+// UploadLimit is the live share upload limit (cluster setting
+// shares.upload_max_bytes, contract v45); 0 when unset or unreadable
+// (shares then use the default).
+func UploadLimit(cset *clustersettings.Service) int64 {
+	if cset == nil {
+		return 0
+	}
+	raw, _ := cset.Value(apiv1.SettingShareUploadMaxBytes)
+	var v int64
+	if json.Unmarshal(raw, &v) != nil {
+		return 0
+	}
+	return v
 }
 
 // AuthOptions derives auth settings from the configuration: the bootstrap

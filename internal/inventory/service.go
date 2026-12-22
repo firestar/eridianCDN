@@ -62,6 +62,23 @@ type Service struct {
 	rescans  map[string]chan struct{}
 	retimes  map[string]chan struct{}
 	override time.Duration
+	// touches are the running shares' directory rescan hints (Touch).
+	touches map[string]*touchQueue
+}
+
+// touchQueue collects directory hints for one running share.
+type touchQueue struct {
+	mu   sync.Mutex
+	dirs []string
+	c    chan struct{} // cap 1: hints waiting
+}
+
+func (q *touchQueue) take() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	d := q.dirs
+	q.dirs = nil
+	return d
 }
 
 func (s *Service) Name() string { return "agent.inventory" }
@@ -70,7 +87,35 @@ func (s *Service) init() {
 	s.once.Do(func() {
 		s.ready = make(chan struct{})
 		s.rescans, s.retimes = map[string]chan struct{}{}, map[string]chan struct{}{}
+		s.touches = map[string]*touchQueue{}
 	})
+}
+
+// Touch asks running share shareID to rescan the share-relative
+// directories dirs ("" = the root) now, as a change notification would
+// (contract v45: files written through the controller). It reports
+// whether the share is running; the next full scan catches anything a
+// stopped share missed.
+func (s *Service) Touch(shareID string, dirs ...string) bool {
+	s.init()
+	s.rmu.Lock()
+	q := s.touches[shareID]
+	s.rmu.Unlock()
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	for _, d := range dirs {
+		if !slices.Contains(q.dirs, d) {
+			q.dirs = append(q.dirs, d)
+		}
+	}
+	q.mu.Unlock()
+	select {
+	case q.c <- struct{}{}:
+	default:
+	}
+	return true
 }
 
 // SetInterval replaces the configured full reconcile period with d (the
@@ -298,14 +343,16 @@ func (s *Service) runShare(ctx context.Context, ix *Index, r Root) {
 		w = nw
 		defer w.close()
 	}
-	// Full-scan requests (Rescan, card 37b) and interval changes
-	// (SetInterval, card 42b).
+	// Full-scan requests (Rescan, card 37b), interval changes
+	// (SetInterval, card 42b) and directory hints (Touch, contract v45).
 	rescanC := make(chan struct{}, 1)
 	retimeC := make(chan struct{}, 1)
+	tq := &touchQueue{c: make(chan struct{}, 1)}
 	s.init()
 	s.rmu.Lock()
 	s.rescans[r.ShareID] = rescanC
 	s.retimes[r.ShareID] = retimeC
+	s.touches[r.ShareID] = tq
 	s.rmu.Unlock()
 	defer func() {
 		s.rmu.Lock()
@@ -314,6 +361,9 @@ func (s *Service) runShare(ctx context.Context, ix *Index, r Root) {
 		}
 		if s.retimes[r.ShareID] == retimeC {
 			delete(s.retimes, r.ShareID)
+		}
+		if s.touches[r.ShareID] == tq {
+			delete(s.touches, r.ShareID)
 		}
 		s.rmu.Unlock()
 	}()
@@ -390,6 +440,12 @@ func (s *Service) runShare(ctx context.Context, ix *Index, r Root) {
 			}
 		case <-fullT.C:
 			full()
+		case <-tq.c:
+			if dirs := tq.take(); !complete {
+				full()
+			} else if len(dirs) > 0 {
+				partial(dirs)
+			}
 		case <-hintC:
 			if !quietArmed {
 				quietT.Reset(hintQuiet)

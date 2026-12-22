@@ -51,7 +51,11 @@ type Node struct {
 	StateFile string
 	// Nudge sends a heartbeat now (control.Agent.Nudge) so new states
 	// reach the controller without waiting for the next poll.
-	Nudge   func()
+	Nudge func()
+	// Touched asks the inventory to rescan a share-relative directory now
+	// (inventory.Service.Touch) after a file was written or deleted
+	// through the controller (contract v45); nil: the next scan finds it.
+	Touched func(shareID string, dirs ...string) bool
 	Recheck time.Duration
 	Log     *slog.Logger
 

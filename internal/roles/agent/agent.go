@@ -106,9 +106,13 @@ const SharesStateFile = "shares.json"
 // ctl's heartbeats.
 func Shares(cfg *config.Config, ctl *control.Agent, inv *inventory.Service, log *slog.Logger) *shares.Node {
 	n := &shares.Node{DataDir: cfg.DataDir, Static: inv.Roots, Snapshots: ctl, Nudge: ctl.Nudge,
-		StateFile: filepath.Join(cfg.DataDir, nodeDir, SharesStateFile), Log: log.With("component", "shares")}
+		StateFile: filepath.Join(cfg.DataDir, nodeDir, SharesStateFile), Log: log.With("component", "shares"),
+		// Files written through the controller (contract v45) are
+		// rescanned at once.
+		Touched: inv.Touch}
 	inv.Source = n
 	ctl.ShareReports = n.Reports
+	ctl.ShareFileOps = n.FileOp
 	ctl.AddProbe(n.Probe)
 	return n
 }

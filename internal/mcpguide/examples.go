@@ -260,6 +260,12 @@ var toolCatalog = map[string]toolNotes{
 		ex("Mark two notifications read", `{"ids":["ntf_4hd8s2","ntf_9q2w8e"]}`),
 		ex("Mark everything read", `{"all":true}`)),
 	"eridian_ops_test_email": notes(relOps, ex("Send a test email to yourself", `{}`)),
+	// contract v45
+	"eridian_share_file_upload": notes(relShares,
+		ex("Preview writing a small text file (base64 of \"hello\\n\")", `{"share_id":"share_media","path":"notes/hello.txt","content_base64":"aGVsbG8K"}`),
+		ex("Write it on one member without overwriting, after the user approved", `{"share_id":"share_media","path":"notes/hello.txt","content_base64":"aGVsbG8K","member":"node_2kq9w4x7","no_replace":true,"mode":"apply","confirmation":"mcf1_0123abcd"}`)),
+	"eridian_share_file_delete": notes(relShares,
+		ex("Preview deleting a file from every member", `{"share_id":"share_media","path":"notes/hello.txt"}`)),
 
 	// delivery (internal/mcpdelivery)
 	"eridian_delivery_services": notes(relDelivery, ex("First page of services", `{}`)),

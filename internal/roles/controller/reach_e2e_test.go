@@ -39,6 +39,12 @@ type reachController struct {
 }
 
 func startReachController(t *testing.T, a *auth.Service, st *store.Store, en *enroll.Service) *reachController {
+	return startReachControllerWith(t, a, st, en, nil)
+}
+
+// startReachControllerWith also registers extra API routes (they may use
+// rc's services).
+func startReachControllerWith(t *testing.T, a *auth.Service, st *store.Store, en *enroll.Service, extra func(rc *reachController, mux *http.ServeMux)) *reachController {
 	t.Helper()
 	rc := &reachController{done: make(chan struct{})}
 	rc.ctl = control.New(auth.Static(st), control.Options{Tick: 20 * time.Millisecond, Heartbeat: time.Second,
@@ -60,6 +66,9 @@ func startReachController(t *testing.T, a *auth.Service, st *store.Store, en *en
 		rc.pub.CacheRoutes(mux, a)
 		rc.ags.Routes(mux, a)
 		rc.rs.Routes(mux, a)
+		if extra != nil {
+			extra(rc, mux)
+		}
 	}))
 	ctx, stop := context.WithCancel(context.Background())
 	rc.stop = stop
@@ -101,6 +110,12 @@ func startReachNode(t *testing.T, dir, listen, caPin string) *reachNode {
 // startReachNodeURL also sets a controller_url (hybrid node) when
 // controllerURL is not empty.
 func startReachNodeURL(t *testing.T, dir, listen, caPin, controllerURL string) *reachNode {
+	return startReachNodeWith(t, dir, listen, caPin, controllerURL, nil)
+}
+
+// startReachNodeWith also runs what setup returns (it may wire the
+// node's agent before it starts).
+func startReachNodeWith(t *testing.T, dir, listen, caPin, controllerURL string, setup func(n *reachNode) []func(context.Context) error) *reachNode {
 	t.Helper()
 	n := &reachNode{done: make(chan struct{}), listen: listen, acts: map[string]apiv1.NodeActionResult{}}
 	n.pool = reach.NewPool()
@@ -134,10 +149,14 @@ func startReachNodeURL(t *testing.T, dir, listen, caPin, controllerURL string) *
 		}
 		return out
 	}
+	runs := []func(context.Context) error{n.ln.Run, en.Run, n.c.Run, n.ag.Run}
+	if setup != nil {
+		runs = append(runs, setup(n)...)
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	n.stop = stop
 	var wg sync.WaitGroup
-	for _, run := range []func(context.Context) error{n.ln.Run, en.Run, n.c.Run, n.ag.Run} {
+	for _, run := range runs {
 		wg.Add(1)
 		go func() { defer wg.Done(); _ = run(ctx) }()
 	}

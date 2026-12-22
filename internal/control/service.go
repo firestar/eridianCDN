@@ -183,6 +183,9 @@ type Service struct {
 	// imports are origin credential import requests by node/name (card
 	// ST3; persisted in control_origin_imports, guarded by mu).
 	imports map[string]*originImport
+	// fops are pending share file operations (contract v45; memory only,
+	// own lock).
+	fops fileOpTable
 }
 
 // nodeState is the controller's in-memory view of one node; the
@@ -246,6 +249,9 @@ type nodeState struct {
 	// listenProbe: the agent advertised apiv1.CapabilityListenProbe in its
 	// last heartbeat (ST5 follow-up; in memory only).
 	listenProbe bool
+	// shareFiles: the agent advertised apiv1.CapabilityShareFiles in its
+	// last heartbeat (contract v45; in memory only).
+	shareFiles bool
 }
 
 // snapHistory bounds nodeState.hist.

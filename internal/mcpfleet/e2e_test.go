@@ -74,6 +74,7 @@ type fixture struct {
 	clk    *clock
 	reg    *mcpserver.Registry
 	reps   *reportOverlay
+	fops   *mcpFileOps // contract v45: members that take uploads
 
 	mu    sync.Mutex
 	links []apiv1.LinkHealth
@@ -100,7 +101,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f.reps = &reportOverlay{Service: ctl, reps: map[string]map[string]apiv1.ShareReport{}, conn: map[string]apiv1.Connectivity{}}
-	sh := shares.New(auth.Static(st), shares.Options{Reports: f.reps})
+	f.fops = &mcpFileOps{}
+	sh := shares.New(auth.Static(st), shares.Options{Reports: f.reps, FileOps: f.fops})
 	fl := fleet.New(auth.Static(st), ctl, f.en, sh, fleet.Options{})
 	// ?share= on link lists: the share's member nodes (as the controller wires it).
 	tel := telemetry.New(telemetry.Options{Path: filepath.Join(dir, telemetry.FileName),
@@ -394,7 +396,9 @@ func TestDiscoveryFollowsGrants(t *testing.T) {
 		"eridian_listen_change", "eridian_reach_change", "eridian_reach_enrollment_change", "eridian_site_exposure", "eridian_dns_provider_change",
 		// card W4
 		"eridian_site_change", "eridian_group_change", "eridian_invitation_change", "eridian_node_rename", "eridian_share_change",
-		"eridian_share_action", "eridian_notifications_mark_read", "eridian_ops_test_email"}
+		"eridian_share_action", "eridian_notifications_mark_read", "eridian_ops_test_email",
+		// contract v45
+		"eridian_share_file_upload", "eridian_share_file_delete"}
 	rn, en := toolNames(t, reader), toolNames(t, editor)
 	for _, name := range mcpfleet.ToolNames {
 		write := slices.Contains(writes, name)

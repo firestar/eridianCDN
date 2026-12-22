@@ -173,6 +173,50 @@ Eridian); outgoing = the controller enrolled it via a remote target
 (Eridian → server); cloud = provisioned by a cloud provision. Nodes
 enrolled before this change omit it.
 
+## 10. Share file upload and delete (v45)
+
+For a future upload control in the share Files tab (no console UI yet).
+Both routes need `cluster.edit` (session + CSRF header like every write).
+
+`PUT /api/v1/shares/{id}/files/{path...}` — body: the raw file bytes
+(`fetch(url, {method: "PUT", body: file})`; the browser sets
+Content-Length from a `File`/`Blob`; chunked bodies get 411). Path:
+share-relative with `/`, each segment URI-encoded; same rules as file names
+shown in the Files tab (no `..`, `.eridian*`, Windows-reserved names).
+Optional: `?member=<node_id>` (a combobox of the share's
+`read_write`/`send_only` members; default: the controller picks),
+`If-None-Match: *` ("don't overwrite"), `X-Eridian-Mtime` (RFC 3339, e.g.
+the File's `lastModified`), `X-Eridian-Sha256` (hex; optional integrity
+check). Answer `eridian.share_file_upload/v1`:
+
+```
+{ schema, share_id, path, member_node_id, size: number, sha256: string, replaced: boolean }
+```
+
+201 created, 200 replaced. Errors (standard envelope): 400
+invalid_argument (path, headers, SHA-256 mismatch), 409 already_exists
+(If-None-Match), 411 (no Content-Length), 413 invalid_argument with
+`details.max_bytes` (above `shares.upload_max_bytes`; read the limit from
+`GET /api/v1/settings/cluster` values or the catalog default to refuse
+big files before sending), 422 failed_precondition (no member can write:
+the message lists each member's reason — receive_only, paused, offline,
+old agent, folder not active; share paused; path excluded; read-only
+mount), 503 unavailable (member did not pick it up within 30 s, stream
+broke). Uploads are synchronous: the answer comes after the member
+fsynced and verified the file; show progress from the browser's upload
+progress. The file reaches the other members by normal replication (the
+Files tab shows it once members report it).
+
+`DELETE /api/v1/shares/{id}/files/{path...}` (`?member=` optional) →
+`eridian.share_file_delete/v1` `{ schema, share_id, path, member_node_id,
+size }`; 404 when that member has no such file, 422 for folders.
+
+Setting `shares.upload_max_bytes` (section `shares`, int bytes, default
+536870912, 1..4294967296) appears in the settings catalog; the rail puts
+the new section under "Other" until `settings/layout.ts` places it.
+Audit events: `share.file_uploaded`, `share.file_deleted` (subject the
+share; data path, node_id, size, sha256, replaced).
+
 ## Not covered
 
 Gap items 9, 10, 13–15, 18 (storage price, files served per zone, custom

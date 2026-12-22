@@ -219,6 +219,12 @@ func controllerSettingKeys() []SettingKey {
 			Type: SettingObjectList, Default: json.RawMessage(`[]`), MaxItems: 50, FileKey: "controller.mcp.clients", Reauth: true,
 			Fields: []SettingField{str("id", "Client ID", true, 64), str("name", "Name", true, 100),
 				list("redirect_uris", "Redirect URIs", true, 10, 2000)}}),
+
+		// ---- shares (contract v45) ----
+		ctl(SettingKey{Key: SettingShareUploadMaxBytes, Section: "shares", Title: "Largest file upload",
+			Help: "Largest file (bytes) the API, console and MCP may upload into a share through the controller. The controller streams " +
+				"each upload to one writing member and keeps nothing; MCP uploads are capped at 8 MiB regardless.",
+			Type: SettingInt, Default: json.RawMessage(`536870912`), Min: i64(1), Max: i64(MaxShareUploadBytes)}),
 	}
 }
 

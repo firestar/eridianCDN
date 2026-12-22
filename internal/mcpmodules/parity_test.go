@@ -244,6 +244,10 @@ var mcpRoutes = map[string]string{
 	"GET /api/v1/shares/{id}/conflicts":             "eridian_share_conflicts",
 	"GET /api/v1/shares/{id}/versions":              "eridian_share_conflicts",
 	"GET /api/v1/shares/{id}/catchup":               "eridian_share_catchup",
+	// contract v45: MCP uploads small files (base64, 8 MiB); the route
+	// takes up to shares.upload_max_bytes.
+	"PUT /api/v1/shares/{id}/files/{path...}":    "eridian_share_file_upload",
+	"DELETE /api/v1/shares/{id}/files/{path...}": "eridian_share_file_delete",
 	// delivery (internal/publish, routing, tenancy)
 	"GET /api/v1/services":                        "eridian_delivery_services",
 	"GET /api/v1/services/{id}":                   "eridian_delivery_service",
