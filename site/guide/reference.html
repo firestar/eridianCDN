@@ -31,6 +31,9 @@
     <li><a href="#commands">Commands</a></li>
     <li><a href="#ports">Ports</a></li>
     <li><a href="#paths">Paths</a></li>
+    <li><a href="#settings">Settings</a></li>
+    <li><a href="#private-controller">Private controller and cloud</a></li>
+    <li><a href="#delivery-options">Zones, certificates and cache</a></li>
     <li><a href="#capacity">Capacity</a></li>
     <li><a href="#monitoring">Transfer monitoring</a></li>
     <li><a href="#replicas">Replica changes</a></li>
@@ -56,7 +59,8 @@
 <tr><td><code>eridian enroll --token-file F --name N [--force]</code></td><td>Enroll with an invitation (<code>ERIDIAN_ENROLL_TOKEN</code> also works). <code>--force</code> discards the old identity.</td></tr>
 <tr><td><code>eridian identity</code></td><td>Print this node's key fingerprint.</td></tr>
 <tr><td><code>eridian node status [--json]</code></td><td>Show enrollment, certificate and cluster state. Exits 0 when approved and ready.</td></tr>
-<tr><td><code>eridian backup create|verify|restore</code></td><td>Controller backup with the CA key encrypted.</td></tr>
+<tr><td><code>eridian backup create|verify|restore</code></td><td>Controller backup with the CA key and stored credentials encrypted.</td></tr>
+<tr><td><code>eridian settings reset [--json]</code></td><td>Emergency: return the controller's listen addresses to the configuration file. Stop the controller first.</td></tr>
 <tr><td><code>eridian upgrade check</code></td><td>Check whether this build can run on the existing data.</td></tr>
 <tr><td><code>eridian service install|uninstall|start|stop|status|run</code></td><td>Windows service management.</td></tr>
 <tr><td><code>eridian mcp stdio</code></td><td>Serve the AI assistant tools to a local client. See <a href="mcp.html">AI assistants</a>.</td></tr>
@@ -72,7 +76,7 @@
 <tr><td>7404</td><td><code>controller.node_listen</code></td><td>LAN nodes that dial the controller, over mutual TLS. Optional: a private controller needs no inbound port.</td></tr>
 <tr><td>7405</td><td><code>control_listener.listen</code></td><td>The controller only: it dials cloud and other-site servers here (mutual TLS). Nothing dials the controller.</td></tr>
 <tr><td>7401</td><td><code>agent.listen</code></td><td>Other agents in the same share: peer transfers over mutual TLS.</td></tr>
-<tr><td>7402</td><td><code>lookup.listen</code></td><td>Clients: zone requests, answered with a 307 redirect.</td></tr>
+<tr><td>7402</td><td><code>lookup.listen</code></td><td>Clients: zone requests, answered with a 307 redirect. A server that is also an edge answers them on its edge ports too.</td></tr>
 <tr><td>7403</td><td><code>edge.listen</code></td><td>Clients: content over HTTP. Forward 80 here.</td></tr>
 <tr><td>your choice</td><td><code>edge.tls_listen</code>, <code>edge.quic_listen</code></td><td>Clients: HTTPS and HTTP/3. Forward 443 and set <code>edge.public_https_port</code>.</td></tr>
 </tbody></table></div>
@@ -88,6 +92,43 @@
 <li>Edge proxy cache: <code>&lt;data_dir&gt;/edge/cache</code>.</li>
 </ul>
 
+<h2 id="settings">Settings</h2>
+<ul>
+<li>Change settings in the console under <strong>Settings</strong>, through the API or with an <a href="mcp.html">AI assistant</a>. They apply without a restart. Earlier versions are kept, so you can go back.</li>
+<li>The configuration file is read into the settings <strong>once</strong>. After that, editing the file has no effect; the console marks file values that differ as <em>shadowed</em>. Only a few keys stay in the file, such as <code>roles</code>, <code>data_dir</code> and <code>controller_url</code>.</li>
+<li>Server settings can be set for all servers, for a group or for one server. The most specific one wins.</li>
+<li>Passwords and keys are stored encrypted on the controller and never shown again.</li>
+<li>A new listen address is tried first. If nobody confirms it in time, the old one comes back.</li>
+</ul>
+<p>If you are locked out after an address change, run this on the controller host:</p>
+<pre><code>sudo systemctl stop eridian
+sudo -u eridian eridian settings reset
+sudo systemctl start eridian</code></pre>
+<p class="small muted" data-src="internal/cli/settings.go|Listen addresses reset to the configuration file:" data-src-2="api/v1/listen.go|A change is applied as a trial">Source: <code>internal/cli/settings.go</code>, <code>api/v1/listen.go</code>, <code>api/v1/cluster_settings.go</code>.</p>
+
+<h2 id="private-controller">Private controller and cloud</h2>
+<ul>
+<li><strong>The controller can stay private.</strong> It only needs to connect out. Servers on its own network connect to it on port 7404. It connects to cloud servers and other sites itself, on their port 7405.</li>
+<li><strong>Add a server elsewhere:</strong> <strong>Servers → Add server</strong>, then choose that the server is elsewhere. The page prints the install command. Open port 7405 to the controller's outgoing address only.</li>
+<li><strong>Cloud servers:</strong> connect an AWS, Azure or Google Cloud account, choose region, size and image, and check the monthly cost and the firewall rules. The controller then creates the servers, installs Eridian and enrolls them. They cost money until you remove them.</li>
+<li>New servers wait for your approval. For cloud servers you can choose automatic approval. A server serves visitors only after you release it.</li>
+</ul>
+<p class="small muted" data-src="api/v1/reach.go|controller_dials: the controller connects to the node's control" data-src-2="internal/cloud/run.go|Delivery stays held.">Source: <code>api/v1/reach.go</code>, <code>internal/cloud/run.go</code>, <code>docs/operator-guide.md</code> §4a and §8.</p>
+
+<h2 id="delivery-options">Zones, certificates and cache</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Feature</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td>Site zone</td><td>One hostname for one site. If no local edge can serve, one fallback site can take over.</td></tr>
+<tr><td>Global zone</td><td>One hostname for all sites. Each visitor goes to the nearest site that has the file, located by IP address. If that site is down, the next nearest answers. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</td></tr>
+<tr><td>Managed DNS records</td><td>Eridian keeps a zone's A and AAAA records up to date at Cloudflare, Route 53, Azure DNS, Google Cloud DNS or an RFC 2136 server.</td></tr>
+<tr><td>Certificates, HTTP-01</td><td>The certificate authority checks port 80 on your edge. Works for exact names, not for wildcards or zone hostnames.</td></tr>
+<tr><td>Certificates, DNS-01</td><td>Eridian writes a DNS record instead. Needs no open port. Works for wildcards and zone hostnames.</td></tr>
+<tr><td>Cache sync</td><td>For proxy services: when one edge fetches a file from your origin, the other edges copy it from that edge.</td></tr>
+<tr><td>Cache to share</td><td>For proxy services: edges save fetched files into a share, which replicates them.</td></tr>
+<tr><td>File upload</td><td>Upload or delete files on a share's <strong>Files</strong> tab or through the API, up to 512 MiB per file by default. The controller passes the file to a member server and keeps no copy.</td></tr>
+</tbody></table></div>
+<p class="small muted" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>.</p>
 <h2 id="capacity">Capacity</h2>
 <div class="table-scroll"><table>
 <thead><tr><th>Setting</th><th>Default</th><th>Effect</th></tr></thead>
@@ -133,7 +174,7 @@
 <li>Scopes: <code>infrastructure</code> is the default; owners always have it. <code>customers</code> plus a customer list limits a user to those customers' services and domains; anything else answers 404.</li>
 <li><strong>Accounts → Team members</strong>: invite people (invitations last 7 days by default). Optional TOTP MFA comes with 10 recovery codes, set up under <strong>My account</strong>. An owner can reset a member's MFA. Sign-in is throttled after 5 failures. The last active owner cannot be demoted, disabled or deleted.</li>
 <li><strong>Accounts → Customers</strong>: customers own services and domain claims. Customer changes never affect replication.</li>
-<li>The console speaks plain HTTP. Use an SSH tunnel, or put it behind a TLS reverse proxy and set <code>controller.public_url</code> to the <code>https://</code> address so the session cookie is marked <code>Secure</code>.</li>
+<li>The console speaks plain HTTP. Use an SSH tunnel, or put it behind a TLS reverse proxy and set the public URL (<strong>Settings → Listen addresses</strong>) to the <code>https://</code> address so the session cookie is marked <code>Secure</code>.</li>
 </ul>
 <p class="small muted" data-src="docs/operator-guide.md|setup.manage">Source: <code>docs/operator-guide.md</code> §5, §7.</p>
 
@@ -179,6 +220,7 @@ sudo systemctl start eridian</code></pre>
 <tr><td>Lookup <code>503</code> <code>no edge holding this file is available</code></td><td>The file is known, but every holder is held, draining, unhealthy or excluded.</td><td>Release or repair an edge, or add a fallback site.</td></tr>
 <tr><td>Lookup <code>503</code> <code>lookup has no cluster snapshot yet</code> / <code>lookup is starting</code></td><td>The lookup is not yet approved, or has not reached the controller yet.</td><td>Approve the node and wait for <code>control stream connected</code>.</td></tr>
 <tr><td>Redirect goes to <code>http://&lt;edge&gt;.&lt;domain&gt;/…</code> with no port, and the connection fails</td><td>Redirects assume public ports 80 and 443.</td><td>Forward 80→<code>edge.listen</code> and 443→<code>edge.tls_listen</code>, and set <code>edge.public_https_port</code>.</td></tr>
+<tr><td>You changed <code>eridian.json</code> and nothing happened</td><td>File values are read into the settings once.</td><td>Change the value under <strong>Settings</strong>. See <a href="#settings">Settings</a>.</td></tr>
 <tr><td>Everyone is signed out after a restore</td><td>Restore revokes the sessions in the backup.</td><td>Sign in again.</td></tr>
 </tbody></table></div>
 <p class="small muted" data-src="internal/routing/lookup.go|no edge holding this file is available">Source: <code>internal/routing/lookup.go</code>, <code>internal/publish/edge.go</code>, <code>internal/auth/auth.go</code>.</p>
