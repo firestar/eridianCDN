@@ -173,7 +173,14 @@ func run[P, R any](ctx context.Context, m *module, c *mcpserver.Call, confirm st
 	if p.impact.Summary == nil {
 		out.Impact.Summary = []string{}
 	}
+	if p.direct && c.Mode == mcpserver.ModePreview {
+		return out, nil // asked to look only, although no confirmation is needed
+	}
 	if !p.direct {
+		if confirm == "" && c.Mode == mcpserver.ModeApply {
+			return Change[P, R]{}, confirmError("confirmation_required", "this change needs the user's approval: call "+tool+
+				" with mode preview (or without confirm), show the impact to the user and pass back the code it returns")
+		}
 		if confirm == "" {
 			cf, err := m.cf.issue(c, tool, p.bind)
 			if err != nil {

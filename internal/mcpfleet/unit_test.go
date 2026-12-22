@@ -112,3 +112,25 @@ func TestEditShareDisruption(t *testing.T) {
 		}
 	}
 }
+
+// TestNodeTotals: every figure of a bucket reaches the totals.
+func TestNodeTotals(t *testing.T) {
+	f := func(v float64) *float64 { return &v }
+	ps := []apiv1.NodePoint{
+		{Requests: 1, CacheBypass: 1, CacheSyncOut: 1, CacheSyncIn: 1, CacheSyncDropped: 1, PeerHits: 1, CacheShareWritten: 1, CacheShareHits: 1,
+			CacheShareDropped: 1, CacheShareEvicted: 1, LatencyP95Ms: f(90), CPURatio: f(0.5), MemRatio: f(0.25)},
+		{Missing: true},
+		{Requests: 1, CacheBypass: 2, CacheSyncOut: 2, CacheSyncIn: 2, CacheSyncDropped: 2, PeerHits: 2, CacheShareWritten: 2, CacheShareHits: 2,
+			CacheShareDropped: 2, CacheShareEvicted: 2, LatencyP95Ms: f(40), CPURatio: f(0.75)},
+	}
+	g := nodeTotals(ps)
+	for i, v := range []uint64{g.CacheBypass, g.CacheSyncOut, g.CacheSyncIn, g.CacheSyncDropped, g.PeerHits, g.CacheShareWritten, g.CacheShareHits,
+		g.CacheShareDropped, g.CacheShareEvicted} {
+		if v != 3 {
+			t.Errorf("figure %d = %d, want 3", i, v)
+		}
+	}
+	if *g.WorstP95Ms != 90 || *g.LastCPU != 0.75 || *g.LastMem != 0.25 || g.MissingBuckets != 1 {
+		t.Errorf("totals %+v", g)
+	}
+}

@@ -32,8 +32,8 @@ const (
 
 // Modes of write tools.
 const (
-	ModePreview = "preview"
-	ModeApply   = "apply"
+	ModePreview = mcpserver.ModePreview
+	ModeApply   = mcpserver.ModeApply
 )
 
 type grant struct {

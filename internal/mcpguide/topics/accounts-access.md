@@ -3,10 +3,30 @@ id: accounts-access
 title: Accounts, roles, scopes and MFA
 category: feature
 summary: Owner, operator and viewer roles, infrastructure versus customer scope, invitations, MFA and sign-in protection.
-keywords: user, account, login, sign in, owner, operator, viewer, permission, scope, customer, tenant, mfa, totp, recovery code, invitation, session, cookie, bootstrap token
+keywords: user, account, team, member, login, sign in, owner, operator, viewer, permission, share_content.read, credentials.secret_write, scope, customer, tenant, mfa, totp, recovery code, invitation, session, cookie, bootstrap token
 related: controller.public_url, controller.origin_credentials[].customers, workflow-first-install
 sources: docs/operator-guide.md, docs/architecture.md
 ---
+**Over MCP:** `eridian_identity` shows whose rights you act with, and
+`eridian_discover` which tools they allow. `eridian_team` (needs `team.read`)
+lists the people: role, status, scope, MFA, last activity, effective permissions
+and pending invitations. Inviting, changing or removing people, sign-in and MFA
+are managed only in the console, by a signed-in owner.
+
+**Permissions that are never a default** for an API credential or MCP client; the
+user must grant them:
+
+- `share_content.read`: read the contents of share files
+  (`eridian_share_file_read`). Listing files needs only `cluster.read`.
+- `credentials.secret_write`: store secrets and change the settings that ask for
+  a password in the console, including turning remote MCP off.
+
+**Customers** group services, domains and quotas:
+`eridian_customers` and `eridian_customer` (usage) to look,
+`eridian_customer_create`, `eridian_customer_update` and
+`eridian_customer_delete` to change, `eridian_customer_suspension` to stop or
+resume every service of one customer.
+
 **Roles:** `owner` (everything, including setup), `operator` (cluster,
 customers, services, audit; no team management), `viewer` (read only).
 

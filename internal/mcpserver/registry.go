@@ -81,6 +81,9 @@ type ToolSpec struct {
 	// controller decides whether the caller may pass secrets
 	// (credentials.secret_write).
 	SecretInputs []string
+	// FieldHelp adds advice to the error of a call whose top-level input
+	// property (key) does not match the schema.
+	FieldHelp map[string]string
 }
 
 // Handler is a typed tool implementation. Errors should be *apiv1.Error
@@ -96,7 +99,10 @@ type Call struct {
 	// credential is configured (only Anonymous tools run then).
 	Identity *apiv1.CredentialIdentity
 	// Audit identifies this call (request ID, tool, transport).
-	Audit   AuditContext
+	Audit AuditContext
+	// Mode is what a confirm-gated call asked for: ModePreview, ModeApply
+	// (also when it passed a code without a mode) or "" (see confirm.go).
+	Mode    string
 	session *Session
 }
 
@@ -110,6 +116,7 @@ type toolEntry struct {
 	spec     ToolSpec
 	tool     mcp.Tool
 	resolved *jsonschema.Resolved
+	confirm  confirmStyle
 	run      func(ctx context.Context, c *Call, args json.RawMessage) (any, error)
 }
 
@@ -230,7 +237,12 @@ func Register[In, Out any](r *Registry, spec ToolSpec, h Handler[In, Out]) {
 	}
 	if spec.Schema != nil {
 		spec.Schema(in)
+		// Schema may replace properties: the guard holds for the result.
+		if name := secretPropertyExcept(in, spec.SecretInputs); name != "" {
+			panic(fmt.Sprintf("mcpserver: tool %q input field %q looks like a secret; secrets come only from the server environment", spec.Name, name))
+		}
 	}
+	style := confirmAliases(in)
 	resolved, err := in.Resolve(nil)
 	if err != nil {
 		panic(fmt.Sprintf("mcpserver: tool %q input schema: %v", spec.Name, err))
@@ -249,7 +261,7 @@ func Register[In, Out any](r *Registry, spec ToolSpec, h Handler[In, Out]) {
 	}
 	t.Annotations = ann
 	t.Meta = mcp.Meta{MetaGroup: spec.Group, MetaPermissions: nonNil(spec.Permissions)}
-	e := &toolEntry{spec: spec, tool: t, resolved: resolved,
+	e := &toolEntry{spec: spec, tool: t, resolved: resolved, confirm: style,
 		run: func(ctx context.Context, c *Call, args json.RawMessage) (any, error) {
 			var v In
 			if len(args) > 0 && string(args) != "null" {
@@ -336,7 +348,7 @@ func (r *Registry) AddResource(spec ResourceSpec) {
 // require: those an API credential can be granted (docs/api-credentials.md).
 // team.manage and setup.manage are never grantable, so no tool needs them.
 var KnownPermissions = []string{"audit.read", "team.read", "cluster.read", "cluster.edit",
-	"customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write"}
+	"customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write", "share_content.read"}
 
 // ToolInfo describes a registered tool for discovery.
 type ToolInfo struct {

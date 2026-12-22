@@ -200,7 +200,8 @@ func controllerSettingKeys() []SettingKey {
 			Help: "Serve /mcp and the OAuth authorization server at the controller's https address (the public URL setting; a name on your own " +
 				"network is fine). AI clients that can reach that address use it, typically on the LAN; agents on a machine with the eridian " +
 				"binary can use `eridian mcp` over stdio instead. Nothing has to be public: an AI app hosted elsewhere only connects if you " +
-				"choose to expose the address to it. Turning it off ends every MCP session, so it needs your password and cannot be done by an MCP client.",
+				"choose to expose the address to it. Turning it off ends every MCP session. Changing it needs your password, or an API credential " +
+				"or MCP client granted credentials.secret_write.",
 			Type: SettingBool, Default: json.RawMessage(`false`), FileKey: "controller.mcp.enabled", Reauth: true}),
 		ctl(SettingKey{Key: "mcp.allowed_origins", Section: "mcp", Title: "Allowed browser origins",
 			Help: "Extra origins (https://host[:port]) that may call /mcp and the token endpoint; the public URL's origin is always allowed.",

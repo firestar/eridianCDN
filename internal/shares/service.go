@@ -39,6 +39,9 @@ type Options struct {
 	// FileOps runs share file uploads and deletes on members (contract
 	// v45, control.Service). nil: the file routes answer unavailable.
 	FileOps FileOps
+	// FileReads lists and reads files on members (contract v46,
+	// control.Service). nil: those routes answer unavailable.
+	FileReads FileReads
 	// UploadLimit is the live cluster setting shares.upload_max_bytes
 	// (nil or <= 0: apiv1.DefaultShareUploadMaxBytes).
 	UploadLimit func() int64
@@ -51,6 +54,10 @@ type Service struct {
 	src  auth.StoreSource
 	opts Options
 	log  *slog.Logger
+	// Running share file lists and downloads, and the member pages lists
+	// hold (maxListAnswers); see readlimit.go.
+	lists, downloads *slots
+	listAnswers      chan struct{}
 }
 
 // New returns a Service over src.
@@ -58,7 +65,8 @@ func New(src auth.StoreSource, opts Options) *Service {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{src: src, opts: opts, log: opts.Logger}
+	return &Service{src: src, opts: opts, log: opts.Logger, lists: newSlots("file lists", maxLists, maxUserLists),
+		downloads: newSlots("downloads", maxDownloads, maxUserDownloads), listAnswers: make(chan struct{}, maxListAnswers)}
 }
 
 func (s *Service) store() (*store.Store, error) {

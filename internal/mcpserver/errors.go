@@ -99,6 +99,8 @@ func hintFor(e ErrorInfo) string {
 		return "The credential or its owner is not allowed to do this. Call eridian_identity to see the effective permissions."
 	case apiv1.CodeNotFound:
 		return "Nothing with that ID is visible to this credential: check the ID, or the owner's customer scope."
+	case apiv1.CodeAlreadyExists:
+		return "Something with that name, path or ID already exists. Do not repeat the call unchanged: read the existing one (message and details name it) and change that, or choose another name or path."
 	case apiv1.CodeInvalidArgument:
 		return "Fix the argument named in field and call again."
 	case apiv1.CodeRevisionMismatch, apiv1.CodeConflict:

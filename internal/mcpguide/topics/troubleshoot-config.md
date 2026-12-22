@@ -7,8 +7,16 @@ keywords: error, invalid, validate, exit code 3, unknown field, configuration pr
 related: config-file, config-precedence, ports, log.level
 sources: internal/config/config.go, internal/cli/cli.go, docs/architecture.md
 ---
-Run `eridian config validate --config <file> [--role ...]` (add `--json` for
-machine-readable output). Exit codes: 0 valid, 2 bad command line, 3 invalid
+**You changed the file and nothing happened?** Most keys are imported once and
+then managed as settings. `eridian_settings_get` shows the value in effect and
+ignored file values; change it with `eridian_settings_set`. See
+`config-precedence`.
+
+**You cannot reach the console after an address change?** See `listen-recovery`.
+
+**The file does not load.** `eridian_config_check` checks a document over MCP.
+On the host:
+On the host, run `eridian config validate --config <file> [--role ...]` (add `--json` for
 or unreadable configuration. Every problem is listed with its field path:
 
 ```
@@ -36,6 +44,7 @@ Common messages:
   controller runs in the same process`; `must use https`.
 - `duration must be a string such as "30s"` — durations are strings.
 
-After fixing, restart the service; the file is read only at start. Raise
-`log.level` to `debug` for more detail at runtime (logs go to stderr /
-journald: `journalctl -u eridian`).
+After fixing, restart the service; the file is read only at start. For more
+detail set `log.level` to `debug` for that server (`eridian_settings_set`,
+`document: "server"`); it applies at once. Logs go to stderr / journald:
+`journalctl -u eridian`.

@@ -12,20 +12,25 @@ Where each workflow lives in the console (`web/`, embedded from
 | Trace a URL for a service | Service row "Trace" / service page "Trace request" → `/zones?zone=…#test` |
 | Zone routing for a service | "Zone routing" on the service page → `/zones?service=…#zones` (one row per site) |
 | Cache purge | Service row "Purge" / service page "Purge cache" (dialog), also `/delivery#origins` (proxy services; share services are not cached) |
+| Cache sync between edges, cached files saved to a share | Service editor (proxy services): cache settings, "Save cached files to a share"; service page "Cache sync" and share-cache figures; `/delivery#origins`; MCP `eridian_delivery_draft_save` (`cache.sync`, `cache.share`) |
 | Jump to a service from servers, shares or audit | `/delivery?service=…#services` opens the service page |
 | Test a URL | `/zones#test` (`/delivery#test` redirects) |
 | Zone routing (lookups, strategy, fallback) | `/zones#zones`, searchable service filter, Edit dialog with review (`/delivery#zones` redirects) |
+| Global zones (nearest site), IP geolocation database | `/zones#zones` zone editor "Scope"; geolocation status with refresh on the zones page; `/zones#test` test as a client at an address or location; Settings › IP geolocation; `GET /api/v1/geoip`, `POST /api/v1/geoip/refresh`; MCP `eridian_zone_save` (`scope`), `eridian_geoip`, `eridian_geoip_refresh` |
+| Zone DNS records managed by Eridian | `/zones` DNS column and DNS records view (status, Sync now, Take over), "DNS records" in the zone editor; `/api/v1/zones/{id}/dns[/sync,/adopt]`; MCP `eridian_zone_dns`, `eridian_zone_dns_change` |
 | File placement | `/zones#placement` shows one share's placement inline (`?share=…`), "Open share" → `/shares/{id}#placement` |
 | Failure simulation (edge_offline, site_unavailable, lookup_offline) | Route test scenarios, labelled test-only |
 | Cloud provisioning, cloud accounts | `/provisioning`, `/accounts#cloud` |
-| Cloud account setup guide (CS1–CS4): required permissions, copyable IAM policy / Azure role JSON / GCP role YAML and CLI scripts, controller readiness | `/accounts#cloud` "Add cloud account" → Prepare access (lists equal the adapters' `RequiredPermissions`, drift-checked by `internal/cloud` `TestGuidePermissionsFixture` + `web/src/cloud/guides/*.test.ts`); MCP: none (credentials never pass through MCP) |
+| Cloud account setup guide (CS1–CS4): required permissions, copyable IAM policy / Azure role JSON / GCP role YAML and CLI scripts, controller readiness | `/accounts#cloud` "Add cloud account" → Prepare access (lists equal the adapters' `RequiredPermissions`, drift-checked by `internal/cloud` `TestGuidePermissionsFixture` + `web/src/cloud/guides/*.test.ts`); MCP: `eridian_cloud_account_connect` with a credential stored by `eridian_credential_change`; the setup guide itself is console only |
 | Credential test: missing permissions (with fix links), unverified permissions (v30), connect-failure recovery | Add cloud account → Name, test and save; account row "Check access"; MCP `eridian_cloud_account_action` `check` (result carries `missing`, `unverified`, `help`) |
-| Provisioning readiness (controller egress address, installer, packages, managed firewall; nothing inbound to controll))) | `/provisioning` banner, Add cloud account → Prepare access "This controller"; `GET /api/v1/cloud-providers` `readiness`; MCP `eridian_cloud_accounts` `readiness` |
+| Provisioning readiness (controller egress address, installer, packages, managed firewall; nothing inbound to the controller) | `/provisioning` banner, Add cloud account → Prepare access "This controller"; `GET /api/v1/cloud-providers` `readiness`; MCP `eridian_cloud_accounts` `readiness` |
 | Catalog v2 (regions, filtered sizes/images, background prices), allow-lists, cloud settings (CS6) | `/provisioning` request form pickers; account row "Settings"; `/accounts#cloud` "Cloud settings"; MCP `eridian_cloud_catalog`, `eridian_cloud_account_settings`, `eridian_cloud_settings` |
 | Servers inventory, filters, pagination, bulk actions, revoke, enrollment both directions | `/servers#inventory`, `#enrollment`, `#sites` |
 | Server peer links | Server detail "Peer links" → `/network?node=…#links` |
 | Server and group settings (per-transfer cap, report interval, scan interval) | Server detail "Agent settings" panel; Sites and groups → "Agent defaults"; `/api/v1/{groups,nodes}/{id}/agent-settings`. The defaults group is selectable because servers can be in several groups |
 | Shares: list, create, pause, policy, versions/conflicts, assign servers, per-member path | `/shares`, `/shares/{id}` tabs |
+| Upload and delete files in a share | `/shares/{id}#files` (button or drag and drop, progress, cancel; replacing asks first); Settings › Shares sets the largest upload; `PUT`/`DELETE /api/v1/shares/{id}/files/{path}`; MCP `eridian_share_file_upload` (at most 8 MiB), `eridian_share_file_delete` |
+| List every file of a share, download one (v46) | No console view yet; `GET /api/v1/shares/{id}/file-list`, `GET /api/v1/shares/{id}/files/{path}` (needs `share_content.read`); MCP `eridian_share_file_list`, `eridian_share_file_read` (at most 1 MiB) |
 | Share published paths | Share detail "Published paths" panel + audit history |
 | Bulk edit member folders | `/shares/{id}#members`: select members → "Change folders" (per-OS template with `{server}`/`{site}`, preview, one If-Match PUT per member, failures listed and kept selected) |
 | Share network filter | Share detail "Network links" → `/network?share=…#links` (links between two members; `GET /api/v1/telemetry/links?share=`) |
@@ -34,7 +39,7 @@ Where each workflow lives in the console (`web/`, embedded from
 | Transport settings | `/protocols` with validation and rollback |
 | Rollout retry/rollback, audit | `/operations#jobs`, `#audit` |
 | Automation rules, pause, approvals | `/automation` |
-| Customers, team, my account | `/accounts`, `/me` |
+| Customers, team, my account | `/accounts`, `/me`; MCP: customer tools, `eridian_team` (read only; changing the team stays in the console) |
 | Traffic replay: compare strategies, burst replay, drain edges (PG1) | `/zones#test` "Traffic replay" below the URL tester; `POST /api/v1/zones/{id}/route-preview` (dry, no balancing state moves) |
 | Combined outages and failure matrix (PG2) | `/zones#resilience` (site/edge/lookup toggles, "Send request", failure matrix of dry traces); route test scenario `combined` |
 | File versions across servers, rule explanations, in-place conflict resolution (PG3) | `/shares/{id}#files` (vectors per server, compare), `#conflicts` "Why?" + Keep winner/copy/both, `#versions` "Why … was retained"; `GET /api/v1/shares/{id}/files` |

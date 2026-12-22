@@ -27,11 +27,11 @@ func TestColocatedSendsZoneHostsToLookup(t *testing.T) {
 	}
 
 	var none *Colocated
-	if w := get(none.Wrap(edge), "eu.cdn.example.com"); w.Code != http.StatusTeapot {
+	if w := get(none.Wrap(apiv1.ListenerHTTP, edge), "eu.cdn.example.com"); w.Code != http.StatusTeapot {
 		t.Fatalf("nil colocated: %d", w.Code)
 	}
 	c := &Colocated{}
-	h := c.Wrap(edge)
+	h := c.Wrap(apiv1.ListenerHTTP, edge)
 	if w := get(h, "eu.cdn.example.com"); w.Code != http.StatusTeapot {
 		t.Fatalf("before Set: %d", w.Code)
 	}

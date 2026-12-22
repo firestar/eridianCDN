@@ -74,7 +74,7 @@ type fixture struct {
 	clk    *clock
 	reg    *mcpserver.Registry
 	reps   *reportOverlay
-	fops   *mcpFileOps // contract v45: members that take uploads
+	fops   *mcpFileOps // contracts v45, v46: members that take uploads and show files
 
 	mu    sync.Mutex
 	links []apiv1.LinkHealth
@@ -102,7 +102,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.reps = &reportOverlay{Service: ctl, reps: map[string]map[string]apiv1.ShareReport{}, conn: map[string]apiv1.Connectivity{}}
 	f.fops = &mcpFileOps{}
-	sh := shares.New(auth.Static(st), shares.Options{Reports: f.reps, FileOps: f.fops})
+	sh := shares.New(auth.Static(st), shares.Options{Reports: f.reps, FileOps: f.fops, FileReads: f.fops})
 	fl := fleet.New(auth.Static(st), ctl, f.en, sh, fleet.Options{})
 	// ?share= on link lists: the share's member nodes (as the controller wires it).
 	tel := telemetry.New(telemetry.Options{Path: filepath.Join(dir, telemetry.FileName),
@@ -155,7 +155,7 @@ func newFixture(t *testing.T) *fixture {
 	// Card PD1: reach records and controller-dialed enrollments (no dialer:
 	// enrollments stay dialing).
 	reach.New(auth.Static(st), reach.Options{Enroll: f.en, Control: ctl, Changed: ctl.Notify}).Routes(api, a)
-	certs.New(auth.Static(st), certs.Options{}).Routes(api, a)
+	certs.New(auth.Static(st), certs.Options{Key: func() ([]byte, error) { return make([]byte, 32), nil }}).Routes(api, a)
 	remote.New(auth.Static(st), f.en, &config.RemoteEnroll{Targets: []config.RemoteTarget{{Name: "edge-pre-1", Transport: apiv1.RemoteAgent,
 		Address: "127.0.0.1:9", HostKey: "SHA256:" + strings.Repeat("A", 43)}}}, remote.Options{Poll: time.Hour}).Routes(api, a)
 	sec := secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(dir, "controller", secrets.DirName), Reauth: reauth})
@@ -386,9 +386,11 @@ type change[I, R any] = mcpfleet.ChangeResult[I, R]
 // callable; eridian_discover explains the missing permission.
 func TestDiscoveryFollowsGrants(t *testing.T) {
 	f := newFixture(t)
-	reader := f.connect(f.issue("reader", "cluster.read", "service.read", "audit.read").Token)
-	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit", "audit.read").Token)
+	reader := f.connect(f.issue("reader", "cluster.read", "service.read", "audit.read", "team.read").Token)
+	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit", "audit.read", "team.read", "share_content.read").Token)
 
+	// Contents need their own permission, which a reader does not have.
+	contents := []string{"eridian_share_file_read"}
 	writes := []string{"eridian_share_update", "eridian_share_pause", "eridian_share_member", "eridian_alert_acknowledge",
 		"eridian_automation_rule_change", "eridian_automation_approval_change", "eridian_config_retry_reachable",
 		"eridian_job_control", "eridian_fleet_action", "eridian_settings_set", "eridian_settings_rollback",
@@ -401,7 +403,7 @@ func TestDiscoveryFollowsGrants(t *testing.T) {
 		"eridian_share_file_upload", "eridian_share_file_delete"}
 	rn, en := toolNames(t, reader), toolNames(t, editor)
 	for _, name := range mcpfleet.ToolNames {
-		write := slices.Contains(writes, name)
+		write := slices.Contains(writes, name) || slices.Contains(contents, name)
 		if slices.Contains(rn, name) == write {
 			t.Errorf("reader lists %s = %v, want %v", name, !write, write)
 		}
@@ -414,7 +416,7 @@ func TestDiscoveryFollowsGrants(t *testing.T) {
 		t.Error("hidden write tool was callable")
 	}
 	d := call[mcpserver.DiscoverOutput](t, reader, "eridian_discover", map[string]any{"group": "fleet", "limit": 200})
-	if d.Total != len(mcpfleet.ToolNames) || d.Available != len(mcpfleet.ToolNames)-len(writes) {
+	if d.Total != len(mcpfleet.ToolNames) || d.Available != len(mcpfleet.ToolNames)-len(writes)-len(contents) {
 		t.Fatalf("discover total %d available %d", d.Total, d.Available)
 	}
 	for _, it := range d.Items {

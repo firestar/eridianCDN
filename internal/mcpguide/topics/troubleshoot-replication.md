@@ -7,9 +7,18 @@ keywords: not syncing, replication stuck, transfer degraded, disk full, min_free
 related: shares-replication, agent.listen, agent.advertise, agent.transfer.min_free_bytes, transport.poll_interval_seconds, agent_settings.transfer_cap_mib_per_second, storage-layout
 sources: internal/transfer/replicator.go, docs/architecture.md, docs/operator-guide.md
 ---
-Start from the server's health in the console: the agent's `transfer` check
-turns degraded while a share's last transfer failed within the past 5
-minutes, with the reason per share.
+1. `eridian_share_get`: is every member `active`? If not, it says why.
+2. `eridian_share_catchup`: how far each member is behind. For one server in all
+   its shares: `eridian_node_catchup`.
+3. `eridian_transfer_list` with `state: "failing"`: links between servers that
+   fail, with the last error. `eridian_telemetry` with `scope: "link"` shows the
+   history of one link; `range: "15m"` is the most recent.
+4. `eridian_share_files` with `state: "behind"`: files that some members still
+   lack. With a `path`: which members hold which version.
+5. `eridian_link_policies`: is this link off or limited?
+
+In the console, a server's `transfer` check turns degraded while a share's last
+transfer failed within the past 5 minutes, with the reason per share.
 
 - **Disk full** — downloads keep `agent.transfer.min_free_bytes` (default
   256 MiB) free on the share's volume. Free space or lower the threshold.

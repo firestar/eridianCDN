@@ -85,9 +85,17 @@ func (f *fakeSnap) Snapshot() (apiv1.ClusterSnapshot, bool) {
 	return f.s, f.s.Revision > 0
 }
 
+// update changes the snapshot. Like a real one it is replaced, not edited:
+// fn gets copies of the lists a running lookup or edge may be reading.
 func (f *fakeSnap) update(fn func(s *apiv1.ClusterSnapshot)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.s.Services = append([]apiv1.NodeService(nil), f.s.Services...)
+	f.s.Routes = append([]apiv1.NodeRoute(nil), f.s.Routes...)
+	for i := range f.s.Routes {
+		r := &f.s.Routes[i]
+		r.Edges = append(r.Edges[:0:0], r.Edges...)
+	}
 	fn(&f.s)
 	f.s.Revision++
 	f.s.GeneratedAt = time.Now()

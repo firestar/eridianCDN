@@ -61,15 +61,43 @@ func (p *PlacementEdit) policy() *apiv1.SharePlacement {
 	return &apiv1.SharePlacement{Copies: p.Copies, SiteIDs: p.SiteIDs, GroupIDs: p.GroupIDs}
 }
 
+// ShareListOutput is a page of shares with their live figures.
+type ShareListOutput struct {
+	Items      []apiv1.Share `json:"items"`
+	NextCursor string        `json:"next_cursor,omitempty"`
+	HasMore    bool          `json:"has_more"`
+	// Stats are the listed shares' figures by share ID.
+	Stats map[string]apiv1.ShareStat `json:"stats" jsonschema:"by share ID: transfer_bps (bytes/s received by members, last five minutes; absent: unknown), open conflicts, stalled_members (pending work but nothing received for five minutes)"`
+	// Fleet-wide totals over every share, not only this page.
+	Conflicts           *int `json:"conflicts,omitempty" jsonschema:"open conflicts over every share"`
+	SharesWithConflicts *int `json:"shares_with_conflicts,omitempty" jsonschema:"shares with an open conflict, of every share"`
+	StalledTransfers    *int `json:"stalled_transfers,omitempty" jsonschema:"stalled members over every share"`
+}
+
+func shareList(ctx context.Context, c *mcpserver.Call, in ShareListInput) (ShareListOutput, error) {
+	q := url.Values{}
+	if err := pageQuery(q, "after", in.Cursor, in.Limit); err != nil {
+		return ShareListOutput{}, err
+	}
+	var p apiv1.SharePage
+	if err := get(ctx, c, "/api/v1/shares", q, &p); err != nil {
+		return ShareListOutput{}, err
+	}
+	if p.Stats == nil {
+		p.Stats = map[string]apiv1.ShareStat{}
+	}
+	return ShareListOutput{Items: nonNilSlice(p.Items), NextCursor: p.NextCursor, HasMore: p.NextCursor != "", Stats: p.Stats,
+		Conflicts: p.Conflicts, SharesWithConflicts: p.SharesWithConflicts, StalledTransfers: p.StalledTransfers}, nil
+}
+
 func (m *module) shares(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_share_list", Title: "List shares", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "List replicated folders (shares) with their sync policy (schedule, bandwidth, retention, exclusions, placement), " +
-			"pause state and revision. Shares only replicate; publishing is separate. Paginated.",
+			"pause state and revision, each share's live transfer rate, open conflicts and stalled members (stats), and fleet totals of " +
+			"conflicts and stalled transfers. Shares only replicate; publishing is separate. Paginated.",
 		Schema: mcpserver.PageSchema,
-	}, func(ctx context.Context, c *mcpserver.Call, in ShareListInput) (mcpserver.Page[apiv1.Share], error) {
-		return mcpserver.ListControllerPage[apiv1.Share](ctx, c.Controller, "/api/v1/shares", nil, in.Cursor, in.Limit)
-	})
+	}, shareList)
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_share_get", Title: "Show a share", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "Show one share and a page of its memberships: node, role, node-local folder, pause, revision and the state the node reported " +
@@ -92,8 +120,8 @@ func (m *module) shares(r *mcpserver.Registry) {
 	}, placementTool)
 
 	mcpserver.Register(r, mcpserver.ToolSpec{
-		Name: "eridian_share_update", Title: "Edit a share's policy", Group: mcpserver.GroupFleet, Permissions: writePerms, Idempotent: true,
-		Description: "Change selected parts of a share's sync policy, leaving everything else as it is: description, schedule, bandwidth limits, " +
+		Name: "eridian_share_update", Title: "Edit a share", Group: mcpserver.GroupFleet, Permissions: writePerms, Idempotent: true,
+		Description: "Change selected parts of a share, leaving everything else as it is: name, description, schedule, bandwidth limits, " +
 			"retention, exclusions (add/remove patterns) and replica placement. Preview first (default): shows the before/after of each changed field, " +
 			"a placement dry run when placement changes, and whether it is disruptive (tighter schedule, lower bandwidth, shorter retention, new exclusions, placement).",
 		Schema: func(in *jsonschema.Schema) {
@@ -101,6 +129,7 @@ func (m *module) shares(r *mcpserver.Registry) {
 			placementSchema(in.Properties["placement"])
 			enum(in.Properties["schedule"], "mode", "continuous", "manual", "windows")
 			maxLen(in, 64, "share_id")
+			maxLen(in, 128, "name")
 			maxLen(in, 1024, "description")
 		},
 	}, m.shareUpdate)
@@ -211,6 +240,7 @@ type ShareUpdateInput struct {
 	ShareID string `json:"share_id"`
 	// Revision is required for apply without a confirmation.
 	Revision         uint64               `json:"revision,omitempty" jsonschema:"share revision the edit is based on (from eridian_share_get)"`
+	Name             *string              `json:"name,omitempty" jsonschema:"new display name, unique among shares; folders and published services are not affected"`
 	Description      *string              `json:"description,omitempty"`
 	Schedule         *apiv1.ShareSchedule `json:"schedule,omitempty" jsonschema:"replaces the schedule: continuous, manual, or windows (UTC HH:MM ranges)"`
 	Bandwidth        *BandwidthEdit       `json:"bandwidth,omitempty"`
@@ -264,6 +294,7 @@ type ShareImpact struct {
 // confirmation and revision).
 type shareUpdateKey struct {
 	ShareID          string
+	Name             *string
 	Description      *string
 	Schedule         *apiv1.ShareSchedule
 	Bandwidth        *BandwidthEdit
@@ -388,7 +419,7 @@ func (m *module) shareUpdate(ctx context.Context, c *mcpserver.Call, in ShareUpd
 	if err := checkID(in.ShareID, apiv1.PrefixShare, "share_id"); err != nil {
 		return R{}, err
 	}
-	key := shareUpdateKey{in.ShareID, in.Description, in.Schedule, in.Bandwidth, in.Retention, in.AddExclusions, in.RemoveExclusions, in.Placement, in.FullReplication}
+	key := shareUpdateKey{in.ShareID, in.Name, in.Description, in.Schedule, in.Bandwidth, in.Retention, in.AddExclusions, in.RemoveExclusions, in.Placement, in.FullReplication}
 	var g *grant
 	if mode == ModeApply && in.Confirmation != "" {
 		if g, err = m.conf.redeem(c, tool, in.Confirmation, key); err != nil {
@@ -406,6 +437,15 @@ func (m *module) shareUpdate(ctx context.Context, c *mcpserver.Call, in ShareUpd
 	}
 	desc, pol, changes, why, err := editShare(sh, in)
 	if err != nil {
+		return R{}, err
+	}
+	name := sh.Name
+	if in.Name != nil && *in.Name != name {
+		changes = append([]FieldChange{{Field: "name", Before: name, After: *in.Name}}, changes...)
+		name = *in.Name
+	}
+	req := apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: name, Description: desc, Policy: &pol}
+	if err := req.Validate(); err != nil {
 		return R{}, err
 	}
 	out := R{Mode: mode, Disruptive: len(why) > 0, DisruptiveReasons: why, RequiresConfirmation: len(why) > 0,
@@ -446,7 +486,6 @@ func (m *module) shareUpdate(ctx context.Context, c *mcpserver.Call, in ShareUpd
 		return R{}, errNeedConfirmation(why)
 	}
 	var res apiv1.Share
-	req := apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: sh.Name, Description: desc, Policy: &pol}
 	if err := send(ctx, c, http.MethodPut, base, rev, req, &res); err != nil {
 		return R{}, err
 	}

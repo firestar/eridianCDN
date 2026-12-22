@@ -172,7 +172,8 @@ func (m *module) settings(r *mcpserver.Registry) {
 		Description: "Change a settings document (cluster, node_defaults, group, server, transport, ops). Values merge into the current values " +
 			"(null resets a key). Preview first (default): nothing changes; show the diff to the user, then apply with the confirmation. " +
 			"The write is conditional on the previewed revision, so a concurrent change is refused (revision_mismatch). Trust and secret keys " +
-			"(those needing a password) are refused for MCP clients: change them in the console.",
+			"(reauth in the key catalog of eridian_settings_get) need a credential granted " + PermSecretWrite + "; without it they are " +
+			"refused with reason reauth_required.",
 		Schema: func(in *jsonschema.Schema) { docSchema(in); modeSchema(in); maxLen(in, 256, "note") },
 	}, m.settingsSet)
 	mcpserver.Register(r, mcpserver.ToolSpec{

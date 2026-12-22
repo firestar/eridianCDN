@@ -2,6 +2,7 @@ package mcpguide
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	apiv1 "eridian/api/v1"
@@ -201,7 +202,7 @@ const (
 // configKeys is the catalog. Order: file keys in document order, then
 // cluster, group/server, environment, installer and flag settings.
 func configKeys() []ConfigKey {
-	return append([]ConfigKey{
+	return withLiveSettings(append([]ConfigKey{
 		// --- top level ---
 		{Key: "schema", Scope: ScopeFile, Type: "string", Summary: "Configuration format identifier.",
 			Values: `exactly "eridian.config/v1"`, Required: "always", Apply: ApplyRestart,
@@ -324,11 +325,9 @@ func configKeys() []ConfigKey {
 		// proxy origins on the controller
 		{Key: "controller.allow_origin_networks", Scope: ScopeFile, Type: "list", Summary: "Non-public networks proxy service endpoints may name by IP literal.",
 			Values: "CIDR prefixes", DefaultNote: "None: only public addresses.", Roles: roleController, Apply: ApplyRestart,
-			Precedence:   "Seed only: imported once into the cluster setting settings.origins.allow_networks on the first controller start after upgrade; afterwards the console/API value wins and this value is kept for downgrade.",
-			OverriddenBy: []string{"settings.origins.allow_networks"},
 			Interactions: "Edges enforce their own edge.allow_origin_networks when they connect; both must allow a private origin.",
 			Example:      `["10.20.0.0/16"]`, Related: []string{"edge.allow_origin_networks", "proxy-origins", "settings.origins.allow_networks"}, Sources: []string{srcConfig}},
-		{Key: "controller.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Binds proxy object-storage credential_ref names (the edges' edge.origin_credentials) to the customers whose services may use them. Names only; key files stay on the edges.",
+		{Key: "controller.origin_credentials", Scope: ScopeFile, Type: "list", Summary: "Binds proxy object-storage credential_ref names to the customers whose services may use them. Names only, never keys.",
 			DefaultNote: "Unlisted names, or names with no customers, are operator credentials usable only by unowned services.",
 			Roles:       roleController, Apply: ApplyRestart, Related: []string{"edge.origin_credentials", "proxy-origins"}, Sources: []string{srcConfig}},
 		{Key: "controller.origin_credentials[].name", Scope: ScopeFile, Type: "string", Summary: "credential_ref name.",
@@ -366,7 +365,7 @@ func configKeys() []ConfigKey {
 			Values: "64 lowercase hex characters", Required: "always", Roles: roleController, Apply: ApplyRestart, Sources: []string{srcCloud}},
 
 		// ACME
-		{Key: "controller.acme", Scope: ScopeFile, Type: "object", Summary: "Managed certificates: the controller orders certificates with HTTP-01 validation answered by the edges on their HTTP listeners.",
+		{Key: "controller.acme", Scope: ScopeFile, Type: "object", Summary: "Managed certificates: the controller orders them from an ACME CA. HTTP-01 is answered by the edges on their HTTP listeners, DNS-01 through a DNS provider.",
 			Roles: roleController, Apply: ApplyRestart, Related: []string{"certificates"}, Sources: []string{srcTLS, srcGuide}},
 		{Key: "controller.acme.directory_url", Scope: ScopeFile, Type: "url", Summary: "The CA's ACME directory.",
 			Values: "https URL without query or fragment (http only on loopback for local test CAs)", Required: "when controller.acme is set",
@@ -464,7 +463,7 @@ func configKeys() []ConfigKey {
 			Sources: []string{srcConfig}},
 		{Key: "agent.transfer.concurrency", Scope: ScopeFile, Type: "integer", Summary: "Files downloaded at once.",
 			Values: "1-64 (0 = default)", Default: "4", Roles: roleAgent,
-			Precedence:   "Once the cluster transport settings have been saved, transport.concurrency (delivered in the cluster snapshot) replaces this value on every approved node; this value applies only while no cluster settings are delivered or the delivered copy is invalid.",
+			Precedence:   "The server setting also wins over transport.concurrency. While no record sets it, a saved transport.concurrency replaces this value on every approved node.",
 			OverriddenBy: []string{"transport.concurrency"}, Apply: ApplyRestart,
 			Related: []string{"transport-settings"}, Sources: []string{srcConfig, srcReplicator}},
 		{Key: "agent.transfer.min_free_bytes", Scope: ScopeFile, Type: "integer", Summary: "Disk space a download must leave free on the share's volume.",
@@ -497,7 +496,7 @@ func configKeys() []ConfigKey {
 		{Key: "edge.listen", Scope: ScopeFile, Type: "host:port", Summary: "Plain HTTP content listener (services bound to the http listener; ACME HTTP-01 answers).",
 			Values: listenValues, Required: "unless edge.tls_listen is set", Roles: roleEdge, Apply: ApplyRestart,
 			DefaultNote:  "No built-in value. config example writes :7403.",
-			Interactions: "Managed certificates need public port 80 forwarded here.",
+			Interactions: "HTTP-01 certificates need public port 80 forwarded here (DNS-01 needs no port). On a server that also has the lookup role, this listener answers the lookup's zone hostnames too.",
 			Example:      `"0.0.0.0:7403"`, Related: []string{"ports", "certificates"}, Sources: []string{srcConfig, srcExample, srcGuide}},
 		{Key: "edge.tls_listen", Scope: ScopeFile, Type: "host:port", Summary: "HTTPS content listener; the certificate whose DNS names cover the SNI name is used (local files or controller-delivered).",
 			Values: listenValues, Required: "when edge.certificates or edge.quic_listen is set", Roles: roleEdge, Apply: ApplyRestart,
@@ -557,7 +556,7 @@ func configKeys() []ConfigKey {
 
 		// --- cluster transport settings ---
 		transportKey("concurrency", "File transfers one node runs at once.", "1-64", "4", "",
-			"Replaces agent.transfer.concurrency on every approved node once saved. Warning above 16 (can saturate small links and disks).",
+			"Applies to every approved node whose server setting agent.transfer.concurrency is unset; that setting wins. Warning above 16 (can saturate small links and disks).",
 			"Takes effect at once."),
 		transportKey("poll_interval_seconds", "How often a receiver checks each sending peer's inventory (jittered).", "2-3600", "10", "seconds",
 			"Warning above 300 (receivers learn of changes late) and when idle_timeout_seconds is below it.",
@@ -620,7 +619,7 @@ func configKeys() []ConfigKey {
 		{Key: "agent_settings.defaults_group_id", Scope: ScopeGroupNode, Type: "string", Summary: "Server records only: which of the server's groups supplies its inherited values.",
 			Values:      "group ID (grp_...) of a group the server belongs to",
 			DefaultNote: "Empty: the first of the server's groups with settings, by name then ID. One group supplies every inherited value (no per-field mixing).",
-			Precedence:  "server override → defaults group → server configuration file.",
+			Precedence:  "server override → defaults group → cluster default (node_defaults) → server configuration file.",
 			Apply:       ApplyLive, Roles: roleAgent, Related: []string{"agent-settings"}, Sources: []string{srcAgentSet, srcArch}},
 
 		{Key: "agent_settings.values", Scope: ScopeGroupNode, Type: "object", Summary: "The other node settings keys (log.level, edge.cache_max_bytes, agent.advertise, ...) set by the cluster default record, a group or a server, by catalog key.",
@@ -692,7 +691,73 @@ func configKeys() []ConfigKey {
 		{Key: "flag.--role", Scope: ScopeFlag, Type: "list", Summary: "Replaces the file's roles for run, enroll and config validate (repeatable or comma-separated).",
 			Enum: []string{"controller", "agent", "lookup", "edge"}, Precedence: "Wins over the file's roles list.", Apply: ApplyInvocation,
 			Related: []string{"roles"}, Sources: []string{srcCLI}},
-	}, controllerSettingKeys()...)
+	}, controllerSettingKeys()...))
+}
+
+// listenSeeds are the file keys that only seed the stored listen
+// addresses (internal/listenctl).
+var listenSeeds = []string{"controller.listen", "controller.node_listen", "controller.public_url"}
+
+// fileCredentials are the file keys that name secret files, and the
+// eridian_credential_change action that moves them to stored credentials.
+var fileCredentials = map[string]string{
+	"controller.smtp.password_file":        "import_file",
+	"controller.remote_enroll.credentials": "import_file",
+	"controller.cloud.credentials":         "import_file",
+	"edge.origin_credentials":              "import_origin",
+}
+
+// withLiveSettings says, on every file key the settings catalog imports
+// (SettingKey.FileKey), which live setting replaces it and how to change
+// that, so readers do not edit a file value that no longer counts.
+func withLiveSettings(keys []ConfigKey) []ConfigKey {
+	type live struct{ setting, documented, how string }
+	byFile := map[string]live{}
+	for _, k := range apiv1.ClusterSettingKeys() {
+		if k.FileKey == "" {
+			continue
+		}
+		l := live{setting: k.Key, documented: "settings." + k.Key, how: "document cluster"}
+		if k.Scope == apiv1.SettingsScopeNode {
+			l.documented, l.how = "agent_settings.values", "document server, group or node_defaults"
+			if k.Key == apiv1.NodeKeyScanIntervalMins {
+				l.documented = "agent_settings.scan_interval_minutes"
+			}
+		}
+		if apiv1.IsNodeListenKey(k.Key) {
+			l.how += "; applied as a trial that undoes itself"
+		}
+		byFile[k.FileKey] = l
+	}
+	for i := range keys {
+		k := &keys[i]
+		if k.Scope != ScopeFile {
+			continue
+		}
+		first := func(s string) { k.Precedence = strings.TrimSpace(s + " " + k.Precedence) }
+		parent, _, _ := strings.Cut(k.Key, "[]") // list items follow their list
+		if slices.Contains(listenSeeds, k.Key) {
+			first("Used on the first start only. Afterwards change it in Settings › Listen addresses or with eridian_listen_change (a trial that undoes itself). " +
+				"The break-glass file listen_override wins over both; `eridian settings reset` returns to this value.")
+			k.Related = append(k.Related, "listen-recovery")
+		} else if l, ok := byFile[parent]; ok {
+			first("Imported once; after that the setting " + l.setting + " wins and editing the file has no effect. Change it in the console's Settings or with " +
+				"eridian_settings_set (" + l.how + "); no restart.")
+			if !slices.Contains(k.OverriddenBy, l.documented) {
+				k.OverriddenBy = append([]string{l.documented}, k.OverriddenBy...)
+			}
+		} else if action, ok := fileCredentials[parent]; ok {
+			first("Deprecated: use stored credentials. eridian_credential_change with action " + action + " moves it to the controller (needs credentials.secret_write).")
+		} else if k.Type == "object" {
+			for f := range byFile {
+				if strings.HasPrefix(f, k.Key+".") {
+					first("Most keys in this section are imported once; after that the live settings named on each key win (see config-precedence).")
+					break
+				}
+			}
+		}
+	}
+	return keys
 }
 
 // controllerSettingKeys documents the controller cluster settings (card
@@ -722,7 +787,7 @@ func controllerSettingKeys() []ConfigKey {
 			ck.Related = append(ck.Related, k.FileKey)
 		}
 		if k.Reauth {
-			ck.Availability += " Trust/secret change: the console asks for your password; API credentials and MCP clients cannot change it."
+			ck.Availability += " Trust/secret change: the console asks for your password; an API credential or MCP client needs the permission credentials.secret_write."
 		}
 		out = append(out, ck)
 	}
@@ -746,7 +811,7 @@ func transportKey(name, summary, values, def, unit, interactions, applyNote stri
 func agentKey(name, summary, values, unit, defNote, applyNote string) ConfigKey {
 	return ConfigKey{Key: "agent_settings." + name, Scope: ScopeGroupNode, Type: "integer", Summary: summary,
 		Values: values, Unit: unit, Roles: roleAgent, DefaultNote: defNote,
-		Precedence: "server override → its defaults group → the server's configuration file (built-in defaults).",
+		Precedence: "server override → its defaults group → cluster default (node_defaults) → the server's configuration file → built-in default.",
 		Apply:      ApplyLive, ApplyNote: applyNote,
 		Availability: "Console server detail → Agent settings, and Sites and groups → Agent defaults; API /api/v1/{groups|nodes}/{id}/agent-settings (cluster.read / cluster.edit, If-Match). Approved servers only.",
 		Related:      []string{"agent-settings"}, Sources: []string{srcAgentSet, srcArch}}

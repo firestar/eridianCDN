@@ -27,14 +27,27 @@ Key principles:
   copies files between them; nothing reaches clients until you publish a
   service for that share.
 - **Content traffic stays off the controller.** Files move node↔node and
-  edge↔client only; nodes dial out to the controller for control traffic.
+  edge↔client only. The exception is a single file you upload into or read from a
+  share through the controller, which passes it on and keeps no copy.
+- **The controller can be private.** Servers on its network dial it
+  (`node_dials`); it dials cloud servers and other sites itself
+  (`controller_dials`). See `reachability`.
 - **Enrolled nodes start held.** A new server receives no content or service
-  until an operator approves it by fingerprint.
+  until an operator approves it by fingerprint, and serves no clients until it
+  is released.
+- **Settings are live.** The configuration file only starts a server; after
+  that, settings are changed in the console, the API or over MCP
+  (`config-precedence`).
 - **Built for fleets.** Designed and benchmarked for 500+ nodes.
 
 Platforms: controller on Linux amd64/arm64 (`.deb`, `.rpm`, systemd); agent,
-lookup and edge on Linux amd64/arm64 and Windows x64 (MSI, service
-`EridianNode`).
+lookup and edge on Linux amd64/arm64 and Windows x64 (service `EridianNode`).
 
-Start with `workflow-first-install`, then `workflow-enroll-node` and
-`workflow-sfo-site`.
+## Where to start
+
+- **You are an AI agent:** `eridian_status`, then `eridian_identity` (what you may
+  do) and `eridian_discover` (which tools exist, and why some are hidden). To
+  publish a site, follow `workflow-mcp-publish`. `eridian_help` answers
+  questions about any topic, setting or tool.
+- **You are installing:** `workflow-first-install`, then `workflow-enroll-node`
+  and `workflow-sfo-site`.

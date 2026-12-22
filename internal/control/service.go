@@ -252,6 +252,8 @@ type nodeState struct {
 	// shareFiles: the agent advertised apiv1.CapabilityShareFiles in its
 	// last heartbeat (contract v45; in memory only).
 	shareFiles bool
+	// shareReads: same for apiv1.CapabilityShareFileRead (contract v46).
+	shareReads bool
 }
 
 // snapHistory bounds nodeState.hist.
@@ -885,6 +887,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		snap.Routes = cs.routing.LookupRoutes(n.ID)
 		// Lookup HTTPS (card 13b): the certificates of its routes' services.
 		snap.Certificates = cs.tls.ForRoutes(snap.Certificates, snap.Routes)
+		// The zone hostnames' pending challenges, if its edge role answers them.
+		snap.Challenges = cs.tls.ChallengesForRoutes(snap.Challenges, n, snap.Routes)
 		// Peer transport settings (card 36), once changed from defaults.
 		snap.Transport = cs.transport
 		// Resolved agent settings (card 42b), once any level sets one.

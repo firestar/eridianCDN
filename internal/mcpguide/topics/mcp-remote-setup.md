@@ -32,22 +32,17 @@ resources are the same as `eridian mcp stdio`.
 
 In the console: **Settings › Remote MCP** → turn on **Remote MCP
 endpoint** (applies at once; needs your password). It needs an https
-`public_url` (**Settings › Listen addresses**), which may be a name on
-your own network. Or in the controller's `eridian.json`:
+public URL (**Settings › Listen addresses**), which may be a name on
+your own network.
 
-```json
-"controller": {
-  "listen": "127.0.0.1:7400",
-  "public_url": "https://eridian.corp.internal",
-  "mcp": {"enabled": true}
-}
-```
+Over MCP (stdio), `eridian_settings_set` with `{"mcp.enabled": true}` does the
+same if the credential has `credentials.secret_write`.
 
-Optional settings: `controller.mcp.allowed_origins` (browser-based
-clients), `controller.mcp.access_token_ttl` (1h),
-`controller.mcp.refresh_token_ttl` (720h),
-`controller.mcp.dynamic_registration` (true) and `controller.mcp.clients`
-(pre-registered public clients). Ask `eridian_help` for any of these keys.
+Optional settings: `mcp.allowed_origins` (browser-based clients),
+`mcp.access_token_ttl` (1h), `mcp.refresh_token_ttl` (720h),
+`mcp.dynamic_registration` (true) and `mcp.clients` (pre-registered public
+clients). The file section `controller.mcp` is imported once, on the first start;
+afterwards only these settings count.
 
 ## 2. Add it to the client
 
@@ -74,13 +69,13 @@ VS Code (`.vscode/mcp.json`):
 Replace `https://eridian.corp.internal` with `controller.public_url`. The
 URL ends in `/mcp`; no header or token goes into the configuration.
 
-A client without dynamic registration needs a pre-registered client
-(redirect URIs must be https, or http to a loopback address):
+A client without dynamic registration needs a pre-registered client in the
+setting `mcp.clients` (redirect URIs must be https, or http to a loopback
+address):
 
 ```json
-"mcp": {"enabled": true, "dynamic_registration": false,
-        "clients": [{"id": "desk-agent", "name": "Desk agent",
-                     "redirect_uris": ["http://127.0.0.1/callback"]}]}
+[{"id": "desk-agent", "name": "Desk agent",
+  "redirect_uris": ["http://127.0.0.1/callback"]}]
 ```
 
 ## 3. Approve on the consent page
@@ -99,10 +94,10 @@ demoting the user applies to every grant on the next request.
 
 ## Troubleshooting
 
-- `401` on every request: the endpoint is off (`controller.mcp.enabled`)
+- `401` on every request: the endpoint is off (setting `mcp.enabled`)
   or the client sent an API credential (`erdk1_…`) instead of an OAuth
   token; MCP tokens and API credentials are not interchangeable.
 - `403` "origin not allowed": a browser client's origin is missing from
-  `controller.mcp.allowed_origins`.
+  the setting `mcp.allowed_origins`.
 - The consent page says the redirect is unknown: the client's redirect URI
   is not registered for its `client_id`.

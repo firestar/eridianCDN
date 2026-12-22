@@ -59,7 +59,7 @@ All defaults are unprivileged; the service runs with no capabilities.
 | 7405 | `control_listener.listen` (optional, `controller_dials` nodes) | TLS, mutual, ALPN `eridian-reach/1` | the controller only |
 | 7405 | `accept_enrollment.listen` (optional, preinstalled agents) | HTTPS | controller |
 | 7401 | `agent.listen` | peer transfers, mutual TLS | other agents in the same share |
-| 7402 | `lookup.listen` | HTTP (zone requests, redirects) | clients |
+| 7402 | `lookup.listen` | HTTP (zone requests, redirects) | clients; not needed on a server that is also an edge (it answers zone names on the edge ports too) |
 | 7403 | `edge.listen` | HTTP content | clients |
 | user choice | `edge.tls_listen`, `edge.quic_listen` (UDP) | HTTPS, HTTP/3 | clients |
 
@@ -85,8 +85,10 @@ traffic only.
   `--force` discards an existing identity.
 - **Enrolled nodes are held.** A new node receives no content or service until an
   operator approves it by checking the fingerprint shown in the console against
-  `eridian node status` on the node. Cloud-provisioned nodes are never
-  auto-approved.
+  `eridian node status` on the node. Cloud servers wait for approval too, unless
+  the request says **Automatic** approval: Eridian then approves them with the
+  fingerprint the install reported. An approved node replicates files but serves
+  no clients until you **release** it.
 - Node connections use mutual TLS; the controller's certificate name is fixed
   and does not depend on DNS.
 
@@ -253,6 +255,40 @@ curl -sS -X DELETE -H "Authorization: Bearer $ERIDIAN_TOKEN" \
 - The member writes a `.eridian-partial-*` file, verifies size and SHA-256,
   fsyncs and renames it into place, so readers and replication never see a
   half-written file. A client that disconnects mid-upload leaves nothing.
+
+### 4f. Listing and downloading share files (v46)
+
+List every current file of a share, or download one, through the controller.
+It asks the members over their control links and keeps no list and no copy.
+
+```sh
+# list (path order; pass next_cursor back as after)
+curl -sS -H "Authorization: Bearer $ERIDIAN_TOKEN" \
+  "https://ctl.example.com/api/v1/shares/$SHARE/file-list?folder=docs&limit=100"
+# download the current version
+curl -sS -H "Authorization: Bearer $ERIDIAN_TOKEN" -o report.pdf \
+  "https://ctl.example.com/api/v1/shares/$SHARE/files/docs/report.pdf"
+```
+
+- **Listing** needs `cluster.read`: path, size, modification time and SHA-256,
+  at most 1000 per page. A page can be short and still have a `next_cursor`. When
+  copies are placed on some members only, the answer is merged over them;
+  `partial: true` names the servers that could not be asked (`skipped`).
+- **Downloading** needs `share_content.read` too. Owners and operators hold it,
+  viewers do not. An API credential or MCP client gets it only when you grant it;
+  it is never a default. Every download is in the audit log.
+- The current version is the one no other member's version replaces. The content
+  is checked against its SHA-256 before the last bytes are sent, so a download
+  that ends early is not a complete file.
+- The members need Eridian 1.1.13 or later.
+- The header `X-Eridian-Members-Not-Asked: N` means N servers could not be asked,
+  so one of them may hold a newer version. It is absent when all were asked.
+- Limits: 16 downloads at once, 6 per user, and 16 listings at once, 4 per user;
+  above that the answer is `resource_exhausted`. After the first 2 minutes a
+  download must average 8 KiB/s. A listing that has to combine servers asks at
+  most 64 of them and reports `partial: true` if there are more.
+- MCP: `eridian_share_file_list` and `eridian_share_file_read` (at most 1 MiB).
+
 ## 5. DNS and TLS
 
 DNS you own:
@@ -316,15 +352,22 @@ read-only, so it uses reclaimable page cache rather than process memory
 goes with a route test's `client_ip` or `client_location` (MCP
 `eridian_zone_test` `client_latitude`/`client_longitude`); the trace lists
 the sites by distance and why one was chosen.
+
 Certificates (console Delivery → certificates; contract in architecture.md
 "Domains, certificates and listeners"):
 
-- **Managed (ACME HTTP-01).** Set `controller.acme` (`directory_url`, `email`,
-  `accept_terms: true`). The CA reaches the edge on port **80** for each exact
-  host name, so port 80 must forward to `edge.listen`. No wildcards. Start with
-  the Let's Encrypt staging directory (as in the example), then switch to
+- **Managed (ACME).** Turn it on in **Settings › Managed certificates**
+  (directory URL, email, accept the terms; MCP `eridian_settings_set` with
+  `acme.directory_url`, `acme.email`, `acme.accept_terms`). It applies at once.
+  `controller.acme` in the file is only imported once. Start with the Let's
+  Encrypt staging directory (as in the example), then switch to
   `https://acme-v02.api.letsencrypt.org/directory`. Failures keep the active
   certificate and back off 1 m doubling to 12 h. Rollback swaps current/previous.
+- **HTTP-01** (default). The CA reaches the edge on port **80** for each exact
+  host name, so port 80 must forward to `edge.listen`. No wildcards. A zone
+  host name works when the servers that answer it have both the lookup and edge
+  roles (1.1.13 or later); a server with only the lookup role cannot answer the
+  CA, so use DNS-01 there. Readiness says which case applies.
 - **Managed (ACME DNS-01).** Add a DNS provider (Delivery → Domains → DNS
   providers) and pick DNS-01 per domain: the controller publishes the TXT
   record through the provider's API, nothing has to reach the controller or
@@ -340,7 +383,7 @@ Certificates (console Delivery → certificates; contract in architecture.md
 - **Local files.** `edge.certificates: [{cert_file, key_file}]`, absolute paths,
   re-read every 10 s.
 - The console is plain HTTP. Put it behind a TLS reverse proxy or an SSH tunnel and
-  set `controller.public_url` to the `https://` address so the session cookie
+  set the public URL (**Settings › Listen addresses**) to the `https://` address so the session cookie
   is sent with `Secure` and the `__Host-` prefix.
 
 ## 6. Storage
@@ -381,6 +424,10 @@ codes; an owner resets a member's MFA. Sign-in is throttled after 5 failures.
 
 Programmatic access (scripts, MCP clients) uses API credentials, not
 sessions; see [api-credentials.md](api-credentials.md) and [mcp.md](mcp.md).
+Two permissions are never granted by default: `credentials.secret_write` (store
+secrets, change trust settings) and `share_content.read` (read the contents of
+share files). `eridian_team` lists members, their effective permissions and
+pending invitations; changing the team stays in the console.
 
 ## 8. Cloud accounts and costs
 
@@ -399,7 +446,8 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
     your password again; deleting the last account using a stored credential
     deletes it. Needs `cluster.edit`. The generic API is
     `/api/v1/credentials` (other features will store their secrets the same
-    way).
+    way). Over MCP: store the secret with `eridian_credential_change` (needs
+    `credentials.secret_write`), then `eridian_cloud_account_connect`.
   - **Use credentials from controller configuration**:
     `controller.cloud.credentials: [{name, provider, file}]` (owner-only,
     ≤64 KiB; restart to add). Config names are resolved first. Rotate these
@@ -534,7 +582,7 @@ sudo ERIDIAN_NO_START=1 ERIDIAN_ROLES=agent,lookup,edge \
      ERIDIAN_CONTROLLER_URL=https://ctl.example.net:7404 apt-get install -y ./eridian_<version>_amd64.deb
 sudo install -m 0640 -o root -g eridian docs/examples/sfo/sfo-node.json /etc/eridian/eridian.json
 sudo eridian config validate
-# firewall: 80->7403, 443->7443 (tcp), 443->7443 (udp only if edge.quic_listen is set), 7402, 7401 from peers
+# firewall: 80->7403, 443->7443 (tcp), 443->7443 (udp only if edge.quic_listen is set), 7401 from peers
 sudo -u eridian env ERIDIAN_ENROLL_TOKEN='<invitation-token>' eridian enroll --name sfo1
 sudo systemctl start eridian
 sudo -u eridian eridian node status      # "pending approval" until step 1 below
@@ -542,31 +590,36 @@ sudo -u eridian eridian node status      # "pending approval" until step 1 below
 
 Then in the console:
 
-1. **Approve** `sfo1` after matching the fingerprint. It stays held until then.
+1. **Approve** `sfo1` after matching the fingerprint, then **release** it. Until
+   then it is held and serves nobody.
 2. **Sites**: create site `sfo`; set `sfo1` site to `sfo`.
 3. **Shares**: create share `assets`, place it on `sfo1` with a folder such as
    `/srv/eridian/assets`.
-4. **Delivery**: publish a service for `assets` bound to `files.example.net`
-   (http and https). Issue a managed certificate for `files.example.net` and
-   `sfo1.cdn.example.net` (add `sfo.cdn.example.net` only if a lookup runs
-   `lookup.tls_listen`).
-5. **Zone**: hostname `sfo.cdn.example.net`, edge domain `cdn.example.net`,
+4. **Certificate**: order a managed certificate for `files.example.net`,
+   `sfo.cdn.example.net` and `sfo1.cdn.example.net`. DNS-01 validates all
+   three without an open port (§5).
+5. **Delivery**: publish a service for `assets` bound to `files.example.net`
+   (http and https) with that certificate.
+6. **Zone**: hostname `sfo.cdn.example.net`, edge domain `cdn.example.net`,
    site `sfo`, lookup `sfo1`, strategy `least_utilization`.
-6. **DNS**: `sfo.cdn.example.net` and `sfo1.cdn.example.net` → sfo1's public IP.
-   Clients fetch `http://sfo.cdn.example.net:7402/…` (the lookup's
-   `lookup.listen`; port 443 on this host is the edge, which does not answer
-   the zone host name). For an `https://sfo.cdn.example.net/` URL, run the
-   lookup with `lookup.tls_listen` on a host or address whose 443 is not the
-   edge's. Do not CNAME `files.example.net` to the zone host name (the lookup
-   matches zone host names only; see §5); to route `files.example.net`
+7. **DNS**: `sfo.cdn.example.net` and `sfo1.cdn.example.net` → sfo1's public IP,
+   or let the zone manage them (§5). Clients fetch
+   `https://sfo.cdn.example.net/…`: `sfo1` has both the lookup and edge roles,
+   so its edge listeners (80 and 443) answer the zone host name too. A lookup
+   on its own server uses `lookup.listen` and `lookup.tls_listen`; forward 80
+   and 443 to those. Do not CNAME `files.example.net` to the zone host name (the
+   lookup matches zone host names only; see §5); to route `files.example.net`
    through the lookup, use it as the zone hostname instead.
-7. **Route test** in Delivery: expect a `307` to `https://sfo1.cdn.example.net/…`.
+8. **Route test** in Delivery: expect a `307` to `https://sfo1.cdn.example.net/…`.
+
+An AI agent can do the same over MCP: guide topic `workflow-mcp-publish`.
 
 ## 10. Backup, fallback and rollback
 
-**Routing fallback.** A zone names at most one other site (`fallback_site_id`).
-Lookups use local-site edges first; the fallback site only when no local edge is
-healthy and has the file; never a third site. No candidate → `503` if the file is
+**Routing fallback.** A site zone names at most one other site
+(`fallback_site_id`). Lookups use local-site edges first; the fallback site only
+when no local edge is healthy and has the file; never a third site. A global zone
+has no fallback site: it tries all its sites, nearest to the client first (§5). No candidate → `503` if the file is
 known, else `404`. A lookup keeps working through a controller outage for the
 service's `policy_ttl_seconds`, then answers `503`. Run two lookups per site.
 
@@ -589,6 +642,23 @@ eridian upgrade check
 
 Upgrade nodes after the controller. Uninstall keeps config and state.
 
+**Locked out after an address change.** A listen address change reverts by itself
+if nobody confirms it. If you still cannot reach the console, return to the
+configuration file's addresses:
+
+```sh
+sudo systemctl stop eridian
+sudo -u eridian eridian settings reset     # [--config PATH] [--json]
+sudo systemctl start eridian
+```
+
+This resets only the console and node listeners, the public URL and the node URL.
+It refuses to run while the controller runs. To force an address instead, write
+`<data_dir>/controller/listen_override`, for example
+`{"listen": "127.0.0.1:7400"}`, and restart. The file always wins until you
+delete it. A server uses `<data_dir>/node/listen_override`, for example
+`{"listen.agent": ":7401"}`.
+
 **Settings after an upgrade from 1.0.1 or earlier.** On the first start the
 controller imports every setting the configuration file sets into the runtime
 settings once (cluster document revision 1 by `system:import`; listen
@@ -600,8 +670,10 @@ the console marks file values that differ as *shadowed*. Secrets in files
 keep working and are listed under Settings › File credentials and Delivery ›
 Origin credentials for import into stored credentials. The file is never
 rewritten, so a downgrade runs from it: stop, restore the pre-upgrade backup
-(the older release refuses the newer database on its own), install the older
-that backup. Hosts with the agent role: 1.0.1 also refuses the agent's newer
+(the older release refuses the newer database on its own) and install the older
+package. Changes made after that backup are lost.
+
+Hosts with the agent role: 1.0.1 also refuses the agent's newer
 replication state (`transfer: state schema 6 is newer than supported 3`); it
 is not in the controller backup. The agent copies it to
 `<data_dir>/node/transfer.db.pre-upgrade-v3` before migrating; with the

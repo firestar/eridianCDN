@@ -132,10 +132,10 @@ func TestHelpIndexAndToolPages(t *testing.T) {
 	if g := group(idx.Groups, mcpserver.GroupGuide); g.Tools != 2 || g.Available != 2 {
 		t.Errorf("guide group without a credential: %+v", g)
 	}
-	if g := group(idx.Groups, mcpserver.GroupFleet); g.Tools != 69 || g.Available != 0 {
+	if g := group(idx.Groups, mcpserver.GroupFleet); g.Tools != 72 || g.Available != 0 {
 		t.Errorf("fleet group without a credential: %+v", g)
 	}
-	if g := group(idx.Groups, mcpserver.GroupDelivery); g.Tools != 41 {
+	if g := group(idx.Groups, mcpserver.GroupDelivery); g.Tools != 42 {
 		t.Errorf("delivery group: %+v", g)
 	}
 
@@ -329,7 +329,7 @@ func TestGuideResources(t *testing.T) {
 		}
 	}
 	g := mcpguide.Default()
-	if want := 2 + len(g.Topics("")) + len(g.ConfigKeys("")) + 1 + 115; len(uris) != want {
+	if want := 2 + len(g.Topics("")) + len(g.ConfigKeys("")) + 1 + 119; len(uris) != want {
 		t.Errorf("%d resources, want %d (index, config index, static topics, keys, tools topic, tool pages)", len(uris), want)
 	}
 	for _, u := range []string{mcpguide.IndexURI, mcpguide.ConfigIndexURI, mcpguide.TopicURI("mcp-stdio-setup"), mcpguide.TopicURI("mcp-remote-setup"),

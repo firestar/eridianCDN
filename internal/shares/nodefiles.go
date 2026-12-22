@@ -41,6 +41,12 @@ func (n *Node) FileOp(ctx context.Context, op apiv1.ShareFileOp, body io.Reader,
 			res, err = n.writeFile(ctx, op, body, sha)
 		case apiv1.ShareFileOpDelete:
 			res, err = n.deleteFile(op)
+		case apiv1.ShareFileOpList:
+			res, err = n.listFiles(ctx, op)
+		case apiv1.ShareFileOpStat:
+			res, err = n.statFile(ctx, op)
+		default:
+			err = apiv1.Errorf(apiv1.CodeNotImplemented, "operation %s is not run here", op.Kind)
 		}
 	}
 	if err != nil {

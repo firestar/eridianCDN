@@ -2,9 +2,11 @@ package mcpdelivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -19,7 +21,26 @@ type CloudOverview struct {
 	Providers []apiv1.CloudProviderInfo `json:"providers"`
 	Accounts  []apiv1.CloudAccount      `json:"accounts"`
 	Readiness *apiv1.CloudReadiness     `json:"readiness,omitempty"`
-	Note      string                    `json:"note"`
+	// Settings are the controller-wide cloud settings (absent when the
+	// controller has none).
+	Settings *apiv1.CloudSettings `json:"settings,omitempty" jsonschema:"high-cost threshold and catalog/price cache TTLs; change them with eridian_cloud_settings"`
+	Note     string               `json:"note"`
+}
+
+// CloudAccountConnectIn connects an account.
+type CloudAccountConnectIn struct {
+	Provider string `json:"provider" jsonschema:"cloud provider"`
+	Name     string `json:"name" jsonschema:"display name, unique per provider"`
+	AuthRef  string `json:"auth_ref" jsonschema:"stored credential of kind cloud.<provider> (scred_..., eridian_credentials) or a configured credential name (eridian_cloud_accounts providers[].credential_refs); never the secret itself"`
+	Confirm  string `json:"confirm,omitempty"`
+}
+
+// CloudConnectPreview is what connecting stores.
+type CloudConnectPreview struct {
+	Provider string               `json:"provider"`
+	Name     string               `json:"name"`
+	AuthRef  string               `json:"auth_ref"`
+	Existing []apiv1.CloudAccount `json:"existing" jsonschema:"accounts of the provider already connected"`
 }
 
 // CloudAccountIn names an account.
@@ -91,7 +112,7 @@ type ProvisionIn struct {
 	// Approval and OpenWeb (card PD2).
 	Approval string `json:"approval,omitempty" jsonschema:"manual (default: nodes wait for an operator) or auto (the controller approves each node with the fingerprint it verified; delivery stays held)"`
 	OpenWeb  bool   `json:"open_web,omitempty" jsonschema:"open TCP 80/443 to everyone on edge servers (ACME http-01); needs the edge role"`
-	Confirm     string              `json:"confirm,omitempty"`
+	Confirm  string `json:"confirm,omitempty"`
 	// ConfirmHighCost acknowledges an estimate above the controller's
 	// high-cost threshold; not part of the confirmation binding.
 	ConfirmHighCost bool `json:"confirm_high_cost,omitempty" jsonschema:"required (with confirm) when the estimate is above the controller's high-cost threshold; set it only after the user explicitly accepted that cost"`
@@ -133,7 +154,7 @@ func (m *module) cloud(r *mcpserver.Registry) {
 			"and connected cloud accounts with status, last access check, dependent servers and active provisions, plus the controller's " +
 			"provisioning readiness (the controller's egress address new servers open SSH/WinRM and their control listener to, the " +
 			"packages the controller copies to them with their verify state, the managed firewall; nothing connects to the controller; " +
-			"a blocking check refuses every provision)."},
+			"a blocking check refuses every provision) and its cloud settings (high-cost threshold, cache times)."},
 		func(ctx context.Context, c *mcpserver.Call, _ struct{}) (CloudOverview, error) {
 			var out CloudOverview
 			var pp apiv1.CloudProviderPage
@@ -145,10 +166,25 @@ func (m *module) cloud(r *mcpserver.Registry) {
 				return out, err
 			}
 			out.Providers, out.Accounts, out.Readiness = orEmpty(pp.Items), orEmpty(ap.Items), pp.Readiness
-			out.Note = "Accounts are connected in the console (Cloud > Accounts): credentials never pass through MCP. " +
-				"Each provider's setup guide (required permissions, ready-to-copy policy/role and CLI script) is in the console's Add account wizard."
+			var cs apiv1.CloudSettings
+			switch err := get(ctx, c, "/api/v1/cloud-settings", nil, &cs); {
+			case err == nil:
+				out.Settings = &cs
+			case !notFound(err):
+				return out, err
+			}
+			out.Note = "Connect an account with eridian_cloud_account_connect, naming a stored credential (store its secret first with " +
+				"eridian_credential_change, which needs credentials.secret_write). Each provider's setup guide (required permissions, " +
+				"ready-to-copy policy/role and CLI script) is in the console's Add account wizard."
 			return out, nil
 		})
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_connect", Title: "Connect a cloud account", Group: g,
+		Permissions: []string{permClusterRead, permClusterEdit},
+		Description: "Connect a cloud account with a credential already stored on the controller (auth_ref; store its secret first with " +
+			"eridian_credential_change kind cloud.aws, cloud.azure or cloud.gcp, which needs credentials.secret_write). Returns what will be " +
+			"stored and a confirmation code; call again with confirm=<code>. The controller then checks the access with the provider and " +
+			"stores nothing when the check fails (details name missing permissions). Connecting creates no servers and costs nothing.",
+		Schema: schemas(confirmSchema, enumOf("provider", cloudProviders()...))}, m.accountConnect)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account", Title: "Cloud account detail", Group: g,
 		Permissions: []string{permClusterRead}, ReadOnly: true,
 		Description: "Show one cloud account (with its allow-list settings and, for Azure accounts with console-stored credentials, the server " +
@@ -253,6 +289,64 @@ func (m *module) cloud(r *mcpserver.Registry) {
 			"changing anything; with fields, returns the change and a confirmation code first; call again with confirm=<code>. Applies to " +
 			"servers provisioned afterwards; accounts sharing the credential get the change too.",
 		Schema: schemas(confirmSchema, enumOf("disk_sku", apiv1.AzureDiskSKUs...))}, m.cloudAccountOptions)
+}
+
+// cloudProviders are the providers accounts can be connected for; tests
+// also use the fake one.
+func cloudProviders() []string {
+	return []string{string(apiv1.CloudAWS), string(apiv1.CloudAzure), string(apiv1.CloudGCP), string(apiv1.CloudFake)}
+}
+
+func (m *module) accountConnect(ctx context.Context, c *mcpserver.Call, in CloudAccountConnectIn) (Change[CloudConnectPreview, apiv1.CloudAccount], error) {
+	type out = Change[CloudConnectPreview, apiv1.CloudAccount]
+	// The API calls auth_ref credential_ref.
+	arg := func(err error) error {
+		var e *apiv1.Error
+		if errors.As(err, &e) && e.Field == "credential_ref" {
+			return e.WithField("auth_ref")
+		}
+		return err
+	}
+	req := apiv1.CloudAccountRequest{Schema: apiv1.SchemaCloudAccountRequest, Provider: apiv1.CloudProvider(in.Provider), Name: in.Name,
+		CredentialRef: in.AuthRef}
+	if err := req.Validate(); err != nil {
+		return out{}, arg(err)
+	}
+	pv := CloudConnectPreview{Provider: in.Provider, Name: in.Name, AuthRef: in.AuthRef, Existing: []apiv1.CloudAccount{}}
+	var pp apiv1.CloudProviderPage
+	if err := get(ctx, c, "/api/v1/cloud-providers", nil, &pp); err != nil {
+		return out{}, err
+	}
+	i := slices.IndexFunc(pp.Items, func(p apiv1.CloudProviderInfo) bool { return p.Provider == req.Provider })
+	if i < 0 || !pp.Items[i].Available {
+		return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "this controller has no adapter for provider %s", in.Provider).WithField("provider")
+	}
+	var ap apiv1.Page[apiv1.CloudAccount]
+	if err := get(ctx, c, "/api/v1/cloud-accounts", nil, &ap); err != nil {
+		return out{}, err
+	}
+	imp := Impact{Action: "connect " + in.Provider + " account " + in.Name + " with credential " + in.AuthRef,
+		Summary: []string{"the controller checks the access with the provider first; nothing is stored when the check fails",
+			"servers can then be provisioned through the account (each provision shows its cost and needs its own approval)"}}
+	for _, a := range ap.Items {
+		if a.Provider != req.Provider {
+			continue
+		}
+		if strings.EqualFold(a.Name, in.Name) {
+			return out{}, apiv1.Errorf(apiv1.CodeAlreadyExists, "a %s account named %q already exists: %s", a.Provider, a.Name, a.ID).
+				WithField("name").WithDetail("account_id", a.ID)
+		}
+		if a.CredentialRef == in.AuthRef {
+			imp.Warnings = append(imp.Warnings, "account "+a.ID+" ("+a.Name+") already uses this credential")
+		}
+		pv.Existing = append(pv.Existing, a)
+	}
+	return run(ctx, m, c, in.Confirm, plan[CloudConnectPreview, apiv1.CloudAccount]{impact: imp, preview: pv, bind: req,
+		apply: func(ctx context.Context, _ string) (apiv1.CloudAccount, error) {
+			var a apiv1.CloudAccount
+			err := post(ctx, c, "/api/v1/cloud-accounts", 0, req, &a)
+			return a, arg(err)
+		}})
 }
 
 func usd(micros int64) string { return fmt.Sprintf("$%.2f", float64(micros)/1e6) }
@@ -363,13 +457,18 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 	for i, r := range roles {
 		rs[i] = string(r)
 	}
+	approval := "servers enroll pending with delivery held; nothing replicates or serves until an operator approves each node"
+	if req.Approval == apiv1.CloudApprovalAuto {
+		approval = "the controller approves each node automatically with the fingerprint it verified: it joins the cluster and its shares " +
+			"replicate at once, with delivery held (nothing is served until it is released)"
+	}
 	imp := Impact{Action: fmt.Sprintf("create %d %s server(s) in %s through %s (%s)", req.Quantity, req.Size, req.Region, pv.Account.Name, pv.Account.Provider),
 		Disruptive: false, Billable: true,
 		Summary: []string{
 			fmt.Sprintf("estimated %s per month in total (%s per server: compute %s + disk %s), list price excluding traffic and taxes",
 				usd(e.MonthlyUSDMicros), usd(e.PerServerUSDMicros), usd(e.ComputeUSDMicros), usd(e.DiskUSDMicros)),
 			fmt.Sprintf("image %s, %d GiB disk, network %s, roles %s, nodes named %s-<n>", req.Image, req.DiskGiB, req.Network, strings.Join(rs, ","), req.Prefix()),
-			"servers enroll pending with delivery held; nothing replicates or serves until an operator approves each node",
+			approval,
 		}}
 	// The inbound firewall the servers get (card CS7): ports opened and to
 	// which sources, before anything is paid for.

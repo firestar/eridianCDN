@@ -404,6 +404,36 @@ func (ix *Index) Files(ctx context.Context, shareID, after string, limit int) ([
 	return out, rows.Err()
 }
 
+// FilesBelow returns up to limit regular files of shareID below folder (""
+// = the whole share) with paths after after, in path order; deleted adds
+// tombstones.
+func (ix *Index) FilesBelow(ctx context.Context, shareID, folder, after string, limit int, deleted bool) ([]Row, error) {
+	q := `SELECT ` + rowCols + ` FROM entries WHERE share_id = ? AND path > ? AND kind = 'file'`
+	args := []any{shareID, after}
+	if folder != "" {
+		// "0" is the byte after "/": exactly the paths starting with folder/.
+		q += ` AND path > ? AND path < ?`
+		args = append(args, folder+"/", folder+"0")
+	}
+	if !deleted {
+		q += ` AND deleted = 0`
+	}
+	rows, err := ix.db.QueryContext(ctx, q+` ORDER BY path LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		r, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // Recent returns up to limit regular files of shareID, live or deleted,
 // most recently changed first (PG3: the versions members report).
 func (ix *Index) Recent(ctx context.Context, shareID string, limit int) ([]Row, error) {

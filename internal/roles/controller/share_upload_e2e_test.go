@@ -68,7 +68,7 @@ func TestShareUploadOverControllerDialedLink(t *testing.T) {
 	}
 	var sh *shares.Service
 	rc := startReachControllerWith(t, a, st, en, func(rc *reachController, mux *http.ServeMux) {
-		sh = shares.New(auth.Static(st), shares.Options{Reports: rc.ctl, Changed: rc.ctl.Notify, FileOps: rc.ctl,
+		sh = shares.New(auth.Static(st), shares.Options{Reports: rc.ctl, Changed: rc.ctl.Notify, FileOps: rc.ctl, FileReads: rc.ctl,
 			UploadLimit: func() int64 { return 1 << 20 }})
 		sh.Routes(mux, a)
 	})
@@ -90,8 +90,8 @@ func TestShareUploadOverControllerDialedLink(t *testing.T) {
 	ndir := filepath.Join(dir, "node")
 	node := startReachNodeWith(t, ndir, listen, pin, "", func(n *reachNode) []func(context.Context) error {
 		index := &inventory.Service{IndexPath: filepath.Join(ndir, inventory.IndexFile), Interval: time.Hour}
-		mgr := &shares.Node{DataDir: ndir, Snapshots: n.ag, Nudge: n.ag.Nudge, Touched: index.Touch}
-		index.Source, n.ag.ShareReports, n.ag.ShareFileOps = mgr, mgr.Reports, mgr.FileOp
+		mgr := &shares.Node{DataDir: ndir, Snapshots: n.ag, Nudge: n.ag.Nudge, Touched: index.Touch, Index: index.Index}
+		index.Source, n.ag.ShareReports, n.ag.ShareFileOps, n.ag.ShareFileRead = mgr, mgr.Reports, mgr.FileOp, mgr.ReadFile
 		return []func(context.Context) error{index.Run, mgr.Run}
 	})
 	defer func() { node.close() }()
@@ -193,6 +193,64 @@ func TestShareUploadOverControllerDialedLink(t *testing.T) {
 	}
 	owner.do("DELETE", files+"data/blob.bin", nil, nil).expectErr(t, 404, apiv1.CodeNotFound)
 
+	// ---- Listing and downloading (contract v46), same link --------------
+	big = strings.Repeat("0123456789abcdef", 60000) // several buffers
+	if r := put("data/a b.bin", big, nil); r.status != 201 {
+		t.Fatalf("upload to read back: %d %s", r.status, r.body)
+	}
+	var fl apiv1.ShareFileList
+	until(t, "both files listed", 20*time.Second, func() bool {
+		r := owner.do("GET", "/api/v1/shares/"+share.ID+"/file-list", nil, nil)
+		return r.status == 200 && apiv1.Decode([]byte(r.body), apiv1.SchemaShareFileList, &fl) == nil && len(fl.Items) == 2
+	})
+	if fl.Items[0].Path != "data/a b.bin" || fl.Items[0].SHA256 != sum(big) || fl.Items[1].Path != "site/index.html" || fl.Partial ||
+		len(fl.Members) != 1 || fl.Members[0] != nodeID || fl.NextCursor != "" {
+		t.Fatalf("list: %+v", fl)
+	}
+	r = owner.do("GET", "/api/v1/shares/"+share.ID+"/file-list?limit=1&folder=site", nil, nil)
+	if json.Unmarshal([]byte(r.body), &fl) != nil || len(fl.Items) != 1 || fl.Items[0].Path != "site/index.html" {
+		t.Fatalf("folder list: %s", r.body)
+	}
+	owner.do("GET", "/api/v1/shares/"+share.ID+"/file-list?folder=../x", nil, nil).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	r = owner.do("GET", files+"data/a%20b.bin", nil, nil)
+	h := r.res.Header
+	if r.status != 200 || r.body != big || h.Get(apiv1.HeaderShareFileSHA256) != sum(big) || h.Get(apiv1.HeaderShareFileMember) != nodeID ||
+		h.Get("Content-Type") != "application/octet-stream" || h.Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.HasPrefix(h.Get("Content-Disposition"), "attachment") || r.res.ContentLength != int64(len(big)) {
+		t.Fatalf("download: %d %d bytes %v", r.status, len(r.body), h)
+	}
+	if r := owner.do("HEAD", files+"site/index.html", nil, nil); r.status != 200 || r.res.ContentLength != 11 || r.body != "" {
+		t.Fatalf("HEAD: %d %v", r.status, r.res.Header)
+	}
+	owner.do("GET", files+"data/a%20b.bin?max_bytes=100", nil, nil).expectErr(t, 422, apiv1.CodeFailedPrecondition)
+	owner.do("GET", files+"nope.txt", nil, nil).expectErr(t, 404, apiv1.CodeNotFound)
+	owner.do("GET", files+".eridian-partial-x", nil, nil).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	owner.do("GET", files+"site%2F..%2F..%2Fsecret", nil, nil).expectErr(t, 400, apiv1.CodeInvalidArgument)
+	// Contents take their own grant: default credentials list only.
+	bearer := func(path string, perms ...string) reply {
+		t.Helper()
+		r := owner.do("POST", "/api/v1/me/api-credentials", apiv1.APICredentialRequest{Schema: apiv1.SchemaAPICredentialRequest,
+			Name: "reader " + strings.Join(perms, " "), Permissions: perms, Password: "correct horse battery"}, nil)
+		var s apiv1.APICredentialSecret
+		if r.status != 201 || json.Unmarshal([]byte(r.body), &s) != nil {
+			t.Fatalf("credential: %d %s", r.status, r.body)
+		}
+		return anon.do("GET", path, nil, map[string]string{"Authorization": "Bearer " + s.Token})
+	}
+	if r := bearer("/api/v1/shares/" + share.ID + "/file-list"); r.status != 200 {
+		t.Fatalf("default credential list: %d %s", r.status, r.body)
+	}
+	bearer(files+"site/index.html").expectErr(t, 403, apiv1.CodePermissionDenied)
+	bearer(files+"site/index.html", "cluster.read", "cluster.edit").expectErr(t, 403, apiv1.CodePermissionDenied)
+	bearer(files+"site/index.html", "share_content.read").expectErr(t, 403, apiv1.CodePermissionDenied)
+	if r := bearer(files+"site/index.html", "cluster.read", "share_content.read"); r.status != 200 || r.body != "<h1>v2</h1>" {
+		t.Fatalf("granted credential: %d %s", r.status, r.body)
+	}
+	if evs, _ := st.Events(ctx, store.EventQuery{Type: "share.file_downloaded", Limit: 100}); len(evs) != 2 {
+		t.Fatalf("download events: %+v", evs)
+	}
+	owner.do("DELETE", files+"data/a%20b.bin", nil, nil)
+
 	// A paused member writes nothing.
 	r = owner.do("POST", "/api/v1/shares/"+share.ID+"/members/"+nodeID+"/pause", apiv1.SharePause{Schema: apiv1.SchemaSharePause, Paused: true},
 		map[string]string{"If-Match": apiv1.ETag(member.Revision)})
@@ -201,12 +259,13 @@ func TestShareUploadOverControllerDialedLink(t *testing.T) {
 	}
 	put("site/paused.txt", "x", nil).expectErr(t, 422, apiv1.CodeFailedPrecondition)
 
-	// Audit: two uploads to site/index.html, one to data/blob.bin, one delete.
+	// Audit: two uploads to site/index.html, one each to data/blob.bin and
+	// data/a b.bin, both deleted.
 	evs, err := st.Events(ctx, store.EventQuery{Type: "share.file_uploaded", Limit: 100})
-	if err != nil || len(evs) != 3 {
+	if err != nil || len(evs) != 4 {
 		t.Fatalf("upload events: %d %v", len(evs), err)
 	}
-	if evs, _ := st.Events(ctx, store.EventQuery{Type: "share.file_deleted", Limit: 100}); len(evs) != 1 || evs[0].Actor.Kind != apiv1.ActorUser {
+	if evs, _ := st.Events(ctx, store.EventQuery{Type: "share.file_deleted", Limit: 100}); len(evs) != 2 || evs[0].Actor.Kind != apiv1.ActorUser {
 		t.Fatalf("delete events: %+v", evs)
 	}
 	if p, _ := filepath.Glob(filepath.Join(folder, "*", inventory.PartialPrefix+"*")); len(p) != 0 {

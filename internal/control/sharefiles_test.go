@@ -47,6 +47,8 @@ func (g *genReader) Read(p []byte) (int, error) {
 	return int(k), nil
 }
 
+func anyKind(apiv1.ShareFileOpKind) bool { return true }
+
 func genSHA(n int64) string {
 	h := sha256.New()
 	io.Copy(h, &genReader{n: n})
@@ -111,7 +113,7 @@ func TestShareFileOpStreamsWithoutBuffering(t *testing.T) {
 		t.Fatalf("controller ran %d bytes ahead of the member: the body was buffered", a)
 	}
 	t.Logf("max bytes in flight: %d", maxAhead.Load())
-	if len(f.svc.fops.pending(n.ID)) != 0 {
+	if len(f.svc.fops.pending(n.ID, anyKind)) != 0 {
 		t.Fatal("operation left pending")
 	}
 }
@@ -201,7 +203,7 @@ func TestShareFileOpCanceledBeforeClaim(t *testing.T) {
 	if !errors.Is(err, &apiv1.Error{Code: apiv1.CodeCanceled}) {
 		t.Fatalf("canceled caller: %v", err)
 	}
-	if len(f.svc.fops.pending(n.ID)) != 0 {
+	if len(f.svc.fops.pending(n.ID, anyKind)) != 0 {
 		t.Fatal("canceled operation still pending")
 	}
 }

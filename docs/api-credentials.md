@@ -67,7 +67,7 @@ credential may carry any of:
 
 `audit.read`, `team.read`, `cluster.read`, `cluster.edit`, `customer.read`,
 `customer.edit`, `customer.manage`, `service.read`, `service.edit`,
-`credentials.secret_write`
+`credentials.secret_write`, `share_content.read`
 
 that the owner holds when it is created. `team.manage` and `setup.manage`
 are never grantable (`invalid_argument`). Asking for a permission the owner
@@ -86,6 +86,12 @@ request then carries no `password`/`code` (sending one is
 `grant:credentials.secret_write`. Grant it only to credentials that must
 store secrets: a leaked token with it can replace origin, SMTP and
 remote-enrollment secrets.
+
+`share_content.read` (owners and operators hold it, viewers do not; never a
+default) lets the credential read the contents of share files: `GET
+/api/v1/shares/{id}/files/{path}` and MCP `eridian_share_file_read`. Listing the
+files needs only `cluster.read`. Every read is audited.
+
 ## Managing credentials (console, browser session only)
 
 All routes need the session cookie; writes need `X-CSRF-Token`. Create and

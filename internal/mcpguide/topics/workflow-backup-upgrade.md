@@ -7,6 +7,9 @@ keywords: backup, restore, upgrade, rollback, disaster recovery, mbak, passphras
 related: env.ERIDIAN_BACKUP_PASSPHRASE, data_dir, storage-layout
 sources: docs/backup-upgrade-recovery.md, docs/operator-guide.md, internal/backup/keys.go, internal/cli/cli.go
 ---
+Backups and upgrades run on the controller host. There is no MCP tool for them:
+give the user these commands.
+
 **The CA key is the cluster identity.** Nodes pin it; without it a
 replacement controller has a new CA and every node must enroll again.
 
@@ -18,9 +21,10 @@ eridian backup verify --in <file> --passphrase-file /root/eridian-backup.pass
 ```
 
 - The archive (`.mbak`, mode 0600) holds a consistent database copy, the CA
-  certificate and the CA key encrypted with your passphrase (at least 12
-  characters; a lost passphrase cannot be recovered). `--no-keys` leaves the
-  key out. The controller may keep running.
+  certificate, and, encrypted with your passphrase, the CA key and the stored
+  credentials. The passphrase needs at least 12 characters; a lost one cannot
+  be recovered. `--no-keys` leaves the CA key and stored credentials out. The
+  controller may keep running.
 - The passphrase can come from `$ERIDIAN_BACKUP_PASSPHRASE`; never put it
   on the command line.
 - Not included: `/etc/eridian/eridian.json` (back it up separately), node

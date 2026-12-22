@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	apiv1 "eridian/api/v1"
@@ -174,15 +175,40 @@ type PurgePreview struct {
 
 // ---- registration ----
 
+// ServiceListOutput is a page of services with their live rates.
+type ServiceListOutput struct {
+	Items      []apiv1.Service              `json:"items"`
+	NextCursor string                       `json:"next_cursor,omitempty"`
+	HasMore    bool                         `json:"has_more"`
+	Rates      map[string]apiv1.ServiceRate `json:"rates" jsonschema:"by service ID: requests per second and egress (bytes/s) over the last five minutes; absent: no usage reported"`
+}
+
+func serviceList(ctx context.Context, c *mcpserver.Call, in ListIn) (ServiceListOutput, error) {
+	n, err := mcpserver.PageLimit(in.Limit)
+	if err != nil {
+		return ServiceListOutput{}, err
+	}
+	q := url.Values{"limit": {strconv.Itoa(n)}}
+	if in.Cursor != "" {
+		q.Set("after", in.Cursor)
+	}
+	var p apiv1.ServicePage
+	if err := get(ctx, c, "/api/v1/services", q, &p); err != nil {
+		return ServiceListOutput{}, err
+	}
+	if p.Rates == nil {
+		p.Rates = map[string]apiv1.ServiceRate{}
+	}
+	return ServiceListOutput{Items: orEmpty(p.Items), NextCursor: p.NextCursor, HasMore: p.NextCursor != "", Rates: p.Rates}, nil
+}
+
 func (m *module) services(r *mcpserver.Registry) {
 	g := mcpserver.GroupDelivery
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_services", Title: "List services", Group: g,
 		Permissions: []string{permServiceRead}, ReadOnly: true, Schema: mcpserver.PageSchema,
-		Description: "List published services (domains, path prefix, origin, targets, owner, revision) visible to the credential's owner. " +
-			"Customer-scoped owners see only their customers' services. Paginated: pass next_cursor back as cursor."},
-		func(ctx context.Context, c *mcpserver.Call, in ListIn) (mcpserver.Page[apiv1.Service], error) {
-			return mcpserver.ListControllerPage[apiv1.Service](ctx, c.Controller, "/api/v1/services", nil, in.Cursor, in.Limit)
-		})
+		Description: "List published services (domains, path prefix, origin, targets, owner, revision) visible to the credential's owner, with the " +
+			"live request rate and egress of each that reported usage (rates). " +
+			"Customer-scoped owners see only their customers' services. Paginated: pass next_cursor back as cursor."}, serviceList)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_service", Title: "Service detail", Group: g,
 		Permissions: []string{permServiceRead}, ReadOnly: true,
 		Description: "Show one service with its placement (each target node's state and whether it serves), its latest rollout, " +

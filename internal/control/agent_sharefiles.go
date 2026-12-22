@@ -22,8 +22,29 @@ import (
 // nil. It returns the outcome (ID and schema are filled in by the agent).
 type ShareFileHandler func(ctx context.Context, op apiv1.ShareFileOp, body io.Reader, sha func() string) apiv1.ShareFileOpResult
 
+// ShareFileOpener opens the file of a read operation: exactly op.Size
+// bytes, or an error when the file is not what op describes.
+type ShareFileOpener func(ctx context.Context, op apiv1.ShareFileOp) (io.ReadCloser, error)
+
 // fileOpIdle aborts a content stream that delivers nothing for this long.
 var fileOpIdle = time.Minute
+
+var (
+	// fileSendIdle and fileSendRate bound a file on its way to the
+	// controller by what the connection takes, not by what the disk
+	// gives. The connection's buffers empty at the caller's pace: up to
+	// sendBuffers may still be on their way when the last byte was handed
+	// over, and a full send buffer takes more only once about a third of
+	// it (some 1.4 of 4 MiB) has drained. At the slowest rate the
+	// controller allows a caller that is under three minutes. The
+	// controller ends stalled downloads itself, sooner; this is for one
+	// that no longer does.
+	fileSendIdle       = 5 * time.Minute
+	fileSendRate int64 = apiv1.MinShareDownloadRate
+)
+
+// sendBuffers is the most a connection is taken to hold in both kernels.
+const sendBuffers = 16 << 20
 
 // runShareFileOps starts the operations not seen before.
 func (a *Agent) runShareFileOps(ctx context.Context, ops []apiv1.ShareFileOp) {
@@ -63,9 +84,15 @@ func (a *Agent) runShareFileOps(ctx context.Context, ops []apiv1.ShareFileOp) {
 func (a *Agent) runShareFileOp(ctx context.Context, op apiv1.ShareFileOp) {
 	log := a.Logger.With("op", op.ID, "share", op.ShareID, "path", op.Path, "kind", op.Kind)
 	var res apiv1.ShareFileOpResult
-	if op.Kind == apiv1.ShareFileOpUpload {
+	switch op.Kind {
+	case apiv1.ShareFileOpUpload:
 		res = a.uploadShareFile(ctx, op)
-	} else {
+	case apiv1.ShareFileOpRead:
+		if res = a.sendShareFile(ctx, op); res.Code == "" {
+			log.Info("share file sent", "size", op.Size)
+			return // the content was the answer
+		}
+	default:
 		res = a.ShareFileOps(ctx, op, nil, nil)
 	}
 	res.Schema, res.ID = apiv1.SchemaShareFileOpResult, op.ID
@@ -81,6 +108,57 @@ func (a *Agent) runShareFileOp(ctx context.Context, op apiv1.ShareFileOp) {
 	if err := a.post(ctx, apiv1.ShareFileOpResultPath(op.ID), res, nil, ""); err != nil {
 		log.Warn("could not report the share file operation", "err", err)
 	}
+}
+
+// sendShareFile streams the file of a read to the controller. A failure is
+// posted as the result; the controller ignores it when the transfer had
+// begun (it saw the stream break).
+func (a *Agent) sendShareFile(ctx context.Context, op apiv1.ShareFileOp) apiv1.ShareFileOpResult {
+	fail := func(err error) apiv1.ShareFileOpResult {
+		code := apiv1.CodeOf(err)
+		if !code.Known() {
+			code = apiv1.CodeInternal
+		}
+		return apiv1.ShareFileOpResult{Code: code, Message: err.Error()}
+	}
+	if a.ShareFileRead == nil {
+		return fail(apiv1.NewError(apiv1.CodeNotImplemented, "this agent does not send share files"))
+	}
+	f, err := a.ShareFileRead(ctx, op)
+	if err != nil {
+		return fail(err)
+	}
+	defer f.Close()
+	u, err := a.nodeURL(apiv1.ShareFileOpContentPath(op.ID))
+	if err != nil {
+		return fail(err)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// A controller that stops taking bytes ends the transfer.
+	body := &sendReader{r: f, left: op.Size, cancel: cancel, idle: fileSendIdle,
+		tail: fileSendIdle + time.Duration(min(op.Size, sendBuffers)*int64(time.Second)/fileSendRate)}
+	body.t = time.AfterFunc(body.idle, cancel) // connecting
+	defer body.t.Stop()
+	req, err := http.NewRequestWithContext(rctx, http.MethodPut, u, io.NopCloser(body))
+	if err != nil {
+		return fail(err)
+	}
+	req.ContentLength = op.Size
+	if op.Size == 0 {
+		req.Body = http.NoBody
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	res, err := (&http.Client{Transport: a.transport()}).Do(req)
+	if err != nil {
+		return fail(apiv1.Wrap(apiv1.CodeUnavailable, err, "send the file to the controller"))
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		return fail(apiv1.Errorf(apiv1.CodeUnavailable, "controller answered HTTP %d taking the file: %s", res.StatusCode, cleanText(string(b))))
+	}
+	return apiv1.ShareFileOpResult{}
 }
 
 // uploadShareFile fetches the content and runs the handler on it.
@@ -117,6 +195,30 @@ func (a *Agent) uploadShareFile(ctx context.Context, op apiv1.ShareFileOp) apiv1
 		return res.Trailer.Get(apiv1.HeaderShareFileSHA256)
 	}
 	return a.ShareFileOps(ctx, op, body, sha)
+}
+
+// sendReader is a request body that cancels the request when the
+// connection does not take the last piece within idle, or the controller
+// does not answer within tail after all of it was taken. The transport
+// asks for the next piece once the connection took the one before, so the
+// clock runs between reads; time spent reading the disk does not count.
+type sendReader struct {
+	r          io.Reader
+	left       int64
+	cancel     context.CancelFunc
+	idle, tail time.Duration
+	t          *time.Timer
+}
+
+func (r *sendReader) Read(p []byte) (int, error) {
+	r.t.Stop()
+	n, err := r.r.Read(p)
+	if r.left -= int64(n); r.left <= 0 || err != nil {
+		r.t.Reset(r.tail)
+	} else {
+		r.t.Reset(r.idle)
+	}
+	return n, err
 }
 
 // idleReader cancels the request when no bytes arrive for idle.

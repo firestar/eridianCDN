@@ -3,7 +3,6 @@ package mcpserver
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -98,7 +97,9 @@ func (h *HandlerController) Call(ctx context.Context, r Request, out any) error 
 		req.Header.Set("X-Request-Id", ac.RequestID)
 	}
 	rec := &recorder{header: http.Header{}}
-	h.API.ServeHTTP(rec, req)
+	if err := serve(h.API, rec, req); err != nil {
+		return err
+	}
 	if rec.over {
 		return apiv1.NewError(apiv1.CodeResourceExhausted, "controller answer exceeds 8 MiB; narrow the request")
 	}
@@ -110,12 +111,22 @@ func (h *HandlerController) Call(ctx context.Context, r Request, out any) error 
 	if status < 200 || status > 299 {
 		return decodeAPIError(status, data)
 	}
-	if out == nil || status == http.StatusNoContent || len(data) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return apiv1.Wrap(apiv1.CodeInternal, err, "controller answer is not the expected JSON")
-	}
+	return decodeAnswer(status, rec.header, data, out)
+}
+
+// serve runs the handler. One that cuts its answer off
+// (http.ErrAbortHandler, as net/http servers accept) fails the call: no
+// server is here to recover it.
+func serve(api http.Handler, w http.ResponseWriter, r *http.Request) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			if v != http.ErrAbortHandler {
+				panic(v)
+			}
+			err = apiv1.NewError(apiv1.CodeUnavailable, "controller answer interrupted")
+		}
+	}()
+	api.ServeHTTP(w, r)
 	return nil
 }
 

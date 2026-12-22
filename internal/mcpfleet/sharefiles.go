@@ -22,7 +22,7 @@ import (
 // one writing member, which replicates them like a local edit.
 
 // ShareFileToolNames are the tools of this file, in registration order.
-var ShareFileToolNames = []string{"eridian_share_file_upload", "eridian_share_file_delete"}
+var ShareFileToolNames = []string{"eridian_share_file_upload", "eridian_share_file_delete", "eridian_share_file_list", "eridian_share_file_read"}
 
 // ShareFileUploadInput uploads one small file.
 type ShareFileUploadInput struct {
@@ -62,6 +62,7 @@ type ShareFileImpact struct {
 func (m *module) shareFiles(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_share_file_upload", Title: "Upload a file into a share", Group: mcpserver.GroupFleet, Permissions: writePerms,
+		Destructive: true,
 		Description: "Write one small file (base64, at most 8 MiB) into a share through the controller: it streams the bytes to one " +
 			"writing member (read_write or send_only, online, not paused), which writes them atomically and verifies the SHA-256; " +
 			"replication then copies the file to the other members. Replacing an existing file is disruptive (every member's copy " +
@@ -85,6 +86,7 @@ func (m *module) shareFiles(r *mcpserver.Registry) {
 			modeSchema(in)
 		},
 	}, m.shareFileDelete)
+	m.shareFileReads(r)
 }
 
 // filePath is the API path of a share file (each segment escaped).

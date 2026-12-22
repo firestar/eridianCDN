@@ -134,9 +134,9 @@
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
       </Dialog>
-      <Dialog Id="NodeSetupErrDlg" Width="260" Height="85" Title="Eridian Node setup">
-        <Control Id="Msg" Type="Text" X="20" Y="15" Width="220" Height="30" Text="Choose at least one role and enter the controller address." />
-        <Control Id="Ok" Type="PushButton" X="100" Y="60" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
+      <Dialog Id="NodeSetupErrDlg" Width="260" Height="105" Title="Eridian Node setup">
+        <Control Id="Msg" Type="Text" X="20" Y="15" Width="220" Height="50" Text="Choose at least one role and enter the controller address. If the controller connects to this server instead, run the installer from a command line with CONTROL_LISTEN and CONTROLLER_CA." />
+        <Control Id="Ok" Type="PushButton" X="100" Y="80" Width="56" Height="17" Default="yes" Cancel="yes" Text="OK">
           <Publish Event="EndDialog" Value="Return" />
         </Control>
       </Dialog>

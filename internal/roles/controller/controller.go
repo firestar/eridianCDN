@@ -298,7 +298,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// File uploads and deletes (contract v45) stream to a writing member
 	// over its control link; the size limit is a live cluster setting.
 	sh = shares.New(st, shares.Options{Logger: log.With("component", "shares"), Reports: ctl, Changed: ctl.Notify,
-		TransferRate: tel.ShareRate, MovedAt: tel.ShareMovedAt, FileOps: ctl,
+		TransferRate: tel.ShareRate, MovedAt: tel.ShareMovedAt, FileOps: ctl, FileReads: ctl,
 		UploadLimit: func() int64 { return UploadLimit(cset) }})
 	pubOpts := PublishOptions(ctl, log)
 	pubOpts.Tenancy = ten

@@ -26,7 +26,8 @@ import (
 // may supply an implementation bound to its own caller.
 type Controller interface {
 	// Call performs one controller API request and decodes a 2xx JSON
-	// answer into out (nil to discard). Non-2xx answers are *apiv1.Error.
+	// answer into out (nil to discard; a *RawAnswer gets the bytes as they
+	// are). Non-2xx answers are *apiv1.Error.
 	Call(ctx context.Context, r Request, out any) error
 	// Endpoint describes the destination, for status output.
 	Endpoint() Endpoint
@@ -50,6 +51,28 @@ type Request struct {
 	// Header adds request headers (If-None-Match, X-Eridian-*); it never
 	// overrides Authorization, Content-Type or If-Match.
 	Header http.Header
+}
+
+// RawAnswer receives an answer that is not JSON (a share file's bytes):
+// pass it as Call's out.
+type RawAnswer struct {
+	Header http.Header
+	Body   []byte
+}
+
+// decodeAnswer hands a 2xx answer to out.
+func decodeAnswer(status int, h http.Header, data []byte, out any) error {
+	if raw, ok := out.(*RawAnswer); ok {
+		raw.Header, raw.Body = h, data
+		return nil
+	}
+	if out == nil || status == http.StatusNoContent || len(data) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return apiv1.Wrap(apiv1.CodeInternal, err, "controller answer is not the expected JSON")
+	}
+	return nil
 }
 
 // Endpoint describes where a Controller sends requests. It never holds
@@ -272,13 +295,7 @@ func (c *Client) Call(ctx context.Context, r Request, out any) error {
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return decodeAPIError(res.StatusCode, data)
 	}
-	if out == nil || res.StatusCode == http.StatusNoContent || len(data) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return apiv1.Wrap(apiv1.CodeInternal, err, "controller answer is not the expected JSON")
-	}
-	return nil
+	return decodeAnswer(res.StatusCode, res.Header, data, out)
 }
 
 var errNoCredential = apiv1.Errorf(apiv1.CodeUnauthenticated,

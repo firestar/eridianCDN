@@ -844,3 +844,34 @@ func (d *Delivery) ForRoutes(certs []apiv1.NodeCertificate, routes []apiv1.NodeR
 	}
 	return certs
 }
+
+// ChallengesForRoutes adds to chals (For's result) the challenges of the
+// zone hostnames node n answers as a lookup. Only a node that also runs
+// the edge role has the plain HTTP listener that answers them
+// (routing.Colocated); any other node keeps chals unchanged. The result
+// stays sorted, without duplicates and bounded.
+func (d *Delivery) ChallengesForRoutes(chals []apiv1.NodeChallenge, n apiv1.NodeIdentity, routes []apiv1.NodeRoute) []apiv1.NodeChallenge {
+	if d == nil || !slices.Contains(n.Roles, apiv1.RoleEdge) {
+		return chals
+	}
+	seen := map[string]bool{}
+	for _, c := range chals {
+		seen[c.Token] = true
+	}
+	added := false
+	for _, r := range routes {
+		for _, c := range d.chals[r.Hostname] {
+			if !seen[c.Token] {
+				seen[c.Token] = true
+				chals, added = append(chals, c), true
+			}
+		}
+	}
+	if added {
+		slices.SortFunc(chals, func(a, b apiv1.NodeChallenge) int { return strings.Compare(a.Token, b.Token) })
+		if len(chals) > apiv1.MaxNodeChallenges {
+			chals = chals[:apiv1.MaxNodeChallenges]
+		}
+	}
+	return chals
+}

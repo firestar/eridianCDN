@@ -15,8 +15,9 @@ eridian setup-url                                      # e.g. http://host:7400/
 
 1. The console listens on `127.0.0.1:7400`. From your workstation:
    `ssh -L 7400:127.0.0.1:7400 user@host`, then open `http://127.0.0.1:7400/`.
-   To listen elsewhere set `controller.listen` in
-   `/etc/eridian/eridian.json` and `sudo systemctl restart eridian`.
+   To listen elsewhere, use **Settings › Listen addresses** once you are
+   signed in (`listen-recovery`), or `ERIDIAN_LISTEN` at install time (below).
+   After the first start, editing `controller.listen` in the file has no effect.
 2. Create the owner with the bootstrap token (24 h, single use; passwords
    need 12+ characters).
 3. Setup wizard: cluster name → join the first server (`single_host` for
@@ -33,3 +34,6 @@ sudo ERIDIAN_ROLES=controller ERIDIAN_LISTEN=0.0.0.0:7400 apt-get install -y ./e
 
 **Check:** `eridian version`, `eridian config validate`,
 `systemctl status eridian`.
+
+**Next:** connect an AI client (`mcp-stdio-setup`) and publish
+(`workflow-mcp-publish`).

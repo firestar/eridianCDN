@@ -48,6 +48,18 @@ type resource struct {
 	// merge, when set, makes update a partial edit: the request starts
 	// from merge(current item) and fields overlay it (null removes one).
 	merge func(cur map[string]any) map[string]any
+	// settle, when set, adjusts a merged update to the fields given.
+	settle func(body, fields map[string]any)
+	// newReq returns the API's create/update request: the source of the
+	// published fields schema and of the check a preview runs.
+	newReq func() request
+	// fieldDocs describe fields (dotted for nested ones), fieldEnums list
+	// their values.
+	fieldDocs  map[string]string
+	fieldEnums map[string][]string
+	// secret is a request field passed as its own argument
+	// (mcpserver.ToolSpec.SecretInputs) instead of inside fields.
+	secret string
 }
 
 func (r resource) readName() string {
@@ -70,14 +82,36 @@ func resources() []resource {
 			prefix: apiv1.PrefixLinkPolicy, readPerms: readPerms, editPerms: writePerms, reqSchema: apiv1.SchemaLinkPolicyRequest,
 			actions: []string{ActionCreate, ActionUpdate, ActionDelete}, ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
 			filters:  []string{"node", "peer"},
-			describe: "Per-link replication policies between two servers (allow/deny, bandwidth, schedule, slow thresholds)."},
+			newReq:   func() request { return &apiv1.LinkPolicyRequest{} },
+			describe: "Per-link replication policies between two servers (enabled, bandwidth cap per direction, slow threshold, attempts).",
+			fieldDocs: map[string]string{
+				"from_node_id":             "one server of the link (node_...); forward is data flowing from it",
+				"to_node_id":               "the other server (node_...)",
+				"enabled":                  "false stops replication over the link in both directions; omitted means false, so set it",
+				"forward_bytes_per_second": "cap from -> to; 0 or omitted: none",
+				"reverse_bytes_per_second": "cap to -> from; 0 or omitted: none",
+				"slow_ms":                  "mean latency from which the link counts as degraded; 0: the fleet default",
+				"max_attempts":             "attempts per chunk before another source is used; 0: the built-in 3",
+				"note":                     "at most 256 characters"}},
 		{tool: "certificate", title: "certificates", noun: "certificate", base: "/api/v1/certificates", idField: "certificate_id",
 			prefix: apiv1.PrefixCertificate, readPerms: svcRead, editPerms: svcWrite, reqSchema: apiv1.SchemaCertificateRequest,
 			actions: []string{ActionCreate, ActionUpdate, ActionDelete, "renew", "rollback"},
 			ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true, "rollback": true},
 			extras:  map[string]string{"acme": "/api/v1/certificates/acme", "dns_providers": "/api/v1/dns-providers"},
+			newReq:  func() request { return &apiv1.CertificateRequest{} },
+			merge:   certificateBase, settle: certificateSettle, secret: privateKeyField,
+			fieldDocs: map[string]string{
+				"name":            "display name, unique",
+				"source":          "managed (ordered over ACME) or imported; fixed once created",
+				"domains":         "managed: the host names to order; imported certificates take theirs from the PEM",
+				"customer_id":     "owning customer (cust_...)",
+				"certificate_pem": "imported: leaf first, then intermediates; the key goes in the private_key_pem argument, not here",
+				"challenges":      "managed: ACME challenge per domain; domains not listed use http-01, wildcards need dns-01",
+			},
+			fieldEnums: map[string][]string{"source": {string(apiv1.CertificateManaged), string(apiv1.CertificateImported)},
+				"challenges.type": {string(apiv1.ChallengeHTTP01), string(apiv1.ChallengeDNS01)}},
 			describe: "TLS certificates for published services: managed (ACME) or imported. Imported key material is accepted as input " +
-				"and never returned. The list includes whether ACME ordering is enabled (settings section acme) and the DNS providers. " +
+				"(private_key_pem of eridian_certificate_change) and never returned. The list includes whether ACME ordering is enabled (settings section acme) and the DNS providers. " +
 				"Managed certificates choose the challenge per domain in challenges ([{domain, type: http-01|dns-01, dns_provider_id}]; " +
 				"omitted domains use http-01, wildcards need dns-01). Check with eridian_certificate_readiness before creating."},
 		{tool: "dns_provider", title: "DNS providers", noun: "DNS provider", base: "/api/v1/dns-providers", idField: "dns_provider_id",
@@ -85,6 +119,24 @@ func resources() []resource {
 			actions: []string{ActionCreate, ActionUpdate, ActionDelete, "test"},
 			ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
 			extras:  map[string]string{"kinds": "/api/v1/dns-provider-kinds"},
+			newReq:  func() request { return &apiv1.DNSProviderRequest{} },
+			fieldDocs: map[string]string{
+				"name":                     "display name, unique",
+				"auth_ref":                 "stored credential (scred_...) of kind dns.<kind> holding the API secret",
+				"zones":                    "DNS zones the provider may change, e.g. example.com",
+				"settings":                 "non-secret settings of the kind",
+				"settings.hosted_zone_id":  "route53, optional",
+				"settings.subscription_id": "azure_dns, required",
+				"settings.resource_group":  "azure_dns, required",
+				"settings.project":         "google_dns, optional",
+				"settings.server":          "rfc2136, required: host:port of the primary nameserver",
+				"settings.tsig_key_name":   "rfc2136, required",
+				"settings.tsig_algorithm":  "rfc2136 (default hmac-sha256)",
+				"nameservers":              "host:port asked before the CA validates; default: the zone's own nameservers",
+				"propagation_seconds":      "longest wait for the nameservers",
+				"ttl":                      "TTL of the TXT records in seconds",
+			},
+			fieldEnums: map[string][]string{"kind": dnsKinds(), "settings.tsig_algorithm": apiv1.TSIGAlgorithms},
 			describe: "DNS providers for ACME DNS-01 (card PD5): kind (cloudflare, route53, azure_dns, google_dns, rfc2136), zones, " +
 				"non-secret settings and auth_ref, the stored credential of kind dns.<kind> holding the API secret (store it first with " +
 				"eridian_credential_change; the kinds list names each kind's fields). test signs in and finds every zone. Only outbound " +
@@ -93,6 +145,11 @@ func resources() []resource {
 			idField: "enrollment_id", prefix: apiv1.PrefixRemoteEnroll, readPerms: readPerms, editPerms: writePerms,
 			reqSchema: apiv1.SchemaRemoteEnrollmentRequest, actions: []string{ActionCreate, "cancel", "retry"},
 			ifMatch: map[string]bool{"cancel": true, "retry": true}, extras: map[string]string{"targets": "/api/v1/remote-targets"},
+			newReq: func() request { return &apiv1.RemoteEnrollmentRequest{} },
+			fieldDocs: map[string]string{
+				"target":       "name of a configured target (eridian_remote_enrollments extra.targets)",
+				"name":         "node name (default: the host name)",
+				"max_attempts": "attempts before it fails (default 3, at most 10)"},
 			describe: "Eridian-initiated enrollments over SSH, WinRM or to preinstalled agents, by configured target name; the list " +
 				"includes the targets (cluster setting remote.targets, changed with eridian_settings_set)."},
 		{tool: "credential", title: "stored credentials", noun: "stored credential", base: "/api/v1/credentials", idField: "credential_id",
@@ -109,7 +166,10 @@ func resources() []resource {
 		{tool: "site", title: "sites", noun: "site", base: "/api/v1/sites", idField: "site_id", prefix: apiv1.PrefixSite,
 			readPerms: readPerms, editPerms: writePerms, reqSchema: apiv1.SchemaSiteRequest,
 			actions: []string{ActionCreate, ActionUpdate, ActionDelete}, ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
-			merge: siteBase,
+			merge: siteBase, newReq: func() request { return &apiv1.SiteRequest{} },
+			fieldDocs: map[string]string{"exposure": "public, or internal: edges get only clients on private networks",
+				"latitude": "with longitude", "longitude": "with latitude"},
+			fieldEnums: map[string][]string{"exposure": {string(apiv1.ExposurePublic), string(apiv1.ExposureInternal)}},
 			describe: "Sites: the locations servers belong to (routing and placement zones). Fields: name, description, city, latitude and " +
 				"longitude (a map location overriding the built-in one for the name; set both coordinates or neither) and exposure " +
 				"(public, or internal: its edges only get clients on private networks). Update is partial: give only the fields to change " +
@@ -117,7 +177,7 @@ func resources() []resource {
 		{tool: "group", title: "groups", noun: "group", base: "/api/v1/groups", idField: "group_id", prefix: apiv1.PrefixGroup,
 			readPerms: readPerms, editPerms: writePerms, reqSchema: apiv1.SchemaGroupRequest,
 			actions: []string{ActionCreate, ActionUpdate, ActionDelete}, ifMatch: map[string]bool{ActionUpdate: true, ActionDelete: true},
-			merge: groupBase,
+			merge: groupBase, newReq: func() request { return &apiv1.GroupRequest{} },
 			describe: "Groups: operator-defined sets of servers (service targets, placement filters, group node settings). Fields: name, " +
 				"description. Update is partial: give only the fields to change (null clears one). Deleting is refused while servers are " +
 				"in the group."},
@@ -176,7 +236,7 @@ type ResourceReadOutput struct {
 type ResourceChangeInput struct {
 	Action           string         `json:"action"`
 	ID               string         `json:"id,omitempty" jsonschema:"the item (every action but create)"`
-	Fields           map[string]any `json:"fields,omitempty" jsonschema:"create/update: the complete request document without schema (read the item first and change what you need)"`
+	Fields           map[string]any `json:"fields,omitempty"`
 	ExpectedRevision *uint64        `json:"expected_revision,omitempty" jsonschema:"the item's revision the change is based on; default: the current one"`
 	Mode             string         `json:"mode,omitempty"`
 	Confirmation     string         `json:"confirmation,omitempty"`
@@ -219,9 +279,9 @@ func (m *module) resources(r *mcpserver.Registry) {
 			m.credentialChange(r, res) // secret input: its own input type
 			continue
 		}
-		destructive := slices.Contains(res.actions, ActionDelete)
-		mcpserver.Register(r, mcpserver.ToolSpec{
-			Name: res.changeName(), Title: "Change " + res.title, Group: mcpserver.GroupFleet, Permissions: res.editPerms, Destructive: destructive,
+		spec := mcpserver.ToolSpec{
+			Name: res.changeName(), Title: "Change " + res.title, Group: mcpserver.GroupFleet, Permissions: res.editPerms,
+			Destructive: slices.Contains(res.actions, ActionDelete),
 			Description: "Change " + res.title + ": " + strings.Join(res.actions, ", ") + ". Preview first (default): nothing changes; show the " +
 				"impact to the user, then apply with the confirmation. The write is conditional on the previewed revision." +
 				map[bool]string{true: " " + res.consoleOnly, false: ""}[res.consoleOnly != ""],
@@ -229,12 +289,21 @@ func (m *module) resources(r *mcpserver.Registry) {
 				enum(in, "action", res.actions...)
 				maxLen(in, 64, "id")
 				modeSchema(in)
-				if res.reqSchema == "" {
-					delete(in.Properties, "fields")
-				}
+				in.Properties["fields"] = res.fieldsSchema()
 			},
-		}, func(ctx context.Context, c *mcpserver.Call, in ResourceChangeInput) (ChangeResult[ResourceImpact, map[string]any], error) {
-			return m.resourceChange(ctx, c, res, in)
+		}
+		if res.secret != "" {
+			spec.SecretInputs = []string{res.secret}
+			spec.Description += " An imported certificate's private key goes in " + res.secret + ", which is write-only: previews, results " +
+				"and errors never contain it."
+			spec.FieldHelp = map[string]string{"fields": "the private key goes in the " + res.secret + " argument, not in fields"}
+			mcpserver.Register(r, spec, func(ctx context.Context, c *mcpserver.Call, in CertificateChangeInput) (ChangeResult[ResourceImpact, map[string]any], error) {
+				return m.resourceChange(ctx, c, res, in.ResourceChangeInput, in.PrivateKeyPEM)
+			})
+			continue
+		}
+		mcpserver.Register(r, spec, func(ctx context.Context, c *mcpserver.Call, in ResourceChangeInput) (ChangeResult[ResourceImpact, map[string]any], error) {
+			return m.resourceChange(ctx, c, res, in, "")
 		})
 	}
 }
@@ -319,7 +388,9 @@ func revisionOf(v map[string]any) uint64 {
 	return 0
 }
 
-func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res resource, in ResourceChangeInput) (ChangeResult[ResourceImpact, map[string]any], error) {
+// resourceChange previews or applies a change; secret is the value of
+// res.secret ("" when not given).
+func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res resource, in ResourceChangeInput, secret string) (ChangeResult[ResourceImpact, map[string]any], error) {
 	type R = ChangeResult[ResourceImpact, map[string]any]
 	tool := res.changeName()
 	mode, err := checkMode(in.Mode)
@@ -343,16 +414,24 @@ func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res reso
 		}
 	}
 	withBody := create || in.Action == ActionUpdate
-	if withBody && len(in.Fields) == 0 {
+	if !withBody && secret != "" {
+		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "%s takes no %s", in.Action, res.secret).WithField(res.secret)
+	}
+	if withBody && len(in.Fields) == 0 && secret == "" {
 		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "%s needs fields (the request document)", in.Action).WithField("fields")
 	}
 	if !withBody && len(in.Fields) > 0 {
 		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "%s takes no fields", in.Action).WithField("fields")
 	}
+	if res.secret == privateKeyField {
+		if err := checkCertificatePEM(in.Fields); err != nil {
+			return R{}, err
+		}
+	}
 	key := struct {
-		Action, ID string
-		Fields     map[string]any
-	}{in.Action, in.ID, in.Fields}
+		Action, ID, Secret string
+		Fields             map[string]any
+	}{in.Action, in.ID, secret, in.Fields}
 	var g *grant
 	if mode == ModeApply && in.Confirmation != "" {
 		if g, err = m.conf.redeem(c, tool, in.Confirmation, key); err != nil {
@@ -387,8 +466,16 @@ func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res reso
 			}
 			body[k] = v
 		}
-		delete(body, "schema")
+		if in.Action == ActionUpdate && res.settle != nil {
+			res.settle(body, in.Fields)
+		}
+		if secret != "" {
+			body[res.secret] = secret
+		}
 		body["schema"] = res.reqSchema
+		if err := res.check(body); err != nil {
+			return R{}, err
+		}
 		imp.Proposed = redactMap(body)
 	}
 	out := R{Mode: mode, Impact: imp, RequiresConfirmation: true, Disruptive: in.Action == ActionDelete}
@@ -419,7 +506,7 @@ func (m *module) resourceChange(ctx context.Context, c *mcpserver.Call, res reso
 		err = send(ctx, c, http.MethodPost, res.item(in.ID)+"/"+in.Action, rev, nil, &result)
 	}
 	if err != nil {
-		return R{}, err
+		return R{}, res.fieldError(err)
 	}
 	out.Applied = true
 	if result != nil {

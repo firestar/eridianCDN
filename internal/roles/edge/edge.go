@@ -75,7 +75,7 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 	mux := func(health *httpapi.Health, kind apiv1.ListenerKind) http.Handler {
 		m := http.NewServeMux()
 		m.Handle("GET /healthz", health)
-		m.Handle("/", colo.Wrap(e.Handler(kind)))
+		m.Handle("/", colo.Wrap(kind, e.Handler(kind)))
 		return m
 	}
 	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.origins", F: proxy.Run}}

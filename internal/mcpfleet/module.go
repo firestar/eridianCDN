@@ -5,7 +5,7 @@
 // read tools for the playground APIs (card MCP-PG-F: file versions and
 // decisions, conflicts, placement what-if, catch-up).
 //
-// Reads need cluster.read (audit.read for events). Writes need cluster.read and cluster.edit and
+// Reads need cluster.read (audit.read for events, team.read for the team). Writes need cluster.read and cluster.edit and
 // run in two steps (see ChangeResult): a preview that changes nothing and
 // reports the impact, then an apply that carries the preview's single-use
 // confirmation. Disruptive changes (node trust and delivery, pausing or
@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,8 +46,8 @@ var (
 	writePerms = []string{permRead, permEdit}
 )
 
-const instructions = `Fleet tools (eridian_fleet_*, eridian_node_*, eridian_enrollment_*, eridian_share_*, eridian_transfer_*, eridian_telemetry, eridian_alert_*, eridian_job_*, eridian_automation_*, eridian_config_retry_reachable, eridian_events) read and change the controller's servers, shares and operations.
-Write tools default to mode "preview": nothing changes, the result shows the impact and a single-use confirmation. Show disruptive previews (disruptive: true) to the user and apply (same arguments, mode "apply", the confirmation) only after they explicitly approve. A revision_mismatch means something changed since the preview: preview again. Approving nodes needs the key fingerprint the user confirmed on the node itself; never copy it from the preview without their confirmation.`
+const instructions = `Fleet tools (eridian_fleet_*, eridian_node_*, eridian_enrollment_*, eridian_share_*, eridian_transfer_*, eridian_telemetry, eridian_alert_*, eridian_job_*, eridian_automation_*, eridian_config_retry_reachable, eridian_events, eridian_team) read and change the controller's servers, shares and operations.
+Write tools default to mode "preview": nothing changes, the result shows the impact and a single-use confirmation. Show disruptive previews (disruptive: true) to the user and apply (same arguments, mode "apply", the confirmation) only after they explicitly approve. confirm=<confirmation> alone, the delivery tools' spelling, does the same. A revision_mismatch means something changed since the preview: preview again. Approving nodes needs the key fingerprint the user confirmed on the node itself; never copy it from the preview without their confirmation.`
 
 // Options configure Module.
 type Options struct {
@@ -83,6 +84,7 @@ func Module(o Options) mcpserver.Module {
 		m.shareLifecycle(r)       // card W4
 		m.notifications(r)        // card W4
 		m.shareFiles(r)           // contract v45
+		m.team(r)
 	}
 }
 
@@ -105,7 +107,7 @@ var ToolNames = append([]string{
 	"eridian_fleet_action",
 	"eridian_settings_get", "eridian_settings_validate", "eridian_settings_set", "eridian_settings_history", "eridian_settings_rollback",
 }, append(append(append(append(append(ResourceToolNames(), "eridian_listen", "eridian_listen_change"), ReachToolNames...), "eridian_certificate_readiness"),
-	W4ToolNames...), ShareFileToolNames...)...)
+	W4ToolNames...), append(slices.Clone(ShareFileToolNames), "eridian_team")...)...)
 
 // W4ToolNames are the tools added by card W4 outside resources(), in
 // registration order.
@@ -178,7 +180,7 @@ func enum(in *jsonschema.Schema, prop string, vals ...string) {
 
 func modeSchema(in *jsonschema.Schema) {
 	enum(in, "mode", ModePreview, ModeApply)
-	in.Properties["mode"].Description = "preview (default): change nothing, report the impact and a confirmation; apply: perform the change."
+	in.Properties["mode"].Description = "preview (default): change nothing, report the impact and a confirmation; apply (default with a confirmation): perform the change."
 	n := 64
 	in.Properties["confirmation"].MaxLength = &n
 	in.Properties["confirmation"].Description = "confirmation from the preview of exactly these arguments (required for disruptive changes)."
