@@ -51,6 +51,20 @@ describe("settings groups", () => {
     const ids = navGroupsOf(null).flatMap((g) => g.sections.map((s) => s.id));
     expect(ids).toEqual(expect.arrayContaining(["console", "listen", "smtp", "mcp", "origins", "acme", "edge", "node", "listeners", "agents", "cloud", "remote", "file-credentials", "delivery", "history"]));
   });
+
+  it("places the shares and geoip sections instead of leaving them under Other", () => {
+    const groups = navGroupsOf([
+      { id: "console", title: "Console addresses" },
+      { id: "origins", title: "Origins" },
+      { id: "geoip", title: "IP geolocation" },
+      { id: "shares", title: "Shares" },
+    ]);
+    expect(groups.find((g) => g.id === "other")).toBeUndefined();
+    expect(groups.find((g) => g.id === "controller")!.sections.map((s) => s.id)).toEqual(["console", "listen", "shares"]);
+    expect(groups.find((g) => g.id === "controller")!.sections.at(-1)!.title).toBe("Share uploads");
+    expect(groups.find((g) => g.id === "delivery")!.sections.map((s) => s.id)).toEqual(["origins", "geoip"]);
+    expect(navGroupsOf(null).flatMap((g) => g.sections.map((s) => s.id))).toEqual(expect.arrayContaining(["shares", "geoip"]));
+  });
 });
 
 describe("section cards", () => {

@@ -37,11 +37,20 @@
 //
 //	go run ./tools/routefixture -dir .fixture/route -cacheshare
 //
+// With -geo the web service also gets a global zone (v44,
+// global.cdn.route.test) and the controller downloads a tiny generated IP
+// geolocation database from a local server (203.0.113.0/24 Frankfurt,
+// 198.51.100.0/24 Tokyo, 192.0.2.0/24 Los Angeles), so route tests with a
+// client IP or location show the nearest-site decision.
+//
+//	go run ./tools/routefixture -dir .fixture/route -proxy -geo
+//
 // It prints the console URL and owner credentials, then runs until killed.
 package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"flag"
@@ -67,6 +76,7 @@ import (
 	"eridian/internal/auth"
 	"eridian/internal/cli"
 	"eridian/internal/config"
+	"eridian/internal/geoip/mmdbtest"
 	"eridian/internal/lifecycle"
 	"eridian/internal/roles/controller"
 )
@@ -82,6 +92,7 @@ var (
 	dnsFlag    = flag.Bool("dns", false, "also manage zone DNS records through a mock DNS provider (zone route.test; implies -publish): node public addresses, two DNS providers and one conflicting record")
 	cacheSync  = flag.Bool("cachesync", false, "also turn cache sync (push on fill) on for the proxy service (implies -proxy), add lax-edge-02 without the agent role and keep the edges filling and reading objects so the sync counters move")
 	cacheShare = flag.Bool("cacheshare", false, "also save the proxy service's cache to share \"media-cache\" (implies -proxy; origin max-age 600 s): two writing member edges, one receive-only, lax-edge-02 not a member, and a loop that fills objects on one edge and reads them from the share on the other")
+	geoFlag    = flag.Bool("geo", false, "also create a global zone (global.cdn.route.test) for the web service and serve a tiny generated IP geolocation database from 127.0.0.1 for the controller to download (implies -publish)")
 )
 
 type node struct {
@@ -97,6 +108,9 @@ func main() {
 	flag.Parse()
 	if *cacheSync || *cacheShare {
 		*proxy = true
+	}
+	if *geoFlag {
+		*publish = true
 	}
 	log.SetFlags(log.Ltime)
 	abs, err := filepath.Abs(*dir)
@@ -358,6 +372,34 @@ func main() {
 			c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: sites["LAX"].ID,
 				Hostname: "lax.cdn.route.test", EdgeDomain: "cdn.route.test", LookupNodeIDs: []string{}, FallbackSiteID: sites["SFO"].ID}, &lax)
 		}
+		if *geoFlag {
+			// The controller accepts plain http only from 127.0.0.1, whatever -host is.
+			geoAddr := fmt.Sprintf("127.0.0.1:%d", port)
+			port++
+			startGeoDB(geoAddr)
+			tmpl, _ := json.Marshal("http://" + geoAddr + "/dbip-city-lite-{year}-{month}.mmdb.gz")
+			// PUT replaces every value: carry the current ones over.
+			var cur struct {
+				Current apiv1.SettingsDocument `json:"current"`
+			}
+			c.mustDo("GET", "/api/v1/settings/cluster", nil, &cur)
+			vals := map[string]json.RawMessage{"geoip.url_template": tmpl}
+			for k, v := range cur.Current.Values {
+				if _, ok := vals[k]; !ok {
+					vals[k] = v
+				}
+			}
+			var hdr map[string]string
+			if cur.Current.Revision > 0 {
+				hdr = map[string]string{"If-Match": apiv1.ETag(cur.Current.Revision)}
+			}
+			must(c.do("PUT", "/api/v1/settings/cluster", apiv1.SettingsDocument{Schema: apiv1.SchemaSettingsDocument, Scope: apiv1.SettingsScopeCluster,
+				Values: vals, Note: "fixture: local geolocation database"}, nil, hdr))
+			var g apiv1.ZoneRoute
+			c.mustDo("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, Scope: apiv1.ZoneScopeGlobal,
+				Hostname: "global.cdn.route.test", EdgeDomain: "cdn.route.test", LookupNodeIDs: []string{nodes[3].id, nodes[4].id}}, &g)
+			log.Printf("global zone %s, geolocation database at http://%s", g.ID, geoAddr)
+		}
 	}
 
 	fmt.Printf("\nRoute fixture ready.\n  console:  %s/delivery\n  owner:    %s / %s\n", apiURL, *email, *password)
@@ -489,6 +531,30 @@ func startOrigin(addr string, maxAge int) {
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Printf("origin: %v", err)
+		}
+	}()
+}
+
+// startGeoDB serves a tiny generated IP geolocation database (-geo): any
+// path answers the gzipped MMDB, like DB-IP's monthly download.
+func startGeoDB(addr string) {
+	db, err := mmdbtest.Build(24, uint64(time.Now().Add(-48*time.Hour).Unix()),
+		mmdbtest.City{Prefix: "203.0.113.0/24", Country: "DE", City: "Frankfurt", Latitude: 50.11, Longitude: 8.68},
+		mmdbtest.City{Prefix: "198.51.100.0/24", Country: "JP", City: "Tokyo", Latitude: 35.68, Longitude: 139.69},
+		mmdbtest.City{Prefix: "192.0.2.0/24", Country: "US", City: "Los Angeles", Latitude: 34.05, Longitude: -118.24})
+	must(err)
+	var gz bytes.Buffer
+	zw := gzip.NewWriter(&gz)
+	_, err = zw.Write(db)
+	must(err)
+	must(zw.Close())
+	srv := &http.Server{Addr: addr, ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Write(gz.Bytes())
+	})}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("geo database server: %v", err)
 		}
 	}()
 }

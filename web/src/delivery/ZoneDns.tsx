@@ -412,6 +412,9 @@ interface Routing {
   siteId: string;
   fallbackSiteId: string;
   lookupIds: string[];
+  /** Global zone (contract v44): no site; edges of every site, or of siteIds. */
+  global: boolean;
+  siteIds: string[];
 }
 
 interface PreviewRow {
@@ -489,7 +492,9 @@ export function ZoneDnsSection({
     !!existing?.dns &&
     existing.hostname === routing.hostname.trim().toLowerCase() &&
     existing.edge_domain === routing.edgeDomain.trim().toLowerCase() &&
-    existing.site_id === routing.siteId &&
+    (existing.scope === "global") === routing.global &&
+    (existing.site_id ?? "") === routing.siteId &&
+    (existing.site_ids ?? []).join() === routing.siteIds.join() &&
     (existing.fallback_site_id ?? "") === routing.fallbackSiteId &&
     existing.lookup_node_ids.join() === routing.lookupIds.join() &&
     familiesOf(existing.dns) === value.families;
@@ -611,7 +616,9 @@ export function ZoneDnsSection({
               )
             ) : rows.length === 0 ? (
               <p className="muted small zd-pad">
-                {names.length < 2 || !routing.siteId ? "Enter the zone hostname, the edge domain and the site to see the records." : "No records: the zone has no approved lookup server or edge yet."}
+                {names.length < 2 || (!routing.siteId && !routing.global)
+                  ? "Enter the zone hostname, the edge domain and the site to see the records."
+                  : "No records: the zone has no approved lookup server or edge yet."}
               </p>
             ) : (
               <div className="table-wrap">

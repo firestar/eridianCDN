@@ -507,3 +507,44 @@
 .dl-sync-card .ui-kpis {
   box-shadow: none;
 }
+
+/* ---- global zones and IP geolocation (contract v44) ---- */
+/* URL tester: client position of a global zone (mode, then IP or city + coordinates). */
+.dl-test-row.dl-geo-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) repeat(2, minmax(0, 0.7fr));
+}
+@media (max-width: 900px) {
+  .dl-test-row.dl-geo-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A global zone's sites under "Global": long lists wrap instead of widening the table. */
+.dl-zone small.dl-zone-sites {
+  white-space: normal;
+  max-width: 220px;
+}
+.geo-lede {
+  margin: 0 0 var(--sp-3);
+}
+.geo-attr-line {
+  margin: var(--sp-3) 0 0;
+}
+.dl-geo-sites {
+  margin-top: var(--sp-3);
+}
+/* Zones table: seven columns and four row actions must fit the card at
+   1440px (the Edit button was cut off): tighter cells between columns. */
+.table:has(.dl-lookup-cell) th,
+.table:has(.dl-lookup-cell) td {
+  padding-left: 9px;
+  padding-right: 9px;
+}
+.table:has(.dl-lookup-cell) :is(th, td):first-child {
+  padding-left: 14px;
+}
+.table:has(.dl-lookup-cell) :is(th, td):last-child {
+  padding-right: 14px;
+}
+.table:has(.dl-lookup-cell) .zd-cell {
+  min-width: 130px;
+}

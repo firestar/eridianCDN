@@ -88,9 +88,10 @@ export interface Topology {
 /**
  * The zone's sites (own site first, then its one fallback, then the
  * fleet's other sites, which the lookup never consults) with the edges the
- * lookup's trace lists for each.
+ * lookup's trace lists for each. A global zone (contract v44) has no own
+ * site: every site of the trace is on its route, in the order tried.
  */
-export function topology(zone: Pick<ZoneRoute, "site_id" | "fallback_site_id">, trace: RouteTrace | undefined, allSites: readonly string[]): Topology {
+export function topology(zone: Pick<ZoneRoute, "scope" | "site_id" | "fallback_site_id">, trace: RouteTrace | undefined, allSites: readonly string[]): Topology {
   const by = new Map<string, TopoEdge[]>();
   const seen = new Set<string>();
   for (const c of trace?.candidates ?? []) {
@@ -100,8 +101,13 @@ export function topology(zone: Pick<ZoneRoute, "site_id" | "fallback_site_id">, 
     list.push({ nodeId: c.node_id, host: c.host, state: c.state });
     by.set(c.site_id, list);
   }
-  const order: { id: string; role: SiteRole }[] = [{ id: zone.site_id, role: "primary" }];
-  if (zone.fallback_site_id) order.push({ id: zone.fallback_site_id, role: "fallback" });
+  const order: { id: string; role: SiteRole }[] = [];
+  if (zone.scope === "global") {
+    for (const id of [...(trace?.geo?.sites.map((s) => s.site_id) ?? []), ...by.keys()]) if (!order.some((o) => o.id === id)) order.push({ id, role: "primary" });
+  } else {
+    order.push({ id: zone.site_id ?? "", role: "primary" });
+    if (zone.fallback_site_id) order.push({ id: zone.fallback_site_id, role: "fallback" });
+  }
   for (const s of allSites) if (!order.some((o) => o.id === s)) order.push({ id: s, role: "none" });
   const sites = order.map((o) => ({ ...o, edges: [...(by.get(o.id) ?? [])].sort((a, b) => a.host.localeCompare(b.host)) }));
   return { sites, edges: sites.flatMap((s) => s.edges) };
@@ -201,8 +207,10 @@ export async function pool<T, R>(items: readonly T[], n: number, fn: (item: T, i
 }
 
 /** Plain-language account of the zone's failover rule. */
-export function ruleText(zone: Pick<ZoneRoute, "site_id" | "fallback_site_id">, siteName: (id: string) => string): string {
-  const own = siteName(zone.site_id);
+export function ruleText(zone: Pick<ZoneRoute, "scope" | "site_id" | "fallback_site_id">, siteName: (id: string) => string): string {
+  if (zone.scope === "global")
+    return "The lookup tries every site of this global zone, nearest to the client first. Clients get 503 only when no site has an edge that can serve.";
+  const own = siteName(zone.site_id ?? "");
   return zone.fallback_site_id
     ? `The lookup tries ${own} first, then ${siteName(zone.fallback_site_id)} — one fallback site only. If neither has an edge that can serve, clients get 503 even when other sites are healthy.`
     : `The lookup tries ${own} only: this zone names no fallback site, so losing every ${own} edge means 503.`;

@@ -40,6 +40,7 @@ import {
 } from "./resilienceModel";
 import { FilePicker } from "./RouteTest";
 import { ZONES } from "./serviceModel";
+import { isGlobal, lookupSiteOf, zoneOptionLabel } from "./zoneModel";
 import { useLookups } from "./Zones";
 
 const slash = (p: string) => (p.trim().startsWith("/") ? p.trim() : `/${p.trim()}`);
@@ -92,7 +93,7 @@ export function ResilienceView({ labels, data, initialZone, initialPath }: { lab
                   value={zoneId}
                   onChange={(v) => v && pickZone(v)}
                   placeholder="Search zones…"
-                  options={data.zones.map((z) => ({ value: z.id, label: `${labels.siteName(z.site_id)} · ${z.hostname}`, hint: data.serviceName(z.service_id) }))}
+                  options={data.zones.map((z) => ({ value: z.id, label: zoneOptionLabel(z, labels.siteName), hint: data.serviceName(z.service_id) }))}
                 />
               )}
             </Field>
@@ -121,7 +122,7 @@ type Cell = Verdict | ApiError | "running" | undefined;
 const isVerdict = (c: Cell): c is Verdict => typeof c === "object" && "kind" in c;
 
 function ZoneResilience({ zone, path, labels }: { zone: ZoneRoute; path: string; labels: Labels }) {
-  const lookups = useLookups(zone.site_id);
+  const lookups = useLookups(lookupSiteOf(zone));
   const lookupName = (id: string) => lookups.nodes.find((f) => f.node.id === id)?.node.name ?? id;
   const [base, setBase] = useState<RouteTest | null>(null);
   const [baseErr, setBaseErr] = useState<ApiError | null>(null);
@@ -229,7 +230,7 @@ function ZoneResilience({ zone, path, labels }: { zone: ZoneRoute; path: string;
         }
       >
         <p className="rs-rule" role="note">
-          <strong>One fallback is the limit.</strong> {ruleText(zone, labels.siteName)}
+          <strong>{isGlobal(zone) ? "Nearest site first." : "One fallback is the limit."}</strong> {ruleText(zone, labels.siteName)}
         </p>
         <div className="rs-sites">
           {routeSites.map((s) => (
@@ -239,7 +240,8 @@ function ZoneResilience({ zone, path, labels }: { zone: ZoneRoute; path: string;
         {others.length ? (
           <details className="rs-others">
             <summary>
-              Other sites ({others.length}) — {zone.fallback_site_id ? "never consulted by this zone" : "this zone names no fallback"}
+              Other sites ({others.length}) —{" "}
+              {isGlobal(zone) ? "not on this zone's route" : zone.fallback_site_id ? "never consulted by this zone" : "this zone names no fallback"}
             </summary>
             <div className="rs-sites">
               {others.map((s) => (
@@ -376,10 +378,19 @@ function SiteBox({ site, fails, onFails, labels }: { site: Topology["sites"][num
 function Outcome({ rt, label, zone, labels }: { rt: RouteTest; label: string; zone: ZoneRoute; labels: Labels }) {
   const v = verdict(rt);
   const text = VERDICT_TEXT[v.kind];
-  const own = labels.siteName(zone.site_id);
+  const global = isGlobal(zone);
+  const own = global ? "the nearest site" : labels.siteName(zone.site_id);
   const fb = zone.fallback_site_id ? labels.siteName(zone.fallback_site_id) : "";
-  const why =
-    v.kind === "served"
+  const at = v.siteId ? labels.siteName(v.siteId) : "a site";
+  const why = global
+    ? v.kind === "served" || v.kind === "fallback"
+      ? `Nearest site first: ${v.host ?? "an edge"} in ${at} holds the file and passes every check. Sites are tried in order of distance from the client.`
+      : v.kind === "unavailable"
+        ? "No site of this global zone has an edge that can serve: every site was tried, nearest first. Bring any site back to recover."
+        : v.kind === "lookup_down"
+          ? "Every lookup host of the zone is down: clients resolving the zone hostname get no answer at all."
+          : (v.message ?? "")
+    : v.kind === "served"
       ? `Local site first: ${v.host ?? "an edge"} in ${own} holds the file and passes every check.${fb ? ` ${fb} stands by and gets no traffic.` : ""}`
       : v.kind === "fallback"
         ? `Fallback took over: no ${own} edge can serve, so the lookup redirects to ${fb}, the one fallback site this zone names. The client still asks for the same URL.`

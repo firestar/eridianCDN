@@ -279,12 +279,14 @@ export function edgeHost(n: { name: string; hostname: string }, domain: string):
 export function renamedHosts(
   n: { name: string; hostname: string; site_id?: string | undefined; roles: readonly string[] },
   newName: string,
-  zones: readonly { site_id: string; fallback_site_id?: string; edge_domain: string; dns?: ZoneDns | null }[],
+  zones: readonly { scope?: string; site_id?: string; site_ids?: string[]; fallback_site_id?: string; edge_domain: string; dns?: ZoneDns | null }[],
 ): { domain: string; from: string; to: string; managed: boolean }[] {
   if (!n.site_id || !n.roles.includes("edge")) return [];
   const out = new Map<string, { domain: string; from: string; to: string; managed: boolean }>();
   for (const z of zones) {
-    if (z.site_id !== n.site_id && z.fallback_site_id !== n.site_id) continue;
+    // A global zone (contract v44) routes to every site, or to its site_ids.
+    const covers = z.scope === "global" ? !z.site_ids?.length || z.site_ids.includes(n.site_id) : z.site_id === n.site_id || z.fallback_site_id === n.site_id;
+    if (!covers) continue;
     const from = edgeHost(n, z.edge_domain);
     const to = edgeHost({ name: newName.trim(), hostname: n.hostname }, z.edge_domain);
     if (from === to) continue;
@@ -335,6 +337,9 @@ export interface PreviewInput {
   edgeDomain: string;
   siteId: string;
   fallbackSiteId?: string;
+  /** Global zone (contract v44): edges of every site, or of siteIds when set. */
+  global?: boolean;
+  siteIds?: readonly string[];
   lookupIds: readonly string[];
   families: ZoneDnsFamilies;
 }
@@ -359,7 +364,7 @@ const roleRank: Record<ZoneDnsRole, number> = { zone: 0, edge: 1, fallback_edge:
 export function previewRecords(input: PreviewInput, nodes: readonly PreviewNode[], reach: Readonly<Record<string, readonly PortAddress[] | undefined>>): PreviewRecord[] {
   const hostname = input.hostname.trim().toLowerCase();
   const domain = input.edgeDomain.trim().toLowerCase();
-  if (!hostname || !domain || !input.siteId) return [];
+  if (!hostname || !domain || (!input.siteId && !input.global)) return [];
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const ok = (n: PreviewNode, role: string) => n.membership === "approved" && n.roles.includes(role);
   const groups: { role: ZoneDnsRole; name: string; nodes: PreviewNode[]; prefer: string }[] = [
@@ -368,7 +373,15 @@ export function previewRecords(input: PreviewInput, nodes: readonly PreviewNode[
   const taken = new Set([hostname]);
   for (const n of [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     if (!n.site_id || !ok(n, "edge")) continue;
-    const role: ZoneDnsRole | "" = n.site_id === input.siteId ? "edge" : input.fallbackSiteId && n.site_id === input.fallbackSiteId ? "fallback_edge" : "";
+    const role: ZoneDnsRole | "" = input.global
+      ? !input.siteIds?.length || input.siteIds.includes(n.site_id)
+        ? "edge"
+        : ""
+      : n.site_id === input.siteId
+        ? "edge"
+        : input.fallbackSiteId && n.site_id === input.fallbackSiteId
+          ? "fallback_edge"
+          : "";
     if (!role) continue;
     const host = edgeHost(n, domain);
     if (!host || taken.has(host)) continue;

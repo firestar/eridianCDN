@@ -21,6 +21,8 @@ export const ShareSchemas = {
   conflicts: "eridian.share_conflicts/v1",
   versions: "eridian.share_versions/v1",
   files: "eridian.share_files/v1",
+  fileUpload: "eridian.share_file_upload/v1",
+  fileDelete: "eridian.share_file_delete/v1",
   action: "eridian.share_action/v1",
   actionRequest: "eridian.share_action_request/v1",
   actionList: "eridian.share_action_list/v1",
@@ -440,6 +442,28 @@ export interface NodeCatchupStatus {
   items: CatchupMember[];
 }
 
+// ---- file upload and delete (contract v45, api/v1/sharefile.go) ----
+
+export interface ShareFileUpload {
+  schema: string;
+  share_id: string;
+  path: string;
+  member_node_id: string;
+  size: number;
+  sha256: string;
+  replaced: boolean;
+}
+
+export interface ShareFileDelete {
+  schema: string;
+  share_id: string;
+  path: string;
+  member_node_id: string;
+  size: number;
+}
+
+/** Share-relative path as URL path segments ("a b/c" -> "a%20b/c"). */
+export const filePathSegments = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 // ---- client ----
 
@@ -542,6 +566,27 @@ export function shareApi(c: ApiClient = api) {
     /** PG3: reported versions across members; with path, every member's copy. */
     files: (id: string, path?: string, signal?: AbortSignal) =>
       c.get<ShareFiles>(`${base(id)}/files`, { query: { path: path || undefined }, schema: ShareSchemas.files, ...sig(signal) }),
+    /**
+     * v45: writes one file through a writing member. replace=false sends
+     * If-None-Match: * (409 already_exists when the file is there).
+     */
+    uploadFile: async (
+      id: string,
+      path: string,
+      file: Blob,
+      o: { replace?: boolean; mtime?: Date; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
+    ) =>
+      (
+        await c.upload<ShareFileUpload>("PUT", `${base(id)}/files/${filePathSegments(path)}`, file, {
+          headers: { ...(o.replace ? {} : { "If-None-Match": "*" }), ...(o.mtime ? { "X-Eridian-Mtime": o.mtime.toISOString() } : {}) },
+          schema: ShareSchemas.fileUpload,
+          ...(o.onProgress ? { onProgress: o.onProgress } : {}),
+          ...sig(o.signal),
+        })
+      ).data,
+    /** v45: deletes one file on a writing member; the deletion replicates to every member. */
+    deleteFile: async (id: string, path: string) =>
+      (await c.request<ShareFileDelete>("DELETE", `${base(id)}/files/${filePathSegments(path)}`, { schema: ShareSchemas.fileDelete, timeoutMs: 60_000 })).data,
     actions: (id: string, signal?: AbortSignal) => c.get<{ schema: string; share_id: string; items: ShareActionRecord[] }>(`${base(id)}/actions`, { schema: ShareSchemas.actionList, ...sig(signal) }),
     createAction: async (id: string, req: ShareActionRequest) =>
       (

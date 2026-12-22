@@ -23,8 +23,9 @@ export interface SettingsGroup {
 }
 
 export const SETTINGS_GROUPS: SettingsGroup[] = [
-  { id: "controller", title: "Controller", sections: ["console", "listen", "smtp", "mcp"] },
-  { id: "delivery", title: "Delivery", sections: ["origins", "acme"] },
+  // shares: uploads into a share go through the controller (v45). geoip: the database global zones route by (v44).
+  { id: "controller", title: "Controller", sections: ["console", "listen", "smtp", "mcp", "shares"] },
+  { id: "delivery", title: "Delivery", sections: ["origins", "acme", "geoip"] },
   { id: "servers", title: "Servers", sections: ["edge", "node", "listeners", "agents"] },
   { id: "provisioning", title: "Provisioning", sections: ["cloud", "remote", "file-credentials"] },
   { id: "audit", title: "Audit", sections: ["delivery", "history"] },
@@ -35,6 +36,7 @@ export const NAV_TITLE: Record<string, string> = {
   acme: "Certificates (ACME)",
   node: "Logging & shutdown",
   cloud: "Cloud provisioning",
+  shares: "Share uploads",
 };
 
 /** Sub-cards per section: title and the keys in it, in order. */
@@ -132,6 +134,8 @@ function fallbackSections(): SettingSection[] {
     mcp: "Remote MCP",
     origins: "Origins",
     acme: "Managed certificates (ACME)",
+    geoip: "IP geolocation",
+    shares: "Shares",
     edge: "Edge",
     node: "Servers",
     listeners: "Listeners",

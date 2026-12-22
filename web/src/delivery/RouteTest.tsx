@@ -26,6 +26,7 @@ import {
   type RouteCandidate,
   type RouteFiles,
   type RouteTest,
+  type GeoTrace,
   type RouteTrace,
   type RouteTestOptions,
   type SimScenario,
@@ -33,10 +34,27 @@ import {
 } from "./api";
 import { CacheBadge, CacheSessionPanel, cacheOutcome, emptyTally, tallyAdd, type CacheTally } from "./CacheSession";
 import type { DeliveryData } from "./DeliveryPage";
+import { GeoAttribution } from "./GeoStatus";
 import { MultiPick } from "./MultiPick";
 import { Facts, formatRate } from "./parts";
 import { parseTestUrl, ZONES } from "./serviceModel";
 import { useLookups } from "./Zones";
+import {
+  cityAt,
+  CLIENT_CITIES,
+  CLIENT_MODES,
+  clientLocationText,
+  clientOf,
+  distanceText,
+  geoReasonText,
+  isGlobal,
+  lookupSiteOf,
+  selectedSiteName,
+  zoneOptionLabel,
+  zoneScopeLabel,
+  type ClientForm,
+  type ClientMode,
+} from "./zoneModel";
 
 const outcomeText: Record<RouteTest["outcome"], { title: string; tone: "good" | "warn" | "bad" }> = {
   served: { title: "Served", tone: "good" },
@@ -74,6 +92,13 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
   const [scenario, setScenario] = useState<SimScenario | "">("");
   const [clientNet, setClientNet] = useState<ClientNetwork | "">("");
   const [failNodes, setFailNodes] = useState<string[]>([]);
+  // Global zones (contract v44): where the test client is.
+  const [client, setClient] = useState<ClientForm>({ mode: "", ip: "", lat: "", lon: "" });
+  const [clientError, setClientError] = useState("");
+  const editClient = (patch: Partial<ClientForm>) => {
+    setClient((c) => ({ ...c, ...patch }));
+    setClientError("");
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [urlError, setUrlError] = useState("");
@@ -113,7 +138,7 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
     }
   }, [zone?.id, zone?.hostname, path, scheme]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setFailNodes([]), [scenario]);
-  const lookups = useLookups(zone?.site_id ?? "");
+  const lookups = useLookups(lookupSiteOf(zone));
   const lookupName = (id: string) => lookups.nodes.find((f) => f.node.id === id)?.node.name ?? id;
   const simulate = scenario ? { scenario, ...(failNodes.length ? { node_ids: failNodes } : {}) } : undefined;
 
@@ -135,7 +160,20 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
     const z = hit?.zone ?? zone;
     if (!z) return;
     const p = slash(hit?.path ?? path);
-    await send(z.id, p, { method, ...(lookup ? { lookupNodeId: lookup } : {}), ...(simulate ? { simulate } : {}), ...(clientNet ? { clientNetwork: clientNet } : {}) });
+    // Only a global zone ranks sites by the client's position.
+    const from = isGlobal(z) ? clientOf(client) : {};
+    if (from.error) {
+      setClientError(from.error);
+      return;
+    }
+    await send(z.id, p, {
+      method,
+      ...(lookup ? { lookupNodeId: lookup } : {}),
+      ...(simulate ? { simulate } : {}),
+      ...(clientNet ? { clientNetwork: clientNet } : {}),
+      ...(from.clientIp ? { clientIp: from.clientIp } : {}),
+      ...(from.clientLocation ? { clientLocation: from.clientLocation } : {}),
+    });
   };
   /** Runs one test; Send again repeats the last one and the cache tally counts it. */
   const send = async (zid: string, p: string, opts: RouteTestOptions) => {
@@ -165,6 +203,8 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
           ...(lid ? { lookupNodeId: lid } : {}),
           ...(simulate && scenario !== "lookup_offline" ? { simulate } : {}),
           ...(lastReq?.opts.clientNetwork ? { clientNetwork: lastReq.opts.clientNetwork } : {}),
+          ...(lastReq?.opts.clientIp ? { clientIp: lastReq.opts.clientIp } : {}),
+          ...(lastReq?.opts.clientLocation ? { clientLocation: lastReq.opts.clientLocation } : {}),
         })
         .then(
           (r) => {
@@ -217,7 +257,7 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
                     value={zoneId}
                     onChange={(v) => pickZone(v)}
                     placeholder="Search zones…"
-                    options={data.zones.map((z) => ({ value: z.id, label: `${labels.siteName(z.site_id)} · ${z.hostname}`, hint: data.serviceName(z.service_id) }))}
+                    options={data.zones.map((z) => ({ value: z.id, label: zoneOptionLabel(z, labels.siteName), hint: data.serviceName(z.service_id) }))}
                   />
                 )}
               </Field>
@@ -258,6 +298,55 @@ export function RouteTestView({ labels, data, initialZone, initialPath }: { labe
                 {busy ? "Testing…" : scenario ? "Run simulated test" : "Run test"}
               </button>
             </div>
+            {isGlobal(zone) ? (
+              <div className="dl-test-row dl-geo-row">
+                <Field label="Client" hint={CLIENT_MODES.find((m) => m.value === client.mode)?.hint} error={clientError || undefined}>
+                  {(p) => (
+                    <select {...p} value={client.mode} onChange={(e) => editClient({ mode: e.target.value as ClientMode })}>
+                      {CLIENT_MODES.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </Field>
+                {client.mode === "ip" ? (
+                  <Field label="Client IP address" hint="IPv4 or IPv6; a public address also tests as a public client." error={fieldError(error, "client_ip")}>
+                    {(p) => <input {...p} value={client.ip} spellCheck={false} autoComplete="off" placeholder="203.0.113.5" onChange={(e) => editClient({ ip: e.target.value })} />}
+                  </Field>
+                ) : null}
+                {client.mode === "location" ? (
+                  <>
+                    <Field label="City" hint="Fills the coordinates." error={fieldError(error, "client_location")}>
+                      {(p) => (
+                        <select
+                          {...p}
+                          value={cityAt(client.lat, client.lon)}
+                          onChange={(e) => {
+                            const c = CLIENT_CITIES.find((x) => x.id === e.target.value);
+                            if (c) editClient({ lat: String(c.latitude), lon: String(c.longitude) });
+                          }}
+                        >
+                          <option value="">Custom coordinates</option>
+                          {CLIENT_CITIES.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </Field>
+                    <Field label="Latitude">
+                      {(p) => <input {...p} type="number" min={-90} max={90} step="any" value={client.lat} placeholder="50.11" onChange={(e) => editClient({ lat: e.target.value })} />}
+                    </Field>
+                    <Field label="Longitude">
+                      {(p) => <input {...p} type="number" min={-180} max={180} step="any" value={client.lon} placeholder="8.68" onChange={(e) => editClient({ lon: e.target.value })} />}
+                    </Field>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
             <details className="dl-more-options">
               <summary>More options</summary>
               <div className="form-grid">
@@ -408,13 +497,16 @@ function Result({
   const selected = t?.candidates.find((c) => c.selected);
   const scen = r.simulation ? SCENARIOS.find((s) => s.value === r.simulation!.scenario) : undefined;
   const liveSel = liveTrace?.candidates.find((c) => c.selected);
-  const local = (t?.candidates ?? []).filter((c) => !c.fallback);
+  const global = isGlobal(zone);
+  // A global zone has no local site: every candidate counts.
+  const local = (t?.candidates ?? []).filter((c) => global || !c.fallback);
   const localReady = local.filter((c) => c.eligible).length;
-  const siteName = labels.siteName(zone?.site_id);
+  const siteName = zone ? zoneScopeLabel(zone, labels.siteName) : labels.siteName(undefined);
+  const inSites = global ? "the zone's sites" : siteName;
   const proxyOrigin = svc?.origin.kind === "proxy";
   const failed = r.simulation
     ? r.simulation.scenario === "site_unavailable"
-      ? `Every edge of ${siteName}`
+      ? `Every edge of ${global ? "the nearest site" : siteName}`
       : (r.simulation.node_ids ?? []).map((id) => (r.simulation!.scenario === "lookup_offline" ? lookupName(id) : (t?.candidates.find((c) => c.node_id === id)?.host ?? id))).join(", ") || "The one normally chosen"
     : "";
   const lookupOk = !r.lookup.error && r.lookup.status !== undefined;
@@ -439,7 +531,7 @@ function Result({
             { label: "Request", value: `${r.method} ${r.url}`, mono: true },
             { label: "Zone", value: zone ? `${siteName} · ${zone.hostname}` : "—" },
             zone && { label: "Lookup servers", value: zone.lookup_node_ids.map(lookupName).join(", ") || "None configured", tone: zone.lookup_node_ids.length ? undefined : "warn" },
-            zone && { label: "Fallback zone", value: zone.fallback_site_id ? labels.siteName(zone.fallback_site_id) : "None" },
+            zone && { label: global ? "Fallback" : "Fallback zone", value: global ? "Every site, nearest first" : zone.fallback_site_id ? labels.siteName(zone.fallback_site_id) : "None" },
             r.client_network ? { label: "Client network", value: r.client_network === "public" ? "Public (internet): internal-only edges refused" : "Internal (private network)" } : null,
             r.skipped_lookups?.length ? { label: "Not answering", value: r.skipped_lookups.map(lookupName).join(", "), tone: "bad" as const } : null,
             {
@@ -464,7 +556,7 @@ function Result({
             t && { label: "Strategy", value: strategyLabel(t.strategy) },
             t && { label: proxyOrigin ? "Request path" : "Resolved file", value: t.key || "—", mono: true },
             t && {
-              label: proxyOrigin ? `Edges ready in ${siteName} (proxy origin, no replica index)` : `File replicas in ${siteName}`,
+              label: proxyOrigin ? `Edges ready in ${inSites} (proxy origin, no replica index)` : `File replicas in ${inSites}`,
               value: `${localReady} ready · ${local.length - localReady} not ready`,
               tone: localReady ? undefined : ("warn" as const),
             },
@@ -474,6 +566,14 @@ function Result({
         />
         {r.simulation ? <p className="muted small">Production traffic is unchanged.</p> : null}
       </Card>
+
+      {t?.geo ? (
+        <SiteDecision geo={t.geo} labels={labels} />
+      ) : global && t ? (
+        <Card title="Site decision" level={3}>
+          <p className="muted">This lookup sent no site decision: it predates global zones (lookups need Eridian 1.1.11 or newer).</p>
+        </Card>
+      ) : null}
 
       <Card
         title="2 · Candidates"
@@ -501,7 +601,7 @@ function Result({
                 <InlineError error={liveErr} />
               </div>
             ) : null}
-            <Candidates list={list} labels={labels} proxy={proxyOrigin} />
+            <Candidates list={list} labels={labels} proxy={proxyOrigin} global={global || !!t.geo} />
           </>
         ) : (
           <div className="ui-card-body">
@@ -625,7 +725,9 @@ function Explanation({ r, labels, lookupName }: { r: RouteTest; labels: Labels; 
     if (sel) {
       steps.push({
         tone: "good",
-        text: `${STRATEGIES.find((s) => s.value === t.strategy)?.label ?? "The strategy"} picks ${sel.host}${t.fallback ? ` in fallback site ${labels.siteName(sel.site_id)}` : ""}; the client follows the 307.`,
+        text: `${STRATEGIES.find((s) => s.value === t.strategy)?.label ?? "The strategy"} picks ${sel.host}${
+          t.geo ? ` in ${selectedSiteName(t.geo, labels.siteName) || labels.siteName(sel.site_id)} (${geoReasonText(t.geo)})` : t.fallback ? ` in fallback site ${labels.siteName(sel.site_id)}` : ""
+        }; the client follows the 307.`,
       });
     } else {
       steps.push({
@@ -662,6 +764,62 @@ function Explanation({ r, labels, lookupName }: { r: RouteTest; labels: Labels; 
   );
 }
 
+/** A global zone's site decision (contract v44): the client's location, every site by distance in the order tried, and why. */
+function SiteDecision({ geo, labels }: { geo: GeoTrace; labels: Labels }) {
+  const chosen = selectedSiteName(geo, labels.siteName);
+  const at = geo.sites.findIndex((s) => s.selected || (!!geo.selected_site_id && s.site_id === geo.selected_site_id));
+  return (
+    <Card title="Site decision" level={3} actions={<StatusBadge tone={chosen ? "good" : "bad"}>{chosen ? `Chosen site: ${chosen}` : "No site can serve"}</StatusBadge>}>
+      <Facts
+        rows={[
+          { label: "Chosen site", value: chosen || "None", tone: chosen ? undefined : "bad" },
+          { label: "Reason", value: geoReasonText(geo) },
+          { label: "Client location", value: clientLocationText(geo.client_location) },
+          geo.database ? { label: "Database version", value: geo.database, mono: true } : null,
+        ]}
+      />
+      <div className="table-wrap dl-geo-sites">
+        <table className="table compact cand-table">
+          <caption className="muted small">Sites in the order tried, by distance from {geo.client_location ? "the client" : "the lookup's site"}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Order</th>
+              <th scope="col">Site</th>
+              <th scope="col" className="num">
+                Distance
+              </th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {geo.sites.map((s, i) => (
+              <tr key={s.site_id} className={i === at ? "selected" : undefined}>
+                <td data-label="Order">{i + 1}</td>
+                <td data-label="Site">{s.name || labels.siteName(s.site_id)}</td>
+                <td data-label="Distance" className="num">
+                  {distanceText(s.distance_km)}
+                </td>
+                <td data-label="Result">
+                  {i === at ? (
+                    <StatusBadge tone="good">Selected</StatusBadge>
+                  ) : at < 0 || i < at ? (
+                    <StatusBadge tone="warn">No edge can serve</StatusBadge>
+                  ) : (
+                    <span className="muted">Not needed</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="small geo-attr-line">
+        <GeoAttribution />
+      </p>
+    </Card>
+  );
+}
+
 /** Utilization 0-100 of an edge's last probe (rate / capacity). */
 export function utilization(c: Pick<RouteCandidate, "bytes_per_second" | "capacity_bytes_per_second">): number | null {
   if (!c.capacity_bytes_per_second) return null;
@@ -679,7 +837,8 @@ export function holdsFileText(c: Pick<RouteCandidate, "holds_file">, proxy: bool
   return c.holds_file ? "Yes" : "No";
 }
 
-function Candidates({ list, labels, proxy = false }: { list: RouteCandidate[]; labels: Labels; proxy?: boolean }) {
+/** global: a global zone's candidates (contract v44) have no fallback site; later sites are simply not needed. */
+function Candidates({ list, labels, proxy = false, global = false }: { list: RouteCandidate[]; labels: Labels; proxy?: boolean; global?: boolean }) {
   if (list.length === 0)
     return (
       <div className="ui-card-body">
@@ -721,7 +880,7 @@ function Candidates({ list, labels, proxy = false }: { list: RouteCandidate[]; l
                   </td>
                   <td data-label="Site">
                     {labels.siteName(c.site_id)}
-                    {c.fallback ? <span className="muted small"> (fallback)</span> : null}
+                    {c.fallback && !global ? <span className="muted small"> (fallback)</span> : null}
                   </td>
                   <td data-label="Decision">
                     {c.selected ? (
@@ -729,7 +888,7 @@ function Candidates({ list, labels, proxy = false }: { list: RouteCandidate[]; l
                     ) : c.eligible ? (
                       <span className="tone-good">Eligible</span>
                     ) : c.reason === "fallback_not_needed" ? (
-                      <span className="muted">Not consulted · {rejectText[c.reason]}</span>
+                      <span className="muted">Not consulted · {global ? "A nearer site serves" : rejectText[c.reason]}</span>
                     ) : (
                       <span className={c.simulated ? "tone-bad" : "tone-warn"}>
                         {c.simulated ? "Simulated failure" : "Rejected"}

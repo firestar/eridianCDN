@@ -182,6 +182,16 @@ export interface RequestOptions {
   acceptStatus?: readonly number[];
 }
 
+export interface UploadOptions {
+  query?: RequestOptions["query"];
+  headers?: Record<string, string>;
+  /** Bytes sent so far and the body's size. */
+  onProgress?: (loaded: number, total: number) => void;
+  /** Expected response schema. */
+  schema?: string;
+  signal?: AbortSignal;
+}
+
 export interface ApiResponse<T> {
   data: T;
   status: number;
@@ -280,6 +290,48 @@ export class ApiClient {
 
   async get<T>(path: string, opts: Omit<RequestOptions, "body" | "ifMatch"> = {}): Promise<T> {
     return (await this.request<T>("GET", path, opts)).data;
+  }
+
+  /**
+   * Sends a raw body (a File) and reports upload progress. fetch reports
+   * none, so this uses XMLHttpRequest; failures are ApiErrors like
+   * request's. No timeout: a large upload takes as long as it takes.
+   */
+  upload<T>(method: "PUT" | "POST", path: string, body: Blob, opts: UploadOptions = {}): Promise<ApiResponse<T>> {
+    return new Promise((resolve, reject) => {
+      const canceled = () => new ApiError("canceled", `${method} ${path} canceled`, 0);
+      if (opts.signal?.aborted) return reject(canceled());
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, this.url(path, opts.query));
+      xhr.setRequestHeader("Accept", "application/json");
+      if (this.csrf) xhr.setRequestHeader(CSRF_HEADER, this.csrf);
+      const origin = globalThis.location?.origin;
+      if (origin && origin !== "null") xhr.setRequestHeader(CONSOLE_ORIGIN_HEADER, origin);
+      for (const [k, v] of Object.entries(opts.headers ?? {})) xhr.setRequestHeader(k, v);
+      xhr.upload.onprogress = (e) => opts.onProgress?.(e.loaded, e.lengthComputable ? e.total : body.size);
+      const onAbort = () => xhr.abort();
+      const done = () => opts.signal?.removeEventListener("abort", onAbort);
+      xhr.onerror = () => {
+        done();
+        reject(new ApiError("unavailable", "controller unreachable", 0));
+      };
+      xhr.onabort = () => {
+        done();
+        reject(canceled());
+      };
+      xhr.onload = () => {
+        done();
+        const parsed = parseJSON(xhr.status === 204 ? "" : xhr.responseText);
+        if (xhr.status < 200 || xhr.status >= 300) return reject(errorFromResponse(xhr, parsed));
+        if (opts.schema !== undefined && xhr.status !== 204) {
+          const bad = checkSchema(parsed.ok ? (parsed.value as { schema?: unknown } | null)?.schema : undefined, opts.schema);
+          if (bad) return reject(bad);
+        }
+        resolve({ data: (parsed.ok ? parsed.value : undefined) as T, status: xhr.status, revision: revisionFromETag(xhr.getResponseHeader("ETag")) });
+      };
+      opts.signal?.addEventListener("abort", onAbort, { once: true });
+      xhr.send(body);
+    });
   }
 
   /** GET /api/v1/version (eridian.version/v1). */
@@ -885,7 +937,10 @@ type Parsed = { ok: true; value: unknown } | { ok: false };
 
 async function readJSON(res: Response): Promise<Parsed> {
   if (res.status === 204) return { ok: false };
-  const text = await res.text().catch(() => "");
+  return parseJSON(await res.text().catch(() => ""));
+}
+
+function parseJSON(text: string): Parsed {
   if (!text) return { ok: false };
   try {
     return { ok: true, value: JSON.parse(text) };
@@ -894,7 +949,7 @@ async function readJSON(res: Response): Promise<Parsed> {
   }
 }
 
-function errorFromResponse(res: Response, parsed: Parsed): ApiError {
+function errorFromResponse(res: { status: number; statusText: string }, parsed: Parsed): ApiError {
   if (parsed.ok && isEnvelope(parsed.value)) {
     const e = parsed.value.error;
     const extra: { field?: string; details?: Record<string, string> } = {};

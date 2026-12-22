@@ -175,7 +175,8 @@ enrolled before this change omit it.
 
 ## 10. Share file upload and delete (v45)
 
-For a future upload control in the share Files tab (no console UI yet).
+Used by the upload area of the share Files tab (`web/src/shares/Upload.tsx`,
+`uploads.ts`: XMLHttpRequest for upload progress, one file at a time).
 Both routes need `cluster.edit` (session + CSRF header like every write).
 
 `PUT /api/v1/shares/{id}/files/{path...}` — body: the raw file bytes
@@ -212,8 +213,9 @@ Files tab shows it once members report it).
 size }`; 404 when that member has no such file, 422 for folders.
 
 Setting `shares.upload_max_bytes` (section `shares`, int bytes, default
-536870912, 1..4294967296) appears in the settings catalog; the rail puts
-the new section under "Other" until `settings/layout.ts` places it.
+536870912, 1..4294967296) appears in the settings catalog; the rail lists
+section `shares` under Controller and `geoip` under Delivery
+(`settings/layout.ts`).
 Audit events: `share.file_uploaded`, `share.file_deleted` (subject the
 share; data path, node_id, size, sha256, replaced).
 

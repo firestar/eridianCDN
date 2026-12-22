@@ -25,6 +25,7 @@ import { ConflictRow, ResolveDialog, RestoreDialog, type ShareHistory } from "./
 import { Explain, RuleBadge, Vector } from "./Explain";
 import { formatBytes, formatCount, matches, pageOf } from "./model";
 import type { ShareCtx } from "./ShareDetail";
+import { DeleteFileDialog, Uploader } from "./Upload";
 import { referenceIndex, relationTo, relationText, ruleText, shortHash, stateText, utcTime, type CopyRelation } from "./versions";
 
 const stateTone: Record<FileSyncState, Tone> = { in_sync: "good", behind: "warn", concurrent: "bad" };
@@ -38,6 +39,7 @@ export function Files({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
   const [state, setState] = useState<"" | FileSyncState>("");
   const [page, setPage] = useState(0);
   const [sel, setSel] = useState("");
+  const [deleting, setDeleting] = useState("");
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -77,6 +79,7 @@ export function Files({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
           </p>
         ) : null}
       </div>
+      {ctx.edit ? <Uploader ctx={ctx} paths={(files?.items ?? []).filter((f) => !f.deleted).map((f) => f.path)} nameOf={h.nameOf} onChanged={() => void load()} /> : null}
       <div className="sh-filters">
         <Field label="Find a file">{(p) => <input {...p} type="search" value={q} placeholder="Path" onChange={(e) => setQ(e.target.value)} />}</Field>
         <Field label="State">
@@ -112,6 +115,11 @@ export function Files({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
                 <th scope="col" className="col-opt">
                   Changed
                 </th>
+                {ctx.edit ? (
+                  <th scope="col">
+                    <span className="sh-sr">Actions</span>
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -134,6 +142,17 @@ export function Files({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
                   <td className="num col-opt">{formatCount(f.members)}</td>
                   <td className="num col-opt">{formatCount(f.versions)}</td>
                   <td className="col-opt small">{f.latest_mtime ? ago(f.latest_mtime) : "—"}</td>
+                  {ctx.edit ? (
+                    <td>
+                      {f.deleted ? null : (
+                        <div className="sh-row-actions">
+                          <button type="button" className="danger" aria-label={`Delete ${f.path}`} onClick={() => setDeleting(f.path)}>
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
@@ -154,6 +173,7 @@ export function Files({ ctx, h }: { ctx: ShareCtx; h: ShareHistory }) {
         </nav>
       ) : null}
       {sel ? <VersionsAcross key={sel} ctx={ctx} h={h} path={sel} onClose={() => setSel("")} /> : null}
+      {deleting ? <DeleteFileDialog key={deleting} ctx={ctx} path={deleting} nameOf={h.nameOf} onClose={() => setDeleting("")} onDeleted={() => void load()} /> : null}
     </Card>
   );
 }

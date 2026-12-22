@@ -30,6 +30,8 @@ export const DeliverySchemas = {
   purgePreview: "eridian.cache_purge_preview/v1",
   certificate: "eridian.certificate/v1",
   certificateRequest: "eridian.certificate_request/v1",
+  geoipStatus: "eridian.geoip_status/v1",
+  geoipRefresh: "eridian.geoip_refresh/v1",
 } as const;
 
 export type ListenerKind = "http" | "https";
@@ -239,11 +241,19 @@ export const STRATEGIES: { value: RoutingStrategy; label: string }[] = [
   { value: "consistent_hash", label: "Consistent hash" },
 ];
 
+/** site: one site with an optional fallback site; global: the nearest site with an eligible edge (contract v44). */
+export type ZoneScope = "site" | "global";
+
 export interface ZoneRoute {
   schema: string;
   id: string;
   service_id: string;
-  site_id: string;
+  /** Absent on records before v44: site. */
+  scope?: ZoneScope;
+  /** The zone's site (scope site); absent for global zones. */
+  site_id?: string;
+  /** Global zones only: the sites it is restricted to (absent: every site). */
+  site_ids?: string[];
   hostname: string;
   edge_domain: string;
   lookup_node_ids: string[];
@@ -255,6 +265,60 @@ export interface ZoneRoute {
 }
 
 export type ZoneRequest = Omit<ZoneRoute, "schema" | "id" | "revision">;
+
+// ---- global zones: site decision and IP geolocation database (contract v44, api/v1/geo.go) ----
+
+export interface GeoLocation {
+  source: "ip" | "request";
+  ip?: string;
+  country?: string;
+  city?: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface RouteSiteDistance {
+  site_id: string;
+  name?: string;
+  /** From the client (or the lookup's site); -1: unknown. */
+  distance_km: number;
+  selected?: boolean;
+}
+
+export interface GeoTrace {
+  reason: "nearest_to_client" | "lookup_site" | (string & {});
+  detail?: string;
+  client_location?: GeoLocation;
+  /** Candidate sites in the order tried. */
+  sites: RouteSiteDistance[];
+  selected_site_id?: string;
+  database?: string;
+}
+
+export interface ClientLocation {
+  latitude: number;
+  longitude: number;
+}
+
+export type GeoIPState = "ok" | "missing" | "stale" | "disabled" | "not_needed";
+
+export interface GeoIPStatus {
+  schema: string;
+  state: GeoIPState | (string & {});
+  enabled: boolean;
+  needed: boolean;
+  version?: string;
+  sha256?: string;
+  size?: number;
+  source_url?: string;
+  built_at?: string;
+  downloaded_at?: string;
+  checked_at?: string;
+  error?: string;
+  age_days?: number;
+  next_check?: string;
+  attribution: string;
+}
 
 export type RejectReason =
   | "held"
@@ -333,6 +397,8 @@ export interface RouteTrace {
   sim_version?: number;
   /** Network the lookup classified the client as (card PD3 gap). */
   client_network?: ClientNetwork;
+  /** A global zone's site decision (contract v44); absent for site zones and older lookups. */
+  geo?: GeoTrace;
 }
 
 export interface RouteTestHop {
@@ -404,6 +470,9 @@ export interface RouteTestOptions {
   traceOnly?: boolean;
   /** Test as a client on this network (card PD3 gap); empty: as the controller. */
   clientNetwork?: ClientNetwork;
+  /** Global zones (contract v44): locate this client address, or test from these coordinates (not both). */
+  clientIp?: string;
+  clientLocation?: ClientLocation;
   signal?: AbortSignal;
 }
 
@@ -844,6 +913,8 @@ export const delivery = {
           ...(opts.simulate ? { simulate: opts.simulate } : {}),
           ...(opts.traceOnly ? { trace_only: true } : {}),
           ...(opts.clientNetwork ? { client_network: opts.clientNetwork } : {}),
+          ...(opts.clientIp ? { client_ip: opts.clientIp } : {}),
+          ...(opts.clientLocation ? { client_location: opts.clientLocation } : {}),
         },
         schema: DeliverySchemas.routeTest,
         timeoutMs: 30_000,
@@ -854,6 +925,13 @@ export const delivery = {
   /** Entries directly below dir (a request path ending in /), from a lookup's replica index. */
   files: (id: string, dir: string, signal?: AbortSignal) =>
     api.get<RouteFiles>(`/api/v1/zones/${enc(id)}/files`, { query: { dir }, schema: DeliverySchemas.routeFiles, timeoutMs: 20_000, ...sig(signal) }),
+
+  /** IP geolocation database of global zones (contract v44). */
+  geoip: (signal?: AbortSignal) => api.get<GeoIPStatus>("/api/v1/geoip", { schema: DeliverySchemas.geoipStatus, ...sig(signal) }),
+  /** Starts a download now (202); poll geoip() for the outcome. */
+  async geoipRefresh(): Promise<GeoIPStatus> {
+    return (await api.request<GeoIPStatus>("POST", "/api/v1/geoip/refresh", { body: { schema: DeliverySchemas.geoipRefresh }, schema: DeliverySchemas.geoipStatus })).data;
+  },
 
   /** Nodes with role (optionally in site), name-sorted, at most 1000. */
   async nodesWithRole(role: "edge" | "lookup", site?: string, signal?: AbortSignal): Promise<FleetNode[]> {

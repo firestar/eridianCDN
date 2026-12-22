@@ -37,6 +37,7 @@ import {
 import "./routePreview.css";
 import { requestPath } from "./RouteTest";
 import { useLookups } from "./Zones";
+import { lookupSiteOf, zoneOptionLabel } from "./zoneModel";
 
 /** Toggle buttons up to this many edges; a searchable picker beyond. */
 const TOGGLE_EDGES = 8;
@@ -91,7 +92,7 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
   const zone = data.zones.find((z) => z.id === zoneId);
   const svc = data.services.find((s) => s.id === zone?.service_id);
   const start = svc?.path_prefix ?? "/";
-  const lookups = useLookups(zone?.site_id ?? "");
+  const lookups = useLookups(lookupSiteOf(zone));
   const lookupName = (id: string) => lookups.nodes.find((f) => f.node.id === id)?.node.name ?? id;
 
   useEffect(() => {
@@ -206,7 +207,7 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
                   value={zoneId}
                   onChange={(v) => v && pickZone(v)}
                   placeholder="Search zones…"
-                  options={data.zones.map((z) => ({ value: z.id, label: `${labels.siteName(z.site_id)} · ${z.hostname}`, hint: data.serviceName(z.service_id) }))}
+                  options={data.zones.map((z) => ({ value: z.id, label: zoneOptionLabel(z, labels.siteName), hint: data.serviceName(z.service_id) }))}
                 />
               )}
             </Field>

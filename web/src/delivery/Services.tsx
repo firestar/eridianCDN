@@ -683,7 +683,8 @@ export function ServiceDetail({
             {zones.length ? (
               <Facts
                 rows={zones.map((z) => ({
-                  label: labels.siteName(z.site_id),
+                  // A global zone (contract v44) has no site.
+                  label: z.scope === "global" ? "Global" : labels.siteName(z.site_id),
                   value: (
                     <a href={zoneTestHref(z.id)} onClick={linkHandler(zoneTestHref(z.id))}>
                       {z.hostname}
