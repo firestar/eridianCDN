@@ -4,24 +4,35 @@ Static site for eridian.cloud. It is plain HTML, CSS and JS, with no build step,
 
 | Path | Contents |
 | --- | --- |
-| `index.html` | Homepage: delivery map with failover, sync, publish and console tours (all simulated in the browser), Download call to action |
+| `index.html` | Homepage: delivery world with failover, sync, publish and console tours (all simulated in the browser), Download call to action |
 | `playground/` | Seven simulated experiments: routing, failover, conflicts, proxy cache, rollout, storage, reconnection |
 | `download/` | Download page (packages, checksums, install commands) and its own test |
-| `assets/` | `home.css` / `home.js` (homepage), `playground.css` / `playground.js`, `site.css` / `site.js` (content pages: nav toggle, screenshot viewer), `logo.svg` |
+| `assets/` | `ui.css` (design system) and `world.js` (drawing parts), see below; `home.css` / `home.js` (homepage); `playground.css` / `playground.js`; `site.css` / `site.js` (screenshots page: group navigation, viewer); `logo.svg` |
 | `screens/` | Screenshot gallery, `manifest.json`, the PNGs |
 | `guide/` | Tutorial, usage reference, AI assistant (MCP) page `mcp.html`, rehearsal evidence |
-| `site_test.go`, `gallery_test.go` | Check the pages against the source and the manifests (see below) |
+| `site_test.go`, `gallery_test.go`, `screens_test.go` | Check the pages against the source and the manifests (see below) |
 | `_tools/preview/` | Builds a single self-contained HTML preview (not site content) |
 
 Canonical addresses: `https://eridian.cloud/`, `/playground/`, `/download/`, `/screens/`, `/guide/`, `/guide/reference.html` and `/guide/mcp.html`. Every page declares its own with `<link rel="canonical">`. Links between pages are relative and name `index.html`, so the site also works from `file://`.
 
-All pages share the transit-map theme: paper `#fbf8ef`, navy `#112948`, cobalt `#234deb`, orange `#ff6026`, Arial. Every page links Home and Download (`TestSiteNav`).
+Every page links Home and Download (`TestSiteNav`).
+
+## Design system
+
+Every page is built on two shared files and adds its own stylesheet (`home.css`, `playground.css`, `guide/guide.css`, `site.css` for the screenshots, `download/download.css`):
+
+- **`assets/ui.css`** holds everything a page needs before its own styles. Tokens: ink `#0b1b26`, text `#243540`, muted `#51626d`, hairlines `--line` / `--line2`, wash `#f5f7f8`, one accent, emerald `#0a7a55` (`--acc`, `--acc-d`, `--acc-w`), system sans and mono stacks, radii `--r` / `--r-lg`, page width `--wrap`. Components: `.wrap`, `.skip`, `.sr-only`; header `.top` > `.wrap.bar` with `.brand` and `.nav` (`aria-current="page"` on the current link, `.btn` for Download); `.btn` (`.quiet`, `.big`), `.link`; forms `.field`, `select`, `.input`, `.check`, `.switch` (a `role="switch"` button), `.hint`; `.panel` (`.lift`), `.p-head`, `.sim`; tables `.table-wrap` > `table.tbl` (`.num` cells); `code`, `pre`; `.note` (`.warn`), `.fine`; sections `.sec`, `.head` (heading left, lede right), `.sec-n`; footer `.foot`. Load it first, then the page's stylesheet.
+- **`assets/world.js`** defines `window.EridianWorld`, the parts of the small-world drawings as functions that return SVG markup: `island`, `house` (`lit`, `flag`), `tree`, `file`, `server` (island + house + file), `boat`, `visitor`, `harbour` (quay, basin and gate), `label`, `waves`, the props `crate`, `signpost`, `lighthouse`, `bird` and `buoy`, and the isometric helpers `P`, `box`, `onWall`. Its palette (`C`) is the one in `ui.css`: soft sea, a land green related to the emerald, emerald roofs, and one warm colour, amber, for lit windows, files and small signal marks. Light comes from the upper left and every solid has the same 0.8 ink outline. Put a drawing in `<svg class="w-scene" role="img">` with a `<title>`; `ui.css` styles `.w-label`, `.w-lane`, `.w-route`, `.w-land` and the moving parts.
+- **`.exps`** (in `ui.css`) is the hairline grid that offers the seven playground experiments, each with a small drawing, a number (`.n`), a name and an action (`.do`). The homepage's Playground section uses it; its drawings are in `home.js`.
+
+Every page builds on these class and function names: add to them, do not rename them. Do not write a version number in the shared header or footer or on the homepage ("Download", not "Download x.y.z"): the release script only updates `download/` and `guide/index.html`.
+
+Rules for the drawings: they appear only where they explain something, and every detail shows a real state of the demo next to it. A server that is offline has dark windows, the serving server flies the flag, an island that holds a copy shows a paper, a published folder has its harbour gate open, the visitor waves when the file has arrived, and the controller is drawn as a lighthouse. The same state is always given as text (labels in the drawing, a status line or table beside it). Motion runs only while the drawing is on screen (class `w-live`, set by `home.js`) and stops under `prefers-reduced-motion` or the Reduce motion control (`body.still`), leaving a complete picture. In the playground, `EridianPlay` (`playground.js`) redraws each picture from the experiment state and keeps its `aria-label` current; the storage map is a canvas.
 
 ## Homepage and playground
 
-`index.html` and `playground/index.html` were generated once from the approved previews by `previews/v24-integrate.py` (outside this module) and are now maintained here. Each homepage section keeps its own CSS prefix (`#atlas`, `#sync .v22s-*`, `#publish .e22p-*`, `#console .eck-*`), each experiment its own (`#pg-routes`, `#pg-outage`, ...).
-
-The homepage keeps the visitor's demo choices (city, offline edge, file version, share members, publish switches, reduced motion, scroll position) in `sessionStorage` under `eridian.home`. The playground's Home links (`data-home`) set `back`, so returning shows the homepage as it was left and puts focus back on Open Playground. Nothing is sent anywhere.
+Each homepage section keeps its own CSS prefix (`#atlas`, `#sync .v22s-*`, `#publish .e22p-*`, `#console .eck-*`), each experiment its own (`#pg-routes`, `#pg-outage`, ...). In `home.js` the demo logic and the drawing code are separate: the delivery world places the nine server islands at their cities' map positions (on narrow screens it shows the part of the world the delivery happens in, with a locator), sync shows one boat per member beside the progress table, publish shows one harbour per folder. The console tours use framed screenshots and no drawings.
+The homepage keeps the visitor's demo choices (city, offline edge, file version, share members, publish switches, reduced motion, scroll position) in `sessionStorage` under `eridian.home`. The playground's Home links (`data-home`) set `back`, so returning shows the homepage as it was left and puts focus back on its Playground link (`#open-pg`). Nothing is sent anywhere.
 
 ## Content
 
@@ -30,9 +41,8 @@ The pages explain what Eridian does and how to use it: syncing folders between s
 ## Integration
 
 - **Screenshots.** The homepage console tours show files from `screens/` (never inlined data) with the size and alt text of `screens/manifest.json`. `screens/index.html` shows all of them. Nothing is fetched at run time. When the manifest changes, update both pages; `go test ./site/` fails until they match.
-- **Zoom.** Each gallery thumbnail is `<a class="frame zoom" href="<png>"><img src="<png>" …></a>` inside a `[data-gallery]` element. Without JavaScript the link opens the image. With it, `site.js` opens a modal `<dialog>`: fit to screen or actual size (button or click on the image; the stage scrolls and takes keyboard focus), Previous/Next and the arrow keys within the group, Escape or Close returns focus to the thumbnail of the image last shown. The homepage tours have their own Zoom in button.
+- **Zoom.** Each screenshot is a `<figure>` whose image is a plain link to its PNG, inside a `[data-gallery]` element. Without JavaScript the link opens the image. With it, `site.js` opens a modal `<dialog>`: fit to screen or actual size (button or click on the image; the stage scrolls and takes keyboard focus), Previous/Next and the arrow keys within the group, Escape or Close returns focus to the image of the image last shown. The homepage tours have their own Zoom in button.
 - **Tutorial.** `guide/manifest.json` lists the chapters (`{href, title, summary}`, relative to `guide/`); `site/guide/guide_test.go` checks that they resolve.
-- Content pages may reuse `assets/site.css`. The main building blocks are `.wrap`, `.top` / `.nav` (`.nav-cta` for the Download button), `.card`, `.btn`, `.btn-line`, `.shots`, `.table-wrap` and `table.stack` (stacked on phones).
 
 ## Facts and verification
 
@@ -43,7 +53,7 @@ Each claim on the homepage that is taken from the code carries `data-src="<path>
 - the homepage has no direct package links (it sends visitors to `download/`);
 - each `eridian <command>` shown is dispatched by `internal/cli/cli.go`;
 - the status codes and the error message of the publish demo are written by `internal/routing/lookup.go`;
-- the screenshots on the homepage and the gallery match `screens/manifest.json` and the PNG files, and every gallery thumbnail opens its own image;
+- the homepage loads `ui.css` and `world.js`, has every demo control, and each drawing has a text alternative (`TestHomeDesignSystem`); the same holds for the playground (`TestPlaygroundDesignSystem`), the screenshots page (`TestScreensPage`) and the download page, which must also stay readable for the release script (`TestDesignAndReleaseScript`);
 - every page links Home and Download, the homepage hero offers the download, the playground has its seven experiments, and the state hand-off is wired;
 - no page or script calls an API or controller, links to a private address, or shows a local path (`/home/YOU/` is the documented placeholder of the MCP client samples);
 - every visible text uses the product name Eridian;

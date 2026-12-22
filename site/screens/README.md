@@ -2,40 +2,58 @@
 
 Real captures of the current Eridian console (`internal/console/dist`, the
 build embedded in `eridian run`), taken with the headless browser tools
-against two isolated, disposable fixtures on loopback. No preview mockups
-and no customer data.
+against isolated, disposable fixtures on loopback. No preview mockups, no
+customer data, no real server and no real cloud account.
 
 `manifest.json` lists every image with its size, alt text, caption, the
-fixture and console route it came from, and which product-page slot
-(`data-slot` in `site/index.html`: `fleet`, `placement`, `delivery`,
-`route-test`) it is the primary image for.
+fixture and console route it came from, and its group (`slot`): `fleet`,
+`placement`, `delivery`, `route-test`, `provisioning`, `settings`. The first
+four are also the product-page slots (`data-slot` in `site/index.html`).
 
 ## Reproduce
 
-From `meridianCDN/`, start the fixtures (each wipes and recreates its
-directory; use distinct loopback hosts because browser cookies ignore ports):
+Start the fixtures (each wipes and recreates its directory under the
+git-ignored `.fixture/`; use distinct loopback hosts because browser cookies
+ignore ports). `V` stamps the release version the normal way, so the console
+does not report a development build:
 
-    go run ./tools/fleetfixture -dir .fixture/web2-fleet -n 500 -online 300 \
+    V='-X eridian/internal/buildinfo.version=1.1.13'
+    go run -ldflags "$V" ./tools/fleetfixture -dir .fixture/r13-fleet -n 500 -online 300 \
         -listen 127.0.0.5:7480 -node-listen 127.0.0.5:7484
-    go run ./tools/routefixture -dir .fixture/web2-route -host 127.0.0.6 -publish
+    go run -ldflags "$V" ./tools/routefixture -dir .fixture/r13-route -host 127.0.0.6 \
+        -publish -cacheshare -geo
+    go run -ldflags "$V" ./tools/mcpfixture -dir .fixture/r13-mcp -listen 127.0.0.7:7590 \
+        -node-listen 127.0.0.7:7594
+    go run -ldflags "$V" ./tools/acmefixture -dir .fixture/r13-acme -listen 127.0.0.81:7591
+    go run ./tools/cloudfixture -dir .fixture/r13-cloud -listen 127.0.0.8:7490 -mock-apis
 
-Fixture-only owners: `owner@fleet.test` / `fleet-fixture-password` and
-`owner@route.test` / `route-fixture-password`.
+The cloud fixture is deliberately not stamped: a release-stamped controller
+asks the public release feed for first-boot packages, and a capture must not
+leave loopback. Its two images show no version. If a fixture exits at start
+with `lock controller database` (seen once when three were started within
+seconds of each other), run it again.
+
+Fixture-only owners: `owner@fleet.test` / `fleet-fixture-password`,
+`owner@route.test` / `route-fixture-password`, `owner@mcp.test` /
+`mcp-fixture-password`, `owner@acme.test` / `acme-fixture-password`,
+`owner@cloud.test` / `cloud-fixture-password`.
 
 Captures are viewport screenshots (never full-page). The viewport height is
-chosen per shot so the sidebar is whole and no crop is needed; only the route
-tests are cropped to the content column.
+chosen per shot so the page ends on a card or row boundary; shots marked
+*crop* are cut to the content column in `shots.json`.
 
 Fleet console `http://127.0.0.5:7480`:
 
-- `fleet-overview.png`: `/overview` at 1440×880, range **1h**, after ~1 h of
-  fixture telemetry so the Performance chart has history.
-- `fleet-servers.png`: `/servers` at 1440×1000.
+- `fleet-servers.png`: `/servers` at 1440×981.
 - `mobile-servers.png`: `/servers` at 390×844.
 - `fleet-network.png`: `/network` (Routes tab, outbound from FRA) at 1440×1000.
 - `shares-list.png`: `/shares` at 1440×720.
-- `share-placement.png`: `/shares` → `media` → Placement tab at 1440×1000
-  (the tab scrolls the Placement section to the top).
+- `share-placement-tall.png` (*crop*): `/shares` → `media` → Placement at
+- `share-placement-tall.png` (*crop*): `/shares` → `media` → Placement at
+  1440×1000, then viewport 1440×1180 (ends on the `2 copies` row).
+  Take it right after `shares-list.png`: the fixture's share sizes grow, and
+  the two images should show the same figures for `media`.
+  the chart needs 15 minutes of fixture telemetry (about 45 for the 1h range).
 
 Route console `http://127.0.0.6:7490`:
 
@@ -44,29 +62,75 @@ Route console `http://127.0.0.6:7490`:
   Continue → share `web-assets`, subfolder `docs` → Continue → target sites
   `LAX` and `SFO` → Review and publish. Capture the review dialog, then
   Publish.
-- `delivery-services.png`: `/delivery` at 1440×720, after publishing `docs`
-  and running the route tests below (so `www.route.test` reports traffic).
-- `zones.png` (→ `delivery-zones.png`): `/zones` at 1440×720.
-- `zone-redundancy.png`: `/zones` at 1440×800 → Check → path
-  `/docs/guide.txt` → Check every lookup.
-- `route-test-tall.png`: `/zones#test` at 1440×2000, request URL
+- `zones.png` (→ `delivery-zones.png`): `/zones` at 1440×1250.
+- `zone-redundancy.png`: `/zones` at 1440×800 → Check on `sfo.cdn.route.test`
+- `route-test-tall.png` (*crop*): `/zones#test` at 1440×2000, request URL
   `http://sfo.cdn.route.test/assets/app.css`, scenario Normal → Run test.
-- `route-test-fallback-tall.png`: the same with scenario All local edges
-  unavailable → Run simulated test.
-- `mobile-route-test-tall.png`: `/zones#test` at 390×2100, request URL
-  `http://sfo.cdn.route.test/downloads/big.bin`, scenario Normal → Run test.
+  The tab opens at the page title, so the crops start there.
+- `route-test-fallback-tall.png` (*crop*): the same with scenario All local
+  edges unavailable → Run simulated test, viewport 1440×2160.
+- `route-test-global-tall.png` (*crop*): scenario Normal, request URL
+  `http://global.cdn.route.test/assets/app.css`, Client `IP address`
+  `198.51.100.24` → Run test, viewport 1440×2160.
+- `mobile-route-test-tall.png` (*crop*): the same state at 390×2100, scrolled
+  to the top.
+- `mobile-route-test-tall.png` (*crop*): the same state at 390×2100.
+- `delivery-services.png`: `/delivery` at 1440×720, after publishing `docs`
+  and running the route tests (so `www.route.test` reports traffic).
+- `delivery-cache-share.png`: `/delivery` → `media.route.test/` at 1440×920,
+  a few minutes after start so the cache-to-share counters have moved.
+- `share-files-tall.png` (*crop*): `/shares` → `web-assets` → Files, folder
+  `assets`, upload two small files (`hero.svg`, `release-notes.txt`), wait
+  20 s for the three members to report them, viewport 1440×1120.
+- `settings-listen.png`: `/settings/listen` at 1440×1400.
 
-The old `/delivery#zones` and `/delivery#test` routes redirect to `/zones`.
+MCP console `http://127.0.0.7:7590`:
 
-Save the raw PNGs as `.fixture/shots-raw/<name>.png`, then crop and optimize:
+- `settings-mcp.png`: `/settings/mcp` at 1440×1400.
+- `account-api-credential-tall.png` (*crop*): My account (`/me`) at
+- `account-api-credential-tall.png` (*crop*): My account (`/me`) at
+  1440×2160 → New API credential, name `ops-assistant`, untick team and
+  customer read; leave `Read the contents of share files` unticked (it is
+  never preselected) and the password empty, and do not create it.
 
-    go run ./site/screens/_tools/shotprep -raw .fixture/shots-raw \
+ACME console `http://127.0.0.81:7591`:
+
+- `certificates-dns01.png` (→ `delivery-certificates.png`): `/delivery` →
+  Domains at 1440×1560, delete the `www` certificate (its HTTP-01 order fails
+  on purpose in this fixture: no edge is enrolled), then open
+  `/delivery#domains` again so the page starts at its title.
+
+Cloud console `http://127.0.0.8:7490`:
+
+- `cloud-review.png`: `/provisioning` at 1440×1400 → Provision AWS → account
+  `AWS Sandbox`, quantity `2`, name prefix `fra-edge`, tick Open HTTP 80 and
+  HTTPS 443, site `FRA` → Review provisioning. Capture, then provision and
+  Approve all 2.
+- `server-reachability.png`: `/servers` → `fra-edge-01` at 1440×1076.
+
+Opening `/provisioning` on the cloud fixture leaves loopback once more: the
+page asks for the provisioning readiness, and its egress check has the
+controller look up its own public address at `cloud.egress_probe_url`
+(default `https://checkip.amazonaws.com`), even though `-egress` already sets
+`cloud.egress_addresses`. The fixture has no flag for the probe. To keep a
+capture on loopback, clear the probe URL first (Settings → Cloud
+provisioning → Egress probe URL, or `cloud.egress_probe_url` set to an empty
+value; empty turns detection off and the `-egress` address is used), and only
+then open `/provisioning`. That route is from the setting's own description
+and has not been tried for a capture. The retake after the 1.1.13 console
+fixes did not start the cloud fixture: `cloud-review.png` and
+`server-reachability.png` are the earlier captures (both servers of that
+fixture are approved, so its header count is the same before and after).
+
+Save the raw PNGs as `.fixture/raw/<name>.png`, then crop and optimize:
+
+    go run ./site/screens/_tools/shotprep -raw .fixture/raw \
         -out site/screens -spec site/screens/_tools/shotprep/shots.json
     go test ./site/screens/_tools/shotprep/
 
 `shotprep` only crops and re-encodes (8-bit palette: the 128 most common
 colours exact, median cut for the rest, no dithering, best compression). It
-prints the mean per-channel error of each output (all ≤ 0.3 of 255). The
+prints the mean per-channel error of each output (all ≤ 0.2 of 255). The
 leading `_` keeps `_tools/` out of `./...` builds; it is not site content and
 should not be published.
 
@@ -77,14 +141,16 @@ When the images change, update the sizes, alt text and captions in
 ## Privacy check
 
 Every image was inspected after capture. Visible data is fixture-generated
-only: `*.test` domains and emails, `127.0.0.x` loopback addresses, fixture
-hostnames (`ams-edge-004`, `sfo-edge-01`), synthetic telemetry. No tokens,
-passwords, certificates, private keys, real hostnames, user names,
-home-directory paths or generated object IDs appear. Two places show the local
-checkout path and were kept out of frame: the Target readiness table on a
-service's detail page (`/delivery/<service>`, share folder column) on the route
-fixture, and any share member list there. The fleet fixture's member paths are
-synthetic (`/srv/eridian/...`). The controller version (`0.0.0-dev`,
-unreleased build) is on the Overview's Controller card, below the captured
-area; the `1.4.x` values in the Servers table are the fixture's synthetic
-agent versions.
+only: `*.test`, `example.test` and `example.net` domains and emails,
+`127.0.0.x` loopback addresses, documentation networks (`198.51.100.x`,
+`203.0.113.x`), fixture hostnames (`ams-edge-004`, `sfo-edge-01`,
+`fra-edge-01`), synthetic telemetry and an invented AWS account. No tokens,
+passwords, private keys, real hostnames, user names or home-directory paths
+appear. Kept out of frame on purpose: a share's Members list on the route
+fixture (local checkout paths), the cloud provisioning job list (host key and
+node fingerprints) and the server page below the Reachability card (node ID
+and fingerprint). `delivery-certificates.png` shows two stored-credential
+IDs (`scred_…`), which are references, not secrets. The controller version
+(1.1.13) is on the Overview's Controller card, below the captured area; see
+`version_notes` in `manifest.json` for the synthetic `1.4.x` agent versions
+and the unstamped cloud fixture.

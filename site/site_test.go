@@ -133,3 +133,147 @@ func TestDemoStatuses(t *testing.T) {
 		t.Errorf("%q must be shown by home.js and written by lookup.go", msg)
 	}
 }
+
+// TestHomeDesignSystem: the homepage is built on the shared stylesheet and
+// drawing parts (README, "Design system"), every demo control is present,
+// and each drawing has a text alternative.
+func TestHomeDesignSystem(t *testing.T) {
+	page := read(t, "index.html")
+	for _, want := range []string{
+		`<link rel="stylesheet" href="assets/ui.css">`,
+		`<script src="assets/world.js" defer></script>`,
+		`id="place"`, `id="play"`, `id="toggle"`, `id="still-mode"`, `id="republish"`,
+		`id="v22s-change"`, `id="v22s-set"`, `id="v22s-rows"`, `id="v22s-delta"`,
+		`data-e22p-switch="atlas"`, `data-e22p-switch="notes"`, `data-e22p-test="atlas"`, `data-e22p-test="notes"`, `data-e22p-result`,
+		`data-eck-do="preview"`, `data-eck-do="approve"`, `data-eck-do="decline"`, `data-eck-do="reset"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("index.html lacks %s", want)
+		}
+	}
+	if i, j := strings.Index(page, `src="assets/world.js"`), strings.Index(page, `src="assets/home.js"`); i < 0 || j < i {
+		t.Error("index.html must load assets/world.js before assets/home.js")
+	}
+	for what, n := range map[string]int{`role="tab"`: 3, `class="eck-step"`: 9, `class="eck-zoom"`: 6, `data-eck-tool=`: 5} {
+		if got := strings.Count(page, what); got != n {
+			t.Errorf("index.html: %d of %s, want %d", got, what, n)
+		}
+	}
+	drawings := regexp.MustCompile(`<svg[^>]*role="img"[^>]*>`).FindAllString(page, -1)
+	if len(drawings) < 4 {
+		t.Errorf("index.html: %d named drawings, want the delivery world, the sync scene, the file preview and the harbours", len(drawings))
+	}
+	for _, tag := range drawings {
+		if !strings.Contains(tag, "aria-label") {
+			t.Errorf("drawing without a text alternative: %s", tag)
+		}
+	}
+	world := read(t, filepath.Join("assets", "world.js"))
+	js := read(t, filepath.Join("assets", "home.js"))
+	for _, part := range []string{"server", "boat", "visitor", "harbour", "label"} {
+		if !strings.Contains(world, "function "+part+"(") || !strings.Contains(js, "."+part+"(") {
+			t.Errorf("drawing part %s must be defined in world.js and used by home.js", part)
+		}
+	}
+	css := read(t, filepath.Join("assets", "ui.css"))
+	for _, rule := range []string{":root{", ".top{", ".nav{", ".btn{", ".panel{", ".tbl{", ".note{", ".foot{", ".w-scene{", "prefers-reduced-motion"} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("ui.css lacks %s", rule)
+		}
+	}
+	if regexp.MustCompile(`url\(["']?https?:|@import|@font-face`).MatchString(css + read(t, filepath.Join("assets", "home.css"))) {
+		t.Error("stylesheets must not load fonts or other files from elsewhere")
+	}
+}
+
+// TestHomePlaygroundStrip: the homepage offers the playground's seven
+// experiments, each linked to its own experiment, and the shared header, footer
+// and homepage carry no version number (the release script does not update
+// them; console screenshots' alt texts may quote what they show).
+func TestHomePlaygroundStrip(t *testing.T) {
+	page := read(t, "index.html")
+	strip := regexp.MustCompile(`(?s)<ol class="exps"[^>]*>(.*?)</ol>`).FindStringSubmatch(page)
+	if strip == nil {
+		t.Fatal("index.html: no playground strip (ol.exps)")
+	}
+	links := regexp.MustCompile(`<li><a href="playground/index\.html#play/([a-z]+)">`).FindAllStringSubmatch(strip[1], -1)
+	if len(links) != 7 {
+		t.Errorf("playground strip: %d experiments linked to the playground, want 7", len(links))
+	}
+	for _, l := range links {
+		if !strings.Contains(read(t, filepath.Join("playground", "index.html")), `id="`+anchorID("play/"+l[1])+`"`) {
+			t.Errorf("playground strip links to experiment %q, which the playground does not offer", l[1])
+		}
+	}
+	pg := read(t, filepath.Join("assets", "playground.js")) + read(t, filepath.Join("playground", "index.html"))
+	for _, m := range regexp.MustCompile(`<b>([^<]+)</b><span class="do">([^<]+)</span>`).FindAllStringSubmatch(strip[1], -1) {
+		if !strings.Contains(pg, m[1]) || !strings.Contains(pg, m[2]) {
+			t.Errorf("playground strip: %q / %q is not what the playground calls it", m[1], m[2])
+		}
+	}
+	text := regexp.MustCompile(`\salt="[^"]*"`).ReplaceAllString(page, "")
+	if m := regexp.MustCompile(`\b\d+\.\d+\.\d+\b`).FindString(text); m != "" {
+		t.Errorf("index.html mentions version %s; only download/ and guide/index.html are updated at release", m)
+	}
+}
+
+// TestPlaygroundDesignSystem: the playground is built on the shared stylesheet
+// and drawing parts, keeps every control of its seven experiments under the
+// ID the script (and the homepage's links) use, and each drawing has a text
+// alternative.
+func TestPlaygroundDesignSystem(t *testing.T) {
+	page := read(t, filepath.Join("playground", "index.html"))
+	js := read(t, filepath.Join("assets", "playground.js"))
+	for _, want := range []string{
+		`<link rel="stylesheet" href="../assets/ui.css">`,
+		`<header class="top">`, `<footer class="foot">`, `aria-current="page">Playground</a>`,
+		`id="pg-select"`, `id="pg-count"`, `id="pg-heading"`, `id="pg-next"`, `id="pg-motion"`,
+		`id="pgr-burst"`, `id="pgr-focus"`, `id="pgr-next"`, `id="pgr-all"`, `id="pgr-reset"`, `id="pgr-edges"`, `id="pgr-status"`,
+		`data-pgo-switch="sfo"`, `data-pgo-switch="lax"`, `data-pgo-act="send"`, `data-pgo-act="reset"`, `id="pgo-result"`,
+		`id="pgconflict-val-osl"`, `id="pgconflict-val-lis"`, `id="pgconflict-save-osl"`, `id="pgconflict-save-lis"`, `id="pgconflict-sync"`,
+		`id="pgconflict-res"`, `id="pgconflict-resolve"`, `id="pgconflict-ver"`, `id="pgconflict-restore"`, `id="pgconflict-reset"`, `id="pgconflict-status"`,
+		`id="pgc-mode"`, `id="pgc-path"`, `id="pgc-scope"`, `id="pgc-send"`, `id="pgc-edit"`, `id="pgc-purge"`, `id="pgc-reset"`, `id="pgc-text"`,
+		`id="pgrollout-plan"`, `id="pgrollout-mode"`, `id="pgrollout-fault"`, `id="pgrollout-max"`, `id="pgrollout-go"`, `id="pgrollout-back"`, `id="pgrollout-reset"`, `id="pgrollout-status"`,
+		`id="pg-storage-fleet"`, `id="pg-storage-sites"`, `id="pg-storage-copies"`, `id="pg-storage-size"`, `id="pg-storage-reset"`, `id="pg-storage-canvas"`, `id="pg-storage-result"`,
+		`id="pgrc-pick"`, `id="pgrc-toggle"`, `id="pgrc-edit"`, `id="pgrc-reset"`, `id="pgrc-status"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("playground/index.html lacks %s", want)
+		}
+	}
+	if i, j := strings.Index(page, `src="../assets/world.js"`), strings.Index(page, `src="../assets/playground.js"`); i < 0 || j < i {
+		t.Error("playground/index.html must load ../assets/world.js before ../assets/playground.js")
+	}
+	for _, id := range []string{"routes", "outage", "conflict", "cache", "rollout", "storage", "reconnect"} {
+		if !strings.Contains(page, `id="pg-screen-`+id+`"`) || !strings.Contains(page, `<section id="pg-`+id+`"`) {
+			t.Errorf("playground/index.html: experiment %s is missing", id)
+		}
+		// The homepage and the experiment list link to #play/<id>.
+		if !strings.Contains(js, `"`+id+`"`) {
+			t.Errorf("playground.js does not route #play/%s", id)
+		}
+	}
+	if !strings.Contains(js, `'#play/'+id`) {
+		t.Error("playground.js no longer opens an experiment from the #play/<id> fragment")
+	}
+	drawings := regexp.MustCompile(`<(?:svg|canvas)[^>]*role="img"[^>]*>`).FindAllString(page, -1)
+	if len(drawings) != 7 {
+		t.Errorf("playground/index.html: %d drawings, want one per experiment", len(drawings))
+	}
+	for _, tag := range drawings {
+		if !strings.Contains(tag, "aria-label") {
+			t.Errorf("drawing without a text alternative: %s", tag)
+		}
+	}
+	for _, part := range []string{"server", "island", "house", "boat", "visitor", "crate", "signpost", "lighthouse", "bird", "buoy", "label"} {
+		if !strings.Contains(js, "W."+part+"(") {
+			t.Errorf("playground.js does not use the shared drawing part %s", part)
+		}
+	}
+	if regexp.MustCompile(`url\(["']?https?:|@import|@font-face`).MatchString(read(t, filepath.Join("assets", "playground.css"))) {
+		t.Error("playground.css must not load fonts or other files from elsewhere")
+	}
+	if m := regexp.MustCompile(`\b\d+\.\d+\.\d+\b`).FindString(page); m != "" {
+		t.Errorf("playground/index.html mentions version %s", m)
+	}
+}

@@ -114,6 +114,7 @@ type entry struct {
 
 // exact is how many of the most common colors Quantize keeps unchanged.
 const exact = 128
+
 // Quantize maps img to at most 256 colors. Images that already have 256 or
 // fewer distinct colors are kept exactly. Otherwise the 128 most common
 // colors are kept exactly (backgrounds, text and status badge colors, which

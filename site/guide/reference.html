@@ -7,27 +7,22 @@
 <meta name="description" content="Eridian commands, ports, paths, capacity, transfer monitoring, replica changes, access, recovery and troubleshooting.">
 <link rel="canonical" href="https://eridian.cloud/guide/reference.html">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/ui.css">
 <link rel="stylesheet" href="guide.css">
+<script src="../assets/world.js" defer></script>
 <script src="guide.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="top">
-  <nav class="wrap bar" aria-label="Main">
-    <a class="brand" href="../index.html"><img src="../assets/logo.svg" alt="" width="32" height="32">Eridian</a>
-    <a href="index.html">Tutorial</a>
-    <span aria-current="page">Usage reference</span>
-    <a href="mcp.html">AI assistants</a>
-    <a href="../screens/index.html">Screens</a>
-    <a href="../playground/index.html">Playground</a>
-    <a class="cta" href="../download/index.html">Download</a>
-  </nav>
-</header>
+<header class="top"><div class="wrap bar"><a class="brand" href="../index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="../index.html">Home</a><a href="../playground/index.html">Playground</a><a href="index.html" aria-current="true">Docs</a><a href="../screens/index.html">Screens</a><a class="btn" href="../download/index.html">Download</a></nav></div></header>
 
-<div class="wrap layout">
-<nav class="toc" aria-label="Reference sections">
-  <strong>Reference</strong>
-  <ol>
+<div class="docs-bar"><div class="wrap"><nav class="docs-nav" aria-label="Documentation"><a href="index.html">Tutorial</a><a href="reference.html" aria-current="page">Reference</a><a href="mcp.html">AI assistants</a></nav></div></div>
+
+<div class="wrap docs">
+<nav class="toc" aria-label="On this page">
+  <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="toc-list" hidden><span class="toc-k">On this page</span><span class="toc-now"></span></button>
+  <p class="toc-h">On this page</p>
+  <ol id="toc-list" class="toc-list">
     <li><a href="#commands">Commands</a></li>
     <li><a href="#ports">Ports</a></li>
     <li><a href="#paths">Paths</a></li>
@@ -49,7 +44,7 @@
 
 <h2 id="commands">Commands</h2>
 <p>Eridian is one executable, <code>eridian</code>, that runs any mix of four roles: <code>controller</code>, <code>agent</code>, <code>lookup</code> and <code>edge</code>. The config path is <code>--config</code>, else <code>$ERIDIAN_CONFIG</code>, else <code>/etc/eridian/eridian.json</code>. Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.</p>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Command</th><th>Use</th></tr></thead>
 <tbody>
 <tr><td><code>eridian run</code></td><td>Run the configured roles.</td></tr>
@@ -66,10 +61,10 @@
 <tr><td><code>eridian mcp stdio</code></td><td>Serve the AI assistant tools to a local client. See <a href="mcp.html">AI assistants</a>.</td></tr>
 <tr><td><code>eridian version [--json]</code></td><td>Print build information.</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="internal/cli/cli.go|Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.">Source: <code>internal/cli/cli.go</code> usage text.</p>
+<p class="fine" data-src="internal/cli/cli.go|Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.">Source: <code>internal/cli/cli.go</code> usage text.</p>
 
 <h2 id="ports">Ports</h2>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Port</th><th>Config key</th><th>Who connects</th></tr></thead>
 <tbody>
 <tr><td>7400</td><td><code>controller.listen</code></td><td>Operators: console and API, HTTP, loopback by default.</td></tr>
@@ -80,7 +75,7 @@
 <tr><td>7403</td><td><code>edge.listen</code></td><td>Clients: content over HTTP. Forward 80 here.</td></tr>
 <tr><td>your choice</td><td><code>edge.tls_listen</code>, <code>edge.quic_listen</code></td><td>Clients: HTTPS and HTTP/3. Forward 443 and set <code>edge.public_https_port</code>.</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="docs/operator-guide.md|| 7402 | `lookup.listen` |">Source: <code>docs/operator-guide.md</code> §3. The service binds no privileged ports.</p>
+<p class="fine" data-src="docs/operator-guide.md|| 7402 | `lookup.listen` |">Source: <code>docs/operator-guide.md</code> §3. The service binds no privileged ports.</p>
 
 <h2 id="paths">Paths</h2>
 <ul>
@@ -104,7 +99,7 @@
 <pre><code>sudo systemctl stop eridian
 sudo -u eridian eridian settings reset
 sudo systemctl start eridian</code></pre>
-<p class="small muted" data-src="internal/cli/settings.go|Listen addresses reset to the configuration file:" data-src-2="api/v1/listen.go|A change is applied as a trial">Source: <code>internal/cli/settings.go</code>, <code>api/v1/listen.go</code>, <code>api/v1/cluster_settings.go</code>.</p>
+<p class="fine" data-src="internal/cli/settings.go|Listen addresses reset to the configuration file:" data-src-2="api/v1/listen.go|A change is applied as a trial">Source: <code>internal/cli/settings.go</code>, <code>api/v1/listen.go</code>, <code>api/v1/cluster_settings.go</code>.</p>
 
 <h2 id="private-controller">Private controller and cloud</h2>
 <ul>
@@ -113,10 +108,10 @@ sudo systemctl start eridian</code></pre>
 <li><strong>Cloud servers:</strong> connect an AWS, Azure or Google Cloud account, choose region, size and image, and check the monthly cost and the firewall rules. The controller then creates the servers, installs Eridian and enrolls them. They cost money until you remove them.</li>
 <li>New servers wait for your approval. For cloud servers you can choose automatic approval. A server serves visitors only after you release it.</li>
 </ul>
-<p class="small muted" data-src="api/v1/reach.go|controller_dials: the controller connects to the node's control" data-src-2="internal/cloud/run.go|Delivery stays held.">Source: <code>api/v1/reach.go</code>, <code>internal/cloud/run.go</code>, <code>docs/operator-guide.md</code> §4a and §8.</p>
+<p class="fine" data-src="api/v1/reach.go|controller_dials: the controller connects to the node's control" data-src-2="internal/cloud/run.go|Delivery stays held.">Source: <code>api/v1/reach.go</code>, <code>internal/cloud/run.go</code>, <code>docs/operator-guide.md</code> §4a and §8.</p>
 
 <h2 id="delivery-options">Zones, certificates and cache</h2>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Feature</th><th>What it does</th></tr></thead>
 <tbody>
 <tr><td>Site zone</td><td>One hostname for one site. If no local edge can serve, one fallback site can take over.</td></tr>
@@ -129,9 +124,10 @@ sudo systemctl start eridian</code></pre>
 <tr><td>File upload</td><td>Upload or delete files on a share's <strong>Files</strong> tab or through the API, up to 512 MiB per file by default. The controller passes the file to a member server and keeps no copy.</td></tr>
 <tr><td>File list and download</td><td>List a share's files or download one through the API or an <a href="mcp.html">AI assistant</a>. Reading contents needs the permission <code>share_content.read</code>, which owners and operators have and API credentials get only if you grant it.</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>.</p>
+<p class="fine" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>.</p>
+
 <h2 id="capacity">Capacity</h2>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Setting</th><th>Default</th><th>Effect</th></tr></thead>
 <tbody>
 <tr><td><code>edge.capacity_bytes_per_second</code></td><td>0 = 1 Gbit/s</td><td>The edge's outbound capacity as reported to lookups. Least utilization and weighted round robin follow it.</td></tr>
@@ -142,10 +138,10 @@ sudo systemctl start eridian</code></pre>
 <tr><td>Share <em>Bandwidth</em>: per transfer / per server</td><td>unlimited</td><td>MiB/s caps set on the share's Settings tab.</td></tr>
 <tr><td>Server <em>Agent settings</em></td><td>inherit</td><td>Per-server or per-group overrides: per transfer (1–10000 MiB/s), report interval (2–60 s) and scan interval (1–1440 min).</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="internal/config/config.go|0 = 1 Gbit/s">Source: <code>internal/config/config.go</code>; the console's Shares and Servers pages.</p>
+<p class="fine" data-src="internal/config/config.go|0 = 1 Gbit/s">Source: <code>internal/config/config.go</code>; the console's Shares and Servers pages.</p>
 <p><strong>Disk planning:</strong> a share needs its logical size times the number of copies (full replication puts a copy on every receiving member), plus retained versions and conflicts (10 versions for 14 days by default), plus <code>min_free_bytes</code>. The share's <strong>Placement → Storage cost</strong> panel shows logical size, full-replication size and current-policy size.</p>
 <p><strong>Fleet size:</strong> the control plane, lookups and replication were measured at 500 nodes in 13 sites. Example results: all 500 online and in sync 2.09 s after the agents start; controller memory about 201 MiB with all 500 connected. The controller carries control traffic only, never content, so size its bandwidth for control traffic. Run at least two lookups per site. Details: <code>docs/fleet-scale.md</code>.</p>
-<p class="small muted" data-src="docs/fleet-scale.md|Reproducible 500-node, 13-site validation">Source: <code>docs/fleet-scale.md</code>.</p>
+<p class="fine" data-src="docs/fleet-scale.md|Reproducible 500-node, 13-site validation">Source: <code>docs/fleet-scale.md</code>.</p>
 
 <h2 id="monitoring">Transfer monitoring</h2>
 <ul>
@@ -177,10 +173,10 @@ sudo systemctl start eridian</code></pre>
 <li><strong>Accounts → Customers</strong>: customers own services and domain claims. Customer changes never affect replication.</li>
 <li>The console speaks plain HTTP. Use an SSH tunnel, or put it behind a TLS reverse proxy and set the public URL (<strong>Settings → Listen addresses</strong>) to the <code>https://</code> address so the session cookie is marked <code>Secure</code>.</li>
 </ul>
-<p class="small muted" data-src="docs/operator-guide.md|setup.manage">Source: <code>docs/operator-guide.md</code> §5, §7.</p>
+<p class="fine" data-src="docs/operator-guide.md|setup.manage">Source: <code>docs/operator-guide.md</code> §5, §7.</p>
 
 <h2 id="recovery">Recovery</h2>
-<h3>Controller backup and restore</h3>
+<h3 id="backup-restore">Controller backup and restore</h3>
 <pre><code>eridian backup create --out /var/backups/eridian-$(date -u +%Y%m%dT%H%M%SZ).mbak \
     --passphrase-file /root/eridian-backup.pass
 eridian backup verify --in &lt;file&gt; --passphrase-file /root/eridian-backup.pass
@@ -188,23 +184,23 @@ eridian backup verify --in &lt;file&gt; --passphrase-file /root/eridian-backup.p
 sudo systemctl stop eridian
 eridian backup restore --in &lt;file&gt; --passphrase-file /root/eridian-backup.pass --force
 sudo systemctl start eridian</code></pre>
-<div class="expect"><strong>Observed</strong><code>backup create</code> worked with the controller running. <code>verify</code> printed six <code>ok</code> lines (archive, database, schema history, compatibility, cluster CA, CA key) and ended <code>Backup is valid and restorable by this build.</code> <code>restore</code> kept the old state in <code>controller.replaced-&lt;time&gt;</code> and revoked the sign-in sessions in the backup. After a restart both nodes reconnected unchanged (<code>Ready: yes</code>), and the owner signed in again.</div>
+<div class="note expect"><strong>Observed</strong><code>backup create</code> worked with the controller running. <code>verify</code> printed six <code>ok</code> lines (archive, database, schema history, compatibility, cluster CA, CA key) and ended <code>Backup is valid and restorable by this build.</code> <code>restore</code> kept the old state in <code>controller.replaced-&lt;time&gt;</code> and revoked the sign-in sessions in the backup. After a restart both nodes reconnected unchanged (<code>Ready: yes</code>), and the owner signed in again.</div>
 <ul>
 <li>Changes made after the backup (approvals, revocations, holds, sites, groups) are lost. Review the node list after a restore.</li>
 <li>Nodes enrolled after the backup must enroll again: <code>eridian enroll --force --token-file &lt;new invitation&gt;</code>. They then wait, held, for approval.</li>
 <li>Upgrades write a pre-upgrade archive automatically. Run <code>eridian upgrade check</code> before upgrading, and upgrade nodes after the controller.</li>
 </ul>
-<p class="small muted" data-src="docs/backup-upgrade-recovery.md|revokes every sign-in session from the backup">Source: <code>docs/backup-upgrade-recovery.md</code>.</p>
-<h3>Controller outage</h3>
+<p class="fine" data-src="docs/backup-upgrade-recovery.md|revokes every sign-in session from the backup">Source: <code>docs/backup-upgrade-recovery.md</code>.</p>
+<h3 id="controller-outage">Controller outage</h3>
 <p>With the controller stopped, the lookup still answered 307 and both edges still answered 200. Content never passes through the controller. Edges stop serving a service after its <em>Policy lifetime</em> (3600 s by default) without controller contact. After that, lookups answer 503 <code>routing policy is stale: no controller contact within the policy lifetime</code>.</p>
-<h3>Lost owner token or node identity</h3>
+<h3 id="lost-identity">Lost owner token or node identity</h3>
 <ul>
 <li>If the bootstrap token is lost or expired, the controller writes a new one within a minute. Read it again from <code>&lt;data_dir&gt;/controller/bootstrap-token</code>.</li>
 <li>If a node lost its key, decommission or revoke it in the console, then run <code>eridian enroll --force</code> with a new invitation. Approve it by its new fingerprint.</li>
 </ul>
 
 <h2 id="troubleshooting">Troubleshooting</h2>
-<div class="table-scroll"><table>
+<div class="table-wrap"><table class="tbl">
 <thead><tr><th>Symptom</th><th>Cause</th><th>Fix</th></tr></thead>
 <tbody>
 <tr><td><code>node status</code> exits 1, <code>Next: awaiting approval: confirm fingerprint …</code></td><td>The node is enrolled but not yet approved.</td><td>Approve it in the console with the same fingerprint. The running service collects its certificate within 15 s.</td></tr>
@@ -224,9 +220,9 @@ sudo systemctl start eridian</code></pre>
 <tr><td>You changed <code>eridian.json</code> and nothing happened</td><td>File values are read into the settings once.</td><td>Change the value under <strong>Settings</strong>. See <a href="#settings">Settings</a>.</td></tr>
 <tr><td>Everyone is signed out after a restore</td><td>Restore revokes the sessions in the backup.</td><td>Sign in again.</td></tr>
 </tbody></table></div>
-<p class="small muted" data-src="internal/routing/lookup.go|no edge holding this file is available">Source: <code>internal/routing/lookup.go</code>, <code>internal/publish/edge.go</code>, <code>internal/auth/auth.go</code>.</p>
+<p class="fine" data-src="internal/routing/lookup.go|no edge holding this file is available">Source: <code>internal/routing/lookup.go</code>, <code>internal/publish/edge.go</code>, <code>internal/auth/auth.go</code>.</p>
 </main>
 </div>
-<footer><div class="wrap"><a href="../index.html">Eridian</a> · <a href="index.html">Tutorial</a> · <a href="mcp.html">AI assistants</a> · <a href="../screens/index.html">Screens</a> · <a href="../playground/index.html">Playground</a> · <a href="../download/index.html">Download</a></div></footer>
+<footer class="foot"><div class="wrap"><strong>Eridian</strong><span>Self-hosted file sync and CDN</span><nav aria-label="Site"><a href="../playground/index.html">Playground</a><a href="../screens/index.html">Screens</a><a href="index.html">Tutorial</a><a href="reference.html">Reference</a><a href="mcp.html">AI assistants</a><a href="../download/index.html">Download</a></nav></div></footer>
 </body>
 </html>

@@ -35,7 +35,7 @@ var publicPages = map[string]string{
 }
 
 // publicScripts are the scripts those pages load.
-var publicScripts = []string{"assets/site.js", "assets/home.js", "assets/playground.js", "guide/guide.js", "download/download.js"}
+var publicScripts = []string{"assets/site.js", "assets/world.js", "assets/home.js", "assets/playground.js", "guide/guide.js", "download/download.js"}
 
 type shot struct {
 	ID, File, Slot, Alt, Caption string
@@ -237,6 +237,16 @@ func linkTarget(p, href string) (target, frag string) {
 	return target, frag
 }
 
+// anchorID is the id a fragment needs in its page. The playground's
+// addresses #play/<experiment> are routes of assets/playground.js, each
+// showing the screen pg-screen-<experiment>.
+func anchorID(frag string) string {
+	if x, ok := strings.CutPrefix(frag, "play/"); ok {
+		return "pg-screen-" + x
+	}
+	return frag
+}
+
 var (
 	hrefRE = regexp.MustCompile(`\shref="([^"]+)"`)
 	idsRE  = regexp.MustCompile(`id="([^"]+)"`)
@@ -269,7 +279,7 @@ func TestPageLinks(t *testing.T) {
 			if frag != "" && strings.HasSuffix(target, ".html") {
 				found := false
 				for _, id := range idsRE.FindAllStringSubmatch(read(t, filepath.FromSlash(target)), -1) {
-					found = found || id[1] == frag
+					found = found || id[1] == anchorID(frag)
 				}
 				if !found {
 					t.Errorf("%s: link %q: no id %q in %s", p, u, frag, target)

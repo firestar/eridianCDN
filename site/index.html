@@ -7,59 +7,56 @@
 <meta name="description" content="Sync files across your own servers, publish selected folders and route visitors to a working copy. Try it on a simulated world map.">
 <link rel="canonical" href="https://eridian.cloud/">
 <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/ui.css">
 <link rel="stylesheet" href="assets/home.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<main id="main"><div id=atlas><header><div class=brand><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-hidden="true">
-  <rect width="32" height="32" rx="8" fill="#0c1626" />
-  <circle cx="16" cy="16" r="9.5" fill="none" stroke="#e0661a" stroke-width="2.2" />
-  <path d="M6.5 16h19" stroke="#e0661a" stroke-width="2.2" stroke-linecap="round" />
-  <circle cx="16" cy="6.5" r="2.6" fill="#ffb27a" />
-  <circle cx="7.8" cy="21" r="2.2" fill="#6fb3e8" />
-  <circle cx="24.2" cy="21" r="2.2" fill="#6fd39a" />
-</svg>
-Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">Publish</a><a href="#console">Console</a><a href="screens/index.html">Screens</a><a href="guide/index.html">Tutorial</a><a href="download/index.html">Download</a><a id="open-pg" href="playground/index.html">Open Playground →</a></nav></header>
-<div class=intro><b>Self-hosted file sync &amp; CDN</b><h1>Your servers. <em>Global delivery.</em></h1><p data-src="internal/routing/doc.go|Lookups redirect; they never proxy content">Sync files across your own servers, publish selected folders and route visitors to a working copy.</p><p class="hero-cta"><a class="cta" href="download/index.html">Download Eridian</a><a class="more" href="guide/index.html">Start tutorial →</a></p></div>
-<div class="demo" id="delivery"><figure><svg viewBox="0 0 720 366" role="img" aria-label="Illustrated world map showing delivery to the selected visitor">
-<defs><pattern id="land" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="2.35" fill="#9ab3d2"/></pattern></defs>
-<g stroke="#dfe3e6" stroke-dasharray="3 6"><path d="M0 180H720M0 90H720M0 270H720M180 20V335M360 20V335M540 20V335"/></g>
-<g fill="url(#land)"><path d="M22 54L46 38 91 46 126 33 158 45 170 36 202 43 184 64 198 79 213 56 244 80 225 91 208 92 194 105 198 129 185 117 167 119 163 136 179 134 197 159 188 158 174 144 158 142 145 124 132 119 130 132 113 105 110 84 96 80 76 59 57 69 43 63 14 78 32 60Z M149 25L179 20 191 36 170 33Z M196 28L219 33 224 51 208 44Z M220 21L267 10 326 21 311 46 282 56 269 77 249 62 244 40Z M191 159L208 154 244 168 258 184 290 195 277 218 274 233 254 245 245 266 227 283 220 304 236 320 216 311 209 288 214 240 199 215 185 194 190 179Z M190 139L216 143 224 149 206 147Z"/>
+<header class="top"><div class="wrap bar"><a class="brand" href="index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="index.html" aria-current="page">Home</a><a id="open-pg" href="playground/index.html">Playground</a><a href="guide/index.html">Docs</a><a href="screens/index.html">Screens</a><a class="btn" href="download/index.html">Download</a></nav></div></header>
+<main id="main"><div id="atlas" class="wrap">
+<div class="hero"><h1>Your servers. <em>Global delivery.</em></h1><div class="hero-say"><p class="lead" data-src="internal/routing/doc.go|Lookups redirect; they never proxy content">Sync files across your own servers, publish selected folders and route visitors to a working copy.</p><p class="hero-cta"><a class="btn big" href="download/index.html">Download Eridian</a><a class="link" href="guide/index.html">Start tutorial →</a></p></div></div>
+<div class="demo panel" id="delivery"><figure class="world"><svg id="world" class="w-scene" viewBox="0 16 1040 500" role="img" aria-labelledby="world-t world-d"><title id="world-t">A small world of nine server islands, each at its city's place on the map</title><desc id="world-d"></desc>
+<g class="w-grat"><path d="M0 269H1040M0 146H1040M0 391H1040M275 0V540M520 0V540M765 0V540"/></g>
+<g id="w-land" class="w-land" transform="translate(30 24) scale(1.36)"><path d="M22 54L46 38 91 46 126 33 158 45 170 36 202 43 184 64 198 79 213 56 244 80 225 91 208 92 194 105 198 129 185 117 167 119 163 136 179 134 197 159 188 158 174 144 158 142 145 124 132 119 130 132 113 105 110 84 96 80 76 59 57 69 43 63 14 78 32 60Z M149 25L179 20 191 36 170 33Z M196 28L219 33 224 51 208 44Z M220 21L267 10 326 21 311 46 282 56 269 77 249 62 244 40Z M191 159L208 154 244 168 258 184 290 195 277 218 274 233 254 245 245 266 227 283 220 304 236 320 216 311 209 288 214 240 199 215 185 194 190 179Z M190 139L216 143 224 149 206 147Z"/>
 <path d="M324 110L338 101 358 105 371 115 384 108 410 117 429 149 464 157 442 181 441 204 428 217 432 237 403 252 389 246 379 212 381 195 369 170 332 170 322 159 325 140 347 117Z M449 214L461 202 457 229 448 234Z"/>
 <path d="M338 107L341 95 353 92 356 83 377 73 367 61 392 40 421 42 428 54 458 43 475 53 497 38 552 30 584 41 624 37 633 46 675 40 717 50 684 62 672 84 669 62 640 73 645 91 621 105 610 120 599 109 593 126 575 140 565 162 578 189 559 174 548 151 536 138 519 141 506 168 495 150 480 129 458 129 471 146 446 154 427 129 416 114 399 108 398 96 380 92 389 110 378 103 365 94 354 106Z M346 60L354 75 345 80 340 73Z M331 73L338 70 338 81 330 81Z M309 44L329 47 321 53 309 50Z M631 114L644 96 642 110 632 121Z M600 142L612 152 611 170 603 164Z M548 178L573 192 582 203 561 195Z M580 181L601 169 599 193 585 193Z M613 181L624 191 612 200Z M578 205L612 207 606 214 579 211Z M628 185L652 192 665 207 641 201Z"/>
 <path d="M586 223L612 216 625 203 641 219 647 204 666 239 657 266 646 273 628 254 611 254 588 262Z M647 279L658 276 654 288Z M703 249L715 261 700 275 690 285 681 282 705 262Z"/></g>
-<g id="links" fill="none" stroke="#6981a5" stroke-width="2.4" stroke-dasharray="5 5"></g>
-<path id="route" fill="none" stroke="#234deb" stroke-width="7"/>
-<g id="nodes"></g><g id="packet"><rect x="-16" y="-16" width="32" height="32" rx="8" fill="#ff6026" stroke="#fbf8ef" stroke-width="3"/><path fill="white" d="M-6-8H2L7-3V8H-6Z"/></g></svg><figcaption class=key><span>Delivery route</span><span>Visitor</span><span>Edge</span></figcaption></figure><aside><code>Simulation <span id=file></span></code><label>Visitor city<select id=place></select></label><div role=status><div id=state></div><div id=detail></div><p id=why></p></div><button id=play>▶ &nbsp; Trace delivery</button><button id=toggle></button><a class=cta id=republish href="#publish" hidden>Choose what to publish ↓</a><label class="still"><input id="still-mode" type="checkbox">Reduce motion</label></aside></div>
-<div class=rail><div class=stops><a href="#sync"><b>01</b>Sync a file</a><i></i><a href="#publish"><b>02</b>Publish it</a><i></i><a href="#console"><b>03</b>Explore console</a></div></div></div>
+<g id="links"></g><path id="route-off" class="w-route-off"/><path id="route" class="w-route"/>
+<g id="nodes"></g><g id="visitor"></g><g id="packet"><g id="packet-in"></g></g></svg>
+<svg class="world-mini" id="world-mini" viewBox="0 16 1040 500" aria-hidden="true"><use href="#w-land"/><g id="mini-dots"></g><rect id="mini-frame" fill="none" stroke="#0a7a55" stroke-width="14" rx="10"/></svg>
+<figcaption><ul class="w-key" id="world-key"><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="lit"></svg>Lit windows: online</li><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="dark"></svg>Dark windows: offline</li><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="flag"></svg>Flag: serving</li><li><svg viewBox="-9 -17 18 20" aria-hidden="true" data-key="file"></svg>Paper: holds a copy</li><li><svg viewBox="-19 -31 40 42" aria-hidden="true" data-key="boat"></svg>Boat: the file on its way</li><li><svg viewBox="-14 -33 30 44" aria-hidden="true" data-key="visitor"></svg>Raft: the visitor</li></ul></figcaption></figure>
+<aside class="ctl" aria-label="Delivery demo"><p class="sim"><span>Simulation</span><span id="file"></span></p><label class="field">Visitor city<select id="place"></select></label><div class="res" role="status"><div id="state"></div><div id="detail"></div><p id="why"></p></div><div class="btns"><button type="button" class="btn" id="play">Trace delivery</button><button type="button" class="btn quiet" id="toggle"></button><a class="btn quiet" id="republish" href="#publish" hidden>Choose what to publish ↓</a></div><label class="check still"><input id="still-mode" type="checkbox">Reduce motion</label></aside></div>
+<nav class="rail" aria-label="On this page"><a href="#sync"><b>01</b>Sync a file</a><a href="#publish"><b>02</b>Publish it</a><a href="#console"><b>03</b>Explore the console</a></nav></div>
 
-<section id="sync" aria-labelledby="v22s-title">
-<div class="v22s-inner">
-<p class="v22s-label">01 / sync</p>
-<div class="v22s-head">
-<h2 class="v22s-title" id="v22s-title">Change a file once. <span>Every member gets the new version.</span></h2>
+<section id="sync" class="sec" aria-labelledby="v22s-title">
+<div class="wrap v22s-inner">
+<div class="head v22s-head">
+<div><p class="sec-n">01</p><h2 class="v22s-title" id="v22s-title">Change a file once. <span>Every member gets the new version.</span></h2></div>
 <p class="v22s-lede">Save a file on one server and the other members of the share pull the new version straight from it. You choose which servers are members, so you decide where copies live.</p>
 </div>
-<div class="v22s-stage">
-<div class="v22s-side">
+<div class="v22s-side panel">
 <div class="v22s-file">
 <svg class="v22s-thumb" id="v22s-thumb" viewBox="0 0 320 200" role="img" aria-label="Preview of atlas.jpg, a map image"></svg>
-<div class="v22s-meta"><p class="v22s-name">atlas.jpg</p><span class="v22s-chip v22s-now" id="v22s-ver">v1</span></div>
-<p class="v22s-sub" id="v22s-sub">12 MB &middot; saved on LHR, London</p>
-<button type="button" class="v22s-btn" id="v22s-change">Change atlas.jpg</button>
+<div><div class="v22s-meta"><p class="v22s-name">atlas.jpg</p><span class="v22s-chip v22s-now" id="v22s-ver">v1</span></div>
+<p class="v22s-sub" id="v22s-sub">12 MB &middot; saved on LHR, London</p></div>
+<button type="button" class="btn v22s-btn" id="v22s-change">Change atlas.jpg</button>
 </div>
-<div class="v22s-field">
+<div class="v22s-field field">
 <label for="v22s-set">Servers in the share</label>
 <select class="v22s-select" id="v22s-set" aria-describedby="v22s-hint">
 <option value="all" selected>All 9 servers</option>
 <option value="five">5 servers</option>
 <option value="three">3 servers</option>
 </select>
-<p class="v22s-hint" id="v22s-hint">Change the member list to see which servers can deliver atlas.jpg on the map.</p>
+<p class="v22s-hint hint" id="v22s-hint">Change the member list to see which servers can deliver atlas.jpg on the map.</p>
 </div>
 </div>
-<div class="v22s-panel">
-<div class="v22s-bar"><p class="v22s-status" id="v22s-status" role="status" aria-live="polite"></p><span class="v22s-sim">Simulation</span></div>
+<div class="v22s-stage">
+<figure class="v22s-world"><svg id="v22s-scene" class="w-scene" viewBox="0 0 640 410" role="img" aria-labelledby="v22s-scene-t"><title id="v22s-scene-t">Boats carry atlas.jpg from the source island LHR to each member island. The table lists the same state per server.</title></svg>
+<figcaption class="fine">One boat per member carries the new version from LHR. An island without a paper is not a member and gets no boat.</figcaption></figure>
+<div class="v22s-panel panel">
+<div class="v22s-bar p-head"><p class="v22s-status" id="v22s-status" role="status" aria-live="polite"></p><span class="v22s-sim sim">Simulation</span></div>
+<div class="v22s-cols" aria-hidden="true"><span>Server</span><span>Progress</span><span>State</span><span>Ver.</span></div>
 <ul class="v22s-rows" id="v22s-rows" aria-label="Servers and the version of atlas.jpg each one holds"></ul>
 </div>
 </div>
@@ -74,15 +71,15 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 </div>
 <p class="v22s-delta" aria-live="polite"><b id="v22s-delta"></b><span id="v22s-delta-note"></span></p>
 </div>
-<p class="v22s-foot" data-src="api/v1/share.go|14 days / 10 versions retained"><b>This is a simulation.</b> File sizes and timings are illustrative. In Eridian, receiving members pull the file directly from the source server over mutual TLS, and each chunk is checked against SHA-256 before the file is renamed into place. Replaced versions are retained too (10 versions for 14 days by default), which adds to the disk a share needs.</p>
+<p class="v22s-foot note" data-src="api/v1/share.go|14 days / 10 versions retained"><strong>This is a simulation.</strong> File sizes and timings are illustrative. In Eridian, receiving members pull the file directly from the source server over mutual TLS, and each chunk is checked against SHA-256 before the file is renamed into place. Replaced versions are retained too (10 versions for 14 days by default), which adds to the disk a share needs.</p>
 </div>
 </section>
 
 
-<section id="publish" aria-labelledby="e22p-title">
-<div class="e22p-inner">
+<section id="publish" class="sec" aria-labelledby="e22p-title">
+<div class="wrap e22p-inner">
 <div class="e22p-copy">
-<p class="e22p-label">02 / Publish</p>
+<p class="sec-n">02</p>
 <h2 class="e22p-title" id="e22p-title">Sync privately. <em>Publish by folder.</em></h2>
 <p class="e22p-lede">Files sync between your servers and stay private. Nothing can be reached from outside until you publish it. Flip a switch, then test the public URL.</p>
 <ul class="e22p-points">
@@ -91,38 +88,36 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <li data-src="internal/routing/lookup.go|no zone route for this host and path"><b aria-hidden="true">3</b><span><strong>Everything else answers 404.</strong> Unpublished files have no public route.</span></li>
 </ul>
 </div>
-<div class="e22p-card">
-<div class="e22p-cardhead"><p class="e22p-kicker" id="e22p-files-h">Shared folder · assets</p><span class="e22p-sim">Simulation</span></div>
+<div class="e22p-card panel lift">
+<div class="e22p-cardhead p-head"><p class="e22p-kicker" id="e22p-files-h">Shared folder · <b>assets</b></p><span class="e22p-sim sim">Simulation</span></div>
+<figure class="e22p-world"><svg id="e22p-scene" class="w-scene" viewBox="0 0 600 270" role="img" aria-labelledby="e22p-scene-t"><title id="e22p-scene-t">Two harbours, one for each folder. A published folder has its gate open.</title></svg></figure>
 <ul class="e22p-files" aria-labelledby="e22p-files-h">
 <li class="e22p-file" data-e22p-file="atlas" data-e22p-on="true">
-<svg class="e22p-thumb" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="9" fill="#112948"/><path d="M5 21c5-7 11-8 15-4s9 3 12-1 8-4 11 0v15c-4 4-9 3-13 0s-10-2-14 2-8 1-11-3z" fill="#234deb"/><circle cx="31" cy="18" r="4.5" fill="#ff6026"/></svg>
 <div><div class="e22p-name"><span id="e22p-atlas-name">public/atlas.jpg</span><span class="e22p-ver" data-e22p-ver>v1</span></div><div class="e22p-state" data-e22p-state></div></div>
-<div class="e22p-toggle"><span id="e22p-atlas-sw">Publish <code>public/</code></span><button type="button" class="e22p-switch" role="switch" aria-checked="true" aria-labelledby="e22p-atlas-sw" data-e22p-switch="atlas"></button></div>
+<div class="e22p-toggle"><span id="e22p-atlas-sw">Publish <code>public/</code></span><button type="button" class="e22p-switch switch" role="switch" aria-checked="true" aria-labelledby="e22p-atlas-sw" data-e22p-switch="atlas"></button></div>
 </li>
 <li class="e22p-file" data-e22p-file="notes" data-e22p-on="false">
-<svg class="e22p-thumb" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="9" fill="#eef3ff"/><path d="M14 9h14l7 7v23H14z" fill="#fff" stroke="#112948" stroke-width="2.5" stroke-linejoin="round"/><path d="M19 21h11M19 26h11M19 31h7" stroke="#112948" stroke-width="2.5" stroke-linecap="round"/></svg>
 <div><div class="e22p-name"><span id="e22p-notes-name">private/notes.txt</span></div><div class="e22p-state" data-e22p-state></div></div>
-<div class="e22p-toggle"><span id="e22p-notes-sw">Publish <code>private/</code></span><button type="button" class="e22p-switch" role="switch" aria-checked="false" aria-labelledby="e22p-notes-sw" data-e22p-switch="notes"></button></div>
+<div class="e22p-toggle"><span id="e22p-notes-sw">Publish <code>private/</code></span><button type="button" class="e22p-switch switch" role="switch" aria-checked="false" aria-labelledby="e22p-notes-sw" data-e22p-switch="notes"></button></div>
 </li>
 </ul>
-<p class="e22p-note">Eridian publishes a folder of a share under a domain, so each sample file sits in its own folder.</p>
+<p class="e22p-note fine">Eridian publishes a folder of a share under a domain, so each sample file sits in its own folder.</p>
 <p class="e22p-kicker e22p-sub" id="e22p-tests-h">Test a public URL</p>
 <div class="e22p-tests" role="group" aria-labelledby="e22p-tests-h">
 <button type="button" class="e22p-test" aria-pressed="false" data-e22p-test="atlas"><span>https://files.example.net/atlas.jpg</span><i>Test →</i></button>
 <button type="button" class="e22p-test" aria-pressed="false" data-e22p-test="notes"><span>https://notes.example.net/notes.txt</span><i>Test →</i></button>
 </div>
 <div class="e22p-result" role="status" aria-live="polite" data-e22p-result></div>
-<p class="e22p-note">Simulated in your browser. No request is sent, and the example.net addresses are placeholders.</p>
+<p class="e22p-note fine">Simulated in your browser. No request is sent, and the example.net addresses are placeholders.</p>
 </div>
 </div>
 </section>
 
 
-<section id="console" aria-labelledby="eck-title">
-<div class="eck-in">
-<p class="eck-label">03 / console</p>
-<div class="eck-head">
-<h2 class="eck-title" id="eck-title">Monitor your fleet.<br>Plan for <em>outages.</em></h2>
+<section id="console" class="sec" aria-labelledby="eck-title">
+<div class="wrap eck-in">
+<div class="head eck-head">
+<div><p class="sec-n">03</p><h2 class="eck-title" id="eck-title">Monitor your fleet. Plan for <em>outages.</em></h2></div>
 <p class="eck-lede">Find an offline server, track a repair or preview a change with an AI assistant. Console screenshots use sample data.</p>
 </div>
 
@@ -151,19 +146,19 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <div class="eck-views">
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / overview</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Overview screenshot, scrollable"><img src="screens/fleet-overview.png" width="1440" height="880" alt="Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last hour the Performance card shows 1,110 requests per second, 1.60 Gbps egress, 84.21% cache hit and 11.6 ms mean latency, next to the busiest sites FRA, YYZ, SYD, LON and TYO. Totals below: 291 of 410 servers online, 4 shares, 45 degraded links and 0 pending updates."></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Overview screenshot, scrollable"><img src="screens/fleet-overview.png" width="1440" height="880" alt="Cluster overview in the Eridian console: CDN delivery with 1 published route, 316 serving edges and 11 drained. A notice says 9 of 300 servers are not reporting, so their traffic is missing, not zero. Over the last 15 minutes the Performance card shows 929 requests per second, 1.34 Gbps egress, 84.21% cache hit and 11.5 ms mean latency above a requests chart, next to the busiest sites FRA, SYD, YYZ, LON and TYO. No latency incidents are listed. Totals below: 291 of 498 servers online, 4 shares, 45 degraded links and 0 pending updates. The header counts the same 498 servers in 13 sites."></div>
 <figcaption class="eck-cap"><strong>Overview.</strong> Live requests, egress, cache hits and latency from the agents' own reports, with the busiest sites and fleet totals. Missing data is called out, not hidden.
-<ul class="eck-facts"><li>291 of 410 servers online</li><li>9 of 300 not reporting</li><li>1,110 requests/s</li><li>84.21% cache hit</li><li>45 degraded links</li></ul></figcaption>
+<ul class="eck-facts"><li>291 of 498 servers online</li><li>9 of 300 not reporting</li><li>929 requests/s</li><li>84.21% cache hit</li><li>45 degraded links</li></ul></figcaption>
 </figure>
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / servers</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Servers inventory screenshot, scrollable"><img src="screens/fleet-servers.png" width="1440" height="1000" loading="lazy" alt="Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, with its site, group, OS, version, config revision and share count, starting at ams-edge-004."></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Servers inventory screenshot, scrollable"><img src="screens/fleet-servers.png" width="1440" height="981" loading="lazy" alt="Servers page in the Eridian console listing 498 of 498 servers, page 1 of 10; the header counts the same 498 servers in 13 sites. Filters for search, site, group, status, version and share sit above a table that shows each server's status badges such as Online, Awaiting approval, Maintenance and Delivery held, its control connection (Server dials, OK 12s ago), and its site, group, OS, version, config revision and share count, starting at ams-edge-004."></div>
 <figcaption class="eck-cap"><strong>Servers.</strong> One table for the whole fleet, filterable by site, group, status, version and share. Status badges show what each server is doing.
 <ul class="eck-facts"><li>498 of 498 servers</li><li>Page 1 of 10</li><li>Online</li><li>Awaiting approval</li><li>Maintenance</li><li>Delivery held</li></ul></figcaption>
 </figure>
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / network / routes</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Site links map screenshot, scrollable"><img src="screens/fleet-network.png" width="1440" height="1000" loading="lazy" alt="Network page, Routes tab, with a world map of the fleet's sites and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy and NYC as healthy forward but failing in reverse, marked asymmetric. The header shows 99+ alerts."></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Site links map screenshot, scrollable"><img src="screens/fleet-network.png" width="1440" height="1000" loading="lazy" alt="Network page, Routes tab, with a world map of the fleet's sites, each with its own label, and the links outbound from FRA: 3 affected of 41 observed. The table below lists LON as healthy forward with 2,820 requests at 25.0 ms, and NYC as healthy forward but failing in reverse, marked asymmetric, with 2,688 requests at 80.0 ms. The header shows 498 servers in 13 sites and 99+ alerts."></div>
 <figcaption class="eck-cap"><strong>Site links.</strong> A world map of the sites with the links outbound from one of them, here FRA. The table shows both directions: FRA to NYC is healthy while NYC to FRA fails, so the link is marked asymmetric. The sample fleet breaks that link on purpose.
 <ul class="eck-facts"><li>Outbound from FRA</li><li>3 affected / 41 observed</li><li>FRA &#8594; NYC healthy</li><li>NYC &#8594; FRA failing</li><li>Marked asymmetric</li></ul></figcaption>
 </figure>
@@ -191,15 +186,15 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 <div class="eck-views">
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / zones / test URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Route test with failure scenario screenshot, scrollable"><img src="screens/route-test-fallback.png" width="1216" height="1590" loading="lazy" alt="URL tester with failure scenario All local edges unavailable, applied to this request only. Result Served, simulated: lax-edge-01 in fallback site LAX is selected, sfo-edge-01 is a simulated failure with an expired edge status probe and sfo-edge-02 is rejected because delivery is held on it. The lookup response is a 307 Temporary Redirect to lax-edge-01.cdn.route.test, marked Fallback."></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Route test with failure scenario screenshot, scrollable"><img src="screens/route-test-fallback.png" width="1216" height="2052" loading="lazy" alt="URL tester with failure scenario All local edges unavailable, applied to this request only. Result Served, simulated: every edge of SFO failed for this request only, 0 replicas ready and 2 not ready in SFO, production traffic unchanged. lax-edge-01 in fallback site LAX is selected, sfo-edge-01 is a simulated failure with an expired edge status probe and sfo-edge-02 is rejected because delivery is held on it. The lookup response is a 307 Temporary Redirect to lax-edge-01.cdn.route.test, marked Fallback; the session tally shows 2 requests served from local share copies."></div>
 <figcaption class="eck-cap" data-src="api/v1/routing.go|fallback never chains to a third site"><strong>Failure rehearsal.</strong> The scenario &#8220;All local edges unavailable&#8221; applies to this one test request only. With every SFO edge out, the zone answers with a redirect to its fallback, LAX.
 <ul class="eck-facts"><li>HTTP 307 &#8594; lax-edge-01</li><li>sfo-edge-01: simulated failure</li><li>sfo-edge-02: delivery held</li></ul></figcaption>
 </figure>
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / shares / media / placement</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Share placement screenshot, scrollable"><img src="screens/share-placement.png" width="1440" height="1000" loading="lazy" alt="Placement for share media: 2 copies per zone use 54 GiB compared with 475 GiB for full replication, 89% lower. 1,285 paths are in repair on 36 servers with 325 awaiting eviction, and a coverage table lists members, available servers and repairing paths for each zone."></div>
-<figcaption class="eck-cap" data-src="api/v1/placement.go|rendezvous hashing of (node ID, path)"><strong>Repair progress.</strong> Placement shows how many copies each zone keeps and how far repair has come. With a copy count, losing a server moves only the files it held.
-<ul class="eck-facts"><li>2 copies per zone</li><li>54 GiB vs 475 GiB full</li><li>89% lower</li><li>1,285 paths in repair on 36 servers</li><li>325 awaiting eviction</li></ul></figcaption>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Share placement screenshot, scrollable"><img src="screens/share-placement.png" width="1216" height="980" loading="lazy" alt="Placement for share media, hashed: 2 copies per zone on a stable hash across all zones and groups, marked Under-replicated. Storage cost is 84% lower: 106 GiB for the current policy against 665 GiB for full replication of 4.1 GiB in 1,672 files. A What-if storage dry run for 2 copies per zone shows full replication 665 GiB, this plan 106 GiB with 26 copies of each file, 84% saved and 0 sites short over 163 servers in 13 sites, then a table of copies side by side: Full 665 GiB, 1 copy 53 GiB and 2 copies 106 GiB."></div>
+<figcaption class="eck-cap" data-src="api/v1/placement.go|rendezvous hashing of (node ID, path)"><strong>Repair progress.</strong> Placement shows how many copies each zone keeps and what that costs in storage; the share stays marked under-replicated while repair runs. With a copy count, losing a server moves only the files it held.
+<ul class="eck-facts"><li>2 copies per zone</li><li>106 GiB vs 665 GiB full</li><li>84% lower</li><li>26 copies of each file</li><li>163 servers in 13 sites</li></ul></figcaption>
 </figure>
 <figure class="eck-shot" data-eck-kind="backup">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">terminal / eridian backup</span><span class="eck-badge eck-sim">Illustrated example &#183; not a screenshot</span></div>
@@ -294,7 +289,7 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 </figure>
 <figure class="eck-shot">
 <div class="eck-bar"><span class="eck-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="eck-path">console / zones / test URL</span><span class="eck-badge eck-real">Real screenshot &#183; sample data</span><button type="button" class="eck-zoom" aria-pressed="false">Zoom in</button></div>
-<div class="eck-frame" tabindex="0" role="group" aria-label="Route test screenshot, scrollable"><img src="screens/route-test.png" width="1216" height="1486" loading="lazy" alt="URL tester on the Zones page: a request for http://sfo.cdn.route.test/assets/app.css is served. sfo-lookup-01 answers in 1 ms; of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test."></div>
+<div class="eck-frame" tabindex="0" role="group" aria-label="Route test screenshot, scrollable"><img src="screens/route-test.png" width="1216" height="1872" loading="lazy" alt="Zones page, Test URL tab, with the URL tester: a request for http://sfo.cdn.route.test/assets/app.css in zone SFO with failure scenario Normal is served. An Edge cache card for this session counts 1 request, 0 cache hits, 0 origin fetches and 1 local share serve, path taken edge to local share copy on sfo-edge-01. Zone lookup: answered by sfo-lookup-01 in 0 ms, strategy Least utilization, 1 replica ready and 1 not ready in SFO. Of three candidates sfo-edge-01 is selected, sfo-edge-02 is rejected because delivery is held on it and lax-edge-01 is not consulted. The lookup response is a 307 Temporary Redirect to sfo-edge-01.cdn.route.test."></div>
 <figcaption class="eck-cap" data-src="internal/routing/doc.go|answers zone requests with a 307"><strong>Route test.</strong> Assistants can run route tests too. This is the console's view of one: a real request through a lookup, with the decision and why the other edges were passed over.
 <ul class="eck-facts"><li>/assets/app.css</li><li>HTTP 307 &#8594; sfo-edge-01</li><li>sfo-edge-02 rejected: delivery held</li><li>lax-edge-01 not consulted</li></ul></figcaption>
 </figure>
@@ -306,8 +301,25 @@ Eridian</div><nav aria-label="Main"><a href="#sync">Sync</a><a href="#publish">P
 </div>
 </section>
 
+<section id="playground" class="sec" aria-labelledby="pg-title">
+<div class="wrap">
+<div class="head"><h2 id="pg-title">Playground</h2><p>Seven simulated experiments: traffic routing, site failover, file conflicts, proxy caching, canary rollout, storage and reconnection. Sample data only. <a class="link" href="playground/index.html">Open Playground →</a></p></div>
+<ol class="exps" id="pg-strip">
+<li><a href="playground/index.html#play/routes"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">01</span><b>Traffic routing</b><span class="do">Route traffic</span></a></li>
+<li><a href="playground/index.html#play/outage"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">02</span><b>Site failover</b><span class="do">Lose a site</span></a></li>
+<li><a href="playground/index.html#play/conflict"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">03</span><b>File conflicts</b><span class="do">Resolve a conflict</span></a></li>
+<li><a href="playground/index.html#play/cache"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">04</span><b>Proxy cache</b><span class="do">Test proxy caching</span></a></li>
+<li><a href="playground/index.html#play/rollout"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">05</span><b>Canary rollout</b><span class="do">Roll out a change</span></a></li>
+<li><a href="playground/index.html#play/storage"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">06</span><b>Storage</b><span class="do">Compare storage</span></a></li>
+<li><a href="playground/index.html#play/reconnect"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">07</span><b>Reconnection</b><span class="do">Reconnect a server</span></a></li>
+</ol>
+<p class="fine">Sample data only. No servers connected.</p>
+</div>
+</section>
 
-</main><footer id="end"><a href="#delivery">Trace delivery ↑</a><nav aria-label="Site"><a href="playground/index.html">Playground</a><a href="screens/index.html">Screens</a><a href="guide/index.html">Tutorial</a><a href="guide/reference.html">Reference</a><a href="guide/mcp.html">AI assistants</a><a href="download/index.html">Download</a></nav></footer>
+
+</main><footer class="foot" id="end"><div class="wrap"><strong>Eridian</strong><span>Self-hosted file sync and CDN</span><a href="#delivery">Trace delivery ↑</a><nav aria-label="Site"><a href="playground/index.html">Playground</a><a href="screens/index.html">Screens</a><a href="guide/index.html">Tutorial</a><a href="guide/reference.html">Reference</a><a href="guide/mcp.html">AI assistants</a><a href="download/index.html">Download</a></nav></div></footer>
+<script src="assets/world.js" defer></script>
 <script src="assets/home.js" defer></script>
 </body>
 </html>
