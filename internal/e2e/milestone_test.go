@@ -670,6 +670,16 @@ func TestInstallToDeliveryMilestone(t *testing.T) {
 		return bytes.Equal(b, note), fmt.Sprint(err)
 	})
 	rec.metric("upload_replication_seconds", time.Since(uploadStart).Seconds())
+	// And back (contract v46): the file is listed and downloaded.
+	waitFor(t, "uploaded file listed", 60*time.Second, func() (bool, string) {
+		var l apiv1.ShareFileList
+		a.must(200, "GET", "/api/v1/shares/"+sh.ID+"/file-list?folder=uploads", nil, &l, nil)
+		return len(l.Items) == 1 && l.Items[0].Path == "uploads/note.txt" && l.Items[0].SHA256 == up.SHA256, fmt.Sprintf("%+v", l)
+	})
+	if st, b, h, err := a.call("GET", "/api/v1/shares/"+sh.ID+"/files/uploads/note.txt", nil, nil); err != nil || st != 200 || !bytes.Equal(b, note) ||
+		h.Get(apiv1.HeaderShareFileSHA256) != up.SHA256 {
+		t.Fatalf("download: %d %q %v %v", st, b, h, err)
+	}
 	var del apiv1.ShareFileDelete
 	a.must(200, "DELETE", "/api/v1/shares/"+sh.ID+"/files/uploads/note.txt", nil, &del, nil)
 	waitFor(t, "deletion on node-b", 60*time.Second, func() (bool, string) {

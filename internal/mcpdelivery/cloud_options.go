@@ -54,7 +54,7 @@ func credentialOptions(ctx context.Context, c *mcpserver.Call, a apiv1.CloudAcco
 	var o apiv1.CredentialOptions
 	if a.CredentialSource != apiv1.CredentialFromConsole {
 		return o, apiv1.Errorf(apiv1.CodeFailedPrecondition, "cloud account %s uses the configured credential reference %q; its options are not editable "+
-			"(connect the account with credentials entered in the console)", a.ID, a.CredentialRef).WithField("account_id").WithDetail("reason", "not_stored")
+			"(only a stored credential's are: store one with eridian_credential_change and connect the account with it)", a.ID, a.CredentialRef).WithField("account_id").WithDetail("reason", "not_stored")
 	}
 	if a.Provider != apiv1.CloudAzure {
 		return o, apiv1.Errorf(apiv1.CodeFailedPrecondition, "cloud account %s (%s) has no editable server options; only Azure credentials do",
