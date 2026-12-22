@@ -1749,6 +1749,11 @@ textarea {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
   gap: 12px;
 }
+/* Fields sharing a row keep their own heights: a longer hint next door
+   must not stretch this field's input. */
+.grid.tight > .field {
+  align-content: start;
+}
 fieldset.plain {
   margin: 0;
   padding: 0;
@@ -2281,7 +2286,10 @@ button.cell {
 td.changed {
   color: var(--warn);
 }
-fieldset.grid {
+/* A fieldset used only to group or disable a form keeps no browser frame
+   (the per-server settings forms on Settings › Edge and Agents had one). */
+fieldset.grid,
+fieldset.stack {
   border: 0;
   padding: 0;
   margin: 0;
@@ -2336,8 +2344,16 @@ fieldset.grid .field {
 .inline-select select {
   max-width: 100%;
 }
-.panel h2[tabindex] {
+/* Every heading a route's #area can scroll to stays clear of the sticky top
+   bar, in a panel or not (the Domains heading of Delivery was not). */
+.panel h2[tabindex],
+[id^="area-"] {
   scroll-margin-top: calc(var(--top-h) + 12px);
+}
+/* Scrolling to the page title means the top of the page: the margin covers
+   the top bar and the space (and back link) above the title. */
+.page-head h1 {
+  scroll-margin-top: calc(var(--top-h) + 96px);
 }
 
 /* ---- operations, automation and alerts (card 38) ---- */
@@ -2874,6 +2890,16 @@ a.ui-ranked-row:hover {
 .table.compact td,
 .table.compact th {
   padding: 7px 11px;
+}
+/* A visible table caption reads as a line above the header row, clear of
+   the frame around the table. */
+.table caption:not(.visually-hidden) {
+  caption-side: top;
+  padding: 9px 14px 7px;
+  text-align: left;
+}
+.table.compact caption:not(.visually-hidden) {
+  padding: 8px 11px 6px;
 }
 @media (max-width: 680px) {
   .table th,

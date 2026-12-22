@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -19,12 +20,14 @@ import (
 
 // fakeReads is a set of members with file lists.
 type fakeReads struct {
-	mu    sync.Mutex
-	ready map[string]error
-	files map[string]map[string]apiv1.ShareFileEntry // node -> path -> entry
-	data  map[string]string                          // hash -> content sent
-	fail  map[string]error                           // node -> read error
-	asked []string
+	mu       sync.Mutex
+	ready    map[string]error
+	files    map[string]map[string]apiv1.ShareFileEntry // node -> path -> entry
+	data     map[string]string                          // hash -> content sent
+	fail     map[string]error                           // node -> read error
+	asked    []string
+	whole    map[string]bool // node -> vouches for its lists
+	failStat map[string]error
 }
 
 func (f *fakeReads) ShareFileReadReady(node string) error {
@@ -40,6 +43,9 @@ func (f *fakeReads) ShareFileOp(_ context.Context, node string, op apiv1.ShareFi
 	f.asked = append(f.asked, node)
 	var res apiv1.ShareFileOpResult
 	if op.Kind == apiv1.ShareFileOpStat {
+		if err := f.failStat[node]; err != nil {
+			return res, err
+		}
 		e, ok := f.files[node][op.Path]
 		if !ok {
 			return res, apiv1.NewError(apiv1.CodeNotFound, "none")
@@ -47,6 +53,7 @@ func (f *fakeReads) ShareFileOp(_ context.Context, node string, op apiv1.ShareFi
 		res.Files = []apiv1.ShareFileEntry{e}
 		return res, nil
 	}
+	res.Whole = f.whole[node]
 	for _, p := range slices.Sorted(maps.Keys(f.files[node])) {
 		e := f.files[node][p]
 		if p <= op.After || (e.Deleted && !op.Tombstones) {
@@ -132,6 +139,7 @@ func TestReadShareFiles(t *testing.T) {
 	report("a", 3)
 	report("b", 0)
 	report("c", 0)
+	fr.whole = map[string]bool{id["b"]: true, id["c"]: true}
 	v := func(n uint64) apiv1.VersionVector { return apiv1.VersionVector{id["a"]: n} }
 	for _, n := range []string{"b", "c"} {
 		fr.put(id[n], "one", "1", v(1))
@@ -140,7 +148,7 @@ func TestReadShareFiles(t *testing.T) {
 	}
 	list := func(after string, limit int) apiv1.ShareFileList {
 		t.Helper()
-		l, err := f.svc.ListFiles(f.ctx, sh.ID, "", after, limit)
+		l, err := f.svc.ListFiles(f.ctx, f.actor, sh.ID, "", after, limit)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +213,7 @@ func TestReadShareFiles(t *testing.T) {
 		}
 		defer d.Close()
 		var b bytes.Buffer
-		_, err = copyVerified(&b, d, func() {}, func() {})
+		_, err = copyVerified(&b, d, func() {}, func(int) {})
 		return b.String(), d.Member, err
 	}
 	if s, m, err := open("f2", 0); err != nil || s != "newer" || m != id["c"] {
@@ -245,7 +253,7 @@ func TestReadShareFiles(t *testing.T) {
 	for _, n := range []string{"a", "b"} {
 		fr.ready[id[n]] = fr.ready[id["c"]]
 	}
-	_, err = f.svc.ListFiles(f.ctx, sh.ID, "", "", 10)
+	_, err = f.svc.ListFiles(f.ctx, f.actor, sh.ID, "", "", 10)
 	wantCode(t, err, apiv1.CodeFailedPrecondition)
 	if !strings.Contains(err.Error(), "upgrade") {
 		t.Fatalf("old members: %v", err)
@@ -261,17 +269,19 @@ func TestReadShareFiles(t *testing.T) {
 		data["sha256"] != hexSHA([]byte("newer")) {
 		t.Fatalf("event %+v %v", evs[0], data)
 	}
-	if len(f.svc.reads) != 0 {
-		t.Fatal("download slots leaked")
+	if f.svc.downloads.used != 0 || len(f.svc.downloads.by) != 0 || f.svc.lists.used != 0 || len(f.svc.listAnswers) != 0 {
+		t.Fatal("slots leaked")
 	}
-	for range maxDownloads {
-		f.svc.reads <- struct{}{}
+	for i := range maxDownloads {
+		if _, err := f.svc.downloads.take(apiv1.Actor{Kind: apiv1.ActorUser, ID: fmt.Sprint(i)}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	fr.ready[id["a"]], fr.ready[id["b"]] = nil, nil
 	_, _, err = open("f1", 0)
 	wantCode(t, err, apiv1.CodeResourceExhausted)
 
-	_, err = New(f.svc.src, Options{}).ListFiles(f.ctx, sh.ID, "", "", 10)
+	_, err = New(f.svc.src, Options{}).ListFiles(f.ctx, f.actor, sh.ID, "", "", 10)
 	wantCode(t, err, apiv1.CodeUnavailable)
 }
 
@@ -287,7 +297,7 @@ func TestCopyVerified(t *testing.T) {
 			}
 			var out bytes.Buffer
 			started, err := copyVerified(&out, &Download{File: apiv1.ShareFileEntry{Size: int64(n), SHA256: sha}, Body: bytes.NewReader(b)},
-				func() {}, func() {})
+				func() {}, func(int) {})
 			switch {
 			case good && (err != nil || !started || !bytes.Equal(out.Bytes(), b)):
 				t.Errorf("%d bytes: started %v, wrote %d: %v", n, started, out.Len(), err)

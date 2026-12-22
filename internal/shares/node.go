@@ -59,7 +59,11 @@ type Node struct {
 	// Index is the inventory (inventory.Service.Index; nil until open),
 	// for listing and reading files through the controller (contract v46);
 	// nil: refused.
-	Index   func() *inventory.Index
+	Index func() *inventory.Index
+	// Synced reports whether this member has caught up with every peer of
+	// a share (transfer.Replicator.Synced): only then may its file list
+	// stand for the whole share. nil: never.
+	Synced  func(ctx context.Context, shareID string) bool
 	Recheck time.Duration
 	Log     *slog.Logger
 

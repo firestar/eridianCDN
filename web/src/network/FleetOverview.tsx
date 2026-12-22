@@ -37,7 +37,7 @@ import {
   type TelemetryRange,
   type Transport,
 } from "./api";
-import { attention, busiestSites, cdnEventRow, fmtBps, fmtMs, fmtRps, fmtRpsAxis } from "./overviewModel";
+import { attention, busiestSites, cdnEventRow, fmtBps, fmtMs, fmtRps, fmtRpsAxis, serversOnline } from "./overviewModel";
 import "./network.css";
 
 export const LIVE_MS = 30_000;
@@ -520,8 +520,8 @@ export function FleetOverview({
       <KpiBand label="Cluster status">
         <Kpi
           label="Servers online"
-          value={c ? `${c.online.toLocaleString()} / ${c.approved.toLocaleString()}` : "—"}
-          sub={c ? `${c.offline.toLocaleString()} offline · ${c.unknown.toLocaleString()} unknown${c.stale ? ` · ${c.stale.toLocaleString()} stale` : ""}` : undefined}
+          value={c ? serversOnline(c).value : "—"}
+          sub={c ? serversOnline(c).sub : undefined}
           to="/servers#inventory"
         />
         <Kpi

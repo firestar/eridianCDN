@@ -13,7 +13,8 @@ import { Badge } from "../accounts/ui";
 import { Loading } from "../components/States";
 import { useApi } from "../hooks";
 import { AuthScreen, InlineError, toApiError } from "../setup";
-import { approvedScopes, checkAuthorization, decideAuthorization, requestFromQuery } from "./api";
+import { SHARE_CONTENT_READ } from "../accounts/credentials";
+import { approvedScopes, checkAuthorization, decideAuthorization, preselectedScopes, requestFromQuery } from "./api";
 interface McpStatus {
   enabled: boolean;
   dynamic_registration: boolean;
@@ -80,7 +81,7 @@ export function Consent({ session, search }: { session: Session; search: string 
     heading.current?.focus();
   }, []);
   useEffect(() => {
-    if (load.state === "ready") setChecked(new Set(load.data.scopes.filter((s) => s.requested && s.held).map((s) => s.name)));
+    if (load.state === "ready") setChecked(new Set(preselectedScopes(load.data.scopes)));
   }, [load]);
 
   const go = (to: string, host: string) => {
@@ -204,7 +205,9 @@ export function Consent({ session, search }: { session: Session; search: string 
             <span>
               {permissionLabel(s.name)} <code className="muted small">{s.name}</code>
               {!s.held ? <span className="muted small"> — your role does not allow this</span> : null}
-              {s.requested && s.held ? <span className="muted small"> — requested</span> : null}
+              {s.requested && s.held ? (
+                <span className="muted small"> — requested{s.name === SHARE_CONTENT_READ ? "; tick it only if the client should read files" : ""}</span>
+              ) : null}
             </span>
           </label>
         ))}
@@ -212,6 +215,11 @@ export function Consent({ session, search }: { session: Session; search: string 
       {writes.length ? (
         <p className="small" role="note">
           This lets the client change things: {writes.map(permissionLabel).join("; ")}.
+        </p>
+      ) : null}
+      {grant.includes(SHARE_CONTENT_READ) ? (
+        <p className="notice small" role="note">
+          Share file contents: the client, and whoever controls it, can read every file in every share. Every read is in the audit log.
         </p>
       ) : null}
       <InlineError error={error} />

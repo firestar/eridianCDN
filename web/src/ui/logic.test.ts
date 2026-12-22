@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arcPath, hasCoords, MAP_H, MAP_W, MAX_TOASTS, meterPercent, outlinePath, project, rovingIndex, toastDuration, toastReducer, trapTarget, type ToastItem } from "./logic";
+import { arcPath, hasCoords, labelSides, MAP_H, MAP_W, MAX_TOASTS, meterPercent, outlinePath, project, rovingIndex, toastDuration, toastReducer, trapTarget, type ToastItem } from "./logic";
 
 describe("trapTarget (Dialog focus trap)", () => {
   it("wraps Tab from the last control to the first", () => {
@@ -134,5 +134,17 @@ describe("WorldMap projection", () => {
     expect(d).toBe("M100 200Q200 156 300 200");
     // Long routes are capped so the arc stays inside the map.
     expect(arcPath({ x: 0, y: 200 }, { x: 1000, y: 200 })).toBe("M0 200Q500 110 1000 200");
+  });
+  it("keeps labels of neighbouring sites off each other", () => {
+    const at = (lat: number, lon: number) => ({ ...project(lat, lon), width: 24 });
+    // LON, AMS and FRA sit in a row 10 to 14 units apart: AMS used to be drawn under LON.
+    expect(labelSides([at(51.5, -0.1), at(52.4, 4.9), at(50.1, 8.7)])).toEqual(["left", "above", "right"]);
+    // ORD, YYZ, NYC.
+    expect(labelSides([at(41.9, -87.6), at(43.7, -79.4), at(40.7, -74)])).toEqual(["left", "above", "right"]);
+    // Alone: right of the dot; at the right edge: left.
+    expect(labelSides([at(-33.9, 151.2)])).toEqual(["right"]);
+    expect(labelSides([{ x: MAP_W - 10, y: 200, width: 24 }])).toEqual(["left"]);
+    // A site without a label (width 0) still keeps its dot clear.
+    expect(labelSides([{ x: 100, y: 100, width: 24 }, { x: 115, y: 100, width: 0 }])).toEqual(["left", "right"]);
   });
 });

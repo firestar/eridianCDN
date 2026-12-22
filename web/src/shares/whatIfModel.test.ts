@@ -36,9 +36,14 @@ describe("what-if figures match the placement engine", () => {
     expect(s.fullBytes).toBe(engine.plan.full_bytes);
     expect(s.plannedBytes).toBe(engine.plan.planned_bytes);
     expect(s.plannedBytes).toBe(L * 8);
-    expect(s.fullBytes).toBe(L * 12);
-    expect(s.savedBytes).toBe(L * 4);
-    expect(s.saved).toBe(33.3);
+    // Full replication counts the 11 available receivers, not the offline one.
+    expect(s.fullBytes).toBe(L * 11);
+    expect(s.savedBytes).toBe(L * 3);
+    expect(s.saved).toBe(27.3);
+    // So the Full row stores what the headline calls full replication.
+    const full = scenarioSummary(engine.scenarios.find((x) => x.copies === 0)!);
+    expect(full.plannedBytes).toBe(s.fullBytes);
+    expect(full.saved).toBe(0);
     // Integer division in the engine: 7000003 * 2 / 3 rounds down.
     expect(s.bytesLo).toBe(4666668);
     expect(s.bytesHi).toBe(L);
@@ -65,7 +70,7 @@ describe("what-if figures match the placement engine", () => {
     const [full, one, , three] = engine.scenarios.map(scenarioSummary);
     expect(full!.copies).toBe(0);
     expect(full!.fracLo).toBe(1);
-    expect(one!.saved).toBe(66.7);
+    expect(one!.saved).toBe(63.6); // 4 of 11 available receivers
     expect(three!.short).toBe(1); // FRA has 2 servers
   });
 

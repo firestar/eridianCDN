@@ -93,8 +93,8 @@ func TestWhatIf(t *testing.T) {
 	if hyp != 5 {
 		t.Fatalf("%d hypothetical nodes", hyp)
 	}
-	// Receivers: 4 NYC + 2 FRA + 1 SIN real, 5 hypothetical.
-	if w.Plan.FullBytes != 7000003*12 || w.Plan.PlannedBytes != 7000003*8 {
+	// Available receivers: 3 NYC (the fourth is offline) + 2 FRA + 1 SIN real, 5 hypothetical.
+	if w.Plan.FullBytes != 7000003*11 || w.Plan.PlannedBytes != 7000003*8 {
 		t.Fatalf("bytes full %d planned %d", w.Plan.FullBytes, w.Plan.PlannedBytes)
 	}
 	// Every scenario equals Status under that copy count.
@@ -110,7 +110,10 @@ func TestWhatIf(t *testing.T) {
 	if three.InsufficientZones != 1 || three.Holders != 3+2+3+3 || three.PlannedBytes != 7000003*11 {
 		t.Fatalf("3 copies %+v", three)
 	}
-	if full := w.Scenarios[0]; full.Mode != apiv1.PlacementFull || full.Holders != 3+2+3+3 || full.FullBytes != w.Plan.FullBytes {
+	// Full replication without filters stores exactly the full figure:
+	// the Full row and the headline agree.
+	if full := w.Scenarios[0]; full.Mode != apiv1.PlacementFull || full.Holders != 3+2+3+3 || full.FullBytes != w.Plan.FullBytes ||
+		full.PlannedBytes != full.FullBytes {
 		t.Fatalf("full %+v", full)
 	}
 

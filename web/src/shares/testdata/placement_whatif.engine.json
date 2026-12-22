@@ -11,7 +11,7 @@
     },
     "logical_bytes": 7000003,
     "logical_files": 120,
-    "full_bytes": 84000036,
+    "full_bytes": 77000033,
     "planned_bytes": 56000024,
     "under_replicated": false,
     "insufficient_zones": 0,
@@ -255,7 +255,7 @@
     {
       "copies": 0,
       "mode": "full",
-      "full_bytes": 84000036,
+      "full_bytes": 77000033,
       "planned_bytes": 77000033,
       "insufficient_zones": 0,
       "holders": 11,
@@ -293,7 +293,7 @@
     {
       "copies": 1,
       "mode": "hashed",
-      "full_bytes": 84000036,
+      "full_bytes": 77000033,
       "planned_bytes": 28000012,
       "insufficient_zones": 0,
       "holders": 4,
@@ -331,7 +331,7 @@
     {
       "copies": 2,
       "mode": "hashed",
-      "full_bytes": 84000036,
+      "full_bytes": 77000033,
       "planned_bytes": 56000024,
       "insufficient_zones": 0,
       "holders": 8,
@@ -369,7 +369,7 @@
     {
       "copies": 3,
       "mode": "hashed",
-      "full_bytes": 84000036,
+      "full_bytes": 77000033,
       "planned_bytes": 77000033,
       "insufficient_zones": 1,
       "holders": 11,

@@ -14,6 +14,8 @@ import {
   DEFAULT_EXPIRY_DAYS,
   EXPIRY_DAYS,
   MAX_ACTIVE,
+  SHARE_CONTENT_READ,
+  SHARE_CONTENT_WARNING,
   activeCount,
   defaultGrants,
   dormant,
@@ -362,6 +364,11 @@ function CreateForm({
         <p className="notice small" role="note">
           Secret write: this credential can store and replace stored credentials (SMTP, origin, remote-enrollment and cloud
           secrets) and change trust settings without your password. Grant it only where an MCP client or script must do that.
+        </p>
+      ) : null}
+      {perms.includes(SHARE_CONTENT_READ) ? (
+        <p className="notice small" role="note">
+          Share file contents: {SHARE_CONTENT_WARNING} Every read is in the audit log.
         </p>
       ) : null}
       <ExpirySelect value={days} onChange={setDays} />

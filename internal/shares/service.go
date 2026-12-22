@@ -54,8 +54,10 @@ type Service struct {
 	src  auth.StoreSource
 	opts Options
 	log  *slog.Logger
-	// reads holds a token per running download (maxDownloads).
-	reads chan struct{}
+	// Running share file lists and downloads, and the member pages lists
+	// hold (maxListAnswers); see readlimit.go.
+	lists, downloads *slots
+	listAnswers      chan struct{}
 }
 
 // New returns a Service over src.
@@ -63,7 +65,8 @@ func New(src auth.StoreSource, opts Options) *Service {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{src: src, opts: opts, log: opts.Logger, reads: make(chan struct{}, maxDownloads)}
+	return &Service{src: src, opts: opts, log: opts.Logger, lists: newSlots("file lists", maxLists, maxUserLists),
+		downloads: newSlots("downloads", maxDownloads, maxUserDownloads), listAnswers: make(chan struct{}, maxListAnswers)}
 }
 
 func (s *Service) store() (*store.Store, error) {

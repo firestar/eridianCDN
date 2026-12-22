@@ -29,6 +29,23 @@ type ShareFileOpener func(ctx context.Context, op apiv1.ShareFileOp) (io.ReadClo
 // fileOpIdle aborts a content stream that delivers nothing for this long.
 var fileOpIdle = time.Minute
 
+var (
+	// fileSendIdle and fileSendRate bound a file on its way to the
+	// controller by what the connection takes, not by what the disk
+	// gives. The connection's buffers empty at the caller's pace: up to
+	// sendBuffers may still be on their way when the last byte was handed
+	// over, and a full send buffer takes more only once about a third of
+	// it (some 1.4 of 4 MiB) has drained. At the slowest rate the
+	// controller allows a caller that is under three minutes. The
+	// controller ends stalled downloads itself, sooner; this is for one
+	// that no longer does.
+	fileSendIdle       = 5 * time.Minute
+	fileSendRate int64 = apiv1.MinShareDownloadRate
+)
+
+// sendBuffers is the most a connection is taken to hold in both kernels.
+const sendBuffers = 16 << 20
+
 // runShareFileOps starts the operations not seen before.
 func (a *Agent) runShareFileOps(ctx context.Context, ops []apiv1.ShareFileOp) {
 	if a.ShareFileOps == nil || len(ops) == 0 {
@@ -119,9 +136,10 @@ func (a *Agent) sendShareFile(ctx context.Context, op apiv1.ShareFileOp) apiv1.S
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// A controller that stops taking bytes ends the transfer.
-	body := &idleReader{r: f, cancel: cancel, idle: fileOpIdle}
-	body.arm()
-	defer body.stop()
+	body := &sendReader{r: f, left: op.Size, cancel: cancel, idle: fileSendIdle,
+		tail: fileSendIdle + time.Duration(min(op.Size, sendBuffers)*int64(time.Second)/fileSendRate)}
+	body.t = time.AfterFunc(body.idle, cancel) // connecting
+	defer body.t.Stop()
 	req, err := http.NewRequestWithContext(rctx, http.MethodPut, u, io.NopCloser(body))
 	if err != nil {
 		return fail(err)
@@ -177,6 +195,30 @@ func (a *Agent) uploadShareFile(ctx context.Context, op apiv1.ShareFileOp) apiv1
 		return res.Trailer.Get(apiv1.HeaderShareFileSHA256)
 	}
 	return a.ShareFileOps(ctx, op, body, sha)
+}
+
+// sendReader is a request body that cancels the request when the
+// connection does not take the last piece within idle, or the controller
+// does not answer within tail after all of it was taken. The transport
+// asks for the next piece once the connection took the one before, so the
+// clock runs between reads; time spent reading the disk does not count.
+type sendReader struct {
+	r          io.Reader
+	left       int64
+	cancel     context.CancelFunc
+	idle, tail time.Duration
+	t          *time.Timer
+}
+
+func (r *sendReader) Read(p []byte) (int, error) {
+	r.t.Stop()
+	n, err := r.r.Read(p)
+	if r.left -= int64(n); r.left <= 0 || err != nil {
+		r.t.Reset(r.tail)
+	} else {
+		r.t.Reset(r.idle)
+	}
+	return n, err
 }
 
 // idleReader cancels the request when no bytes arrive for idle.

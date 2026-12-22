@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CDNEvent, LinkHealth, SiteTelemetry } from "./api";
-import { attention, busiestSites, cdnEventRow, fmtBps, fmtMs, fmtRps, fmtRpsAxis } from "./overviewModel";
+import { attention, busiestSites, cdnEventRow, fmtBps, fmtMs, fmtRps, fmtRpsAxis, listedServers, serversOnline } from "./overviewModel";
 
 const site = (id: string, over: Partial<SiteTelemetry> = {}): SiteTelemetry => ({
   site_id: id,
@@ -50,6 +50,14 @@ describe("overview formats", () => {
     expect(fmtRpsAxis(12)).toBe("12.0 req/s");
     expect(fmtMs(43.84)).toBe("43.8 ms");
     expect(fmtMs(265.4)).toBe("265 ms");
+  });
+
+  it("counts servers online against every listed server, so the parts add up", () => {
+    // Fleet fixture: 410 approved of 498 listed; pending and revoked servers are unknown too.
+    const c = { online: 291, stale: 0, offline: 9, unknown: 198 };
+    expect(listedServers(c)).toBe(498);
+    expect(serversOnline(c)).toEqual({ value: "291 / 498", sub: "9 offline · 198 unknown" });
+    expect(serversOnline({ ...c, online: 288, stale: 3 }).sub).toBe("9 offline · 198 unknown · 3 stale");
   });
 });
 

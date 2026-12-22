@@ -223,6 +223,8 @@ func Transfer(cfg *config.Config, ec *enroll.Client, ctl *control.Agent, inv *in
 	// Heartbeats carry the placement figures (card 12) and conflicts,
 	// retained versions and action outcomes (card 24) with each report.
 	ctl.ShareReports = rep.Reports(sn.Reports)
+	// Only a caught-up member lists files for the whole share (v46).
+	sn.Synced = rep.Synced
 	rep.Nudge = ctl.Nudge
 	// Replication counters and directional link observations (card 35).
 	ctl.AddTelemetry(func(t *apiv1.TelemetryReport) {

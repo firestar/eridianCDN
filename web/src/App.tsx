@@ -153,13 +153,17 @@ function UtcClock() {
   );
 }
 
-/** Managed servers and sites for the header scope line; refreshed once a minute. */
+/**
+ * Servers and sites for the header scope line; refreshed once a minute.
+ * Servers is the total the Servers page lists (every server but
+ * decommissioned ones), so the two figures agree.
+ */
 function useFleetScope(enabled: boolean): { servers: number; sites: number } | null {
   const [scope, setScope] = useState<{ servers: number; sites: number } | null>(null);
   const load = useCallback(() => {
     if (!enabled) return;
     Promise.all([api.fleet({}, undefined, 1), api.sites()]).then(
-      ([fleet, sites]) => setScope({ servers: fleet.counts.approved, sites: sites.length }),
+      ([fleet, sites]) => setScope({ servers: fleet.total, sites: sites.length }),
       () => undefined, // keep the last known figures; the connection banner reports outages
     );
   }, [enabled]);
@@ -230,7 +234,12 @@ function Shell({ session, onSignedOut }: { session: Session; onSignedOut: () => 
     }
     const target = (loc.hash && document.getElementById(`area-${loc.hash}`)) || heading.current;
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "start" });
+    // An area that starts within the first screen of the page (a tab's first
+    // card, the Domains heading) is shown from the page title down, so the
+    // title and the tabs stay in view; deeper areas scroll to themselves.
+    const page = heading.current;
+    const near = !!target && !!page && target.getBoundingClientRect().top - page.getBoundingClientRect().top < window.innerHeight / 2;
+    (near ? page : target)?.scrollIntoView({ block: "start" });
     setAnnounce(`${title}${loc.hash && target !== heading.current ? `, ${target?.textContent ?? ""}` : ""}`);
   }, [loc.path, loc.hash, title]);
 
