@@ -7,12 +7,17 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/mcpfleet"
+	"eridian/internal/mcpserver"
+	"eridian/internal/store"
 )
 
 // mcpFileOps records what reached the member (shares.FileOps).
@@ -20,6 +25,31 @@ type mcpFileOps struct {
 	mu  sync.Mutex
 	ops []apiv1.ShareFileOp
 	got [][]byte
+	// files are what every member shows (list, stat, read; contract v46);
+	// sent overrides the bytes a read sends.
+	files map[string][]byte
+	sent  []byte
+	old   bool // members run an agent without the capability
+}
+
+func (o *mcpFileOps) entry(p string) apiv1.ShareFileEntry {
+	s := sha256.Sum256(o.files[p])
+	return apiv1.ShareFileEntry{Path: p, Size: int64(len(o.files[p])), ModTime: time.Unix(1700000000, 0).UTC(), SHA256: hex.EncodeToString(s[:])}
+}
+
+func (o *mcpFileOps) ShareFileReadReady(node string) error {
+	if o.old {
+		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "member %s runs an agent that cannot list or send share files; upgrade it", node)
+	}
+	return nil
+}
+
+func (o *mcpFileOps) ShareFileRead(_ context.Context, _ string, op apiv1.ShareFileOp) (io.ReadCloser, error) {
+	b := o.files[op.Path]
+	if o.sent != nil {
+		b = o.sent
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
 }
 
 func (o *mcpFileOps) ShareFileOpReady(string) error { return nil }
@@ -35,6 +65,25 @@ func (o *mcpFileOps) ShareFileOp(ctx context.Context, node string, op apiv1.Shar
 	o.mu.Lock()
 	o.ops, o.got = append(o.ops, op), append(o.got, b)
 	o.mu.Unlock()
+	switch op.Kind {
+	case apiv1.ShareFileOpStat:
+		if _, ok := o.files[op.Path]; !ok {
+			return apiv1.ShareFileOpResult{}, apiv1.NewError(apiv1.CodeNotFound, "no such file")
+		}
+		return apiv1.ShareFileOpResult{Files: []apiv1.ShareFileEntry{o.entry(op.Path)}}, nil
+	case apiv1.ShareFileOpList:
+		var res apiv1.ShareFileOpResult
+		for _, p := range slices.Sorted(maps.Keys(o.files)) {
+			if p <= op.After || (op.Folder != "" && !strings.HasPrefix(p, op.Folder+"/")) {
+				continue
+			}
+			if res.More = len(res.Files) == op.Limit; res.More {
+				break
+			}
+			res.Files = append(res.Files, o.entry(p))
+		}
+		return res, nil
+	}
 	if op.Kind == apiv1.ShareFileOpDelete {
 		return apiv1.ShareFileOpResult{Size: 42}, nil
 	}
@@ -139,5 +188,88 @@ func TestShareFileTools(t *testing.T) {
 	}
 	if !strings.HasPrefix(d.Result.Schema, "eridian.share_file_delete/") {
 		t.Fatalf("schema %s", d.Result.Schema)
+	}
+}
+
+// TestShareFileReadTools (contract v46): paging through every file and
+// reading one as text or base64, verified, capped, refused without the
+// contents permission and by members too old.
+func TestShareFileReadTools(t *testing.T) {
+	f := newFixture(t)
+	sh := f.newShare("web")
+	n := f.member(sh, "web-a", apiv1.ShareReadWrite)
+	f.fops.files = map[string][]byte{"a.txt": []byte("héllo <b>\n"), "b.bin": {0, 1, 0xff}, "docs/c d.txt": []byte("c"),
+		"big.bin": bytes.Repeat([]byte("x"), apiv1.MaxMCPShareReadBytes+1), "max.txt": bytes.Repeat([]byte("y"), apiv1.MaxMCPShareReadBytes)}
+	viewer := f.connect(f.issue("viewer").Token) // default grants
+	reader := f.connect(f.issue("content", "cluster.read", "share_content.read").Token)
+	if names := toolNames(t, viewer); slices.Contains(names, "eridian_share_file_read") || !slices.Contains(names, "eridian_share_file_list") {
+		t.Fatalf("default grants list %v", names)
+	}
+
+	var got []string
+	for cur := ""; ; {
+		p := call[mcpfleet.ShareFileListOutput](t, viewer, "eridian_share_file_list", map[string]any{"share_id": sh.ID, "limit": 2, "cursor": cur})
+		for _, i := range p.Items {
+			got = append(got, i.Path)
+		}
+		if cur = p.NextCursor; !p.HasMore {
+			break
+		}
+	}
+	if strings.Join(got, "|") != "a.txt|b.bin|big.bin|docs/c d.txt|max.txt" {
+		t.Fatalf("paged %v", got)
+	}
+	if p := call[mcpfleet.ShareFileListOutput](t, viewer, "eridian_share_file_list", map[string]any{"share_id": sh.ID, "folder": "docs"}); len(p.Items) != 1 {
+		t.Fatalf("folder %+v", p)
+	}
+	if e := callErr(t, viewer, "eridian_share_file_list", map[string]any{"share_id": sh.ID, "cursor": "../x"}); e.Field != "cursor" {
+		t.Fatalf("bad cursor %+v", e)
+	}
+
+	read := func(p string) mcpfleet.ShareFileContent {
+		t.Helper()
+		return call[mcpfleet.ShareFileContent](t, reader, "eridian_share_file_read", map[string]any{"share_id": sh.ID, "path": p})
+	}
+	if c := read("a.txt"); c.Encoding != "text" || c.Content != "héllo <b>\n" || c.Member != n.ID || c.ModTime == nil || !strings.Contains(c.Notice, "untrusted") {
+		t.Fatalf("text %+v", c)
+	}
+	if c := read("b.bin"); c.Encoding != "base64" || c.Content != "AAH/" || c.Size != 3 {
+		t.Fatalf("binary %+v", c)
+	}
+	if c := read("docs/c d.txt"); c.Content != "c" {
+		t.Fatalf("path with a space %+v", c)
+	}
+	if c := read("max.txt"); c.Size != apiv1.MaxMCPShareReadBytes {
+		t.Fatalf("largest file %d", c.Size)
+	}
+	fails := func(p string) mcpserver.ErrorInfo {
+		t.Helper()
+		return callErr(t, reader, "eridian_share_file_read", map[string]any{"share_id": sh.ID, "path": p})
+	}
+	if e := fails("big.bin"); e.Details["reason"] != "too_large" || !strings.Contains(e.Message, "at most 1048576 bytes") {
+		t.Fatalf("too large %+v", e)
+	}
+	if e := fails("nope"); e.Code != apiv1.CodeNotFound {
+		t.Fatalf("missing %+v", e)
+	}
+	for _, p := range []string{"../etc/passwd", ".eridian-versions/a", "/etc/passwd"} {
+		if e := fails(p); e.Code != apiv1.CodeInvalidArgument || e.Field != "path" {
+			t.Fatalf("%s: %+v", p, e)
+		}
+	}
+	f.fops.sent = []byte("héllo <i>\n")
+	if e := fails("a.txt"); e.Code != apiv1.CodeUnavailable || strings.Contains(e.Message, "<i>") {
+		t.Fatalf("other content %+v", e)
+	}
+	f.fops.old = true
+	if e := fails("a.txt"); e.Code != apiv1.CodeFailedPrecondition || !strings.Contains(e.Message, "upgrade") {
+		t.Fatalf("old member %+v", e)
+	}
+	if e := callErr(t, viewer, "eridian_share_file_list", map[string]any{"share_id": sh.ID}); !strings.Contains(e.Message, "upgrade") {
+		t.Fatalf("old member list %+v", e)
+	}
+	evs, err := f.st.Events(f.ctx, store.EventQuery{Type: "share.file_downloaded", Limit: 100})
+	if err != nil || len(evs) != 5 || evs[0].Actor.ID != f.owner.ID {
+		t.Fatalf("audit %d %v", len(evs), err)
 	}
 }

@@ -88,6 +88,8 @@ func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerF
 //	GET    /api/v1/nodes/{id}/catchup                  eridian.node_catchup/v1 (PG7: the server's catch-up per share)
 //	PUT    /api/v1/shares/{id}/files/{path...}         raw body -> eridian.share_file_upload/v1 (v45; see fileRoutes)
 //	DELETE /api/v1/shares/{id}/files/{path...}         -> eridian.share_file_delete/v1 (v45)
+//	GET    /api/v1/shares/{id}/file-list               eridian.share_file_list/v1 (v46; see readRoutes)
+//	GET    /api/v1/shares/{id}/files/{path...}         the file's bytes (v46; share_content.read)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -320,4 +322,6 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	s.catchupRoutes(mux, a)
 	// File upload and delete through the controller (contract v45).
 	s.fileRoutes(mux, a)
+	// Listing every file and downloading one (contract v46).
+	s.readRoutes(mux, a)
 }

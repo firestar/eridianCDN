@@ -56,6 +56,10 @@ type Node struct {
 	// (inventory.Service.Touch) after a file was written or deleted
 	// through the controller (contract v45); nil: the next scan finds it.
 	Touched func(shareID string, dirs ...string) bool
+	// Index is the inventory (inventory.Service.Index; nil until open),
+	// for listing and reading files through the controller (contract v46);
+	// nil: refused.
+	Index   func() *inventory.Index
 	Recheck time.Duration
 	Log     *slog.Logger
 

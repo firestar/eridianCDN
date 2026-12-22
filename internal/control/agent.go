@@ -102,6 +102,11 @@ type Agent struct {
 	// shares.Node.FileOp); set, the agent advertises
 	// apiv1.CapabilityShareFiles. nil: none.
 	ShareFileOps ShareFileHandler
+	// ShareFileRead opens the file of a read operation (contract v46,
+	// shares.Node.ReadFile); set, the agent advertises
+	// apiv1.CapabilityShareFileRead and ShareFileOps must run list and
+	// stat operations. nil: none.
+	ShareFileRead ShareFileOpener
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
@@ -485,6 +490,9 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityListenProbe)
 	if a.ShareFileOps != nil {
 		hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityShareFiles)
+		if a.ShareFileRead != nil {
+			hb.Capabilities = append(hb.Capabilities, apiv1.CapabilityShareFileRead)
+		}
 	}
 	hb.ListenProbeResults, a.probeResults = a.probeResults, nil
 	a.mu.Unlock()

@@ -252,6 +252,8 @@ type nodeState struct {
 	// shareFiles: the agent advertised apiv1.CapabilityShareFiles in its
 	// last heartbeat (contract v45; in memory only).
 	shareFiles bool
+	// shareReads: same for apiv1.CapabilityShareFileRead (contract v46).
+	shareReads bool
 }
 
 // snapHistory bounds nodeState.hist.

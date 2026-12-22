@@ -22,7 +22,7 @@ import (
 // one writing member, which replicates them like a local edit.
 
 // ShareFileToolNames are the tools of this file, in registration order.
-var ShareFileToolNames = []string{"eridian_share_file_upload", "eridian_share_file_delete"}
+var ShareFileToolNames = []string{"eridian_share_file_upload", "eridian_share_file_delete", "eridian_share_file_list", "eridian_share_file_read"}
 
 // ShareFileUploadInput uploads one small file.
 type ShareFileUploadInput struct {
@@ -86,6 +86,7 @@ func (m *module) shareFiles(r *mcpserver.Registry) {
 			modeSchema(in)
 		},
 	}, m.shareFileDelete)
+	m.shareFileReads(r)
 }
 
 // filePath is the API path of a share file (each segment escaped).

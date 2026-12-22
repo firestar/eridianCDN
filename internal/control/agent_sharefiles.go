@@ -22,6 +22,10 @@ import (
 // nil. It returns the outcome (ID and schema are filled in by the agent).
 type ShareFileHandler func(ctx context.Context, op apiv1.ShareFileOp, body io.Reader, sha func() string) apiv1.ShareFileOpResult
 
+// ShareFileOpener opens the file of a read operation: exactly op.Size
+// bytes, or an error when the file is not what op describes.
+type ShareFileOpener func(ctx context.Context, op apiv1.ShareFileOp) (io.ReadCloser, error)
+
 // fileOpIdle aborts a content stream that delivers nothing for this long.
 var fileOpIdle = time.Minute
 
@@ -63,9 +67,15 @@ func (a *Agent) runShareFileOps(ctx context.Context, ops []apiv1.ShareFileOp) {
 func (a *Agent) runShareFileOp(ctx context.Context, op apiv1.ShareFileOp) {
 	log := a.Logger.With("op", op.ID, "share", op.ShareID, "path", op.Path, "kind", op.Kind)
 	var res apiv1.ShareFileOpResult
-	if op.Kind == apiv1.ShareFileOpUpload {
+	switch op.Kind {
+	case apiv1.ShareFileOpUpload:
 		res = a.uploadShareFile(ctx, op)
-	} else {
+	case apiv1.ShareFileOpRead:
+		if res = a.sendShareFile(ctx, op); res.Code == "" {
+			log.Info("share file sent", "size", op.Size)
+			return // the content was the answer
+		}
+	default:
 		res = a.ShareFileOps(ctx, op, nil, nil)
 	}
 	res.Schema, res.ID = apiv1.SchemaShareFileOpResult, op.ID
@@ -81,6 +91,56 @@ func (a *Agent) runShareFileOp(ctx context.Context, op apiv1.ShareFileOp) {
 	if err := a.post(ctx, apiv1.ShareFileOpResultPath(op.ID), res, nil, ""); err != nil {
 		log.Warn("could not report the share file operation", "err", err)
 	}
+}
+
+// sendShareFile streams the file of a read to the controller. A failure is
+// posted as the result; the controller ignores it when the transfer had
+// begun (it saw the stream break).
+func (a *Agent) sendShareFile(ctx context.Context, op apiv1.ShareFileOp) apiv1.ShareFileOpResult {
+	fail := func(err error) apiv1.ShareFileOpResult {
+		code := apiv1.CodeOf(err)
+		if !code.Known() {
+			code = apiv1.CodeInternal
+		}
+		return apiv1.ShareFileOpResult{Code: code, Message: err.Error()}
+	}
+	if a.ShareFileRead == nil {
+		return fail(apiv1.NewError(apiv1.CodeNotImplemented, "this agent does not send share files"))
+	}
+	f, err := a.ShareFileRead(ctx, op)
+	if err != nil {
+		return fail(err)
+	}
+	defer f.Close()
+	u, err := a.nodeURL(apiv1.ShareFileOpContentPath(op.ID))
+	if err != nil {
+		return fail(err)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// A controller that stops taking bytes ends the transfer.
+	body := &idleReader{r: f, cancel: cancel, idle: fileOpIdle}
+	body.arm()
+	defer body.stop()
+	req, err := http.NewRequestWithContext(rctx, http.MethodPut, u, io.NopCloser(body))
+	if err != nil {
+		return fail(err)
+	}
+	req.ContentLength = op.Size
+	if op.Size == 0 {
+		req.Body = http.NoBody
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	res, err := (&http.Client{Transport: a.transport()}).Do(req)
+	if err != nil {
+		return fail(apiv1.Wrap(apiv1.CodeUnavailable, err, "send the file to the controller"))
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		b, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		return fail(apiv1.Errorf(apiv1.CodeUnavailable, "controller answered HTTP %d taking the file: %s", res.StatusCode, cleanText(string(b))))
+	}
+	return apiv1.ShareFileOpResult{}
 }
 
 // uploadShareFile fetches the content and runs the handler on it.

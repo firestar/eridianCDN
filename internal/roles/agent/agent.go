@@ -109,10 +109,13 @@ func Shares(cfg *config.Config, ctl *control.Agent, inv *inventory.Service, log 
 		StateFile: filepath.Join(cfg.DataDir, nodeDir, SharesStateFile), Log: log.With("component", "shares"),
 		// Files written through the controller (contract v45) are
 		// rescanned at once.
-		Touched: inv.Touch}
+		Touched: inv.Touch,
+		// Lists and downloads through the controller (contract v46) serve
+		// what the index holds.
+		Index: inv.Index}
 	inv.Source = n
 	ctl.ShareReports = n.Reports
-	ctl.ShareFileOps = n.FileOp
+	ctl.ShareFileOps, ctl.ShareFileRead = n.FileOp, n.ReadFile
 	ctl.AddProbe(n.Probe)
 	return n
 }

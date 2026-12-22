@@ -47,13 +47,20 @@ const (
 	// step-up for bearer callers happened when the owner issued the
 	// credential with this grant (password + MFA). Never a default grant.
 	PermCredentialSecretWrite Permission = "credentials.secret_write"
+	// PermShareContentRead downloads the contents of share files (contract
+	// v46). Seeing which files exist takes cluster.read; reading them is
+	// separate so that a credential or MCP client made to watch the cluster
+	// cannot also read its data. Owners and operators hold it (they can
+	// already publish or re-place any share); viewers do not. Never a
+	// default grant of a credential.
+	PermShareContentRead Permission = "share_content.read"
 )
 
 // AllPermissions lists every permission, for effective-permission reports.
 var AllPermissions = []Permission{
 	PermAuditRead, PermTeamRead, PermTeamManage, PermClusterRead, PermClusterEdit,
 	PermCustomerRead, PermCustomerEdit, PermCustomerManage, PermServiceRead, PermServiceEdit,
-	PermSetupManage, PermCredentialSecretWrite,
+	PermSetupManage, PermCredentialSecretWrite, PermShareContentRead,
 }
 
 // rolePermissions grants permissions to non-owner roles. Owners hold every
@@ -63,6 +70,7 @@ var rolePermissions = map[apiv1.UserRole]map[Permission]bool{
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
 		PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
 		PermServiceRead: true, PermServiceEdit: true, PermCredentialSecretWrite: true,
+		PermShareContentRead: true,
 	},
 	apiv1.UserViewer: {
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true,

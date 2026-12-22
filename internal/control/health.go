@@ -101,6 +101,7 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	ns.nodeActions = hb.HasCapability(apiv1.CapabilityNodeActions)
 	ns.listenProbe = hb.HasCapability(apiv1.CapabilityListenProbe)
 	ns.shareFiles = hb.HasCapability(apiv1.CapabilityShareFiles)
+	ns.shareReads = hb.HasCapability(apiv1.CapabilityShareFileRead)
 	ns.shares = make(map[string]apiv1.ShareReport, len(hb.Shares))
 	for _, r := range hb.Shares {
 		ns.shares[r.ShareID] = r
@@ -270,12 +271,14 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		return ps
 	}
 	lprobes := probes()
-	// Share file operations (contract v45) for agents that run them.
+	// Share file operations (contracts v45, v46), only the kinds this
+	// agent runs: another one would refuse the whole response.
 	fileOps := func() []apiv1.ShareFileOp {
-		if !hb.HasCapability(apiv1.CapabilityShareFiles) {
+		files, reads := hb.HasCapability(apiv1.CapabilityShareFiles), hb.HasCapability(apiv1.CapabilityShareFileRead)
+		if !files && !reads {
 			return nil
 		}
-		return s.fops.pending(n.ID)
+		return s.fops.pending(n.ID, func(k apiv1.ShareFileOpKind) bool { return k.Reads() && reads || !k.Reads() && files })
 	}
 	fops := fileOps()
 	// Hold the poll only while the agent is current (snapshot and peer

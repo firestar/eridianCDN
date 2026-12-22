@@ -272,6 +272,12 @@ var toolCatalog = map[string]toolNotes{
 	"eridian_share_file_delete": notes(relShares,
 		ex("Preview deleting a file from every member", `{"share_id":"share_media","path":"notes/hello.txt"}`)),
 
+	// contract v46
+	"eridian_share_file_list": notes(relShares,
+		ex("Every current file of a share, 100 per page", `{"share_id":"share_media","limit":100}`),
+		ex("Files below a folder, next page", `{"share_id":"share_media","folder":"docs/2026","cursor":"docs/2026/march.pdf"}`)),
+	"eridian_share_file_read": notes(relShares,
+		ex("Read one file of at most 1 MiB (needs share_content.read)", `{"share_id":"share_media","path":"site/robots.txt"}`)),
 	"eridian_team": notes([]string{"accounts-access"},
 		ex("Members with their permissions, and pending invitations", `{}`),
 		ex("One member", `{"user_id":"usr_7x2m9k"}`)),

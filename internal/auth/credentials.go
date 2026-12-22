@@ -34,11 +34,13 @@ var readOnlyGrants = []Permission{PermAuditRead, PermTeamRead, PermClusterRead, 
 // grantable permissions may be put on a credential. Team management and
 // setup stay browser-only: they change who can sign in and need MFA.
 // credentials.secret_write is grantable but never a default: it lets the
-// credential write secret material without a fresh password.
+// credential write secret material without a fresh password. Nor is
+// share_content.read, although it only reads: it opens the data itself.
 var grantable = map[Permission]bool{
 	PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
 	PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
 	PermServiceRead: true, PermServiceEdit: true, PermCredentialSecretWrite: true,
+	PermShareContentRead: true,
 }
 
 // GrantablePermissions lists the permissions a credential may carry, in

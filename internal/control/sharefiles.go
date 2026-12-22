@@ -44,6 +44,10 @@ type fileOp struct {
 	copied chan error
 	result chan apiv1.ShareFileOpResult // the member's outcome
 	sha    string                       // hex, set before copied gets nil
+	// Reads (contract v46): stream is closed when the member starts
+	// sending; its bytes go into sink.
+	stream chan struct{}
+	sink   *io.PipeWriter
 }
 
 // fileOpTable holds the pending operations by ID.
@@ -67,13 +71,14 @@ func (t *fileOpTable) remove(id string) {
 	delete(t.byID, id)
 }
 
-// pending lists node's unclaimed operations (at most MaxShareFileOps).
-func (t *fileOpTable) pending(node string) []apiv1.ShareFileOp {
+// pending lists node's unclaimed operations of the kinds want accepts (at
+// most MaxShareFileOps).
+func (t *fileOpTable) pending(node string, want func(apiv1.ShareFileOpKind) bool) []apiv1.ShareFileOp {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []apiv1.ShareFileOp
 	for _, f := range t.byID {
-		if f.node == node && !f.claimed && len(out) < apiv1.MaxShareFileOps {
+		if f.node == node && !f.claimed && want(f.op.Kind) && len(out) < apiv1.MaxShareFileOps {
 			out = append(out, f.op)
 		}
 	}
@@ -134,6 +139,97 @@ func (s *Service) ShareFileOpReady(node string) error {
 	return nil
 }
 
+// ShareFileReadReady is ShareFileOpReady for list, stat and read
+// operations (contract v46, apiv1.CapabilityShareFileRead).
+func (s *Service) ShareFileReadReady(node string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ns := s.nodes[node]
+	switch {
+	case ns == nil || ns.conn != apiv1.ConnOnline:
+		return apiv1.Errorf(apiv1.CodeUnavailable, "member %s is not online", node)
+	case !ns.shareReads:
+		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "member %s runs an agent that cannot list or send share files; upgrade it to 1.1.13 or later", node)
+	}
+	return nil
+}
+
+func (s *Service) fileOpReady(node string, k apiv1.ShareFileOpKind) error {
+	if k.Reads() {
+		return s.ShareFileReadReady(node)
+	}
+	return s.ShareFileOpReady(node)
+}
+
+// ShareFileRead asks member node for the file op names (kind read; ID
+// filled in here) and returns its bytes as they arrive: nothing is
+// buffered here, the member is read only as fast as the caller reads. The
+// reader fails unless the member sends exactly op.Size bytes; the caller
+// checks the hash. A member's refusal comes back as an *apiv1.Error with
+// its code. Close the reader; it also ends with ctx.
+func (s *Service) ShareFileRead(ctx context.Context, node string, op apiv1.ShareFileOp) (io.ReadCloser, error) {
+	op.ID, op.Kind = apiv1.NewID(apiv1.PrefixShareFileOp), apiv1.ShareFileOpRead
+	if err := op.Validate(); err != nil {
+		return nil, err
+	}
+	if err := s.ShareFileReadReady(node); err != nil {
+		return nil, err
+	}
+	pr, pw := io.Pipe()
+	f := &fileOp{op: op, node: node, claimC: make(chan struct{}), copied: make(chan error, 2),
+		result: make(chan apiv1.ShareFileOpResult, 1), stream: make(chan struct{}), sink: pw}
+	s.fops.add(f)
+	r := &fileOpReader{PipeReader: pr, done: func() { s.fops.remove(op.ID) }}
+	r.stop = context.AfterFunc(ctx, func() { pr.CloseWithError(apiv1.Wrap(apiv1.CodeCanceled, ctx.Err(), "request canceled")) })
+	s.WakeNodes([]string{node})
+	t := time.NewTimer(fileOpClaimTimeout)
+	defer t.Stop()
+	// Giving up closes the pipe, so a member that starts later fails.
+	fail := func(err error) (io.ReadCloser, error) {
+		r.Close()
+		return nil, err
+	}
+	select {
+	case <-f.stream:
+		return r, nil
+	case res := <-f.result:
+		if res.Code == "" {
+			res.Code, res.Message = apiv1.CodeInternal, "answered without sending the file"
+		}
+		return fail(apiv1.Errorf(res.Code, "member %s: %s", node, res.Message))
+	case <-t.C:
+		return fail(apiv1.Errorf(apiv1.CodeUnavailable, "member %s did not start sending within %s", node, fileOpClaimTimeout))
+	case <-ctx.Done():
+		return fail(apiv1.Wrap(apiv1.CodeCanceled, ctx.Err(), "request canceled"))
+	}
+}
+
+// fileOpReader is the caller's end of a read.
+type fileOpReader struct {
+	*io.PipeReader
+	stop func() bool
+	done func()
+}
+
+func (r *fileOpReader) Close() error {
+	r.stop()
+	r.done()
+	return r.PipeReader.CloseWithError(errReaderGone)
+}
+
+var errReaderGone = apiv1.NewError(apiv1.CodeCanceled, "the download ended")
+
+// stallReader fails a request body that delivers nothing for fileOpIdle.
+type stallReader struct {
+	r  io.Reader
+	rc *http.ResponseController
+}
+
+func (s stallReader) Read(p []byte) (int, error) {
+	_ = s.rc.SetReadDeadline(time.Now().Add(fileOpIdle))
+	return s.r.Read(p)
+}
+
 // ShareFileOp runs op (ID filled in here) on member node and returns its
 // outcome. For uploads body supplies exactly op.Size bytes; it is read
 // while the member pulls it, never buffered. A member error comes back as
@@ -144,7 +240,10 @@ func (s *Service) ShareFileOp(ctx context.Context, node string, op apiv1.ShareFi
 	if err := op.Validate(); err != nil {
 		return zero, err
 	}
-	if err := s.ShareFileOpReady(node); err != nil {
+	if op.Kind == apiv1.ShareFileOpRead {
+		return zero, apiv1.NewError(apiv1.CodeInternal, "reads go through ShareFileRead")
+	}
+	if err := s.fileOpReady(node, op.Kind); err != nil {
 		return zero, err
 	}
 	f := &fileOp{op: op, node: node, body: body, claimC: make(chan struct{}),
@@ -203,6 +302,7 @@ var errShortBody = apiv1.NewError(apiv1.CodeInvalidArgument, "request body ended
 // on the node listener (both reach modes; RequireNode per request):
 //
 //	GET  /node/v1/share-file-ops/{id}/content   upload bytes, trailer X-Eridian-Sha256
+//	PUT  /node/v1/share-file-ops/{id}/content   a read's bytes (Content-Length) -> 204 (contract v46)
 //	POST /node/v1/share-file-ops/{id}/result    eridian.share_file_op_result/v1 -> 204
 func (s *Service) nodeShareFileRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 	node := func(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -250,13 +350,40 @@ func (s *Service) nodeShareFileRoutes(mux *http.ServeMux, na NodeAuth, from Node
 		w.Header().Set(apiv1.HeaderShareFileSHA256, f.sha)
 		f.copied <- nil
 	})))
+	mux.Handle("PUT /node/v1/share-file-ops/{id}/content", na.RequireNode(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := node(w, r)
+		if !ok {
+			return
+		}
+		f, err := s.fops.claim(id, r.PathValue("id"), apiv1.ShareFileOpRead)
+		if err != nil {
+			w.Header().Set("Connection", "close") // the body is not read
+			httpapi.WriteError(w, err)
+			return
+		}
+		close(f.stream)
+		rc := http.NewResponseController(w)
+		n, err := io.Copy(f.sink, io.LimitReader(stallReader{r.Body, rc}, f.op.Size))
+		_ = rc.SetReadDeadline(time.Time{})
+		if err == nil && n != f.op.Size {
+			err = io.ErrUnexpectedEOF
+		}
+		if err != nil {
+			f.sink.CloseWithError(apiv1.Errorf(apiv1.CodeUnavailable, "member %s stopped sending after %d of %d bytes", id, n, f.op.Size))
+			w.Header().Set("Connection", "close")
+			httpapi.WriteError(w, apiv1.NewError(apiv1.CodeCanceled, "the download ended early"))
+			return
+		}
+		f.sink.Close()
+		w.WriteHeader(http.StatusNoContent)
+	})))
 	mux.Handle("POST /node/v1/share-file-ops/{id}/result", na.RequireNode(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, ok := node(w, r)
 		if !ok {
 			return
 		}
 		var res apiv1.ShareFileOpResult
-		if err := readJSON(w, r, apiv1.SchemaShareFileOpResult, &res); err != nil {
+		if err := readJSONLimit(w, r, apiv1.MaxShareFileOpResultBytes, apiv1.SchemaShareFileOpResult, &res); err != nil {
 			httpapi.WriteError(w, err)
 			return
 		}
@@ -269,9 +396,9 @@ func (s *Service) nodeShareFileRoutes(mux *http.ServeMux, na NodeAuth, from Node
 			httpapi.WriteError(w, apiv1.Errorf(apiv1.CodeNotFound, "share file operation %s not found", res.ID))
 			return
 		}
-		// A delete (or an upload the member refused before fetching) is
-		// claimed by its result.
-		if f.op.Kind == apiv1.ShareFileOpDelete || res.Code != "" {
+		// A delete, list or stat (or a transfer the member refused before
+		// it began) is claimed by its result.
+		if (f.op.Kind != apiv1.ShareFileOpUpload && f.op.Kind != apiv1.ShareFileOpRead) || res.Code != "" {
 			_, _ = s.fops.claim(id, res.ID, f.op.Kind)
 			if f.op.Kind == apiv1.ShareFileOpUpload {
 				select {
