@@ -35,8 +35,10 @@ const trips=[['Nairobi',434,183,5,4],['Chicago',185,96,1,0],['Lima',206,204,2,1]
 // so that the raft and the island can both be read.
 const at=cities.map(c=>[Math.round(c[2]*1.36+30),Math.round(c[3]*1.36+24)])
 // The third value says where the visitor's name goes (above, below or to
-// the right), chosen so that it is clear of the routes that can reach it.
-const seat=[[604,284,'a'],[252,112,'b'],[285,290,'b'],[452,222,'b'],[750,236,'a'],[1005,425,'b'],[770,150,'a'],[150,95,'a']]
+// the right) and the fourth on which side of the raft a boat lands when
+// its island is straight above or below, both chosen by hand so that
+// names, islands and routes stay clear of each other.
+const seat=[[716,318,'b',-1],[252,112,'a',1],[265,290,'b',1],[452,222,'b',1],[708,304,'b',1],[985,462,'b',1],[770,150,'a',-1],[132,92,'a',-1]]
 const order=cities.map((_,i)=>i).sort((i,j)=>at[i][1]-at[j][1])
 const lane=(i,j)=>{const [x,y]=at[i],[a,b]=at[j];return 'M'+x+' '+(y+12)+' Q'+(x+a)/2+' '+((y+b)/2+12-Math.min(34,Math.abs(a-x)*.16))+' '+a+' '+(b+12)}
 el('links').innerHTML=[[0,1],[1,3],[1,2],[2,5],[3,4],[4,6],[6,7],[7,8],[6,8],[5,6]].map(([i,j])=>'<path class="w-lane" d="'+lane(i,j)+'"/>').join('')
@@ -58,12 +60,12 @@ let off=saved.off===true,frame,published=saved.atlas!==false,version=home.versio
 // On a narrow screen the drawing shows the part of the world this delivery
 // happens in, large enough to read; the small locator shows where that is.
 function view(pts){
-let box=[0,16,1040,468]
+let box=[0,16,1040,500]
 if(narrow.matches){
 const ratio=tall.matches?1:.6,xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1])
-const x0=Math.min(...xs)-96,x1=Math.max(...xs)+96,y0=Math.min(...ys)-96,y1=Math.max(...ys)+84
-const w=Math.min(1040,Math.max(tall.matches?450:700,x1-x0,(y1-y0)/ratio)),h=Math.min(468,Math.max(w*ratio,y1-y0))
-box=[Math.min(Math.max(0,(x0+x1-w)/2),1040-w),Math.min(Math.max(16,(y0+y1-h)/2),484-h),w,h].map(Math.round)
+const x0=Math.min(...xs)-96,x1=Math.max(...xs)+96,y0=Math.min(...ys)-96,y1=Math.max(...ys)+100
+const w=Math.min(1040,Math.max(tall.matches?450:700,x1-x0,(y1-y0)/ratio)),h=Math.min(500,Math.max(w*ratio,y1-y0))
+box=[Math.min(Math.max(0,(x0+x1-w)/2),1040-w),Math.min(Math.max(16,(y0+y1-h)/2),516-h),w,h].map(Math.round)
 }
 el('world').setAttribute('viewBox',box.join(' '))
 el('world').classList.toggle('w-zoom',narrow.matches)
@@ -78,12 +80,11 @@ const [first,backup]=[...new Set([primary,spare,...cities.map((_,i)=>i).sort((i,
 const idx=off?backup:first,[city,code]=cities[idx],route=el('route'),still=el('still-mode').checked
 const [vx,vy]=seat[ti],packet=el('packet'),visitor=el('visitor')
 document.body.classList.toggle('still',still)
-// A route leaves the island on the side that faces the visitor and ends
-// beside the raft. A house hides the far shore of its island, so a route
-// to a visitor further up the map leaves from the island's left or right.
-const path=i=>{const [a,b]=at[i],dx=vx-a,dy=(vy-b)*2,l=Math.hypot(dx,dy)||1,side=dx<0?-1:1,far=dy/l<-.26,above=far&&Math.abs(dx)<50
-const p=far?a+side*50:a+dx/l*56,q=far?b+9:b+15+dy/l*27,u=above?vx+side*31:far?vx-side*32:vx-dx/l*34,v=far?vy+9:vy+6-dy/l*19
-return [p,q,(p+u)/2+(above?side*Math.min(30,Math.abs(v-q)*.3):Math.abs(u-p)<60?Math.abs(v-q)*.3:0),(q+v)/2-(above?0:Math.min(40,Math.abs(u-p)*.22)),u,v].map(Math.round)}
+// A route leaves an island from its left or right shore (the house hides
+// the far shore and the name sits below) and lands beside the raft, on
+// the side that faces the island.
+const path=i=>{const [a,b]=at[i],land=Math.abs(a-vx)<60?seat[ti][3]:a<vx?-1:1,u=vx+land*32,v=vy+8,shore=u<a?-1:1,p=a+shore*50,q=b+11,steep=Math.abs(u-p)<Math.abs(v-q)
+return [p,q,(p+u)/2+(steep?shore*Math.min(26,Math.abs(v-q)*.25):0),(q+v)/2-(steep?0:Math.min(40,Math.abs(u-p)*.22)),u,v].map(Math.round)}
 const draw=q=>'M'+q[0]+' '+q[1]+' Q'+q[2]+' '+q[3]+' '+q[4]+' '+q[5]
 const to=path(idx),from=animate&&!still&&shown&&shown.ti===ti&&shown.idx!==idx&&published?shown.q:null
 shown={ti,idx,q:to}
@@ -91,9 +92,10 @@ route.setAttribute('d',draw(to))
 el('route-off').setAttribute('d',off&&published?draw(path(first)):'')
 el('nodes').innerHTML=order.map(i=>{
 const [name,tag]=cities[i],[u,v]=at[i],member=eligible.includes(tag),down=off&&first===i,serving=published&&i===idx
-return '<g transform="translate('+u+' '+v+') scale(1.25)">'+W.server(0,0,{lit:!down,flag:serving,copy:member,dim:!member})+'</g>'+W.label(u,v+50,tag+(down?' · offline':serving?' · serving':member?'':' · no copy'),name,serving?'w-on':member||down?'':'w-quiet')}).join('')
+const state=down?'offline':serving?'serving':member?'':'no copy'
+return '<g transform="translate('+u+' '+v+') scale(1.25)">'+W.server(0,0,{lit:!down,flag:serving,copy:member,dim:!member,look:i})+'</g>'+W.label(u,v+50,tag,name,serving?'w-on':member||down?'':'w-quiet','',state)}).join('')
 const mode=seat[ti][2]
-visitor.innerHTML='<g transform="translate('+vx+' '+vy+') scale(1.15)">'+W.visitor()+'</g>'+W.label(mode==='r'?vx+25:vx,mode==='a'?vy-58:mode==='r'?vy+9:vy+28,place,'visitor','',mode==='r'?'start':'')
+visitor.innerHTML='<g transform="translate('+vx+' '+vy+') scale(1.15)">'+W.visitor()+'</g>'+W.label(mode==='r'?vx+25:vx,mode==='a'?vy-58:mode==='r'?vy+9:vy+32,place,'visitor','',mode==='r'?'start':'')
 visitor.setAttribute('class','')
 view([seat[ti],at[first],at[backup]])
 el('toggle').textContent=off?'Restore '+cities[first][1]:'Take '+cities[first][1]+' offline'
@@ -209,6 +211,7 @@ function where(){return members.length===servers.length?'all 9 servers':plural(m
 function finish(announce){
 lock(false);
 $('status').textContent='atlas.jpg v'+version+' is on '+where()+'.';
+$('scene-t').textContent='Islands and boats: atlas.jpg v'+version+' has reached '+where()+' from the source island LHR. The table lists the same state for each server.';
 root.setAttribute('data-atlas-version',version);
 home.save({version:version,set:$('set').value});
 if(!announce)window.dispatchEvent(new CustomEvent('atlas-members',{detail:members.map(i=>servers[i][0])}));
@@ -265,7 +268,9 @@ h+=W.waves(10,20,tall?340:620,tall?630:380,tall?16:18,5)+'<g>';
 servers.forEach(function(s,i){
 if(!i){h+='<path/>';return}
 var dx=o[i][0]-o[0][0],dy=o[i][1]-o[0][1],l=Math.hypot(dx,dy*2)||1,ux=dx/l,uy=dy*2/l;
-var a=o[0][0]+ux*46,b=o[0][1]+10+uy*25,x=o[i][0]-ux*50,y=o[i][1]+10-uy*27;
+// A lane ends at the member's left or right shore, where the boat moors
+// clear of the house and the name.
+var up=uy<-.2,a=up?o[0][0]+(dx<0?-46:46):o[0][0]+ux*46,b=up?o[0][1]+10:o[0][1]+10+uy*25,x=o[i][0]+(dx>40?-52:dx<-40?52:-52),y=o[i][1]+11;
 if(tall){a=180+(dx<0?-14:14);b=o[0][1]+38;x=o[i][0]+(dx<0?50:-50);y=o[i][1]+12}
 h+='<path class="w-lane" d="M'+W.n(a)+' '+W.n(b)+' Q'+W.n(tall?a:(a+x)/2)+' '+W.n(tall?y:(b+y)/2-18)+' '+W.n(x)+' '+W.n(y)+'"/>'});
 h+='</g><g>'+back.map(function(i){return '<g data-isle="'+i+'"></g>'}).join('')+'</g><g>'+servers.map(function(){return '<g><g transform="scale(.72)"><g class="w-bob">'+W.boat()+'</g></g></g>'}).join('')+'</g>';
@@ -282,7 +287,7 @@ if(!isles[i])return;
 var key=[on,done,have[i],version].join(),x=spots[i][0],y=spots[i][1];
 if(keys[i]!==key){
 keys[i]=key;
-isles[i].innerHTML=W.server(x,y,{lit:true,copy:on&&have[i]>0,dim:!on})+(i===0?W.label(x,y-80,servers[i][0]+' '+DOT+' source','v'+version):W.label(x,y+42,servers[i][0],!on?'not a member':done?'v'+have[i]:'v'+version+' arriving',on?'':'w-quiet'));
+isles[i].innerHTML=W.server(x,y,{lit:true,copy:on&&have[i]>0,dim:!on,look:i+1})+(i===0?W.label(x,y-73,servers[i][0]+' '+DOT+' source','v'+version):W.label(x,y+42,servers[i][0],!on?'not a member':done?'v'+have[i]:'v'+version+' arriving',on?'':'w-quiet'));
 }
 var boat=boats[i];
 if(i===0||!on){boat.style.display='none';return}
@@ -310,31 +315,35 @@ var e22pResult=e22pRoot.querySelector('[data-e22p-result]');
 var e22pPic='<svg viewBox="0 0 108 92" aria-hidden="true"><rect x=".5" y=".5" width="107" height="91" rx="6" fill="#e7f2f3" stroke="#0b1b26"/><path d="M8 42c12-15 26-17 36-8s20 6 28-3 18-8 28 1v32c-9 9-20 7-30 0s-22-5-32 4-20 2-30-7z" fill="#a9d9be" stroke="#0b1b26" stroke-linejoin="round"/><circle cx="70" cy="34" r="8" fill="#f5b53f" stroke="#0b1b26"/></svg>';
 // Drawing: one harbour per folder (assets/world.js). A published folder
 // has its gate open. The visitor of the tested URL sails in and gets the
-// file (200), or waits outside the closed gate (404).
-var e22pW=window.EridianWorld,e22pStage=document.createElementNS('http://www.w3.org/2000/svg','g'),e22pAt={atlas:150,notes:450},e22pParts={};
-(function(){
-var h=e22pW.waves(10,170,580,90,9,3);
-Object.keys(e22pAt).forEach(function(key){h+='<g data-h="'+key+'"><g transform="translate('+e22pAt[key]+' 118) scale(1.3)">'+e22pW.harbour(0,0)+'</g><g data-l></g></g>'});
+// file (200), or waits outside the closed gate (404). Side by side on a
+// wide screen, one above the other on a phone.
+var e22pW=window.EridianWorld,e22pScene=e22pRoot.querySelector('#e22p-scene'),e22pStage=document.createElementNS('http://www.w3.org/2000/svg','g'),e22pNarrow=window.matchMedia('(max-width: 560px)'),e22pAt={},e22pParts={};
+e22pScene.appendChild(e22pStage);
+function e22pBuild(){
+var tall=e22pNarrow.matches,h=e22pW.waves(10,tall?20:170,tall?300:580,tall?500:90,tall?14:9,3);
+e22pAt=tall?{atlas:[160,118],notes:[160,388]}:{atlas:[150,118],notes:[450,118]};
+e22pScene.setAttribute('viewBox',tall?'0 0 320 540':'0 0 600 270');
+Object.keys(e22pAt).forEach(function(key){h+='<g data-h="'+key+'"><g transform="translate('+e22pAt[key][0]+' '+e22pAt[key][1]+') scale(1.3)">'+e22pW.harbour(0,0)+'</g><g data-l></g></g>'});
 h+='<g data-v><g transform="scale(1.15)"><g class="w-bob">'+e22pW.visitor()+'<g data-got>'+e22pW.file(11,-1,.9)+'</g></g></g></g><g data-r></g>';
 e22pStage.innerHTML=h;
-e22pRoot.querySelector('#e22p-scene').appendChild(e22pStage);
-e22pParts={v:e22pStage.querySelector('[data-v]'),r:e22pStage.querySelector('[data-r]'),got:e22pStage.querySelector('[data-got]')};
-})();
+e22pParts={v:e22pStage.querySelector('[data-v]'),r:e22pStage.querySelector('[data-r]'),got:e22pStage.querySelector('[data-got]'),tall:tall};
+}
 function e22pSketch(){
 Object.keys(e22pAt).forEach(function(key){
-var g=e22pStage.querySelector('[data-h="'+key+'"]'),on=e22pFiles[key].on,x=e22pAt[key];
+var g=e22pStage.querySelector('[data-h="'+key+'"]'),on=e22pFiles[key].on,at=e22pAt[key];
 g.setAttribute('class',on?'w-open':'');
-g.querySelector('[data-l]').innerHTML=e22pW.label(x,244,key==='atlas'?'public/':'private/',on?'published, gate open':'private, gate closed',on?'w-on':'');
+g.querySelector('[data-l]').innerHTML=e22pW.label(at[0],at[1]+126,key==='atlas'?'public/':'private/',on?'published, gate open':'private, gate closed',on?'w-on':'');
 });
+e22pRoot.querySelector('#e22p-scene-t').textContent='Two harbours, one for each folder. public/: '+(e22pFiles.atlas.on?'published, gate open':'private, gate closed')+'. private/: '+(e22pFiles.notes.on?'published, gate open':'private, gate closed')+'.'+(e22pTested?' The visitor of the tested URL '+(e22pFiles[e22pTested].on?'is inside the harbour and has the file (200 OK).':'waits outside the closed gate (404 Not Found).'):'');
 var v=e22pParts.v;
 if(!e22pTested){v.style.display='none';e22pParts.r.innerHTML='';return}
-var x=e22pAt[e22pTested],ok=e22pFiles[e22pTested].on;
+var x=e22pAt[e22pTested][0],y=e22pAt[e22pTested][1],ok=e22pFiles[e22pTested].on;
 v.style.display='';
-v.style.transform='translate('+(ok?x+6:x)+'px,'+(ok?140:208)+'px)';
+v.style.transform='translate('+(ok?x+6:x)+'px,'+(ok?y+22:y+90)+'px)';
 v.setAttribute('class','e22p-boat'+(ok?' w-hello':''));
 e22pParts.got.style.display=ok?'':'none';
-var left=e22pTested==='notes';
-e22pParts.r.innerHTML=e22pW.label(x+(left?-30:30),204,ok?'200 OK':'404 Not Found',ok?'visitor has the file':'visitor waits outside',ok?'w-on':'',left?'end':'start');
+var left=e22pTested==='notes'&&!e22pParts.tall;
+e22pParts.r.innerHTML=e22pW.label(x+(left?-30:30),y+86,ok?'200 OK':'404 Not Found',ok?'has the file':'waits outside',ok?'w-on':'',left?'end':'start');
 }
 function e22pDraw(pop){
 Object.keys(e22pFiles).forEach(function(key){
@@ -383,6 +392,8 @@ if(!isFinite(next)||next<1||next===e22pVersion)return;
 e22pVersion=next;
 e22pDraw(false);
 });
+if(e22pNarrow.addEventListener)e22pNarrow.addEventListener('change',function(){e22pBuild();e22pSketch()});
+e22pBuild();
 e22pDraw(false);
 })();
 

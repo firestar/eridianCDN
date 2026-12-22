@@ -82,15 +82,17 @@ return ell(3,6,17,5,C.seaD)+box(0,0,20,20,3,C.wood,C.woodL,C.woodR)
 +'<circle cx="0" cy="-26" r="5.200" fill="'+C.skin+'"'+INK+'/>'
 +'<path class="w-arm" d="M4.500-15.500l6.500 5" fill="none" stroke="'+C.ink+'" stroke-width="1.800" stroke-linecap="round" style="transform-origin:4.5px -15.5px"/>'}
 
-// Label under an island or visitor: a code line and a quieter second line.
-function label(x,y,first,second,cls,anchor){
-return '<text class="w-label'+(cls?' '+cls:'')+'" x="'+n(x)+'" y="'+n(y)+'" text-anchor="'+(anchor||'middle')+'"><tspan class="w-code">'+first+'</tspan>'+(second?'<tspan class="w-city" x="'+n(x)+'" dy="1.25em">'+second+'</tspan>':'')+'</text>'}
+// Label under an island or visitor: a code line, a quieter second line
+// and, when there is something to say, a state line ("serving", "offline").
+function label(x,y,first,second,cls,anchor,state){
+return '<text class="w-label'+(cls?' '+cls:'')+'" x="'+n(x)+'" y="'+n(y)+'" text-anchor="'+(anchor||'middle')+'"><tspan class="w-code">'+first+'</tspan>'+(second?'<tspan class="w-city" x="'+n(x)+'" dy="1.25em">'+second+'</tspan>':'')+(state?'<tspan class="w-state" x="'+n(x)+'" dy="1.3em">'+state+'</tspan>':'')+'</text>'}
 
-// Server island: island, house, tree and, when it holds a copy, the file.
-// o: lit, flag, copy, dim (drawn fainter: not part of the share).
+// Server island: island, house, trees and, when it holds a copy, the file.
+// o: lit, flag, copy, dim (drawn fainter: not part of the share), and
+// look (0, 1 or 2: where the trees stand, so islands are not all alike).
 function server(x,y,o){
-o=o||{};
-return '<g'+(o.dim?' opacity=".55"':'')+'>'+island(x,y,34)+tree(x-21,y+3,.8)+house(x-3,y-4,o)+(o.copy?file(x+19,y+9,1):'')+'</g>'}
+o=o||{};var k=(o.look||0)%3;
+return '<g'+(o.dim?' opacity=".55"':'')+'>'+island(x,y,34)+(k===2?tree(x+17,y-9,.7):'')+(k===1?tree(x-25,y-2,.6):'')+house(x-3,y-4,o)+(k===2?'':tree(x-20,y+4,k===1?.75:.8))+(o.copy?file(x+19,y+9,1):'')+'</g>'}
 
 function wave(x,y){return '<path d="M'+n(x)+' '+n(y)+'q3.500-3 7 0t7 0" fill="none" stroke="#fff" stroke-width="1.600" stroke-linecap="round"/>'}
 function waves(x0,y0,w,h,k,seed){var s='',r=seed||7;function rnd(){r=(r*16807)%2147483647;return r/2147483647}

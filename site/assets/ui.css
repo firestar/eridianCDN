@@ -13,7 +13,7 @@
 --shadow:0 1px 0 rgba(11,27,38,.04),0 24px 48px -28px rgba(11,27,38,.28)}
 
 *,*::before,*::after{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%;scroll-padding-top:80px}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:63px}
 body{margin:0;background:#fff;color:var(--text);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
 a{color:inherit}
 img,svg{max-width:100%}
@@ -111,10 +111,11 @@ pre code{background:none;border:0;padding:0;font-size:inherit}
 .w-route-off{fill:none;stroke:var(--muted);stroke-width:1.4;stroke-dasharray:5 5;stroke-linecap:round}
 .w-label{font:600 14px/1 var(--mono);fill:var(--ink);paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}
 .w-label .w-city{font:500 12.5px/1 var(--sans);fill:var(--text)}
-.w-label.w-on .w-code{fill:var(--acc-d)}
-.w-label.w-quiet .w-code{font-weight:400;fill:var(--muted)}
+.w-label .w-state{font:600 12.5px/1 var(--mono);fill:var(--ink)}
+.w-label.w-on .w-code,.w-label.w-on .w-state{fill:var(--acc-d)}
+.w-label.w-quiet .w-code,.w-label.w-quiet .w-state{font-weight:400;fill:var(--muted)}
 .w-zoom .w-label{font-size:17px}
-.w-zoom .w-label .w-city{font-size:15px}
+.w-zoom .w-label .w-city,.w-zoom .w-label .w-state{font-size:15px}
 .w-arm{transition:transform .25s}
 .w-hello .w-arm{transform:rotate(-105deg)}
 .w-bar{transition:transform .5s cubic-bezier(.3,.8,.3,1)}
