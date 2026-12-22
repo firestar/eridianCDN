@@ -57,7 +57,6 @@ func TestLookupProxyRoute(t *testing.T) {
 		return []*testEdge{newEdge(t, ca, "sfo-edge-01", siteSFO, lid), newEdge(t, ca, "sfo-edge-02", siteSFO, lid)}
 	})
 	w.snap.update(func(s *apiv1.ClusterSnapshot) {
-		s.Routes = append([]apiv1.NodeRoute(nil), s.Routes...) // the lookup reads the old slice
 		r := &s.Routes[0]
 		r.Proxy, r.ShareID, r.Exclusions = true, "", nil
 	})
