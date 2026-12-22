@@ -382,7 +382,7 @@ func TestRegistration(t *testing.T) {
 		if ti.Group == mcpserver.GroupDelivery {
 			got = append(got, ti.Name)
 			if !ti.ReadOnly && !ti.Destructive && !slices.Contains([]string{"eridian_delivery_draft_save", "eridian_customer_create",
-				"eridian_cloud_provision", "eridian_delivery_drift_reconcile"}, ti.Name) {
+				"eridian_cloud_provision", "eridian_delivery_drift_reconcile", "eridian_cloud_account_connect"}, ti.Name) {
 				t.Errorf("%s writes but is neither read-only nor destructive", ti.Name)
 			}
 		}

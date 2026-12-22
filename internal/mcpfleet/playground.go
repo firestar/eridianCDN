@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/google/jsonschema-go/jsonschema"
 
@@ -22,7 +23,17 @@ import (
 type ShareFilesInput struct {
 	ShareID string `json:"share_id"`
 	Path    string `json:"path,omitempty" jsonschema:"one share-relative path (e.g. docs/a.txt): also list every member's copy with its version, relation to the newest and the last decision"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"paths to return (1-200, default 50), most recently changed first; total counts all"`
+	State   string `json:"state,omitempty" jsonschema:"only files in this state across the members"`
+	Cursor  string `json:"cursor,omitempty"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"paths per page (1-200, default 50), most recently changed first; total counts all"`
+}
+
+// ShareFilesOutput is a page of a share's reported files.
+type ShareFilesOutput struct {
+	apiv1.ShareFiles
+	Matched    int    `json:"matched" jsonschema:"listed files in the state asked for, over every page"`
+	NextCursor string `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
 }
 
 // ShareConflictsInput lists a share's conflicts, optionally with retained
@@ -32,7 +43,9 @@ type ShareConflictsInput struct {
 	NodeID          string `json:"node_id,omitempty" jsonschema:"only this member's conflicts (and retained versions)"`
 	Path            string `json:"path,omitempty" jsonschema:"only this share-relative path (a conflict matches its path or its copy path)"`
 	IncludeVersions bool   `json:"include_versions,omitempty" jsonschema:"also list retained (replaced or deleted) versions"`
-	Limit           int    `json:"limit,omitempty" jsonschema:"conflicts and versions to return each (1-200, default 50)"`
+	Cursor          string `json:"cursor,omitempty" jsonschema:"next_cursor of the previous page of conflicts"`
+	VersionsCursor  string `json:"versions_cursor,omitempty" jsonschema:"versions.next_cursor of the previous page of retained versions (with include_versions)"`
+	Limit           int    `json:"limit,omitempty" jsonschema:"conflicts and versions per page each (1-200, default 50)"`
 }
 
 // RetainedVersions is a page of retained versions.
@@ -40,6 +53,8 @@ type RetainedVersions struct {
 	Total int                 `json:"total" jsonschema:"retained versions matching node_id/path (all, not only those listed)"`
 	Bytes int64               `json:"bytes" jsonschema:"their size in bytes"`
 	Items []apiv1.NodeVersion `json:"items"`
+	// NextCursor continues the versions (versions_cursor).
+	NextCursor string `json:"next_cursor,omitempty"`
 }
 
 // ShareConflictsOutput is a share's open conflicts and retained versions
@@ -51,6 +66,8 @@ type ShareConflictsOutput struct {
 	ConflictsTotal   int                  `json:"conflicts_total" jsonschema:"every open conflict the members reported"`
 	ConflictsMatched int                  `json:"conflicts_matched" jsonschema:"conflicts matching node_id/path (before limit)"`
 	Conflicts        []apiv1.NodeConflict `json:"conflicts"`
+	NextCursor       string               `json:"next_cursor,omitempty" jsonschema:"continues the conflicts (cursor)"`
+	HasMore          bool                 `json:"has_more" jsonschema:"more conflicts or more retained versions follow"`
 	Versions         *RetainedVersions    `json:"versions,omitempty"`
 	// Rules counts the listed conflicts and versions by decision rule
 	// (follows, conflict, edit_beats_delete, merged, mirror, restored;
@@ -86,7 +103,15 @@ type PlacementWhatIfInput struct {
 type ShareCatchupInput struct {
 	ShareID string `json:"share_id"`
 	NodeID  string `json:"node_id,omitempty" jsonschema:"only this member's row, with every remaining file it reported"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"member rows to return (1-200, default 50), most behind first; totals count every member"`
+	Cursor  string `json:"cursor,omitempty"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"member rows per page (1-200, default 50), most behind first; totals count every member"`
+}
+
+// ShareCatchupOutput is a page of a share's catch-up rows.
+type ShareCatchupOutput struct {
+	apiv1.ShareCatchupStatus
+	NextCursor string `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
 }
 
 // NodeCatchupInput names a server.
@@ -100,9 +125,11 @@ func (m *module) playground(r *mcpserver.Registry) {
 		Description: "Show a share's contested and recently changed files across its members (most recently changed first): per path whether every " +
 			"member holds the same version (in_sync), some are behind, or concurrent versions are still unsettled, with the newest version vector. " +
 			"Pass path for one file: every member's copy with its version, relation to the newest (latest, ancestor, concurrent) and the decision " +
-			"that settled it (rule follows/conflict/edit_beats_delete/merged/mirror/restored, winner_by). Members report a bounded set, so this is not every file.",
+			"that settled it (rule follows/conflict/edit_beats_delete/merged/mirror/restored, winner_by). Members report a bounded set, so this is " +
+			"not every file: eridian_share_file_list lists them all. Filter by state. Paginated.",
 		Schema: func(in *jsonschema.Schema) {
-			limitSchema(in)
+			mcpserver.PageSchema(in)
+			enum(in, "state", string(apiv1.FileInSync), string(apiv1.FileBehind), string(apiv1.FileConcurrent))
 			maxLen(in, 64, "share_id")
 			maxLen(in, apiv1.MaxLocalPathLen, "path")
 		},
@@ -111,9 +138,10 @@ func (m *module) playground(r *mcpserver.Registry) {
 		Name: "eridian_share_conflicts", Title: "Conflicts and retained versions", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "List a share's open conflicts (the winner stays at the path, the other version is kept as a conflict copy) and, with " +
 			"include_versions, its retained replaced or deleted versions, each with the decision behind it (rule, winner_by, both versions) " +
-			"and counts by rule. Filter by node_id or path. Restore a version or resolve a conflict with eridian_share_action (cluster.edit).",
+			"and counts by rule. Filter by node_id or path. Restore a version or resolve a conflict with eridian_share_action (cluster.edit). Paginated: conflicts and versions each have their own cursor.",
 		Schema: func(in *jsonschema.Schema) {
-			limitSchema(in)
+			mcpserver.PageSchema(in)
+			maxLen(in, 512, "versions_cursor")
 			maxLen(in, 64, "share_id", "node_id")
 			maxLen(in, apiv1.MaxLocalPathLen, "path")
 		},
@@ -145,9 +173,9 @@ func (m *module) playground(r *mcpserver.Registry) {
 		Name: "eridian_share_catchup", Title: "Share catch-up", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "Show how far each member of a share is behind its sources, most behind first: status (caught_up, syncing, behind, offline, " +
 			"sending, unknown), files/bytes/chunks still to fetch, staged chunks kept for resume, versions behind and how many intermediate " +
-			"versions it will skip, what changed since an offline member was last seen, running transfers and progress. Totals count every member.",
+			"versions it will skip, what changed since an offline member was last seen, running transfers and progress. Totals count every member. Paginated.",
 		Schema: func(in *jsonschema.Schema) {
-			limitSchema(in)
+			mcpserver.PageSchema(in)
 			maxLen(in, 64, "share_id", "node_id")
 		},
 	}, shareCatchup)
@@ -157,11 +185,6 @@ func (m *module) playground(r *mcpserver.Registry) {
 			"behind and to skip, staged chunks, running transfers, plus its connectivity and last heartbeat.",
 		Schema: func(in *jsonschema.Schema) { maxLen(in, 64, "node_id") },
 	}, nodeCatchup)
-}
-
-func limitSchema(in *jsonschema.Schema) {
-	lo, hi := 1.0, float64(mcpserver.MaxPageLimit)
-	in.Properties["limit"].Minimum, in.Properties["limit"].Maximum = &lo, &hi
 }
 
 // optPath validates an optional share-relative path argument locally.
@@ -175,27 +198,31 @@ func optPath(p string) error {
 	return nil
 }
 
-func shareFiles(ctx context.Context, c *mcpserver.Call, in ShareFilesInput) (apiv1.ShareFiles, error) {
+func shareFiles(ctx context.Context, c *mcpserver.Call, in ShareFilesInput) (ShareFilesOutput, error) {
 	if err := checkID(in.ShareID, apiv1.PrefixShare, "share_id"); err != nil {
-		return apiv1.ShareFiles{}, err
+		return ShareFilesOutput{}, err
 	}
 	if err := optPath(in.Path); err != nil {
-		return apiv1.ShareFiles{}, err
+		return ShareFilesOutput{}, err
 	}
-	n, err := mcpserver.PageLimit(in.Limit)
-	if err != nil {
-		return apiv1.ShareFiles{}, err
+	if _, err := mcpserver.PageLimit(in.Limit); err != nil {
+		return ShareFilesOutput{}, err
 	}
 	q := url.Values{}
 	setIf(q, "path", in.Path)
-	var out apiv1.ShareFiles
-	if err := get(ctx, c, "/api/v1/shares/"+esc(in.ShareID)+"/files", q, &out); err != nil {
-		return apiv1.ShareFiles{}, err
+	var out ShareFilesOutput
+	if err := get(ctx, c, "/api/v1/shares/"+esc(in.ShareID)+"/files", q, &out.ShareFiles); err != nil {
+		return ShareFilesOutput{}, err
 	}
-	out.Items = nonNilSlice(out.Items)
-	if len(out.Items) > n {
-		out.Items = out.Items[:n]
+	items := out.Items
+	if in.State != "" {
+		items = slices.DeleteFunc(items, func(f apiv1.ShareFile) bool { return string(f.State) != in.State })
 	}
+	p, err := mcpserver.PaginateSlice(items, in.Cursor, in.Limit)
+	if err != nil {
+		return ShareFilesOutput{}, err
+	}
+	out.Items, out.Matched, out.NextCursor, out.HasMore = p.Items, len(items), p.NextCursor, p.HasMore
 	return out, nil
 }
 
@@ -209,9 +236,11 @@ func shareConflicts(ctx context.Context, c *mcpserver.Call, in ShareConflictsInp
 	if err := optPath(in.Path); err != nil {
 		return ShareConflictsOutput{}, err
 	}
-	n, err := mcpserver.PageLimit(in.Limit)
-	if err != nil {
+	if _, err := mcpserver.PageLimit(in.Limit); err != nil {
 		return ShareConflictsOutput{}, err
+	}
+	if in.VersionsCursor != "" && !in.IncludeVersions {
+		return ShareConflictsOutput{}, apiv1.NewError(apiv1.CodeInvalidArgument, "versions_cursor needs include_versions").WithField("versions_cursor")
 	}
 	base := "/api/v1/shares/" + esc(in.ShareID)
 	var cf apiv1.ShareConflicts
@@ -230,18 +259,16 @@ func shareConflicts(ctx context.Context, c *mcpserver.Call, in ShareConflictsInp
 			out.WinnerBy[string(d.WinnerBy)]++
 		}
 	}
-	for _, x := range cf.Items {
-		if in.NodeID != "" && x.NodeID != in.NodeID {
-			continue
-		}
-		if in.Path != "" && x.Path != in.Path && x.CopyPath != in.Path {
-			continue
-		}
-		out.ConflictsMatched++
-		if len(out.Conflicts) < n {
-			out.Conflicts = append(out.Conflicts, x)
-			count(x.Decision)
-		}
+	matched := slices.DeleteFunc(cf.Items, func(x apiv1.NodeConflict) bool {
+		return (in.NodeID != "" && x.NodeID != in.NodeID) || (in.Path != "" && x.Path != in.Path && x.CopyPath != in.Path)
+	})
+	cp, err := mcpserver.PaginateSlice(matched, in.Cursor, in.Limit)
+	if err != nil {
+		return ShareConflictsOutput{}, err
+	}
+	out.ConflictsMatched, out.Conflicts, out.NextCursor, out.HasMore = len(matched), cp.Items, cp.NextCursor, cp.HasMore
+	for _, x := range cp.Items {
+		count(x.Decision)
 	}
 	if in.IncludeVersions {
 		q := url.Values{}
@@ -251,10 +278,12 @@ func shareConflicts(ctx context.Context, c *mcpserver.Call, in ShareConflictsInp
 		if err := get(ctx, c, base+"/versions", q, &vs); err != nil {
 			return ShareConflictsOutput{}, err
 		}
-		rv := &RetainedVersions{Total: vs.Total, Bytes: vs.Bytes, Items: nonNilSlice(vs.Items)}
-		if len(rv.Items) > n {
-			rv.Items = rv.Items[:n]
+		vp, err := mcpserver.PaginateSlice(vs.Items, in.VersionsCursor, in.Limit)
+		if err != nil {
+			return ShareConflictsOutput{}, err.(*apiv1.Error).WithField("versions_cursor")
 		}
+		rv := &RetainedVersions{Total: vs.Total, Bytes: vs.Bytes, Items: vp.Items, NextCursor: vp.NextCursor}
+		out.HasMore = out.HasMore || vp.HasMore
 		for _, v := range rv.Items {
 			count(v.Decision)
 		}
@@ -295,27 +324,27 @@ func placementWhatIf(ctx context.Context, c *mcpserver.Call, in PlacementWhatIfI
 	return out, err
 }
 
-func shareCatchup(ctx context.Context, c *mcpserver.Call, in ShareCatchupInput) (apiv1.ShareCatchupStatus, error) {
+func shareCatchup(ctx context.Context, c *mcpserver.Call, in ShareCatchupInput) (ShareCatchupOutput, error) {
 	if err := checkID(in.ShareID, apiv1.PrefixShare, "share_id"); err != nil {
-		return apiv1.ShareCatchupStatus{}, err
+		return ShareCatchupOutput{}, err
 	}
 	if err := optID(in.NodeID, apiv1.PrefixNode, "node_id"); err != nil {
-		return apiv1.ShareCatchupStatus{}, err
+		return ShareCatchupOutput{}, err
 	}
-	n, err := mcpserver.PageLimit(in.Limit)
-	if err != nil {
-		return apiv1.ShareCatchupStatus{}, err
+	if _, err := mcpserver.PageLimit(in.Limit); err != nil {
+		return ShareCatchupOutput{}, err
 	}
 	q := url.Values{}
 	setIf(q, "node_id", in.NodeID)
-	var out apiv1.ShareCatchupStatus
-	if err := get(ctx, c, "/api/v1/shares/"+esc(in.ShareID)+"/catchup", q, &out); err != nil {
-		return apiv1.ShareCatchupStatus{}, err
+	var out ShareCatchupOutput
+	if err := get(ctx, c, "/api/v1/shares/"+esc(in.ShareID)+"/catchup", q, &out.ShareCatchupStatus); err != nil {
+		return ShareCatchupOutput{}, err
 	}
-	out.Items, out.Sources = nonNilSlice(out.Items), nonNilSlice(out.Sources)
-	if len(out.Items) > n {
-		out.Items = out.Items[:n]
+	p, err := mcpserver.PaginateSlice(out.Items, in.Cursor, in.Limit)
+	if err != nil {
+		return ShareCatchupOutput{}, err
 	}
+	out.Items, out.Sources, out.NextCursor, out.HasMore = p.Items, nonNilSlice(out.Sources), p.NextCursor, p.HasMore
 	return out, nil
 }
 

@@ -183,11 +183,12 @@ var mcpRoutes = map[string]string{
 	"GET /api/v1/origin-credentials/stored":  "eridian_credentials",
 	"POST /api/v1/origin-credentials/import": "eridian_credential_change", // import_origin
 	// cloud (internal/cloud, cards 30 + CS6)
-	"GET /api/v1/cloud-settings":                                     "eridian_cloud_settings",
+	"GET /api/v1/cloud-settings":                                     "eridian_cloud_accounts",
 	"PUT /api/v1/cloud-settings":                                     "eridian_cloud_settings",
 	"PUT /api/v1/cloud-accounts/{id}/settings":                       "eridian_cloud_account_settings",
 	"GET /api/v1/cloud-providers":                                    "eridian_cloud_accounts",
 	"GET /api/v1/cloud-accounts":                                     "eridian_cloud_accounts",
+	"POST /api/v1/cloud-accounts":                                    "eridian_cloud_account_connect",
 	"GET /api/v1/cloud-accounts/{id}":                                "eridian_cloud_account",
 	"GET /api/v1/cloud-accounts/{id}/catalog":                        "eridian_cloud_account",
 	"GET /api/v1/cloud-accounts/{id}/catalog/regions":                "eridian_cloud_account",
@@ -207,6 +208,12 @@ var mcpRoutes = map[string]string{
 	"POST /api/v1/cloud-provisions/{id}/servers/{index}/remove":      "eridian_cloud_provision_action",
 	// identity
 	"GET /api/v1/credential": "eridian_identity",
+	// the team, read-only (internal/auth/team_http.go); writes stay with a
+	// signed-in owner (consoleOnly)
+	"GET /api/v1/users":                  "eridian_team",
+	"GET /api/v1/users/{id}":             "eridian_team",
+	"GET /api/v1/users/{id}/permissions": "eridian_team",
+	"GET /api/v1/team/invitations":       "eridian_team",
 	// servers (internal/enroll, control, fleet, shares, publish, telemetry)
 	"GET /api/v1/fleet":                            "eridian_fleet_list",
 	"GET /api/v1/nodes":                            "eridian_fleet_list", // same nodes, richer rows via /api/v1/fleet
@@ -318,22 +325,20 @@ var consoleOnly = map[string]string{
 	"GET /api/v1/me/mcp-grants":                   "OAuth grants an MCP client holds: the human manages them",
 	"DELETE /api/v1/me/mcp-grants/{id}":           "OAuth grants an MCP client holds: the human manages them",
 	// Team: users, invitations, their MFA and credentials (human identity).
-	"GET /api/v1/users":                               "team members (human identity)",
-	"GET /api/v1/users/{id}":                          "team members (human identity)",
-	"PUT /api/v1/users/{id}":                          "team members (human identity)",
-	"DELETE /api/v1/users/{id}":                       "team members (human identity)",
-	"GET /api/v1/users/{id}/activity":                 "team member activity (human identity)",
-	"GET /api/v1/users/{id}/permissions":              "team member permissions (human identity)",
+	"PUT /api/v1/users/{id}":          "team members (human identity)",
+	"DELETE /api/v1/users/{id}":       "team members (human identity)",
+	"GET /api/v1/users/{id}/activity": "team member activity (human identity)",
+
 	"POST /api/v1/users/{id}/permissions/preview":     "team member permissions (human identity)",
 	"GET /api/v1/users/{id}/sessions":                 "team member sessions (human identity)",
 	"DELETE /api/v1/users/{id}/sessions":              "team member sessions (human identity)",
 	"DELETE /api/v1/users/{id}/mfa":                   "team member MFA reset (human identity)",
 	"GET /api/v1/users/{id}/api-credentials":          "team member API credentials",
 	"DELETE /api/v1/users/{id}/api-credentials/{cid}": "team member API credentials",
-	"GET /api/v1/team/invitations":                    "team invitations (human identity)",
-	"POST /api/v1/team/invitations":                   "team invitations carry a secret token for a person",
-	"POST /api/v1/team/invitations/preview":           "team invitations (human identity)",
-	"DELETE /api/v1/team/invitations/{id}":            "team invitations (human identity)",
+
+	"POST /api/v1/team/invitations":         "team invitations carry a secret token for a person",
+	"POST /api/v1/team/invitations/preview": "team invitations (human identity)",
+	"DELETE /api/v1/team/invitations/{id}":  "team invitations (human identity)",
 	// Setup wizard (internal/setup): first-run flow in the browser.
 	"GET /api/v1/setup/wizard":    "browser setup wizard",
 	"PUT /api/v1/setup/cluster":   "browser setup wizard",
@@ -344,9 +349,6 @@ var consoleOnly = map[string]string{
 	"GET /api/v1/oauth/mcp-status":           "consent page: the human approves the MCP client",
 	"POST /api/v1/oauth/authorization":       "consent page: the human approves the MCP client",
 	"POST /api/v1/oauth/authorization/check": "consent page: the human approves the MCP client",
-	// Cloud accounts are connected in the console: credentials never pass
-	// through MCP (internal/mcpdelivery/cloud.go, eridian_cloud_accounts).
-	"POST /api/v1/cloud-accounts": "cloud account connect: console Add account wizard",
 }
 
 // public: unauthenticated routes (internal/auth/http.go publicRoutes).

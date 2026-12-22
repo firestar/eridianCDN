@@ -63,7 +63,7 @@ type TransferListOutput struct {
 // TelemetryInput selects a history.
 type TelemetryInput struct {
 	Scope         string `json:"scope" jsonschema:"fleet, node, link (node to node), site_link, services (live rates), shares (live rates) or events (latency incidents)"`
-	Range         string `json:"range,omitempty" jsonschema:"1h (default), 6h or 24h (histories only)"`
+	Range         string `json:"range,omitempty" jsonschema:"15m (one-minute buckets for fleet and node), 1h (default), 6h or 24h (histories only)"`
 	NodeID        string `json:"node_id,omitempty" jsonschema:"scope node"`
 	From          string `json:"from,omitempty" jsonschema:"scope link: sending node ID; site_link: site ID or none"`
 	To            string `json:"to,omitempty" jsonschema:"scope link: receiving node ID; site_link: site ID or none"`
@@ -85,8 +85,23 @@ type Totals struct {
 	ReplicatedBytes  uint64  `json:"replicated_bytes,omitempty"`
 	ReplicationFails uint64  `json:"replication_failures,omitempty"`
 	MeanLatencyMs    float64 `json:"mean_latency_ms"`
-	LastDiskUsed     float64 `json:"last_disk_used_ratio,omitempty"`
-	LastInFlight     int64   `json:"last_in_flight,omitempty"`
+	// WorstP95Ms: percentiles of buckets cannot be summed, so this is the
+	// highest one.
+	WorstP95Ms   *float64 `json:"worst_latency_p95_ms,omitempty" jsonschema:"highest p95 latency of any bucket; absent when no server sent latency histograms"`
+	CacheBypass  uint64   `json:"cache_bypass,omitempty"`
+	LastDiskUsed float64  `json:"last_disk_used_ratio,omitempty"`
+	LastInFlight int64    `json:"last_in_flight,omitempty"`
+	LastCPU      *float64 `json:"last_cpu_ratio,omitempty" jsonschema:"0-1, last bucket that has one (fleet: mean over reporting servers)"`
+	LastMem      *float64 `json:"last_mem_ratio,omitempty" jsonschema:"0-1, last bucket that has one (fleet: mean over reporting servers)"`
+	// Cache sync between edges and cache written to shares.
+	CacheSyncOut      uint64 `json:"cache_sync_out,omitempty" jsonschema:"fills announced to peer edges"`
+	CacheSyncIn       uint64 `json:"cache_sync_in,omitempty" jsonschema:"entries stored from peer edges"`
+	CacheSyncDropped  uint64 `json:"cache_sync_dropped,omitempty" jsonschema:"announcements and pulls lost"`
+	PeerHits          uint64 `json:"peer_hits,omitempty" jsonschema:"cache hits served from entries a peer filled (part of cache_hits)"`
+	CacheShareWritten uint64 `json:"cache_share_written,omitempty" jsonschema:"fills written to a share"`
+	CacheShareHits    uint64 `json:"cache_share_hits,omitempty" jsonschema:"cache hits served from share copies (part of cache_hits)"`
+	CacheShareDropped uint64 `json:"cache_share_dropped,omitempty" jsonschema:"share writes lost"`
+	CacheShareEvicted uint64 `json:"cache_share_evicted,omitempty" jsonschema:"files removed over the share's cache size limit"`
 }
 
 // FleetInfo is the fleet history's headline.
@@ -97,6 +112,7 @@ type FleetInfo struct {
 	Links       int                   `json:"links"`
 	LinkStates  apiv1.LinkCounts      `json:"link_states"`
 	Dropped     uint64                `json:"dropped"`
+	Reach       *apiv1.FleetReach     `json:"reach,omitempty" jsonschema:"servers per reach mode with the newest heartbeat per direction"`
 	Sites       []apiv1.SiteTelemetry `json:"sites,omitempty"`
 }
 
@@ -131,14 +147,15 @@ func (m *module) transfers(r *mcpserver.Registry) {
 	}, transferList)
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_telemetry", Title: "Telemetry history", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
-		Description: "Read request, cache, replication, disk and in-flight history over 1h, 6h or 24h for the fleet, one node, one node-to-node link " +
+		Description: "Read request, latency (mean and p95), cache (hits, bypass, sync between edges, copies in shares), replication, disk, CPU, " +
+			"memory and in-flight history over 15m, 1h, 6h or 24h for the fleet (with servers per reach mode), one node, one node-to-node link " +
 			"or one site-to-site link. Returns totals over the range (and every bucket with include_points). Missing buckets mean no report, not zero. " +
 			"Scopes services and shares return live rates per service (requests/s, egress) and per share (bytes/s received); events " +
 			"returns site latency incidents (open, escalate, recover) newest first, paginated.",
 		Schema: func(in *jsonschema.Schema) {
 			mcpserver.PageSchema(in)
 			enum(in, "scope", "fleet", "node", "link", "site_link", "services", "shares", "events")
-			enum(in, "range", string(apiv1.Range1h), string(apiv1.Range6h), string(apiv1.Range24h))
+			enum(in, "range", string(apiv1.Range15m), string(apiv1.Range1h), string(apiv1.Range6h), string(apiv1.Range24h))
 			maxLen(in, 64, "node_id", "from", "to")
 		},
 	}, telemetryTool)
@@ -226,6 +243,24 @@ func nodeTotals(ps []apiv1.NodePoint) Totals {
 		lat += p.LatencyMs * float64(p.Requests)
 		latN += p.Requests
 		t.LastDiskUsed, t.LastInFlight = p.DiskUsedRatio, p.InFlight
+		t.CacheBypass += p.CacheBypass
+		t.CacheSyncOut += p.CacheSyncOut
+		t.CacheSyncIn += p.CacheSyncIn
+		t.CacheSyncDropped += p.CacheSyncDropped
+		t.PeerHits += p.PeerHits
+		t.CacheShareWritten += p.CacheShareWritten
+		t.CacheShareHits += p.CacheShareHits
+		t.CacheShareDropped += p.CacheShareDropped
+		t.CacheShareEvicted += p.CacheShareEvicted
+		if p.LatencyP95Ms != nil && (t.WorstP95Ms == nil || *p.LatencyP95Ms > *t.WorstP95Ms) {
+			t.WorstP95Ms = p.LatencyP95Ms
+		}
+		if p.CPURatio != nil {
+			t.LastCPU = p.CPURatio
+		}
+		if p.MemRatio != nil {
+			t.LastMem = p.MemRatio
+		}
 	}
 	if latN > 0 {
 		t.MeanLatencyMs = lat / float64(latN)
@@ -313,7 +348,7 @@ func telemetryTool(ctx context.Context, c *mcpserver.Call, in TelemetryInput) (T
 		}
 		out.BucketSeconds, out.Totals = f.BucketSeconds, nodeTotals(f.Points)
 		out.Fleet = &FleetInfo{Nodes: f.Nodes, Reporting: f.Reporting, ClockSkewed: f.ClockSkewed, Links: f.Links, LinkStates: f.LinkStates,
-			Dropped: f.Dropped, Sites: f.Sites}
+			Dropped: f.Dropped, Reach: f.Reach, Sites: f.Sites}
 		if in.IncludePoints {
 			out.NodePoints = nonNilSlice(f.Points)
 		}
@@ -332,6 +367,7 @@ func telemetryTool(ctx context.Context, c *mcpserver.Call, in TelemetryInput) (T
 		n.Points = nil
 		out.Node = &n
 	case "link", "site_link":
+
 		path := "/api/v1/telemetry/links/"
 		if in.Scope == "link" {
 			if err := checkID(in.From, apiv1.PrefixNode, "from"); err != nil {

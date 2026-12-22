@@ -237,6 +237,10 @@ func Register[In, Out any](r *Registry, spec ToolSpec, h Handler[In, Out]) {
 	}
 	if spec.Schema != nil {
 		spec.Schema(in)
+		// Schema may replace properties: the guard holds for the result.
+		if name := secretPropertyExcept(in, spec.SecretInputs); name != "" {
+			panic(fmt.Sprintf("mcpserver: tool %q input field %q looks like a secret; secrets come only from the server environment", spec.Name, name))
+		}
 	}
 	style := confirmAliases(in)
 	resolved, err := in.Resolve(nil)

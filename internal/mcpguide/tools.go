@@ -552,6 +552,9 @@ func (p *propSchema) constraints() string {
 	if len(p.Enum) > 0 {
 		var e []string
 		for _, v := range p.Enum {
+			if v == nil {
+				continue // null clears the field
+			}
 			e = append(e, fmt.Sprintf("`%v`", v))
 		}
 		c = append(c, "one of "+strings.Join(e, ", "))
@@ -632,6 +635,20 @@ func toolTopic(d mcpserver.ToolDoc) Topic {
 				desc += "(" + c + ")"
 			}
 			fmt.Fprintf(&b, "| `%s` | %s | %s | %s |\n", k, p.typeText(), req, cell(desc))
+			// The fields of an object argument.
+			sub := make([]string, 0, len(p.Properties))
+			for s := range p.Properties {
+				sub = append(sub, s)
+			}
+			sort.Strings(sub)
+			for _, s := range sub {
+				q := p.Properties[s]
+				desc := q.Description
+				if c := q.constraints(); c != "" {
+					desc = strings.TrimSpace(desc + " (" + c + ")")
+				}
+				fmt.Fprintf(&b, "| `%s.%s` | %s | %s | %s |\n", k, s, q.typeText(), map[bool]string{true: "yes"}[slices.Contains(p.Required, s)], cell(desc))
+			}
 		}
 	}
 	if len(n.examples) > 0 {

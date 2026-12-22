@@ -157,7 +157,8 @@ func (m *module) cloudCatalog(r *mcpserver.Registry) {
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Show or change the controller-wide cloud settings: the high-cost threshold (provisions estimated above it need an extra " +
 			"explicit confirmation, default $1,000/month) and the catalog and price cache TTLs. With no fields, returns the current settings " +
-			"without changing anything; with fields, returns the change and a confirmation code first; call again with confirm=<code>.",
+			"without changing anything (eridian_cloud_accounts shows them too, with cluster.read only); with fields, returns the change and " +
+			"a confirmation code first; call again with confirm=<code>.",
 		Schema: schemas(confirmSchema)}, m.cloudSettings)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_settings", Title: "Cloud account allow-lists", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,

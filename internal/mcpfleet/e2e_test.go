@@ -155,7 +155,7 @@ func newFixture(t *testing.T) *fixture {
 	// Card PD1: reach records and controller-dialed enrollments (no dialer:
 	// enrollments stay dialing).
 	reach.New(auth.Static(st), reach.Options{Enroll: f.en, Control: ctl, Changed: ctl.Notify}).Routes(api, a)
-	certs.New(auth.Static(st), certs.Options{}).Routes(api, a)
+	certs.New(auth.Static(st), certs.Options{Key: func() ([]byte, error) { return make([]byte, 32), nil }}).Routes(api, a)
 	remote.New(auth.Static(st), f.en, &config.RemoteEnroll{Targets: []config.RemoteTarget{{Name: "edge-pre-1", Transport: apiv1.RemoteAgent,
 		Address: "127.0.0.1:9", HostKey: "SHA256:" + strings.Repeat("A", 43)}}}, remote.Options{Poll: time.Hour}).Routes(api, a)
 	sec := secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(dir, "controller", secrets.DirName), Reauth: reauth})
@@ -386,8 +386,8 @@ type change[I, R any] = mcpfleet.ChangeResult[I, R]
 // callable; eridian_discover explains the missing permission.
 func TestDiscoveryFollowsGrants(t *testing.T) {
 	f := newFixture(t)
-	reader := f.connect(f.issue("reader", "cluster.read", "service.read", "audit.read").Token)
-	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit", "audit.read").Token)
+	reader := f.connect(f.issue("reader", "cluster.read", "service.read", "audit.read", "team.read").Token)
+	editor := f.connect(f.issue("editor", "cluster.read", "cluster.edit", "service.read", "service.edit", "audit.read", "team.read").Token)
 
 	writes := []string{"eridian_share_update", "eridian_share_pause", "eridian_share_member", "eridian_alert_acknowledge",
 		"eridian_automation_rule_change", "eridian_automation_approval_change", "eridian_config_retry_reachable",

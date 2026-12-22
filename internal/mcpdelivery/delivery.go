@@ -112,7 +112,7 @@ var ToolNames = []string{
 	"eridian_zone_files", "eridian_zone_dns", "eridian_zone_dns_change", "eridian_geoip", "eridian_geoip_refresh",
 	"eridian_customers", "eridian_customer", "eridian_customer_create", "eridian_customer_update",
 	"eridian_customer_suspension", "eridian_customer_delete",
-	"eridian_cloud_accounts", "eridian_cloud_account", "eridian_cloud_account_action", "eridian_cloud_provision",
+	"eridian_cloud_accounts", "eridian_cloud_account_connect", "eridian_cloud_account", "eridian_cloud_account_action", "eridian_cloud_provision",
 	"eridian_cloud_provisions", "eridian_cloud_provision_status", "eridian_cloud_provision_action",
 	"eridian_cloud_catalog", "eridian_cloud_settings", "eridian_cloud_account_settings", "eridian_cloud_account_options",
 	"eridian_origin_credentials",

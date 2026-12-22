@@ -172,3 +172,52 @@ func TestNoConsoleDetours(t *testing.T) {
 		t.Errorf("instructions: %s", s)
 	}
 }
+
+// TestCloudAccountConnect: previewed first, checked by the controller,
+// errors name auth_ref, no secret passes; cloud settings and service rates
+// are readable without a write permission.
+func TestCloudAccountConnect(t *testing.T) {
+	f := newFixture(t)
+	ed := f.connect(f.issue(f.owner, ownerPassword, allPerms...))
+	reader := f.connect(f.issue(f.owner, ownerPassword))
+	if has(reader.tools(), "eridian_cloud_account_connect") {
+		t.Error("reader lists eridian_cloud_account_connect")
+	}
+	args := map[string]any{"provider": "fake", "name": "Sandbox", "auth_ref": "fake-main"}
+	pv := ed.preview("eridian_cloud_account_connect", args)
+	var ov mcpdelivery.CloudOverview
+	reader.call("eridian_cloud_accounts", nil, &ov)
+	if len(ov.Accounts) != 0 {
+		t.Fatal("the preview connected an account")
+	}
+	if ov.Settings == nil || ov.Settings.CatalogTTLSeconds == 0 {
+		t.Fatalf("cloud settings for a reader: %+v", ov.Settings)
+	}
+	if strings.Contains(ov.Note, "never pass through MCP") || !strings.Contains(ov.Note, "eridian_cloud_account_connect") {
+		t.Errorf("note: %s", ov.Note)
+	}
+	reason(t, ed.fail("eridian_cloud_account_connect", with(with(args, "name", "Other"), "confirm", pv.Confirmation.Code)),
+		apiv1.CodeFailedPrecondition, "impact_changed")
+	var a apiv1.CloudAccount
+	ed.confirm("eridian_cloud_account_connect", args, pv, &a)
+	if a.Status != apiv1.CloudConnected || a.CredentialRef != "fake-main" {
+		t.Fatalf("connected = %s", jsonOf(a))
+	}
+	if e := ed.fail("eridian_cloud_account_connect", args); e.Code != apiv1.CodeAlreadyExists || e.Field != "name" {
+		t.Fatalf("duplicate: %+v", e)
+	}
+	missing := map[string]any{"provider": "fake", "name": "Third", "auth_ref": "nope"}
+	if e := ed.fail("eridian_cloud_account_connect", with(missing, "confirm", ed.preview("eridian_cloud_account_connect", missing).Confirmation.Code)); e.Code != apiv1.CodeNotFound ||
+		e.Field != "auth_ref" {
+		t.Fatalf("unknown credential: %+v", e)
+	}
+	if e := ed.fail("eridian_cloud_account_connect", map[string]any{"provider": "fake", "name": "x", "auth_ref": "NOT VALID"}); e.Field != "auth_ref" {
+		t.Fatalf("bad reference: %+v", e)
+	}
+	svc := f.newService(ed)
+	var sl mcpdelivery.ServiceListOutput
+	reader.call("eridian_delivery_services", map[string]any{"limit": 5}, &sl)
+	if len(sl.Items) != 1 || sl.Items[0].ID != svc || sl.Rates == nil {
+		t.Fatalf("service list = %s", jsonOf(sl))
+	}
+}
