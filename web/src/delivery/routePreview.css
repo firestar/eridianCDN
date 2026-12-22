@@ -181,7 +181,9 @@
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-@media (max-width: 1100px) {
+/* Six columns leave the Strategy select too narrow for "Compare all
+   strategies" until the page is this wide. */
+@media (max-width: 1640px) {
   .rp-controls {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
