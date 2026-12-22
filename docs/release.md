@@ -1,9 +1,17 @@
-# Release candidates: build, sign, verify
+# Releases: build, sign, verify, publish
 
-Everything here runs locally. Nothing is uploaded, tagged, published or
-deployed by any script. A candidate is **withheld** until the release owner
-approves it out of band; `release-manifest.json` says so and
-`tools/release verify` refuses a manifest that claims otherwise.
+A release has two parts:
+
+1. **Candidate.** `scripts/release-candidate.sh` builds, tests and signs
+   everything locally. It never uploads, tags or deploys. Its manifest says
+   publication is `withheld`, and `tools/release verify` refuses a candidate that
+   says otherwise.
+2. **Publication.** The release owner approves the candidate. The manifest is
+   written again as `published`, the files go to eridian.cloud, and the download
+   page is updated. See [Publication](#publication).
+
+Releases since 1.0.1 were made this way, signed with the release key. What each
+one contains is in `docs/release/notes-<version>.md`. 1.0.0 was withdrawn.
 
 ## One command
 
@@ -114,7 +122,11 @@ so a release key fingerprint can be pinned there directly.
   the repository, CI variables or this environment. The release owner runs
   `SIGNING_KEY=/media/offline/release.key KEY_KIND=release scripts/release-candidate.sh`
   on that machine (or signs the produced files with `tools/signpkg sign` and
-  re-runs `tools/release manifest` + `verify`). Not done for any candidate so far.
+  re-runs `tools/release manifest` + `verify`). `SIGNING_KEY` must be an absolute
+  path: the script works in a temporary copy of the source. The public half is
+  `eridian-release.pub` (`trusted_keys` format) and `eridian-release.pem`
+  (OpenSSL), both on the download page. Controllers trust this key out of the box
+  when they fetch packages for new cloud servers.
 - Print a key's trusted_keys entry: `go run ./tools/signpkg pub -key <file>`.
 
 Verify a downloaded candidate:
@@ -141,9 +153,46 @@ rc → final as a major upgrade. Uninstall the rc MSI (data is kept) before
 installing the final; the manifest lists this as a gap for pre-release
 candidates.
 
-## Publication and rollout
+## Publication
 
-Withheld. There is no publish step in the tooling. Production rollout of a
-candidate requires: a release-key signature, every target `verified` or its
-gap explicitly accepted by the release owner, then a staged rollout through
-the console's service rollout flow (held nodes, canary, then waves).
+Only the release owner approves a release, after the candidate has a release-key
+signature and every target is `verified` or its gap is accepted. Then:
+
+1. **Notes.** `docs/release/notes-<version>.md` lists the changes, the packages
+   and what is not included (for example the Windows MSI while it is untested).
+2. **Manifest.** Write it again as published, sign it again and check:
+
+   ```
+   go run ./tools/release manifest ... -key-kind release -approve-publication
+   go run ./tools/release verify -dir <dir> -pub ed25519:<key> -published
+   ```
+
+   `-approve-publication` needs `-key-kind release`. Production rollout stays
+   `not_approved` in the manifest: that is a separate decision (below).
+3. **OpenSSL signatures.** `.sig` files use Eridian's own format. Also make a
+   plain Ed25519 signature `FILE.ed25519.sig` for each file with
+   `go run ./tools/signpkg sign-raw`. Anyone can check it:
+
+   ```
+   openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin -in FILE -sigfile FILE.ed25519.sig
+   ```
+
+4. **Files.** Upload every file of the release to
+   `https://eridian.cloud/download/<version>/`: packages, archives, `.sig`,
+   `.ed25519.sig`, `SHA256SUMS`, `release-manifest.json`, the SBOM,
+   `RELEASE-NOTES.md` and `files.json`. Controllers read `SHA256SUMS` and
+   `SHA256SUMS.ed25519.sig` there to fetch packages for new servers, so a release
+   without this step breaks cloud provisioning for that version.
+5. **Download page.** Update `site/download/index.html` (version, names, sizes,
+   SHA-256), `site/download/download_test.go` and the version in
+   `site/guide/index.html`, run `go test ./site/...`, and publish the site.
+6. **Check the live site.** The download page shows the new version, and a package
+   and `SHA256SUMS` download with matching digests.
+
+A pushed commit or tag is not a release. The release is done when step 6 passes.
+
+## Rollout
+
+Upgrade the controller first, then servers in stages: a few held or low-traffic
+servers, then the rest. See
+[backup, upgrade and recovery](backup-upgrade-recovery.md).

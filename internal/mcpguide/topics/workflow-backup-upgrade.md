@@ -9,6 +9,7 @@ sources: docs/backup-upgrade-recovery.md, docs/operator-guide.md, internal/backu
 ---
 Backups and upgrades run on the controller host. There is no MCP tool for them:
 give the user these commands.
+
 **The CA key is the cluster identity.** Nodes pin it; without it a
 replacement controller has a new CA and every node must enroll again.
 

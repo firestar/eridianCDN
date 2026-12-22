@@ -8,7 +8,7 @@ related: proxy-origins, shares-replication, publishing, edge.cache_max_bytes
 sources: api/v1/cachesync.go, api/v1/cacheshare.go, internal/mcpdelivery/proxy_draft.go, internal/publish/cachesync.go, internal/publish/sharecache.go, docs/operator-guide.md
 ---
 Both apply to **proxy** services only, are off by default, and are set in the
-service's cache policy. They can be used together.
+service's cache policy. One is usually enough: both copy the same objects.
 
 | | Cache sync (`cache.sync`) | Cache to share (`cache.share`) |
 | --- | --- | --- |

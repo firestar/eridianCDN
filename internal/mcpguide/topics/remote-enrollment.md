@@ -47,11 +47,11 @@ For ssh and winrm targets you need `package_dir` with signed packages
 (`<name>` + `<name>.sig`) and at least one `trusted_keys` entry
 (`ed25519:<base64>`). `become: "sudo"` runs the installer with
 non-interactive sudo for non-root SSH users. `roles` defaults to agent.
+
 Use stored credentials. Credentials that are still files on the controller
 (`key_file`, `passphrase_file`, `password_file`) keep working; move them with
 `eridian_credential_change` `action: "import_file"`. They are read when an
 attempt runs and never returned.
-stored or returned.
 
 `agent` targets on the LAN: the node's own file needs `accept_enrollment`
 with `listen` (mutual TLS) and `controller_ca` (the cluster CA pin), so

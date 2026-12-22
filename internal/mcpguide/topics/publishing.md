@@ -25,6 +25,7 @@ sources: docs/architecture.md, docs/operator-guide.md, internal/roles/edge/edge.
 follow `workflow-mcp-publish`.
 
 ## What a service is
+
 Publication is explicit: content leaves only through a **service**. A service
 names its origin (a share, or proxy endpoints), the sites, groups or servers
 that deliver it (minus exclusions), and bindings of (domain, path prefix,

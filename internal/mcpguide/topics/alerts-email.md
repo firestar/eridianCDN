@@ -25,6 +25,7 @@ Servers that have not applied their configuration:
 server that is not decommissioned.
 
 ## How alerts work
+
 The controller evaluates alerts every 30 s.
 
 - **Heartbeat alerts** (on by default): an approved node silent for the

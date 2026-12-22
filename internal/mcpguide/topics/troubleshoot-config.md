@@ -16,8 +16,7 @@ ignored file values; change it with `eridian_settings_set`. See
 
 **The file does not load.** `eridian_config_check` checks a document over MCP.
 On the host:
-Run `eridian config validate --config <file> [--role ...]` (add `--json` for
-machine-readable output). Exit codes: 0 valid, 2 bad command line, 3 invalid
+On the host, run `eridian config validate --config <file> [--role ...]` (add `--json` for
 or unreadable configuration. Every problem is listed with its field path:
 
 ```

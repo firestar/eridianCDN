@@ -14,15 +14,17 @@ Source: `internal/mcpguide/tools.go` (module `mcpguide.Tools`),
 | Order | Module | Tools |
 | --- | --- | --- |
 | (always) | core (`mcpserver.Core`) | `eridian_identity`, `eridian_status`, `eridian_discover` |
-| 1 | `mcpfleet.Tools` | 69 fleet, health, node action, configuration retry, audit, share (create, delete, assign, restore/resolve actions, file upload/delete), replication, file version, catch-up, telemetry (histories, live service/share rates, latency events), alert, notification, test email, automation, job, settings (every settings document, history, rollback), settings-resource (link policies, certificates, ACME DNS providers, remote enrollments, stored credentials, sites, groups), enrollment invitation, server rename, certificate challenge readiness, listen, reachability and site exposure tools ([mcp-fleet.md](mcp-fleet.md)) |
-| 2 | `mcpdelivery.Tools` | 39 service (incl. proxy origins, drift reconcile, purge history), publish, rollout preview, zone, zone files, zone DNS, route test/preview, customer, cloud and origin credential tools ([mcp-delivery.md](mcp-delivery.md)) |
+| 1 | `mcpfleet.Tools` | servers, health, node actions, configuration retry, audit log, shares (create, delete, assign, restore/resolve, file upload/delete), replication, file versions, catch-up, telemetry, alerts, notifications, test email, automation, jobs, every settings document with history and rollback, link policies, certificates and readiness, ACME DNS providers, remote enrollments, stored credentials, sites, groups, invitations, server rename, listen addresses, reachability, site exposure ([mcp-fleet.md](mcp-fleet.md)) |
+| 2 | `mcpdelivery.Tools` | services (incl. proxy origins, drift reconcile, purge history), drafts, publish, rollouts, zones, zone files, zone DNS, IP geolocation, route test/preview, customers, cloud, origin credentials ([mcp-delivery.md](mcp-delivery.md)) |
 | 3 | `mcpguide.Tools` | `eridian_help`, `eridian_config_check`, `eridian://guide/…` resources |
 
 `eridian mcp stdio` (`internal/cli/mcp.go`) and the controller's `/mcp`
 (`internal/roles/controller/controller.go` → `mcpremote.Options.Modules`)
 both call `mcpmodules.All()`. The guide is last because it writes a page for
-every tool registered before it. 115 tools in total; anonymous tools
-(core and guide) work without a valid credential.
+every tool registered before it. `eridian_discover` lists every tool and counts
+them; `internal/mcpmodules/modules_test.go` pins the total, so update that test
+when tools are added. Anonymous tools (core and guide) work without a valid
+credential.
 
 ## `eridian_help`
 
@@ -90,6 +92,12 @@ description, permissions, read-only/destructive/idempotent, input schema)
 and the hand-written `toolCatalog` in `examples.go` (related topics and
 one or more examples). IDs in examples are placeholders.
 
+The topics in `topics/*.md` are written for agents: they say which tools to call
+and in which order. `internal/mcpmodules/topics_test.go` fails when a registered
+tool is named in no topic. Name a new tool in the topic where an agent would look
+for it, with a line on when to use it. Start topics for agents are `overview` and
+`workflow-mcp-publish`.
+
 ## Setup
 
 Topics `mcp-stdio-setup` and `mcp-remote-setup` (also via `eridian_help`)
@@ -104,8 +112,8 @@ Placeholders: `https://eridian.example.net` (console URL) and `YOU` (your
 user). Optional `ERIDIAN_API_CA_FILE` for a private CA. Never put
 `ERIDIAN_API_CREDENTIAL` with the secret in a shared file.
 
-**Remote (Streamable HTTP, OAuth).** Enable `controller.mcp`
-(`docs/examples/mcp/controller.json`), restart, then add
+**Remote (Streamable HTTP, OAuth).** Turn on **Settings › Remote MCP** (setting
+`mcp.enabled`; it applies at once and needs an https public URL), then add
 `https://eridian.example.net/mcp`: `docs/mcp-clients/claude-code-remote.json`
 or `docs/mcp-clients/vscode-remote.json`. The client registers, the user
 approves scopes on the console consent page, and grants are managed under

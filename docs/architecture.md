@@ -719,7 +719,9 @@ create|verify|restore`, `eridian upgrade check`.
 - Archives: gzip tar, `manifest.json` first, then `controller/eridian.db`
   (`store.SnapshotFile` = `VACUUM INTO`, one read transaction, online-safe),
   `controller/ca/ca.crt`, `controller/ca/ca.key.enc` (passphrase ≥ 12 chars,
-  PBKDF2-SHA256 600k, AES-256-GCM, AAD bound to CA pin). Verify/Restore
+  PBKDF2-SHA256 600k, AES-256-GCM, AAD bound to CA pin) and
+  `controller/secrets.enc` (stored credentials and their master key, sealed
+  the same way; absent when nothing is stored or with `--no-keys`). Verify/Restore
   check digests, `PRAGMA integrity_check`, schema history vs manifest and
   build (`store.Inspect`, read-only), CA pin, key decrypt + match.
 - Restore: needs the store lock (`store.AcquireLock`; controller stopped),
@@ -1719,7 +1721,8 @@ AAD = record ID), `acme_account` (`default`, sealed key + KID),
 `acme_challenge` (ID = token). Keys never appear in API documents or audit
 events.
 
-- Sources: `managed` (ACME, exact host names, no wildcards — HTTP-01) and
+- Sources: `managed` (ACME; HTTP-01 for exact host names, DNS-01 through a DNS
+  provider also for wildcards, chosen per domain: "ACME challenges" above) and
   `imported` (PEM chain leaf-first + key; wildcards allowed). Every new
   version is validated before activation (`parseMaterial`: PEM
   certificates only, each signed by the next, key matches, DNS SANs,
@@ -1770,13 +1773,17 @@ events.
   local CA), `internal/publish/tls_test.go` (SNI choice, rotation, file
   reload, h2, HTTP/3, redirect, challenge), `roles/controller`
   `TestManagedCertificateEndToEnd` (real control stream + edge).
-- Not here: console UI, DNS-01/wildcard issuance, OCSP stapling,
-  lookup-role HTTPS (13b), certificates for zone edge host names.
+- Not here: console UI, OCSP stapling. DNS-01 is `internal/acmedns`; lookup
+  HTTPS is in "Zone routing and lookups".
+- Known limit: a server with both the edge and lookup roles hands requests for a
+  zone hostname to the lookup, including `/.well-known/acme-challenge/`, and the
+  lookup serves no challenges. HTTP-01 therefore cannot validate a zone
+  hostname; use DNS-01.
+
 ## Service revisions and staged rollout (`internal/publish`)
 
 Contract `api/v1/rollout.go` (goldens `service_draft.json`,
 `service_rollout.json`, `service_drift.json`, `rollout_plan.json`). Code: `draft.go`,
-`service_rollout.json`, `service_drift.json`). Code: `draft.go`,
 `rollout.go`, `rollout_http.go`; control side `control.Service.ServiceAcks`,
 `Redeliver`, `Drifted`.
 
@@ -1931,8 +1938,9 @@ with detail `reason=setup_completed` (other reasons: `cluster_unnamed`,
 ## Zone routing and lookups (`internal/routing`)
 
 Zone routes (`/api/v1/zones`, cluster.read/edit, If-Match) bind one
-service in one site to a zone hostname answered by that site's lookup
-nodes. Writes check: service and sites exist, lookups have the lookup role,
+service to a zone hostname. A site zone belongs to one site and its lookups
+answer; a global zone (contract v44, below) has lookups in any site and covers
+every site. For site zones, writes check: service and sites exist, lookups have the lookup role,
 are in the site and not revoked/decommissioned, one route per (service,
 site), (hostname, service path prefix) unique. Audit `zone.created|updated|deleted`.
 
@@ -1965,17 +1973,19 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   → 404. Candidates = route edges with state serving, fresh status saying
   serving, fresh index listing the path, host ≠ any zone hostname. Local
   site first; the fallback site only when no local candidate; never a
-  third site. Strategies: least utilization (bytes/s ÷ capacity), least
+  third site (site zones; global zones rank all their sites by distance, see
+  "Global zones and nearest-site routing"). Strategies: least utilization (bytes/s ÷ capacity), least
   connections (reported in_flight + redirects issued since that report),
-  smooth weighted round robin (weight = capacity MiB/s), consistent hash
+  smooth weighted round robin (weight = capacity MiB/s), consistent hash.
+  Answer: `307` to the edge URL with
   `Cache-Control: no-store`. No candidate: 503 when any index (even
   expired) lists the file, no index is fresh yet, or a live
   edge — state serving, fresh status serving the service — has an
   unknown/expired index (it may hold the file); else 404. Edges with
   expired health or not serving do not hold back a 404.
-- Bounds: a lookup in a controller outage keeps its snapshot and edge
-  views up to the policy TTL. Route configuration UI: console Delivery
-  section below.
+- Colocated roles (`routing.Colocated`): on a server that also runs the edge
+  role, the edge's HTTP and HTTPS listeners hand requests for the lookup's
+  zone hostnames to the lookup, so 80 and 443 serve both.
 - HTTPS: `lookup.tls_listen` (+ optional `lookup.certificates`
   local PEM files, absolute paths, reloaded on change; `lookup.listen`
   becomes optional when tls_listen is set) runs `lookup.https`
@@ -1992,8 +2002,7 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
   files are needed. Host ≠ SNI → 421. Route tests still probe
   `lookup_http` only; no `lookup_https` heartbeat listener kind yet.
 - Bounds: a lookup in a controller outage keeps its snapshot and edge
-  views up to the policy TTL. Lookups listen on plain HTTP only (no TLS
-  listener yet). Route configuration UI: console Delivery section.
+  views up to the policy TTL. Route configuration UI: console Zones.
 - Probe pool: probes and index syncs share a worker pool sized
   `probeWorkers(edges + indexes)` = items/4 within [8, 256], resized each
   step, so a lookup covering 500 edges keeps every health fresh at up to
@@ -3723,6 +3732,15 @@ v1.ErrNotFound)`, `v1.CodeOf(err)`.
 | `internal/setup` | first-install wizard |
 | `internal/mcp*` | MCP server, remote transport, guide, fleet and delivery tools |
 | `internal/e2e` (end-to-end tests driving real `eridian` processes; `docs/milestone-18.md`) | install-to-delivery and MCP checks |
+| `internal/reach` | who dials whom: controller-dialed control connections, addresses, peer links |
+| `internal/listenctl`, `internal/listenslot` | controller listen addresses with trial and revert; listeners that can move |
+| `internal/nodesettings`, `internal/nodeactions` | server side of node settings and automation actions |
+| `internal/transport` | cluster-wide peer transport settings |
+| `internal/linkpolicy` | per-link replication policies |
+| `internal/secrets`, `internal/origincreds` | stored credentials; object-storage keys for proxy origins |
+| `internal/acmedns`, `internal/dnsrecords` | DNS providers and DNS-01 records; managed zone address records |
+| `internal/geoip` | IP geolocation database for global zones |
+| `internal/hoststat`, `internal/logx`, `internal/winsvc` | host CPU and memory, process logger, Windows service |
 
 Role wiring lives in `internal/roles/<role>`; each feature adds its services there.
 The controller never serves published content; content moves edge↔client and

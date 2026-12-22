@@ -52,6 +52,7 @@ sources: internal/mcpfleet/invitations.go, internal/mcpfleet/fleet_action.go, in
      `www.example.com` and `*.edge.example.com`.
    - Wait until `eridian_certificates` says `active`.
 
+7. **Draft the service.** `eridian_delivery_draft_save` with `name`, `domains`,
    No DNS provider? Import a certificate with `eridian_certificate_change`, or
    ask the user to do it in the console.
    `path_prefix: "/"`, `listeners: ["http", "https"]`, `share_id`, `site_ids`,

@@ -27,6 +27,7 @@ document use their default. Server keys are resolved per server (server → grou
 each key that was not imported before, as a revision by `system:import`. After
 that the stored value wins, and `eridian_settings_get` marks the file value as
 shadowed. File values are never deleted, so a downgrade still finds them.
+
 **Workflow (console Settings):** edit a section → validate → review the
 diff → save (If-Match on the current revision; a concurrent change is
 reported) → watch per-server delivery (applied, pending, offline, failed).

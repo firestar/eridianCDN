@@ -13,6 +13,7 @@ whether the token was used, expired or revoked; `eridian_reach_enrollments` show
 dial errors for servers the controller dials.
 
 Messages from `eridian enroll` and the server:
+
 - `eridian enroll: an invitation token is required (--token, --token-file or
   $ERIDIAN_ENROLL_TOKEN)` — pass the token by environment or file. Tokens
   are trimmed of whitespace.

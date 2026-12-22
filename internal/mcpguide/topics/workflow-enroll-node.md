@@ -15,6 +15,7 @@ and then releases it. `eridian_invitations` lists invitations.
 This is for a server on the controller's network. For a server elsewhere, which
 the controller dials, see `reachability`; for new cloud servers,
 `cloud-provisioning`.
+
 1. **Node configuration.** Install the package with node roles and the
    controller's node listener URL, without starting:
 

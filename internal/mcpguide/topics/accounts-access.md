@@ -16,6 +16,7 @@ and MFA are managed only in the console.
 `eridian_customer_create`, `eridian_customer_update` and
 `eridian_customer_delete` to change, `eridian_customer_suspension` to stop or
 resume every service of one customer.
+
 **Roles:** `owner` (everything, including setup), `operator` (cluster,
 customers, services, audit; no team management), `viewer` (read only).
 
