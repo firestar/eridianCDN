@@ -1,5 +1,20 @@
 // Eridian playground: seven simulated experiments. Sample data only; nothing
 // is requested from a server.
+// The drawings are built from the shared parts in assets/world.js (see
+// site/README.md, "Design system"). Each one is redrawn from its experiment's
+// state and says the same thing in its text alternative; the experiment's own
+// logic does not depend on it. Wide screens get a wider drawing.
+var EridianPlay=(function(){
+var W=window.EridianWorld,mq=window.matchMedia?window.matchMedia('(max-width:720px)'):null,fns=[];
+function again(){fns.forEach(function(f){f()})}
+if(mq){if(mq.addEventListener)mq.addEventListener('change',again);else if(mq.addListener)mq.addListener(again)}
+return{W:W,
+wide:function(){return !(mq&&mq.matches)},
+onresize:function(f){fns.push(f)},
+set:function(svg,w,h,html,label){svg.setAttribute('viewBox','0 0 '+w+' '+h);svg.innerHTML=html;svg.setAttribute('aria-label',label)},
+at:function(x,y,inner,flip,s){return '<g transform="translate('+x+' '+y+')'+(s?' scale('+s+')':'')+'">'+(flip?'<g transform="scale(-1 1)">'+inner+'</g>':inner)+'</g>'},
+lane:function(cls,x1,y1,x2,y2){return '<path class="'+cls+'" d="M'+x1+' '+y1+'L'+x2+' '+y2+'"/>'}};
+})();
 // ---- routes ----
 (function(){
 var root=document.getElementById('pg-routes');if(!root)return;
@@ -105,12 +120,25 @@ else if(step<n)t='Request '+step+' of '+n+', '+FILES[runs[0][step-1].file]+': '+
 else t='Same '+n+' requests, four different splits. Busiest edge: '+STRATS.map(function(s,si){var b=busiest(si);return s.n.toLowerCase()+' '+b.e.code+' '+b.n+' of '+n}).join('; ')+'.';
 $('pgr-status').textContent=t}
 
+// Drawing: the lookup and the four edge islands, for the strategy chosen
+// under "Why this edge?". The flag marks the edge that got the latest request.
+function drawScene(){
+var P=EridianPlay,W=P.W,svg=$('pgr-scene');if(!W||!svg)return;
+var si=+$('pgr-focus').value,n=burst().length,t=tally(si),last=step?runs[si][step-1].pick:'',wide=P.wide();
+var w=wide?520:380,h=244,lx=w/2,ly=54,gap=wide?124:92,x0=lx-gap*1.5,s=W.waves(8,16,w-30,h-40,wide?9:6,5),top='',said=[];
+EDGES.forEach(function(e,i){var x=x0+i*gap,y=i%2?180:170,on=!off[e.id];
+s+=P.lane(!on?'w-route-off':e.id===last?'w-route':'w-lane',lx,ly+16,x,y-18);
+top+=W.server(x,y,{lit:on,flag:e.id===last,copy:true,look:i})+W.label(x,y+41,e.code,'',e.id===last?'w-on':on?'':'w-quiet','middle',on?t[e.id]+' sent':'draining');
+said.push(e.code+(on?' serving, '+t[e.id]+' sent':' draining'))});
+s+=W.island(lx,ly,30)+W.signpost(lx,ly+5)+W.label(lx+40,ly-4,'LOOKUP','','','start',(n-step)+' waiting')+top;
+P.set(svg,w,h,s,'The lookup and four edge islands under '+STRATS[si].n.toLowerCase()+'. '+said.join('; ')+'.'+(last?' The latest request went to '+code(last)+', which flies the flag.':' No request sent yet.'))}
+
 function draw(msg){
 var n=burst().length,done=step>=n;
 root.classList.toggle('pgr-still',still());
 $('pgr-next').setAttribute('aria-disabled',done?'true':'false');
 $('pgr-all').setAttribute('aria-disabled',done?'true':'false');
-drawEdges();drawRows();drawWhy();drawStatus(msg)}
+drawEdges();drawRows();drawWhy();drawStatus(msg);drawScene()}
 
 function stop(){if(timer){clearInterval(timer);timer=null}}
 function toggle(e){
@@ -126,7 +154,8 @@ step++;draw();
 timer=setInterval(function(){if(step>=n||root.offsetParent===null){stop();return}step++;draw();if(step>=n)stop()},380)});
 $('pgr-reset').addEventListener('click',function(){stop();step=0;off={};$('pgr-burst').value='mixed';$('pgr-focus').value='0';compute();draw()});
 $('pgr-burst').addEventListener('change',function(){stop();step=0;compute();draw()});
-$('pgr-focus').addEventListener('change',function(){drawRows();drawWhy()});
+$('pgr-focus').addEventListener('change',function(){drawRows();drawWhy();drawScene()});
+EridianPlay.onresize(drawScene);
 compute();draw();
 })();
 
@@ -170,6 +199,15 @@ var box=pgoQ('#pgo-result');
 box.innerHTML=html;
 box.classList.remove('pgo-pop');
 if(pop&&!pgoStill()){void box.offsetWidth;box.classList.add('pgo-pop');}
+// Drawing: lit windows are a site that is online, the flag is the site that
+// serves, and the route in use is the solid line.
+var P=EridianPlay,W=P.W,isles=pgoQ('#pgo-isles');
+if(W&&isles){
+if(!pgoQ('#pgo-sea').firstChild)pgoQ('#pgo-sea').innerHTML=W.waves(10,20,360,250,8,11);
+pgoQ('#pgo-base').innerHTML='<g'+(route==='none'?'':' class="w-hello"')+'>'+P.at(40,132,W.visitor())+'</g>'+W.island(140,122,30)+W.signpost(140,127);
+isles.innerHTML=W.server(318,56,{lit:pgoUp.sfo,flag:route==='sfo',copy:true,look:0})+W.server(318,176,{lit:pgoUp.lax,flag:route==='lax',copy:true,look:1})+W.server(208,252,{lit:true,dim:true,look:2});
+pgoQ('#pgo-scene').setAttribute('aria-label','A visitor on a raft reaches the lookup, which has a route to the SFO island, the primary site, and one to the LAX island, the one fallback site. SEA is a third island with no route. SFO is '+(pgoUp.sfo?(route==='sfo'?'online and serving':'online'):'down, its windows dark')+'; LAX is '+(pgoUp.lax?(route==='lax'?'online and serving':'online, standing by'):'down, its windows dark')+'. The lookup answers '+(route==='none'?'503':'307')+'.');
+}
 }
 function pgoRun(){
 var dot=pgoQ('#pgo-dot');
@@ -334,6 +372,23 @@ if(S.flash[id+'|'+p]&&!still())cls.push('pgconflict-new');
 var vec='osl:'+f.vec.osl+' lis:'+f.vec.lis;
 return '<li class="'+cls.join(' ')+'"><span class="pgconflict-name">'+p+'</span><span class="pgconflict-meta">'+(f.deleted?'<span>deleted</span>':'<strong>'+f.content+'</strong>')+(p!==MAIN?'<span class="pgconflict-tag">conflict copy</span>':'')+'<span>'+vec+'</span><span>'+clock(f.mtime)+'</span></span></li>';
 }
+// Drawing: the two server islands, a boat for each version the other server
+// has not seen yet, and a second paper where a conflict copy is kept.
+function scene(){
+var P=EridianPlay,W=P.W,svg=$('#pgconflict-scene');if(!W||!svg)return;
+var wide=P.wide(),w=wide?640:380,h=214,m=w/2,X={osl:66,lis:w-66},y=92,c=S.conflict,k=cmp(S.files.osl[MAIN].vec,S.files.lis[MAIN].vec);
+var word=c?'Open conflict':k!==0?'Not synced':'In sync',s=W.waves(8,14,w-30,h-50,wide?9:6,3),said=[];
+s+=P.lane(c?'w-route-off':k===0?'w-route':'w-lane',X.osl+40,y+10,X.lis-40,y+10);
+IDS.forEach(function(id,i){
+var fs=S.files[id],f=fs[MAIN],n=Object.keys(fs).filter(function(p){return p!==MAIN&&!fs[p].deleted}).length,val=f.deleted?'deleted':f.content;
+s+=W.server(X[id],y,{lit:true,copy:!f.deleted,look:i})+(n?W.file(X[id]+6,y+17,1):'')+W.label(X[id],y+38,NAME[id],id==='osl'?'Oslo':'Lisbon','','middle',val+(n?' + '+n+(n>1?' copies':' copy'):''));
+said.push(NAME[id]+' holds '+MAIN+' '+(f.deleted?'as deleted':'at '+val)+(n?' and '+n+' conflict '+(n>1?'copies':'copy'):''));
+if(k===2||k===(i?-1:1)){var bx=m+(i?1:-1)*(wide?104:44);s+='<g class="w-bob">'+P.at(bx,y+52,W.boat(),i===1,wide?1.1:.85)+'</g>'+W.label(bx,y+(wide?84:78),val,'','w-quiet')}});
+// An open conflict: the two versions have met at the buoy and both are kept.
+if(c)IDS.forEach(function(id,i){var bx=m+(i?1:-1)*(wide?44:32),val=id===c.winner?c.win:c.lose;s+=P.at(bx,y+52,W.boat(),i===1,wide?1.1:.85)+W.label(bx,y+(wide?84:78),val,'',id===c.winner?'':'w-quiet')});
+s+=W.buoy(m,y+56)+W.label(m,y+104,word,'',!c&&k===0?'w-on':'');
+P.set(svg,w,h,s,said.join('; ')+'. '+word+(c?': the two versions met at the buoy; '+c.win+' won and '+c.lose+' is kept as a conflict copy.':k===2?': each island has a boat with a version the other has not seen.':k!==0?': one boat carries the newer version across.':'.'))}
+EridianPlay.onresize(scene);
 function render(){
 IDS.forEach(function(id){
 var fs=S.files[id],h=row(id,MAIN,fs[MAIN]);
@@ -359,6 +414,7 @@ var step=c?3:S.resolved?4:wait?2:1;
 li.className=i+1===step?'pgconflict-on':i+1<step?'pgconflict-done':'';
 if(i+1===step)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current');
 });
+scene();
 }
 function reset(){
 init();
@@ -394,6 +450,24 @@ say('ready','READY',intro)
 render()
 }
 function say(kind,label,msg){badge.dataset.k=kind;badge.textContent=label;text.textContent=msg}
+// Drawing: the viewer's raft, the edge island with one crate per cached file
+// (a faded crate is a purged copy) and the origin island.
+function scene(){
+const P=EridianPlay,W=P.W,svg=$('scene');if(!W||!svg)return
+const share=mode.value==='share',wide=P.wide(),w=wide?640:400,h=wide?140:132,y=wide?84:80,xe=w/2,xo=w*.86
+let s=W.waves(8,14,w-30,h-40,wide?9:6,9),n=0,bad=0
+s+=P.lane('w-lane',w*.14+22,y+14,xe-58,y+8)+P.lane(share?'w-route-off':'w-lane',xe+58,y+8,xo-38,y+6)
+s+=P.at(w*.14,y+14,W.visitor())+W.server(xo,y,{lit:true,dim:share,copy:true,look:1})
+s+=W.island(xe,y,54)+W.tree(xe-36,y+4,.75)+W.house(xe-14,y-6,{lit:true,flag:true})
+paths.forEach((p,i)=>{
+const e=cache[p],at=W.P(xe,y+2,20+i*13,-10)
+if(share)s+=W.file(at[0],at[1]+4,1)
+else if(e&&e.bad){bad++;s+='<g opacity=".45">'+W.crate(at[0],at[1])+'</g>'}
+else if(e){n++;s+=W.crate(at[0],at[1],0,true)}
+})
+P.set(svg,w,h,s,share?'A viewer on a raft and the edge island, which holds the three files in its share folder. The origin island is not in the path.':'A viewer on a raft, the edge island and the origin island. The edge holds '+n+' cached '+(n===1?'copy':'copies')+(bad?' and '+bad+' purged':'')+' of 3 files.')
+}
+EridianPlay.onresize(scene)
 function render(bump){
 const share=mode.value==='share'
 board.classList.toggle('pgc-off',share)
@@ -417,6 +491,7 @@ el.textContent=n[k]
 el.classList.remove('pgc-bump')
 if(bump&&bump.includes(k)&&!still()){void el.offsetWidth;el.classList.add('pgc-bump')}
 })
+scene()
 }
 function flush(){
 timers.forEach(clearTimeout);timers=[]
@@ -566,6 +641,33 @@ if(waiting)return [head+' complete','Every released edge is accounted for; waiti
 if(baking)return [head+' complete','Baking. The next stage releases by itself after the bake time (shortened here). '+edges(rest)+' still serve r7.']
 return [head+' released',out+' of 12 edges get r8; each must acknowledge it. '+(rest?'The other '+rest+' keep serving r7.':'No edge is held back.')]
 }
+// Drawing: one island per stage with a house per edge. A flag and a paper
+// mark a house with the new spec; an amber mark is an edge that rejected it.
+function scene(){
+const P=EridianPlay,W=P.W,svg=$('#pgrollout-scene');if(!W||!svg||!nodes.length)return
+const wide=P.wide(),w=wide?640:380,h=216,d=28,now=phase==='rolled_back'?9:8
+const groups=sizes().map((c,i)=>{const list=nodes.filter(n=>n.stage===i),k=list.length,cols=k<3?k:k<5?2:k<10?3:4,rows=Math.ceil(k/cols);return {list,cols,rows,rx:((cols-1)+(rows-1))*d/2*.866+22}})
+const gap=wide?72:40,total=groups.reduce((a,g)=>a+2*g.rx,0)+gap*(groups.length-1),said=[]
+let x=(w-total)/2,s=W.waves(8,14,w-30,h-50,wide?9:6,13)
+groups.forEach((g,i)=>{
+const cx=x+g.rx,cy=84+(i%2)*6
+x+=2*g.rx+gap
+s+=W.island(cx,cy,g.rx)
+const spots=g.list.map((n,j)=>{const at=W.P(cx,cy-1,(j%g.cols-(g.cols-1)/2)*d,(Math.floor(j/g.cols)-(g.rows-1)/2)*d);return {n,x:at[0],y:at[1]}})
+spots.slice().sort((a,b)=>a.y-b.y).forEach(q=>{
+s+=P.at(W.n(q.x),W.n(q.y),W.house(0,0,{lit:true,flag:q.n.rev===8}),false,.6)
+if(q.n.status==='failed')s+='<circle cx="'+W.n(q.x+3)+'" cy="'+W.n(q.y-33)+'" r="6" fill="'+W.C.lit+'" stroke="'+W.C.ink+'" stroke-width=".8"/><path d="M'+W.n(q.x+3)+' '+W.n(q.y-36.2)+'v3.800m0 2.200v.200" stroke="'+W.C.ink+'" stroke-width="1.500" stroke-linecap="round"/>'
+else if(q.n.rev===8)s+=W.file(q.x+12,q.y+6,.7)
+})
+if(i===0&&groups.length>1)s+=W.bird(spots[0].x-1,spots[0].y-26)
+const on=g.list.filter(n=>n.rev===now).length,bad=g.list.filter(n=>n.status==='failed').length,first=name(g.list[0].p),last=name(g.list[g.list.length-1].p)
+const state=on+' of '+g.list.length+' on r'+now
+s+=W.label(cx,cy+g.rx/2+26,'Stage '+(i+1),first===last?first:first+' to '+last,bad?'':on===g.list.length?'w-on':'','middle',bad?bad+' failed':state)
+said.push('stage '+(i+1)+', '+edges(g.list.length)+': '+state+(bad?', '+bad+' failed':''))
+})
+P.set(svg,w,h,s,'One island per stage, one house per edge; a flag and a paper mark a house with the new spec'+(groups.length>1?', and the canary sits on the first stage':'')+'. '+said.join('; ')+'.')
+}
+EridianPlay.onresize(scene)
 function render(){
 const DOTS=String.fromCharCode(8230)
 nodes.forEach(n=>{
@@ -590,6 +692,7 @@ status.innerHTML='<b></b><span></span>'
 status.children[0].textContent=title
 status.children[1].textContent=text
 }
+scene()
 }
 go.onclick=()=>{if(go.getAttribute('aria-disabled')!=='true')advance()}
 back.onclick=()=>{if(back.getAttribute('aria-disabled')!=='true')rollback()}
@@ -642,15 +745,15 @@ m.n.forEach((n,i)=>{
 const x0=(i%cols)*cellW,y0=Math.floor(i/cols)*cellH
 box(x0+2,y0+2,cellW-4,cellH-4,8)
 ctx.fillStyle='#fff';ctx.fill()
-ctx.lineWidth=m.short[i]?2:1;ctx.strokeStyle=m.short[i]?'#ff6026':'#c9d4ea';ctx.stroke()
-ctx.font='bold 11px '+MONO;ctx.textAlign='left';ctx.fillStyle='#112948'
-ctx.fillText(NAMES[i],x0+pad+1,y0+15)
-ctx.font='10px '+MONO;ctx.textAlign='right';ctx.fillStyle=m.short[i]?'#b3360a':'#41526a'
+ctx.lineWidth=m.short[i]?2:1;ctx.strokeStyle=m.short[i]?'#b3261e':'#bfcbd2';ctx.stroke()
+ctx.font='bold 11px '+MONO;ctx.textAlign='left';ctx.fillStyle='#0b1b26'
+ctx.fillText(NAMES[i]+(m.short[i]?' !':''),x0+pad+1,y0+15)
+ctx.font='10px '+MONO;ctx.textAlign='right';ctx.fillStyle=m.short[i]?'#b3261e':'#51626d'
 ctx.fillText(n+String.fromCharCode(215)+pct(m.frac[i]),x0+cellW-pad-1,y0+15)
 const f=fr[i],hgt=f>=.999?d:Math.max(1.5,d*f)
-ctx.fillStyle='#ffd2bf'
+ctx.fillStyle='#d3dbe0'
 for(let j=0;j<n;j++)ctx.fillRect(x0+pad+(j%per)*s,y0+top+Math.floor(j/per)*s,d,d)
-ctx.fillStyle='#234deb'
+ctx.fillStyle='#0a7a55'
 for(let j=0;j<n;j++)ctx.fillRect(x0+pad+(j%per)*s,y0+top+Math.floor(j/per)*s+d-hgt,d,hgt)
 })
 }
@@ -779,6 +882,25 @@ return n+' went straight from v'+p.from+' to v'+p.held+'.'+(skipped.length?' '+s
 }
 return ''
 }
+// Drawing: Frankfurt with the lighthouse and the two receiving islands. An
+// island that is cut off has dark windows; a boat is a version on its way.
+function scene(){
+const P=EridianPlay,W=P.W,svg=$('pgrc-scene');if(!W||!svg)return
+const wide=P.wide(),w=wide?640:380,h=206,m=w/2,fy=74,py=112,X={par:wide?70:48,lis:w-(wide?70:48)},said=['Frankfurt, with the lighthouse, holds v'+s.ver]
+let g=W.waves(8,14,w-30,h-50,wide?9:6,17),top=''
+for(const id of ['par','lis']){
+const p=s.peers[id],off=s.off===id,x=X[id],dir=id==='par'?-1:1,x1=m+dir*46,x2=x-dir*38,y1=fy+12,y2=py+2,live=!off&&p.phase==='fetch'
+g+=P.lane(off?'w-route-off':live?'w-route':'w-lane',x1,y1,x2,y2)
+if(off){const cx=(x1+x2)/2,cy=(y1+y2)/2;g+='<circle cx="'+cx+'" cy="'+cy+'" r="7" fill="#fff" stroke="'+W.C.ink+'" stroke-width=".8"/><path d="M'+(cx-3)+' '+(cy-3)+'l6 6m0-6l-6 6" stroke="'+W.C.ink+'" stroke-width="1.400" stroke-linecap="round"/>'}
+if(live){const t=.15+.7*p.staged/N;top+='<g class="w-bob">'+P.at(W.n(x1+(x2-x1)*t),W.n(y1+(y2-y1)*t+16),W.boat(),dir<0,wide?.9:.7)+'</g>'}
+const state=off?'offline, v'+p.held:live?'fetching v'+p.target:p.phase==='read'?'reading':p.held<s.ver?'behind, v'+p.held:'in sync, v'+p.held
+g+=W.server(x,py,{lit:!off,copy:true,look:id==='par'?0:1})+W.label(x,py+38,id.toUpperCase(),names[id],off?'w-quiet':p.held>=s.ver?'w-on':'','middle',state)
+said.push(names[id]+' is '+state)
+}
+g+=W.island(m,fy,42)+W.house(m-12,fy-5,{lit:true,flag:true})+W.lighthouse(m+22,fy+3)+W.file(m+2,fy+16,1)+W.label(m,fy+46,'FRA','Frankfurt','w-on','middle','source, v'+s.ver)+top
+P.set(svg,w,h,g,said.join('; ')+'.')
+}
+EridianPlay.onresize(scene)
 function render(){
 const behindOff=s.off&&s.peers[s.off].held<s.ver
 const now=s.was?3:!s.off?0:behindOff?2:1
@@ -813,6 +935,7 @@ edit.disabled=s.ver>=MAX
 edit.textContent=s.ver>=MAX?'Edit limit reached':'Edit file in Frankfurt'
 status.textContent=text()
 tally.textContent='Chunks received'+DOT+'Paris '+s.peers.par.sent+DOT+'Lisbon '+s.peers.lis.sent+' ('+N+' per version)'
+scene()
 }
 pick.onchange=()=>{if(!s.off){s.was=null;if(s.msg==='caught'||s.msg==='same')s.msg='start'}render()}
 toggle.onclick=()=>{
@@ -890,7 +1013,9 @@ window.scrollTo(0,0)
 // Reduced motion is shared with the homepage through the same stored state.
 const stored=load().still
 motion.checked=typeof stored==='boolean'?stored:media.matches
-const still=()=>document.body.classList.toggle('pg-still',motion.checked)
+// "pg-still" is what the experiments read; "still" stops the shared drawing
+// animations of ui.css.
+const still=()=>{document.body.classList.toggle('still',motion.checked);return document.body.classList.toggle('pg-still',motion.checked)}
 motion.onchange=()=>{save({still:motion.checked});still()}
 media.addEventListener('change',()=>{motion.checked=media.matches;still()})
 still()
@@ -898,4 +1023,10 @@ still()
 document.querySelectorAll('[data-home]').forEach(a=>a.addEventListener('click',()=>save({back:true})))
 window.addEventListener('hashchange',()=>show(true))
 show(false)
+// The keys under the drawings are made of the same parts as the drawings.
+const W=EridianPlay.W
+if(W){
+const house='-27 -50 62 66',parts={lit:[house,()=>W.house(0,0,{lit:true})],dark:[house,()=>W.house(0,0,{lit:false})],flag:[house,()=>W.house(0,0,{lit:true,flag:true})],file:['-10 -17 21 21',()=>W.file(0,0,1)],boat:['-20 -31 42 43',()=>W.boat()],crate:['-12 -17 24 26',()=>W.crate(0,0,0,true)],old:['-12 -17 24 26',()=>'<g opacity=".45">'+W.crate(0,0)+'</g>']}
+document.querySelectorAll('svg[data-key]').forEach(v=>{const k=parts[v.getAttribute('data-key')];if(k){v.setAttribute('viewBox',k[0]);v.innerHTML=k[1]()}})
+}
 })()

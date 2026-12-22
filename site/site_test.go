@@ -210,3 +210,64 @@ func TestHomePlaygroundStrip(t *testing.T) {
 		t.Errorf("index.html mentions version %s; only download/ and guide/index.html are updated at release", m)
 	}
 }
+
+// TestPlaygroundDesignSystem: the playground is built on the shared stylesheet
+// and drawing parts, keeps every control of its seven experiments under the
+// ID the script (and the homepage's links) use, and each drawing has a text
+// alternative.
+func TestPlaygroundDesignSystem(t *testing.T) {
+	page := read(t, filepath.Join("playground", "index.html"))
+	js := read(t, filepath.Join("assets", "playground.js"))
+	for _, want := range []string{
+		`<link rel="stylesheet" href="../assets/ui.css">`,
+		`<header class="top">`, `<footer class="foot">`, `aria-current="page">Playground</a>`,
+		`id="pg-select"`, `id="pg-count"`, `id="pg-heading"`, `id="pg-next"`, `id="pg-motion"`,
+		`id="pgr-burst"`, `id="pgr-focus"`, `id="pgr-next"`, `id="pgr-all"`, `id="pgr-reset"`, `id="pgr-edges"`, `id="pgr-status"`,
+		`data-pgo-switch="sfo"`, `data-pgo-switch="lax"`, `data-pgo-act="send"`, `data-pgo-act="reset"`, `id="pgo-result"`,
+		`id="pgconflict-val-osl"`, `id="pgconflict-val-lis"`, `id="pgconflict-save-osl"`, `id="pgconflict-save-lis"`, `id="pgconflict-sync"`,
+		`id="pgconflict-res"`, `id="pgconflict-resolve"`, `id="pgconflict-ver"`, `id="pgconflict-restore"`, `id="pgconflict-reset"`, `id="pgconflict-status"`,
+		`id="pgc-mode"`, `id="pgc-path"`, `id="pgc-scope"`, `id="pgc-send"`, `id="pgc-edit"`, `id="pgc-purge"`, `id="pgc-reset"`, `id="pgc-text"`,
+		`id="pgrollout-plan"`, `id="pgrollout-mode"`, `id="pgrollout-fault"`, `id="pgrollout-max"`, `id="pgrollout-go"`, `id="pgrollout-back"`, `id="pgrollout-reset"`, `id="pgrollout-status"`,
+		`id="pg-storage-fleet"`, `id="pg-storage-sites"`, `id="pg-storage-copies"`, `id="pg-storage-size"`, `id="pg-storage-reset"`, `id="pg-storage-canvas"`, `id="pg-storage-result"`,
+		`id="pgrc-pick"`, `id="pgrc-toggle"`, `id="pgrc-edit"`, `id="pgrc-reset"`, `id="pgrc-status"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("playground/index.html lacks %s", want)
+		}
+	}
+	if i, j := strings.Index(page, `src="../assets/world.js"`), strings.Index(page, `src="../assets/playground.js"`); i < 0 || j < i {
+		t.Error("playground/index.html must load ../assets/world.js before ../assets/playground.js")
+	}
+	for _, id := range []string{"routes", "outage", "conflict", "cache", "rollout", "storage", "reconnect"} {
+		if !strings.Contains(page, `id="pg-screen-`+id+`"`) || !strings.Contains(page, `<section id="pg-`+id+`"`) {
+			t.Errorf("playground/index.html: experiment %s is missing", id)
+		}
+		// The homepage and the experiment list link to #play/<id>.
+		if !strings.Contains(js, `"`+id+`"`) {
+			t.Errorf("playground.js does not route #play/%s", id)
+		}
+	}
+	if !strings.Contains(js, `'#play/'+id`) {
+		t.Error("playground.js no longer opens an experiment from the #play/<id> fragment")
+	}
+	drawings := regexp.MustCompile(`<(?:svg|canvas)[^>]*role="img"[^>]*>`).FindAllString(page, -1)
+	if len(drawings) != 7 {
+		t.Errorf("playground/index.html: %d drawings, want one per experiment", len(drawings))
+	}
+	for _, tag := range drawings {
+		if !strings.Contains(tag, "aria-label") {
+			t.Errorf("drawing without a text alternative: %s", tag)
+		}
+	}
+	for _, part := range []string{"server", "island", "house", "boat", "visitor", "crate", "signpost", "lighthouse", "bird", "buoy", "label"} {
+		if !strings.Contains(js, "W."+part+"(") {
+			t.Errorf("playground.js does not use the shared drawing part %s", part)
+		}
+	}
+	if regexp.MustCompile(`url\(["']?https?:|@import|@font-face`).MatchString(read(t, filepath.Join("assets", "playground.css"))) {
+		t.Error("playground.css must not load fonts or other files from elsewhere")
+	}
+	if m := regexp.MustCompile(`\b\d+\.\d+\.\d+\b`).FindString(page); m != "" {
+		t.Errorf("playground/index.html mentions version %s", m)
+	}
+}
