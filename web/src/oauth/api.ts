@@ -3,7 +3,7 @@
 
 import { api } from "../api/client";
 import type { Page, User } from "../api/types";
-import { SHARE_CONTENT_READ } from "../accounts/credentials";
+import { SECRET_WRITE, SHARE_CONTENT_READ } from "../accounts/credentials";
 
 export const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
 
@@ -126,14 +126,19 @@ export function approvedScopes(choices: OAuthScopeChoice[], checked: ReadonlySet
   return choices.filter((c) => c.held && checked.has(c.name)).map((c) => c.name);
 }
 
+/** Scopes never ticked for the user, with the hint shown when a client asks for one. */
+export const SENSITIVE_SCOPES: Readonly<Record<string, string>> = {
+  [SHARE_CONTENT_READ]: "tick it only if the client should read files",
+  [SECRET_WRITE]: "tick it only if the client should store secrets or change trust settings",
+};
+
 /**
  * Scopes ticked when the consent page opens: what the client asked for and
- * the account holds, except reading share file contents. Clients often ask
- * for every supported scope, and that one opens the data itself, so the
- * user ticks it on purpose.
+ * the account holds, except the sensitive ones. Clients often ask for every
+ * supported scope, so the user ticks these on purpose.
  */
 export function preselectedScopes(choices: OAuthScopeChoice[]): string[] {
-  return choices.filter((c) => c.requested && c.held && c.name !== SHARE_CONTENT_READ).map((c) => c.name);
+  return choices.filter((c) => c.requested && c.held && !(c.name in SENSITIVE_SCOPES)).map((c) => c.name);
 }
 
 export function revokeReasonText(r?: string): string {

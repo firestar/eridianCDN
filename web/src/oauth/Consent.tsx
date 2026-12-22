@@ -14,7 +14,7 @@ import { Loading } from "../components/States";
 import { useApi } from "../hooks";
 import { AuthScreen, InlineError, toApiError } from "../setup";
 import { SHARE_CONTENT_READ } from "../accounts/credentials";
-import { approvedScopes, checkAuthorization, decideAuthorization, preselectedScopes, requestFromQuery } from "./api";
+import { SENSITIVE_SCOPES, approvedScopes, checkAuthorization, decideAuthorization, preselectedScopes, requestFromQuery } from "./api";
 interface McpStatus {
   enabled: boolean;
   dynamic_registration: boolean;
@@ -206,7 +206,7 @@ export function Consent({ session, search }: { session: Session; search: string 
               {permissionLabel(s.name)} <code className="muted small">{s.name}</code>
               {!s.held ? <span className="muted small"> — your role does not allow this</span> : null}
               {s.requested && s.held ? (
-                <span className="muted small"> — requested{s.name === SHARE_CONTENT_READ ? "; tick it only if the client should read files" : ""}</span>
+                <span className="muted small"> — requested{SENSITIVE_SCOPES[s.name] ? `; ${SENSITIVE_SCOPES[s.name]}` : ""}</span>
               ) : null}
             </span>
           </label>
