@@ -158,7 +158,12 @@ func startReachNodeWith(t *testing.T, dir, listen, caPin, controllerURL string, 
 	var wg sync.WaitGroup
 	for _, run := range runs {
 		wg.Add(1)
-		go func() { defer wg.Done(); _ = run(ctx) }()
+		go func() {
+			defer wg.Done()
+			if err := run(ctx); err != nil && ctx.Err() == nil {
+				t.Errorf("node service stopped early: %v", err)
+			}
+		}()
 	}
 	go func() { wg.Wait(); close(n.done) }()
 	<-n.ln.Started()

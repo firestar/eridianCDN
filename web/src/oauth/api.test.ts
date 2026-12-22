@@ -28,12 +28,13 @@ describe("consent request", () => {
     expect(approvedScopes(choices, new Set())).toEqual([]);
   });
 
-  it("ticks requested scopes the account holds, but never share file contents", () => {
+  it("ticks requested scopes the account holds, but never the sensitive ones", () => {
     const choices = [
       { name: "cluster.read", requested: true, held: true },
       { name: "cluster.edit", requested: true, held: false },
       { name: "service.read", requested: false, held: true },
       { name: "share_content.read", requested: true, held: true },
+      { name: "credentials.secret_write", requested: true, held: true },
     ];
     expect(preselectedScopes(choices)).toEqual(["cluster.read"]);
     // Ticked by hand, it is granted.

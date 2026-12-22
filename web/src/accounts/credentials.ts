@@ -33,6 +33,9 @@ export const DEFAULT_GRANTS = ["audit.read", "team.read", "cluster.read", "custo
 /** Reads the contents of share files; offered, never preselected, warned about. */
 export const SHARE_CONTENT_READ = "share_content.read";
 
+/** Stores and rotates secrets without the account password. */
+export const SECRET_WRITE = "credentials.secret_write";
+
 /** Shown in the credential form while share_content.read is selected, after "Share file contents: ". */
 export const SHARE_CONTENT_WARNING = "whoever holds this credential can read every file in every share.";
 
