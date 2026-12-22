@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Download Eridian 1.1.12 · Linux packages and Windows zip</title>
-<meta name="description" content="Download Eridian 1.1.12: .deb and .rpm packages, a Linux archive and the Windows zip. Install commands, checksums and signatures.">
+<title>Download Eridian 1.1.13 · Linux packages and Windows zip</title>
+<meta name="description" content="Download Eridian 1.1.13: .deb and .rpm packages, a Linux archive and the Windows zip. Install commands, checksums and signatures.">
 <link rel="canonical" href="https://eridian.cloud/download/">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/ui.css">
@@ -18,34 +18,34 @@
 <main id="main">
 
 <div class="wrap dl-hero">
-  <h1>Download Eridian <em>1.1.12</em></h1>
+  <h1>Download Eridian <em>1.1.13</em></h1>
   <div>
     <p class="lead">One program, <code>eridian</code>, is the command line, the control plane and every server role. Install it as the control plane on one Linux host, then as a node on each server that stores or serves files.</p>
     <p class="dl-cta"><a class="btn big" href="#packages">Choose your package &#8595;</a><a class="link" href="#verify">Verify a download</a></p>
   </div>
-  <div class="note" id="upgrade" role="note"><p><strong>1.1.12 upgrades 1.1.11 in place.</strong> Install the new package over the old one; controllers and nodes keep their data. 1.0.0 remains withdrawn: installs of 1.0.0 or earlier must be reinstalled.</p></div>
+  <div class="note" id="upgrade" role="note"><p><strong>1.1.13 upgrades 1.1.12 in place.</strong> Install the new package over the old one; controllers and nodes keep their data. 1.0.0 remains withdrawn: installs of 1.0.0 or earlier must be reinstalled.</p></div>
 </div>
 
 <!--
   Release data. One entry per file; replace each "TBD" with the value from
-  dist/download/1.1.12/files.json. size_bytes is a number, sha256 is 64 hex
+  dist/download/1.1.13/files.json. size_bytes is a number, sha256 is 64 hex
   characters. public_key is the content of eridian-release.pub and
   key_fingerprint is "sha256:<hex>" of the raw key.
 -->
 <script type="application/json" id="release-data">
 {
-  "version": "1.1.12",
-  "base": "https://eridian.cloud/download/1.1.12/",
+  "version": "1.1.13",
+  "base": "https://eridian.cloud/download/1.1.13/",
   "public_key": "ed25519:NSY6DVgr4pmOiekSYL4vdv8l403CR7nqDoIuQk/fy1A=",
   "key_fingerprint": "sha256:9a654a7dbd298702f2488bea4bdd8166a33282da6f9a29583ca8f954a9ee7be3",
   "files": [
-    {"file": "eridian_1.1.12_amd64.deb", "platform": "debian", "arch": "amd64", "size_bytes": 12290004, "sha256": "f5a3ed7e128c40fd8de9fc8c7cfc2f7902a88b83e86432bb1ac305c655448ddd"},
-    {"file": "eridian_1.1.12_arm64.deb", "platform": "debian", "arch": "arm64", "size_bytes": 11256846, "sha256": "81fc33009d748785e834ed0c47466d86a09efe1038b22f2b30004096cd54170b"},
-    {"file": "eridian-1.1.12-1.x86_64.rpm", "platform": "rpm", "arch": "x86_64", "size_bytes": 12294424, "sha256": "99323a5e7d19cf03c7d440c96252e7e3155c40791f0cb03ce865f47f00eb1c4f"},
-    {"file": "eridian-1.1.12-1.aarch64.rpm", "platform": "rpm", "arch": "aarch64", "size_bytes": 11261430, "sha256": "a36ddbb2bf959305e2650543b2ee9acdca6a94663f2bc2af46c3b57a76b2f6b0"},
-    {"file": "eridian-1.1.12-linux-amd64.tar.gz", "platform": "linux", "arch": "amd64", "size_bytes": 12288879, "sha256": "c743ce838735fc0f58de60f5d7b7e69b2f0bcf9c416b7bf71673dde64d09a018"},
-    {"file": "eridian-1.1.12-linux-arm64.tar.gz", "platform": "linux", "arch": "arm64", "size_bytes": 11255850, "sha256": "8ee5ed7eaddba3140bcf93b9bc76bf66bd80fd416e236226c55b03e2f2b5e6da"},
-    {"file": "eridian-1.1.12-windows-amd64.zip", "platform": "windows", "arch": "amd64", "size_bytes": 12561117, "sha256": "30f74dbf72eabc9000d41ed2a49fe032fa5d11dd6cb469f8b6f8b79111b187ad"}
+    {"file": "eridian_1.1.13_amd64.deb", "platform": "debian", "arch": "amd64", "size_bytes": 12448598, "sha256": "0df8bd0f20fb89d2c45e55e99fd25886aaee2ea17659b277d22e3100c336ac42"},
+    {"file": "eridian_1.1.13_arm64.deb", "platform": "debian", "arch": "arm64", "size_bytes": 11401372, "sha256": "f75bdd2cbd5872b67756bca87b8211f89d4303d51b4e3ba44fbd49d563edaf56"},
+    {"file": "eridian-1.1.13-1.x86_64.rpm", "platform": "rpm", "arch": "x86_64", "size_bytes": 12453049, "sha256": "dd62df4d9c44d841ada4a8b9ac13b59de311508185ac1515e8a5980c7bd3f9c9"},
+    {"file": "eridian-1.1.13-1.aarch64.rpm", "platform": "rpm", "arch": "aarch64", "size_bytes": 11405761, "sha256": "f3fe43056334f5bbfe3551ba063b8b1c2be9b841c7ebe004158f3b5debc1c94a"},
+    {"file": "eridian-1.1.13-linux-amd64.tar.gz", "platform": "linux", "arch": "amd64", "size_bytes": 12447511, "sha256": "ce665f8e5e53a46ad4b7d76b495e849ea5754d2191ff74ba305482a6ddf52ffa"},
+    {"file": "eridian-1.1.13-linux-arm64.tar.gz", "platform": "linux", "arch": "arm64", "size_bytes": 11400193, "sha256": "0726efa6461876aa01b1ae89458f179b8ac89ee5a5ca33b038be8fee0b59475b"},
+    {"file": "eridian-1.1.13-windows-amd64.zip", "platform": "windows", "arch": "amd64", "size_bytes": 12721536, "sha256": "26615722a87ddf7ca1a748fecfee7addca9dbdbf46b6e00fa0d8e87d0b830b92"}
   ]
 }
 </script>
@@ -82,8 +82,8 @@
     <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Processor</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
-        <tr data-file="eridian_1.1.12_amd64.deb"><td class="file" data-th="File"><a href="1.1.12/eridian_1.1.12_amd64.deb" download>eridian_1.1.12_amd64.deb</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian_1.1.12_amd64.deb.sig">.sig</a></td></tr>
-        <tr data-file="eridian_1.1.12_arm64.deb"><td class="file" data-th="File"><a href="1.1.12/eridian_1.1.12_arm64.deb" download>eridian_1.1.12_arm64.deb</a></td><td data-th="Processor" class="nowrap">ARM64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian_1.1.12_arm64.deb.sig">.sig</a></td></tr>
+        <tr data-file="eridian_1.1.13_amd64.deb"><td class="file" data-th="File"><a href="1.1.13/eridian_1.1.13_amd64.deb" download>eridian_1.1.13_amd64.deb</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian_1.1.13_amd64.deb.sig">.sig</a></td></tr>
+        <tr data-file="eridian_1.1.13_arm64.deb"><td class="file" data-th="File"><a href="1.1.13/eridian_1.1.13_arm64.deb" download>eridian_1.1.13_arm64.deb</a></td><td data-th="Processor" class="nowrap">ARM64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian_1.1.13_arm64.deb.sig">.sig</a></td></tr>
       </tbody>
     </table></div>
     <div class="paths">
@@ -92,9 +92,9 @@
         <p class="muted small">One Linux host. It runs the console and tells the nodes what to do. File contents never pass through it.</p>
         <ol>
           <li><p>Download the package.</p>
-            <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.12/<span data-arm64="eridian_1.1.12_arm64.deb">eridian_1.1.12_amd64.deb</span></code></pre></div></li>
+            <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.13/<span data-arm64="eridian_1.1.13_arm64.deb">eridian_1.1.13_amd64.deb</span></code></pre></div></li>
           <li><p>Install it with the controller role. The service starts when the install finishes.</p>
-            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=controller apt install ./<span data-arm64="eridian_1.1.12_arm64.deb">eridian_1.1.12_amd64.deb</span></code></pre></div></li>
+            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=controller apt install ./<span data-arm64="eridian_1.1.13_arm64.deb">eridian_1.1.13_amd64.deb</span></code></pre></div></li>
           <li><p>Print the address of the first-run setup page.</p>
             <div class="cmd"><pre><code>sudo eridian setup-url</code></pre></div></li>
           <li><p>Read the one-time owner token. The setup page asks for it.</p>
@@ -107,7 +107,7 @@
         <p class="muted small">Each server that stores or serves files. Create an invitation in the console first; it gives you the token.</p>
         <ol>
           <li><p>Install as an agent and point it at the control plane. The service stays stopped for now.</p>
-            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROLLER_URL=https://&lt;controller&gt;:7404 ERIDIAN_NO_START=1 apt-get install -y ./<span data-arm64="eridian_1.1.12_arm64.deb">eridian_1.1.12_amd64.deb</span></code></pre></div></li>
+            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROLLER_URL=https://&lt;controller&gt;:7404 ERIDIAN_NO_START=1 apt-get install -y ./<span data-arm64="eridian_1.1.13_arm64.deb">eridian_1.1.13_amd64.deb</span></code></pre></div></li>
           <li><p>Enroll with the invitation token, as the service user.</p>
             <div class="cmd"><pre><code>sudo -u eridian env ERIDIAN_ENROLL_TOKEN='&lt;invitation token&gt;' eridian enroll</code></pre></div></li>
           <li><p>Start the service. The node collects its certificate once you approve it in the console.</p>
@@ -127,8 +127,8 @@
     <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Processor</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
-        <tr data-file="eridian-1.1.12-1.x86_64.rpm"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-1.x86_64.rpm" download>eridian-1.1.12-1.x86_64.rpm</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-1.x86_64.rpm.sig">.sig</a></td></tr>
-        <tr data-file="eridian-1.1.12-1.aarch64.rpm"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-1.aarch64.rpm" download>eridian-1.1.12-1.aarch64.rpm</a></td><td data-th="Processor" class="nowrap">ARM64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-1.aarch64.rpm.sig">.sig</a></td></tr>
+        <tr data-file="eridian-1.1.13-1.x86_64.rpm"><td class="file" data-th="File"><a href="1.1.13/eridian-1.1.13-1.x86_64.rpm" download>eridian-1.1.13-1.x86_64.rpm</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian-1.1.13-1.x86_64.rpm.sig">.sig</a></td></tr>
+        <tr data-file="eridian-1.1.13-1.aarch64.rpm"><td class="file" data-th="File"><a href="1.1.13/eridian-1.1.13-1.aarch64.rpm" download>eridian-1.1.13-1.aarch64.rpm</a></td><td data-th="Processor" class="nowrap">ARM64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian-1.1.13-1.aarch64.rpm.sig">.sig</a></td></tr>
       </tbody>
     </table></div>
     <div class="paths">
@@ -137,9 +137,9 @@
         <p class="muted small">One Linux host. It runs the console and tells the nodes what to do. File contents never pass through it.</p>
         <ol>
           <li><p>Download the package.</p>
-            <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.12/<span data-arm64="eridian-1.1.12-1.aarch64.rpm">eridian-1.1.12-1.x86_64.rpm</span></code></pre></div></li>
+            <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.13/<span data-arm64="eridian-1.1.13-1.aarch64.rpm">eridian-1.1.13-1.x86_64.rpm</span></code></pre></div></li>
           <li><p>Install it with the controller role. The service starts when the install finishes.</p>
-            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=controller dnf install ./<span data-arm64="eridian-1.1.12-1.aarch64.rpm">eridian-1.1.12-1.x86_64.rpm</span></code></pre></div></li>
+            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=controller dnf install ./<span data-arm64="eridian-1.1.13-1.aarch64.rpm">eridian-1.1.13-1.x86_64.rpm</span></code></pre></div></li>
           <li><p>Print the address of the first-run setup page.</p>
             <div class="cmd"><pre><code>sudo eridian setup-url</code></pre></div></li>
           <li><p>Read the one-time owner token. The setup page asks for it.</p>
@@ -152,7 +152,7 @@
         <p class="muted small">Each server that stores or serves files. Create an invitation in the console first; it gives you the token.</p>
         <ol>
           <li><p>Install as an agent and point it at the control plane. The service stays stopped for now.</p>
-            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROLLER_URL=https://&lt;controller&gt;:7404 ERIDIAN_NO_START=1 dnf install -y ./<span data-arm64="eridian-1.1.12-1.aarch64.rpm">eridian-1.1.12-1.x86_64.rpm</span></code></pre></div></li>
+            <div class="cmd"><pre><code>sudo ERIDIAN_ROLES=agent ERIDIAN_CONTROLLER_URL=https://&lt;controller&gt;:7404 ERIDIAN_NO_START=1 dnf install -y ./<span data-arm64="eridian-1.1.13-1.aarch64.rpm">eridian-1.1.13-1.x86_64.rpm</span></code></pre></div></li>
           <li><p>Enroll with the invitation token, as the service user.</p>
             <div class="cmd"><pre><code>sudo -u eridian env ERIDIAN_ENROLL_TOKEN='&lt;invitation token&gt;' eridian enroll</code></pre></div></li>
           <li><p>Start the service. The node collects its certificate once you approve it in the console.</p>
@@ -172,8 +172,8 @@
     <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Processor</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
-        <tr data-file="eridian-1.1.12-linux-amd64.tar.gz"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-linux-amd64.tar.gz" download>eridian-1.1.12-linux-amd64.tar.gz</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-linux-amd64.tar.gz.sig">.sig</a></td></tr>
-        <tr data-file="eridian-1.1.12-linux-arm64.tar.gz"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-linux-arm64.tar.gz" download>eridian-1.1.12-linux-arm64.tar.gz</a></td><td data-th="Processor" class="nowrap">ARM64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-linux-arm64.tar.gz.sig">.sig</a></td></tr>
+        <tr data-file="eridian-1.1.13-linux-amd64.tar.gz"><td class="file" data-th="File"><a href="1.1.13/eridian-1.1.13-linux-amd64.tar.gz" download>eridian-1.1.13-linux-amd64.tar.gz</a></td><td data-th="Processor" class="nowrap">x86-64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian-1.1.13-linux-amd64.tar.gz.sig">.sig</a></td></tr>
+        <tr data-file="eridian-1.1.13-linux-arm64.tar.gz"><td class="file" data-th="File"><a href="1.1.13/eridian-1.1.13-linux-arm64.tar.gz" download>eridian-1.1.13-linux-arm64.tar.gz</a></td><td data-th="Processor" class="nowrap">ARM64</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian-1.1.13-linux-arm64.tar.gz.sig">.sig</a></td></tr>
       </tbody>
     </table></div>
     <div class="paths">
@@ -182,10 +182,10 @@
         <p class="muted small">One Linux host. It runs the console and tells the nodes what to do. File contents never pass through it.</p>
         <ol>
           <li><p>Download and unpack the archive.</p>
-            <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.12/<span data-arm64="eridian-1.1.12-linux-arm64.tar.gz">eridian-1.1.12-linux-amd64.tar.gz</span>
-tar -xzf <span data-arm64="eridian-1.1.12-linux-arm64.tar.gz">eridian-1.1.12-linux-amd64.tar.gz</span></code></pre></div></li>
+            <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.13/<span data-arm64="eridian-1.1.13-linux-arm64.tar.gz">eridian-1.1.13-linux-amd64.tar.gz</span>
+tar -xzf <span data-arm64="eridian-1.1.13-linux-arm64.tar.gz">eridian-1.1.13-linux-amd64.tar.gz</span></code></pre></div></li>
           <li><p>Put the program on your path.</p>
-            <div class="cmd"><pre><code>sudo install -m 0755 <span data-arm64="eridian-1.1.12-linux-arm64">eridian-1.1.12-linux-amd64</span>/eridian /usr/local/bin/eridian</code></pre></div></li>
+            <div class="cmd"><pre><code>sudo install -m 0755 <span data-arm64="eridian-1.1.13-linux-arm64">eridian-1.1.13-linux-amd64</span>/eridian /usr/local/bin/eridian</code></pre></div></li>
           <li><p>Write a starter configuration for the controller role. Set <code>data_dir</code> in it to a directory you can write, then check the file.</p>
             <div class="cmd"><pre><code>eridian config example --role controller > eridian.json
 eridian config validate --config eridian.json</code></pre></div></li>
@@ -222,7 +222,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
     <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Contents</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
       <tbody>
-        <tr data-file="eridian-1.1.12-windows-amd64.zip"><td class="file" data-th="File"><a href="1.1.12/eridian-1.1.12-windows-amd64.zip" download>eridian-1.1.12-windows-amd64.zip</a></td><td data-th="Contents"><code>eridian.exe</code>: server node, Windows service and command line</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.12/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.12/eridian-1.1.12-windows-amd64.zip.sig">.sig</a></td></tr>
+        <tr data-file="eridian-1.1.13-windows-amd64.zip"><td class="file" data-th="File"><a href="1.1.13/eridian-1.1.13-windows-amd64.zip" download>eridian-1.1.13-windows-amd64.zip</a></td><td data-th="Contents"><code>eridian.exe</code>: server node, Windows service and command line</td><td data-th="Size" class="nowrap" data-size>—</td><td data-th="SHA-256" class="sha" data-sha>Listed in <a href="1.1.13/SHA256SUMS">SHA256SUMS</a></td><td data-th="Signature"><a href="1.1.13/eridian-1.1.13-windows-amd64.zip.sig">.sig</a></td></tr>
       </tbody>
     </table></div>
     <div class="paths">
@@ -231,7 +231,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
         <p class="muted small">In PowerShell as Administrator. Create an invitation in the console first; it gives you the token. The Windows MSI installer will return in a later release.</p>
         <ol>
           <li><p>Unpack the program into Program Files.</p>
-            <div class="cmd"><pre><code>Expand-Archive .\eridian-1.1.12-windows-amd64.zip -DestinationPath 'C:\Program Files\Eridian'</code></pre></div></li>
+            <div class="cmd"><pre><code>Expand-Archive .\eridian-1.1.13-windows-amd64.zip -DestinationPath 'C:\Program Files\Eridian'</code></pre></div></li>
           <li><p>Write the node configuration and point it at the control plane.</p>
             <div class="cmd"><pre><code>&amp; 'C:\Program Files\Eridian\eridian.exe' configure --roles agent --controller-url https://&lt;controller&gt;:7404</code></pre></div></li>
           <li><p>Enroll with the invitation token.</p>
@@ -246,7 +246,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
         <p class="muted small">The same <code>eridian.exe</code>, without the service.</p>
         <ol>
           <li><p>Unpack the archive.</p>
-            <div class="cmd"><pre><code>Expand-Archive .\eridian-1.1.12-windows-amd64.zip -DestinationPath .\eridian</code></pre></div></li>
+            <div class="cmd"><pre><code>Expand-Archive .\eridian-1.1.13-windows-amd64.zip -DestinationPath .\eridian</code></pre></div></li>
           <li><p>Check that it runs.</p>
             <div class="cmd"><pre><code>.\eridian\eridian.exe version</code></pre></div></li>
         </ol>
@@ -262,11 +262,11 @@ eridian config validate --config eridian.json</code></pre></div></li>
   <div class="two">
     <div>
       <h3>Checksums</h3>
-      <p><a href="1.1.12/SHA256SUMS">SHA256SUMS</a> lists the SHA-256 digest of every file in this release (<a href="1.1.12/SHA256SUMS.sig">signature</a>). Download it into the same directory as your files, then:</p>
-      <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.12/SHA256SUMS
+      <p><a href="1.1.13/SHA256SUMS">SHA256SUMS</a> lists the SHA-256 digest of every file in this release (<a href="1.1.13/SHA256SUMS.sig">signature</a>). Download it into the same directory as your files, then:</p>
+      <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.1.13/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
       <p class="small muted">Each file you downloaded must be reported as <code>OK</code>. On Windows, print the digest and compare it with the line in SHA256SUMS:</p>
-      <div class="cmd"><pre><code>(Get-FileHash .\eridian-1.1.12-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()</code></pre></div>
+      <div class="cmd"><pre><code>(Get-FileHash .\eridian-1.1.13-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()</code></pre></div>
     </div>
     <div>
       <h3>Signatures</h3>
@@ -280,11 +280,11 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
       </dl>
       <p>Run this in the directory holding your downloads. It prints <code>Signature Verified Successfully</code> when the signature matches:</p>
       <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/eridian-release.pem
-curl -fLO https://eridian.cloud/download/1.1.12/SHA256SUMS.ed25519.sig
+curl -fLO https://eridian.cloud/download/1.1.13/SHA256SUMS.ed25519.sig
 openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin \
   -in SHA256SUMS -sigfile SHA256SUMS.ed25519.sig
 sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
-      <p class="small muted">Check a single file the same way: <code>openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin -in eridian_1.1.12_amd64.deb -sigfile eridian_1.1.12_amd64.deb.ed25519.sig</code>. The <code>.sig</code> files in the tables use the <code>eridian.package/v1</code> format that Eridian checks itself when it installs packages on remote servers. The packages carry no GPG or Authenticode signature.</p>
+      <p class="small muted">Check a single file the same way: <code>openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin -in eridian_1.1.13_amd64.deb -sigfile eridian_1.1.13_amd64.deb.ed25519.sig</code>. The <code>.sig</code> files in the tables use the <code>eridian.package/v1</code> format that Eridian checks itself when it installs packages on remote servers. The packages carry no GPG or Authenticode signature.</p>
     </div>
   </div>
 </div>

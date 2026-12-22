@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	version = "1.1.12"
+	version = "1.1.13"
 	absBase = "https://eridian.cloud/download/" + version + "/"
 	relBase = version + "/"
 	pubKey  = "eridian-release.pub"
@@ -71,7 +71,7 @@ func hrefs(page string) []string {
 	return out
 }
 
-// TestDownloadLinks: every link to a released file points into the 1.1.12
+// TestDownloadLinks: every link to a released file points into the 1.1.13
 // release directory, and so does every download URL written in a command.
 func TestDownloadLinks(t *testing.T) {
 	page := read(t, "index.html")
@@ -161,7 +161,7 @@ func TestFilesSignedAndDigested(t *testing.T) {
 			t.Errorf("no link to %s", want)
 		}
 	}
-	for _, f := range []string{"eridian_1.1.12_amd64.deb", "eridian_1.1.12_arm64.deb", "eridian-1.1.12-windows-amd64.zip"} {
+	for _, f := range []string{"eridian_1.1.13_amd64.deb", "eridian_1.1.13_arm64.deb", "eridian-1.1.13-windows-amd64.zip"} {
 		if !inData[f] {
 			t.Errorf("release-data lacks %s", f)
 		}
@@ -174,7 +174,7 @@ func TestPageFacts(t *testing.T) {
 	page := read(t, "index.html")
 	for _, want := range []string{
 		`<link rel="canonical" href="https://eridian.cloud/download/">`,
-		`<title>Download Eridian 1.1.12`,
+		`<title>Download Eridian 1.1.13`,
 		`The controller is not packaged for Windows.`,
 		`href="../playground/index.html"`, `href="../guide/index.html"`, `href="../screens/index.html"`, `aria-current="page">Download</a>`,
 		`href="../guide/reference.html"`,
