@@ -281,6 +281,12 @@ curl -sS -H "Authorization: Bearer $ERIDIAN_TOKEN" -o report.pdf \
   is checked against its SHA-256 before the last bytes are sent, so a download
   that ends early is not a complete file.
 - The members need Eridian 1.1.13 or later.
+- The header `X-Eridian-Members-Not-Asked: N` means N servers could not be asked,
+  so one of them may hold a newer version. It is absent when all were asked.
+- Limits: 16 downloads at once, 6 per user, and 16 listings at once, 4 per user;
+  above that the answer is `resource_exhausted`. After the first 2 minutes a
+  download must average 8 KiB/s. A listing that has to combine servers asks at
+  most 64 of them and reports `partial: true` if there are more.
 - MCP: `eridian_share_file_list` and `eridian_share_file_read` (at most 1 MiB).
 
 ## 5. DNS and TLS
