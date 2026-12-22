@@ -57,13 +57,27 @@ func (s *Service) dns() DNS {
 	return s.opts.DNS
 }
 
-// servesHTTP reports whether a snapshot binds domain on the HTTP listener.
-func servesHTTP(domain string) func(*apiv1.ClusterSnapshot) bool {
+// answersHTTP reports whether a node with the snapshot answers domain's
+// HTTP-01 challenge: it binds domain on the HTTP listener, or runs edge
+// and lookup and answers domain as a zone hostname.
+func answersHTTP(domain string) func(*apiv1.ClusterSnapshot) bool {
 	return func(sn *apiv1.ClusterSnapshot) bool {
 		return slices.ContainsFunc(sn.Services, func(sv apiv1.NodeService) bool {
 			return slices.Contains(sv.Listeners, apiv1.ListenerHTTP) && slices.Contains(sv.Domains, domain)
-		})
+		}) || (slices.Contains(sn.Node.Roles, apiv1.RoleEdge) && routes(sn, domain))
 	}
+}
+
+// lookupOnly reports whether a node answers domain as a zone hostname but
+// has no edge role, so nothing on it answers HTTP-01 challenges.
+func lookupOnly(domain string) func(*apiv1.ClusterSnapshot) bool {
+	return func(sn *apiv1.ClusterSnapshot) bool {
+		return !slices.Contains(sn.Node.Roles, apiv1.RoleEdge) && routes(sn, domain)
+	}
+}
+
+func routes(sn *apiv1.ClusterSnapshot, domain string) bool {
+	return slices.ContainsFunc(sn.Routes, func(r apiv1.NodeRoute) bool { return r.Hostname == domain })
 }
 
 // Readiness checks domains with challenges: ACME configured, and per
@@ -113,14 +127,16 @@ func (s *Service) httpReadiness(domain string) []apiv1.CertificateCheck {
 			Fix: "Choose DNS-01 for " + domain + "."}}
 	}
 	var edges []Edge
-	known := false
+	known, lookups := false, 0
 	if l, ok := s.opts.Acks.(EdgeLister); ok {
-		edges, known = l.ACMEEdges(servesHTTP(domain)), true
+		edges, known = l.ACMEEdges(answersHTTP(domain)), true
+		lookups = len(l.ACMEEdges(lookupOnly(domain)))
 	} else if s.opts.Acks != nil {
-		want, _ := s.opts.Acks.Acknowledged(servesHTTP(domain))
+		want, _ := s.opts.Acks.Acknowledged(answersHTTP(domain))
 		for i := 0; i < want; i++ {
 			edges = append(edges, Edge{})
 		}
+		lookups, _ = s.opts.Acks.Acknowledged(lookupOnly(domain))
 		known = true
 	}
 	var out []apiv1.CertificateCheck
@@ -128,10 +144,21 @@ func (s *Service) httpReadiness(domain string) []apiv1.CertificateCheck {
 		return []apiv1.CertificateCheck{{ID: "port80", Status: apiv1.ReadyWarning, Title: "Public port 80 must reach the edges",
 			Detail: fmt.Sprintf(port80Help, domain)}}
 	}
+	if len(edges) == 0 && lookups > 0 {
+		return []apiv1.CertificateCheck{{ID: "edges", Status: apiv1.ReadyBlocking, Title: "Only lookup servers without the edge role answer " + domain,
+			Detail: domain + " is a zone hostname. HTTP-01 challenges are answered on the edge's plain HTTP listener, which these servers do not run.",
+			Fix:    "Choose DNS-01 for " + domain + ", or have the zone answered by servers that run both the edge and lookup roles."}}
+	}
 	if len(edges) == 0 {
 		return []apiv1.CertificateCheck{{ID: "edges", Status: apiv1.ReadyBlocking, Title: "No online edge serves " + domain + " on its HTTP listener",
 			Detail: "HTTP-01 challenges are answered by the edges that serve the domain over HTTP. " + fmt.Sprintf(port80Help, domain),
 			Fix:    "Publish a service for " + domain + " with the HTTP listener (Delivery > Services) on online edges, or choose DNS-01."}}
+	}
+	if lookups > 0 {
+		out = append(out, apiv1.CertificateCheck{ID: "lookups", Status: apiv1.ReadyWarning,
+			Title:  fmt.Sprintf("%d server(s) answering %s cannot answer HTTP-01", lookups, domain),
+			Detail: "They run lookup without the edge role. Validation fails whenever DNS sends the CA to one of them.",
+			Fix:    "Choose DNS-01 for " + domain + ", or point its DNS only at servers that run both the edge and lookup roles."})
 	}
 	dialed := 0
 	var at80, other, none []string

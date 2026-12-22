@@ -2,7 +2,11 @@ package routing
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
+
+	apiv1 "eridian/api/v1"
 )
 
 // Colocated lets the edge listeners of a node that also runs the lookup
@@ -29,19 +33,33 @@ func (c *Colocated) Set(l *Lookup) {
 	c.p.Store(&colocated{l: l, h: l.Handler()})
 }
 
-// Wrap returns next with zone hostnames of the registered lookup sent to
-// it instead. A nil Colocated returns next.
-func (c *Colocated) Wrap(next http.Handler) http.Handler {
+// Wrap returns next, the edge's handler for listener kind, with zone
+// hostnames of the registered lookup sent to it instead. One request for
+// a zone hostname stays with the edge: the pending ACME HTTP-01 challenge
+// on the plain HTTP listener. A nil Colocated returns next.
+func (c *Colocated) Wrap(kind apiv1.ListenerKind, next http.Handler) http.Handler {
 	if c == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if x := c.p.Load(); x != nil && x.l.Answers(r.Host) {
+		if x := c.p.Load(); x != nil && x.l.Answers(r.Host) && !(kind == apiv1.ListenerHTTP && x.l.pendingChallenge(r)) {
 			x.h.ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// pendingChallenge reports whether r fetches an ACME challenge the
+// node's snapshot holds for the requested host (publish.Edge answers it).
+func (l *Lookup) pendingChallenge(r *http.Request) bool {
+	token, ok := strings.CutPrefix(r.URL.Path, apiv1.ACMEChallengePath)
+	if !ok || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+		return false
+	}
+	snap, ok := l.Snapshots.Snapshot()
+	h := requestHost(r.Host)
+	return ok && slices.ContainsFunc(snap.Challenges, func(c apiv1.NodeChallenge) bool { return c.Domain == h && c.Token == token })
 }
 
 // Answers reports whether host (a Host header, port allowed) is the zone

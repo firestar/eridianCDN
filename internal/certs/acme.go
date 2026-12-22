@@ -377,7 +377,8 @@ func (s *Service) publishChallenges(ctx context.Context, recs []challengeRecord)
 			}
 			if time.Now().After(deadline) {
 				if acked == 0 {
-					return fmt.Errorf("no online edge serves %s: publish a service for the domain on edges with an HTTP listener (port 80 reachable by the CA)", r.Domain)
+					return fmt.Errorf("no online edge serves %s: publish a service for the domain on edges with an HTTP listener (port 80 reachable by the CA); "+
+						"for a zone hostname, a server that answers the zone needs the edge role as well as lookup; or use DNS-01", r.Domain)
 				}
 				s.log.Warn("not every edge acknowledged the ACME challenge; validating anyway", "domain", r.Domain, "edges", want, "acknowledged", acked)
 				break

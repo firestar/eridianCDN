@@ -887,6 +887,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		snap.Routes = cs.routing.LookupRoutes(n.ID)
 		// Lookup HTTPS (card 13b): the certificates of its routes' services.
 		snap.Certificates = cs.tls.ForRoutes(snap.Certificates, snap.Routes)
+		// The zone hostnames' pending challenges, if its edge role answers them.
+		snap.Challenges = cs.tls.ChallengesForRoutes(snap.Challenges, n, snap.Routes)
 		// Peer transport settings (card 36), once changed from defaults.
 		snap.Transport = cs.transport
 		// Resolved agent settings (card 42b), once any level sets one.

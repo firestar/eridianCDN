@@ -222,7 +222,7 @@ func TestColocatedGlobalZone(t *testing.T) {
 	g := newGlobalRig(t)
 	c := &Colocated{}
 	edge := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	h := c.Wrap(edge)
+	h := c.Wrap(apiv1.ListenerHTTP, edge)
 	c.Set(g.l)
 	for _, host := range []string{g.host, g.host + ":443"} {
 		r := httptest.NewRequest(http.MethodGet, "https://"+host+"/img/a.jpg", nil)
