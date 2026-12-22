@@ -42,7 +42,8 @@ test seam.
 | `eridian_customer_update` | customer.edit | `PUT /customers/{id}` (If-Match) | when removing claims/links, tightening quota or switching to suspend |
 | `eridian_customer_suspension` | customer.edit | `POST /customers/{id}/suspension` (If-Match) | yes |
 | `eridian_customer_delete` | customer.manage | `DELETE /customers/{id}` (If-Match; refused while it owns services) | yes |
-| `eridian_cloud_accounts`, `eridian_cloud_account` | cluster.read | `GET /cloud-providers` (with `readiness`, v28), `/cloud-accounts[/{id}]`, `/catalog` (v1, every region), `/catalog/regions` (`regions=true`), `/dependents` | — |
+| `eridian_cloud_accounts`, `eridian_cloud_account` | cluster.read | `GET /cloud-providers` (with `readiness`, v28), `/cloud-settings`, `/cloud-accounts[/{id}]`, `/catalog` (v1, every region), `/catalog/regions` (`regions=true`), `/dependents` | — |
+| `eridian_cloud_account_connect` | cluster.edit | `GET /cloud-providers`, `/cloud-accounts` (preview), `POST /cloud-accounts`: `provider`, `name`, `auth_ref` (a stored `cloud.<provider>` credential or a configured name). The controller checks the access first and stores nothing when it fails | yes (not billable) |
 | `eridian_cloud_catalog` | cluster.read | catalog v2: `GET /cloud-accounts/{id}/catalog/regions`, `/catalog/regions/{region}` (filters `q`, `arch`, `os`, `family`, `source`, `gpu`, `vcpu_*`, `memory_*_gib`, `price_max_usd`; `cursor`, `limit`), `/catalog/regions/{region}/image?ref=` (`image_ref`) | — |
 | `eridian_cloud_account_action` | cluster.edit | `POST /cloud-accounts/{id}/{check,reconnect,disconnect}`, `DELETE` | disconnect, delete |
 | `eridian_cloud_account_settings` | cluster.edit | `PUT /cloud-accounts/{id}/settings` (If-Match; `allowed_regions`, `allowed_sizes`) | yes |
@@ -110,7 +111,8 @@ Confirm-gated tools return
 ```
 
 and change nothing. Calling again with the same arguments plus
-`confirm=<code>` re-reads the state, rebuilds the plan and applies it only
+`confirm=<code>` (or `mode: "apply"` with `confirmation`, the fleet tools'
+spelling; see [mcp-fleet.md](mcp-fleet.md)) re-reads the state, rebuilds the plan and applies it only
 if the code verifies; the answer is `applied: true` with `result`.
 
 - The code is `HMAC-SHA256(process key, tool, credential ID, expiry,
@@ -144,8 +146,9 @@ if the code verifies; the answer is `applied: true` with `result`.
 ## Secrets
 
 No delivery tool takes a secret (the registry refuses secret-like names; see
-[mcp.md](mcp.md) for its one exception, `eridian_credential_change`). Cloud
-accounts are connected in the console. Proxy origin endpoints name their stored
+[mcp.md](mcp.md) for the two exceptions, both fleet tools).
+`eridian_cloud_account_connect` names a stored credential by `auth_ref`; store its
+secret first with `eridian_credential_change`. Proxy origin endpoints name their stored
 origin credential by `auth_ref` (the spec's `credential_ref`; card W4), never
 the secret. Outputs pass through the core's credential screening.
 
@@ -181,8 +184,3 @@ lookup, edge and share in a temp store:
   nothing, changed quantity refused, confirmed provision (idempotency key,
   placement), single use, cancel, check, disconnect, provisioning refused on a
   disconnected account.
-
-## Gaps
-
-- No tool connects a cloud account. Do that in the console (Accounts › Cloud
-  accounts).

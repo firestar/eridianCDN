@@ -41,7 +41,8 @@ Create the credential in the console (My account → API credentials), save it
 with `umask 077; cat > ~/.config/eridian/mcp.credential`, and grant only
 what the agent needs (the default is read-only). The `erdk1_` prefix is the
 credential format and is unchanged. `credentials.secret_write` lets the agent
-store secrets and change re-auth settings; it is never granted by default.
+store secrets and change re-auth settings; `share_content.read` lets it read the
+contents of share files. Neither is ever granted by default.
 
 Agents should start with `eridian_status`, `eridian_identity` and the guide topic
 `workflow-mcp-publish` (`eridian_help`).
@@ -131,9 +132,10 @@ controller records writes with the owner as actor and denials as
   secret (`password`, `token`, `secret`, `credential`, `api_key`,
   `authorization`, `cookie`, `otp`, …). The only exception is a top-level
   property the tool lists in `ToolSpec.SecretInputs` (today `secret_data` of
-  `eridian_credential_change`): it is write-only, never logged, input errors do
+  `eridian_credential_change` and `private_key_pem` of
+  `eridian_certificate_change`): it is write-only, never logged, input errors do
   not echo it, and a result or error that contains it is withheld. The
-  controller accepts it only with `credentials.secret_write`.
+  controller accepts `secret_data` only with `credentials.secret_write`.
 - Results and resource contents containing the configured secret or
   anything shaped like `erdk1_…` are withheld (`internal`, "result was
   withheld").

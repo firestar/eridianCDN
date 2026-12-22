@@ -12,17 +12,20 @@ Replication never publishes anything; see `publishing`.
 
 ## Tools, by task
 
-- **Look:** `eridian_share_list`, then `eridian_share_get` for the members.
+- **Look:** `eridian_share_list` (with each share's live transfer rate, open
+  conflicts and stalled members), then `eridian_share_get` for the members.
 - **Create, delete, place:** `eridian_share_change` (`create`, `assign`,
   `delete`). For one server only, `eridian_share_member`.
-- **Change the policy** (schedule, bandwidth, retention, exclusions, copies):
-  `eridian_share_update`. Stop or continue transfers: `eridian_share_pause`.
+- **Rename a share or change its policy** (schedule, bandwidth, retention,
+  exclusions, copies): `eridian_share_update`. A new `name` does not move folders
+  or affect published services. Stop or continue transfers:
+  `eridian_share_pause`.
 - **Plan copies:** `eridian_share_placement` shows where copies are and tests
   another policy. `eridian_share_placement_whatif` adds servers you do not have
   yet.
-- **Files, versions and conflicts:** see `share-files`.
+- **List and read files, versions, conflicts:** see `share-files`.
 - **Limits between two servers:** `eridian_link_policies` and
-  `eridian_link_policy_change` (allow, deny, bandwidth, schedule).
+  `eridian_link_policy_change` (on or off, bandwidth per direction).
 - **Is it in sync?** See `troubleshoot-replication`.
 
 ## Placement

@@ -122,11 +122,12 @@ sudo systemctl start eridian</code></pre>
 <tr><td>Site zone</td><td>One hostname for one site. If no local edge can serve, one fallback site can take over.</td></tr>
 <tr><td>Global zone</td><td>One hostname for all sites. Each visitor goes to the nearest site that has the file, located by IP address. If that site is down, the next nearest answers. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</td></tr>
 <tr><td>Managed DNS records</td><td>Eridian keeps a zone's A and AAAA records up to date at Cloudflare, Route 53, Azure DNS, Google Cloud DNS or an RFC 2136 server.</td></tr>
-<tr><td>Certificates, HTTP-01</td><td>The certificate authority checks port 80 on your edge. Works for exact names, not for wildcards or zone hostnames.</td></tr>
+<tr><td>Certificates, HTTP-01</td><td>The certificate authority checks port 80 on your edge. Works for exact names, not for wildcards. A zone hostname works if its servers are both lookup and edge.</td></tr>
 <tr><td>Certificates, DNS-01</td><td>Eridian writes a DNS record instead. Needs no open port. Works for wildcards and zone hostnames.</td></tr>
 <tr><td>Cache sync</td><td>For proxy services: when one edge fetches a file from your origin, the other edges copy it from that edge.</td></tr>
 <tr><td>Cache to share</td><td>For proxy services: edges save fetched files into a share, which replicates them.</td></tr>
 <tr><td>File upload</td><td>Upload or delete files on a share's <strong>Files</strong> tab or through the API, up to 512 MiB per file by default. The controller passes the file to a member server and keeps no copy.</td></tr>
+<tr><td>File list and download</td><td>List a share's files or download one through the API or an <a href="mcp.html">AI assistant</a>. Reading contents needs the permission <code>share_content.read</code>, which owners and operators have and API credentials get only if you grant it.</td></tr>
 </tbody></table></div>
 <p class="small muted" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>.</p>
 <h2 id="capacity">Capacity</h2>

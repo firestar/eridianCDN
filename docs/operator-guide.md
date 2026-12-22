@@ -256,6 +256,33 @@ curl -sS -X DELETE -H "Authorization: Bearer $ERIDIAN_TOKEN" \
   fsyncs and renames it into place, so readers and replication never see a
   half-written file. A client that disconnects mid-upload leaves nothing.
 
+### 4f. Listing and downloading share files (v46)
+
+List every current file of a share, or download one, through the controller.
+It asks the members over their control links and keeps no list and no copy.
+
+```sh
+# list (path order; pass next_cursor back as after)
+curl -sS -H "Authorization: Bearer $ERIDIAN_TOKEN" \
+  "https://ctl.example.com/api/v1/shares/$SHARE/file-list?folder=docs&limit=100"
+# download the current version
+curl -sS -H "Authorization: Bearer $ERIDIAN_TOKEN" -o report.pdf \
+  "https://ctl.example.com/api/v1/shares/$SHARE/files/docs/report.pdf"
+```
+
+- **Listing** needs `cluster.read`: path, size, modification time and SHA-256,
+  at most 1000 per page. A page can be short and still have a `next_cursor`. When
+  copies are placed on some members only, the answer is merged over them;
+  `partial: true` names the servers that could not be asked (`skipped`).
+- **Downloading** needs `share_content.read` too. Owners and operators hold it,
+  viewers do not. An API credential or MCP client gets it only when you grant it;
+  it is never a default. Every download is in the audit log.
+- The current version is the one no other member's version replaces. The content
+  is checked against its SHA-256 before the last bytes are sent, so a download
+  that ends early is not a complete file.
+- The members need Eridian 1.1.13 or later.
+- MCP: `eridian_share_file_list` and `eridian_share_file_read` (at most 1 MiB).
+
 ## 5. DNS and TLS
 
 DNS you own:
@@ -331,8 +358,10 @@ Certificates (console Delivery → certificates; contract in architecture.md
   `https://acme-v02.api.letsencrypt.org/directory`. Failures keep the active
   certificate and back off 1 m doubling to 12 h. Rollback swaps current/previous.
 - **HTTP-01** (default). The CA reaches the edge on port **80** for each exact
-  host name, so port 80 must forward to `edge.listen`. No wildcards, and not for
-  a zone host name: the lookup answers that name and serves no challenges.
+  host name, so port 80 must forward to `edge.listen`. No wildcards. A zone
+  host name works when the servers that answer it have both the lookup and edge
+  roles (1.1.13 or later); a server with only the lookup role cannot answer the
+  CA, so use DNS-01 there. Readiness says which case applies.
 - **Managed (ACME DNS-01).** Add a DNS provider (Delivery → Domains → DNS
   providers) and pick DNS-01 per domain: the controller publishes the TXT
   record through the provider's API, nothing has to reach the controller or
@@ -389,6 +418,10 @@ codes; an owner resets a member's MFA. Sign-in is throttled after 5 failures.
 
 Programmatic access (scripts, MCP clients) uses API credentials, not
 sessions; see [api-credentials.md](api-credentials.md) and [mcp.md](mcp.md).
+Two permissions are never granted by default: `credentials.secret_write` (store
+secrets, change trust settings) and `share_content.read` (read the contents of
+share files). `eridian_team` lists members, their effective permissions and
+pending invitations; changing the team stays in the console.
 
 ## 8. Cloud accounts and costs
 
@@ -407,7 +440,8 @@ Provisioning creates real cloud servers for AWS, Azure or GCP.
     your password again; deleting the last account using a stored credential
     deletes it. Needs `cluster.edit`. The generic API is
     `/api/v1/credentials` (other features will store their secrets the same
-    way).
+    way). Over MCP: store the secret with `eridian_credential_change` (needs
+    `credentials.secret_write`), then `eridian_cloud_account_connect`.
   - **Use credentials from controller configuration**:
     `controller.cloud.credentials: [{name, provider, file}]` (owner-only,
     ≤64 KiB; restart to add). Config names are resolved first. Rotate these
@@ -556,8 +590,8 @@ Then in the console:
 3. **Shares**: create share `assets`, place it on `sfo1` with a folder such as
    `/srv/eridian/assets`.
 4. **Certificate**: order a managed certificate for `files.example.net`,
-   `sfo.cdn.example.net` and `sfo1.cdn.example.net`. Use DNS-01: HTTP-01 cannot
-   validate the zone host name (§5).
+   `sfo.cdn.example.net` and `sfo1.cdn.example.net`. DNS-01 validates all
+   three without an open port (§5).
 5. **Delivery**: publish a service for `assets` bound to `files.example.net`
    (http and https) with that certificate.
 6. **Zone**: hostname `sfo.cdn.example.net`, edge domain `cdn.example.net`,

@@ -27,8 +27,8 @@ Key principles:
   copies files between them; nothing reaches clients until you publish a
   service for that share.
 - **Content traffic stays off the controller.** Files move node↔node and
-  edge↔client only. The exception is a file you upload into a share through the
-  controller, which passes it on and keeps no copy.
+  edge↔client only. The exception is a single file you upload into or read from a
+  share through the controller, which passes it on and keeps no copy.
 - **The controller can be private.** Servers on its network dial it
   (`node_dials`); it dials cloud servers and other sites itself
   (`controller_dials`). See `reachability`.

@@ -14,8 +14,8 @@ Source: `internal/mcpguide/tools.go` (module `mcpguide.Tools`),
 | Order | Module | Tools |
 | --- | --- | --- |
 | (always) | core (`mcpserver.Core`) | `eridian_identity`, `eridian_status`, `eridian_discover` |
-| 1 | `mcpfleet.Tools` | servers, health, node actions, configuration retry, audit log, shares (create, delete, assign, restore/resolve, file upload/delete), replication, file versions, catch-up, telemetry, alerts, notifications, test email, automation, jobs, every settings document with history and rollback, link policies, certificates and readiness, ACME DNS providers, remote enrollments, stored credentials, sites, groups, invitations, server rename, listen addresses, reachability, site exposure ([mcp-fleet.md](mcp-fleet.md)) |
-| 2 | `mcpdelivery.Tools` | services (incl. proxy origins, drift reconcile, purge history), drafts, publish, rollouts, zones, zone files, zone DNS, IP geolocation, route test/preview, customers, cloud, origin credentials ([mcp-delivery.md](mcp-delivery.md)) |
+| 1 | `mcpfleet.Tools` | servers, health, node actions, configuration retry, audit log, shares (create, delete, assign, rename, restore/resolve, file list/read/upload/delete), replication, file versions, catch-up, telemetry, alerts, notifications, test email, automation, jobs, every settings document with history and rollback, link policies, certificates and readiness, ACME DNS providers, remote enrollments, stored credentials, sites, groups, invitations, team (read only), server rename, listen addresses, reachability, site exposure ([mcp-fleet.md](mcp-fleet.md)) |
+| 2 | `mcpdelivery.Tools` | services (incl. proxy origins, drift reconcile, purge history), drafts, publish, rollouts, zones, zone files, zone DNS, IP geolocation, route test/preview, customers, cloud (connect accounts, provision), origin credentials ([mcp-delivery.md](mcp-delivery.md)) |
 | 3 | `mcpguide.Tools` | `eridian_help`, `eridian_config_check`, `eridian://guide/…` resources |
 
 `eridian mcp stdio` (`internal/cli/mcp.go`) and the controller's `/mcp`
@@ -43,8 +43,8 @@ Unknown topics, keys and tools are not errors: `found: false` with
 `suggestions`. Bad `kind`/`category`/`scope`/`limit` or `node_id` with a
 non-agent key are `invalid_argument`.
 
-**Effective settings.** For `transport.*` and `agent_settings.*` keys the
-result has `live`, read from the controller with the caller's own
+**Effective settings.** For `settings.*`, `transport.*`, `cloud_settings.*` and
+`agent_settings.*` keys the result has `live`, read from the controller with the caller's own
 credential or grant:
 
 - needs `cluster.read`; without it `live.available` is false and the note
@@ -52,6 +52,8 @@ credential or grant:
 - `transport.*`: `GET /api/v1/transport` → current value, `source`
   (`cluster` once saved, `default` at revision 0), revision and node apply
   counts;
+- `settings.*`: `GET /api/v1/settings/cluster` and `cloud_settings.*`:
+  `GET /api/v1/cloud-settings` → that document's value and revision;
 - `agent_settings.*`: with `node_id` `GET /api/v1/nodes/{id}/agent-settings`
   (effective value, source `node`/`group`/`default`, defaults group, apply
   state); with `group_id` `GET /api/v1/groups/{id}/agent-settings`; neither:

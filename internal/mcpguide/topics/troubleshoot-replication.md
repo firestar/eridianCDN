@@ -12,9 +12,10 @@ sources: internal/transfer/replicator.go, docs/architecture.md, docs/operator-gu
    its shares: `eridian_node_catchup`.
 3. `eridian_transfer_list` with `state: "failing"`: links between servers that
    fail, with the last error. `eridian_telemetry` with `scope: "link"` shows the
-   history of one link.
-4. `eridian_share_files` with a `path`: which members hold which version.
-5. `eridian_link_policies`: is this link denied, limited or scheduled?
+   history of one link; `range: "15m"` is the most recent.
+4. `eridian_share_files` with `state: "behind"`: files that some members still
+   lack. With a `path`: which members hold which version.
+5. `eridian_link_policies`: is this link off or limited?
 
 In the console, a server's `transfer` check turns degraded while a share's last
 transfer failed within the past 5 minutes, with the reason per share.

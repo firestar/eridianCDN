@@ -19,8 +19,9 @@ CA's staging directory first to avoid rate limits.
 - The CA must reach the exact host name on public port 80, forwarded to
   `edge.listen` on an edge that delivers a service for that domain over `http`.
 - HTTP-01 cannot validate wildcards. Use DNS-01.
-- HTTP-01 does not work for a zone hostname: the lookup answers that name and
-  does not serve challenges. Use DNS-01.
+- A zone hostname is validated only by servers with both the lookup and edge
+  roles, running 1.1.13 or later. Servers with only the lookup role cannot answer
+  the CA: use DNS-01, or point the hostname only at servers with both roles.
 
 ## DNS-01 fails
 

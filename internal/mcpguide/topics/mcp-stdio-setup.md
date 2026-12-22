@@ -19,8 +19,9 @@ Console: **My account → API credentials → New credential**. Pick a name,
 an expiry and only the permissions the agent needs (read-only is the
 default; `cluster.edit`, `service.edit`, `customer.edit`/`customer.manage`
 allow changes). `credentials.secret_write` lets the agent store secrets and
-change the settings that ask for a password in the console; grant it only when
-you want that. The secret (`erdk1_…`) is shown **once**. A credential can
+change the settings that ask for a password in the console;
+`share_content.read` lets it read the contents of share files. Grant either only
+when you want that. The secret (`erdk1_…`) is shown **once**. A credential can
 never do more than its owner may do at that moment.
 
 ## 2. Store it in a protected file

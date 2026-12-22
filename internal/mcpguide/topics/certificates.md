@@ -20,7 +20,8 @@ sources: docs/operator-guide.md, docs/architecture.md, internal/config/tls.go, i
 3. `eridian_certificate_readiness` with the domains and challenges: fix what it
    reports before you order.
 4. `eridian_certificate_change` with `action: "create"`. The same tool imports,
-   renews, rolls back and deletes.
+   renews, rolls back and deletes. `action: "update"` takes only the `fields` to
+   change; the others stay as they are.
 5. Put the certificate ID in the service: `eridian_delivery_draft_save`
    `tls: {certificate_id}`, then publish.
 
@@ -34,8 +35,10 @@ picks its challenge (`challenges`; the default is HTTP-01):
 - **HTTP-01**: the CA fetches
   `http://<domain>/.well-known/acme-challenge/<token>` on public port **80**,
   which must reach `edge.listen` (7403) on the edges DNS points at. Forward 80
-  to it, or create cloud edges with `open_web`. No wildcards, and not for zone
-  hostnames: the lookup answers those and serves no challenges.
+  to it, or create cloud edges with `open_web`. No wildcards. A zone
+  hostname works when the servers that answer it have both the lookup and edge
+  roles; servers with only the lookup role cannot answer the CA, so use DNS-01
+  there.
 - **DNS-01**: the controller writes the TXT record `_acme-challenge.<domain>`
   through a DNS provider (Cloudflare, Route 53, Azure DNS, Google Cloud DNS or
   RFC 2136 with TSIG), waits until the zone's nameservers answer it, lets the
@@ -46,8 +49,10 @@ certificate and backs off from 1 minute, doubling to 12 hours.
 
 ## Imported and local
 
-- **Imported.** Upload a PEM chain (leaf first) and key; wildcards allowed. Keys
-  are stored encrypted. Eridian cannot renew them: import again in time.
+- **Imported.** Upload a PEM chain (leaf first) and key; wildcards allowed. Over
+  MCP the chain goes in `fields.certificate_pem` and the key in the separate,
+  write-only argument `private_key_pem`. Keys are stored encrypted. Eridian
+  cannot renew them: import again in time.
 - **Local files.** `edge.certificates` / `lookup.certificates` (`cert_file`,
   `key_file`, absolute paths), read again about every 10 s when they change.
 

@@ -13,10 +13,10 @@ sources: internal/mcpfleet/invitations.go, internal/mcpfleet/fleet_action.go, in
   may you do? This workflow needs `cluster.read`, `cluster.edit`,
   `service.read` and `service.edit`. Storing a DNS secret (step 6) also needs
   `credentials.secret_write`.
-- **Confirming changes.** Fleet tools: the first call is a preview; call again
-  with the same arguments plus `mode: "apply"` and `confirmation`. Delivery
-  tools: call again with `confirm`. Codes work once and for 10 minutes. Show the
-  preview to the user and wait for a yes.
+- **Confirming changes.** The first call is a preview. Call again with the same
+  arguments and the code it returned. Every tool accepts both spellings:
+  `confirm`, or `mode: "apply"` with `confirmation`. Codes work once and for 10
+  minutes. Show the preview to the user and wait for a yes.
 - Ask the user for: the public hostname, the servers, and who manages DNS.
 
 ## Steps
@@ -26,7 +26,8 @@ sources: internal/mcpfleet/invitations.go, internal/mcpfleet/fleet_action.go, in
    server with `controller_url` set and runs `eridian enroll --token-file FILE`
    (`workflow-enroll-node`). If the server cannot reach the controller, use
    `reachability` instead. For a new cloud server, use
-   `eridian_cloud_provision` (it costs money).
+   `eridian_cloud_provision` (it costs money; connect an account first with
+   `eridian_cloud_account_connect`).
 2. **Approve it.** `eridian_enrollment_status` lists waiting servers. Ask the
    user to compare the fingerprint with `eridian node status` on the server.
    Then `eridian_fleet_action` with `action: "approve"`, the node ID and that
@@ -39,11 +40,14 @@ sources: internal/mcpfleet/invitations.go, internal/mcpfleet/fleet_action.go, in
    `action: "create"`, then with `action: "assign"` and
    `assign: [{node_id, role: "read_write", path: "/srv/eridian/web"}]`.
    Check `eridian_share_get`: the member must be `active`. Add files with
-   `eridian_share_file_upload` (`share-files`).
+   `eridian_share_file_upload`; `eridian_share_file_list` shows what is there
+   (`share-files`).
 6. **Get a certificate.** ACME must be on: `eridian_certificates` shows it;
    set `acme.directory_url` and `acme.accept_terms` with `eridian_settings_set`
-   after the user accepts the CA's terms. Use **DNS-01**: a lookup does not
-   answer HTTP-01 for a zone hostname.
+   after the user accepts the CA's terms. Prefer **DNS-01**: it needs no open
+   port, and one wildcard covers all edge names. HTTP-01 also works for a zone
+   hostname when its servers have both the lookup and edge roles and public port
+   80 reaches them (`certificates`).
    - Store the DNS provider's secret: `eridian_credential_change`, kind
      `dns.<kind>`. Add the provider: `eridian_dns_provider_change`.
    - Check: `eridian_certificate_readiness`. Order:

@@ -498,7 +498,8 @@ omitted domains use http-01; wildcards need dns-01; normalized to dns-01
 entries in domain order).
 
 - **HTTP-01** (card 27): the challenge travels in the snapshot of every
-  online edge serving the domain on its HTTP listener, over the control
+  online edge serving the domain on its HTTP listener, or answering it as a
+  zone hostname with both the edge and lookup roles, over the control
   connection, including edges the controller dials (PD1; e2e
   `internal/roles/controller/acme_reach_e2e_test.go`). The CA must reach
   public port 80 → `edge.listen`.
@@ -1775,10 +1776,12 @@ events.
   `TestManagedCertificateEndToEnd` (real control stream + edge).
 - Not here: console UI, OCSP stapling. DNS-01 is `internal/acmedns`; lookup
   HTTPS is in "Zone routing and lookups".
-- Known limit: a server with both the edge and lookup roles hands requests for a
-  zone hostname to the lookup, including `/.well-known/acme-challenge/`, and the
-  lookup serves no challenges. HTTP-01 therefore cannot validate a zone
-  hostname; use DNS-01.
+- Zone hostnames: a server with both the edge and lookup roles also gets the
+  challenges of the zone hostnames it answers (`Delivery.ChallengesForRoutes`),
+  and `routing.Colocated` leaves the pending one on the plain HTTP listener to
+  the edge; every other request goes to the lookup. Lookup-only servers get
+  none: readiness blocks when only they answer the hostname and warns when some
+  do. Use DNS-01 there.
 
 ## Service revisions and staged rollout (`internal/publish`)
 

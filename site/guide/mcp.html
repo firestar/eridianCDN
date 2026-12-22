@@ -63,6 +63,7 @@
 <li><strong>No secrets in results or logs.</strong> Results shaped like a credential are withheld. Logs record the tool, request ID and outcome, never arguments or secrets.</li>
 <li><strong>Risky changes need your approval.</strong> A change that can interrupt delivery, delete something or cost money first returns a preview and a single-use confirmation code. Nothing changes until the assistant sends the code back, after you approved the impact. Harmless changes, such as saving a draft, can apply at once.</li>
 <li><strong>Storing secrets is a separate permission.</strong> An assistant can store a password or key for you only if its credential has <code>credentials.secret_write</code>. It is never granted by default, and stored secrets are never shown again.</li>
+<li><strong>Reading file contents is a separate permission.</strong> An assistant can list a share's files with read access, but it can open one only if its credential has <code>share_content.read</code>. It is never granted by default, and every read is in the audit log.</li>
 <li><strong>Customer scope holds.</strong> An account limited to one customer sees and changes only that customer through MCP, exactly as in the console.</li>
 </ul>
 <p class="small muted" data-src="docs/mcp.md|never a flag or a tool argument">Source: <code>docs/mcp.md</code> (Secret handling), <code>docs/api-credentials.md</code>.</p>
@@ -155,6 +156,9 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <tr><td>“What would two copies per zone change?”</td><td><code>eridian_share_placement</code> (plans, changes nothing)<pre data-tool="eridian_share_placement" data-read-only="true"><code>{"share_id":"share_media","proposed":{"copies":2}}</code></pre></td></tr>
 <tr><td>“What if we add two servers in SFO?”</td><td><code>eridian_share_placement_whatif</code> (plans, changes nothing)<pre data-tool="eridian_share_placement_whatif" data-read-only="true"><code>{"share_id":"share_media","extra_servers":[{"site_id":"site_sfo","count":2}],"compare_copies":[1,2,3]}</code></pre></td></tr>
 <tr><td>“Which servers are still catching up?”</td><td><code>eridian_share_catchup</code><pre data-tool="eridian_share_catchup" data-read-only="true"><code>{"share_id":"share_media","limit":20}</code></pre></td></tr>
+<tr><td>“Which files are in the docs folder?”</td><td><code>eridian_share_file_list</code><pre data-tool="eridian_share_file_list" data-read-only="true"><code>{"share_id":"share_media","folder":"docs","limit":100}</code></pre></td></tr>
+<tr><td>“What does robots.txt say?”</td><td><code>eridian_share_file_read</code> (up to 1 MiB; needs <code>share_content.read</code>)<pre data-tool="eridian_share_file_read" data-read-only="true"><code>{"share_id":"share_media","path":"robots.txt"}</code></pre></td></tr>
+<tr><td>“Who has access to this controller?”</td><td><code>eridian_team</code><pre data-tool="eridian_team" data-read-only="true"><code>{}</code></pre></td></tr>
 <tr><td>“Trace a request for /img/logo.png.”</td><td><code>eridian_zone_test</code><pre data-tool="eridian_zone_test" data-read-only="true"><code>{"zone_id":"zone_sfo_web","path":"/img/logo.png"}</code></pre></td></tr>
 <tr><td>“Is this agent configuration right?”</td><td><code>eridian_config_check</code> (runs locally, withholds secret values)<pre data-tool="eridian_config_check" data-read-only="true"><code>{"document":{"schema":"eridian.config/v1","roles":["agent"],"data_dir":"/var/lib/eridian","controller_url":"https://eridian.example.net:7404","agent":{"listen":":7401"}},"only_set":true}</code></pre></td></tr>
 </tbody></table></div>
@@ -190,7 +194,7 @@ On Unix the file must have no group or other access (<code>chmod 600</code>). Ot
 <pre data-tool="eridian_customer_suspension" data-read-only="false"><code>{"customer_id":"cust_acme","suspended":true,"reason":"unpaid invoice"}</code></pre>
 <h3>2. Apply after approval</h3>
 <pre data-tool="eridian_customer_suspension" data-read-only="false"><code>{"customer_id":"cust_acme","suspended":true,"reason":"unpaid invoice","confirm":"mcf1.AbC123"}</code></pre>
-<p>The code is bound to the tool, the credential or grant, the exact arguments and the state it was computed from. It expires, works once, and is refused for any other change, another credential, or after the state changed. Fleet and share tools use <code>"mode":"apply"</code> with <code>"confirmation"</code> instead; <code>eridian_help</code> with <code>{"tool":"…"}</code> shows each tool's arguments and examples.</p>
+<p>The code is bound to the tool, the credential or grant, the exact arguments and the state it was computed from. It expires, works once, and is refused for any other change, another credential, or after the state changed. Every tool also accepts <code>"mode":"apply"</code> with <code>"confirmation"</code>; <code>eridian_help</code> with <code>{"tool":"…"}</code> shows each tool's arguments and examples.</p>
 <p class="small muted" data-src="internal/mcpdelivery/confirm.go|so a code cannot be" data-src-2="internal/mcpfleet/confirm.go|single-use confirmation">Source: <code>internal/mcpdelivery/confirm.go</code>, <code>internal/mcpfleet/confirm.go</code>.</p>
 
 <h2 id="revoke">Revoke access</h2>
