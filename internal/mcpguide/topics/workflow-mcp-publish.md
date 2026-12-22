@@ -51,10 +51,9 @@ sources: internal/mcpfleet/invitations.go, internal/mcpfleet/fleet_action.go, in
    - Cover the public hostname **and** the edge names, for example
      `www.example.com` and `*.edge.example.com`.
    - Wait until `eridian_certificates` says `active`.
-
+   - No DNS provider? Import a certificate with `eridian_certificate_change`,
+     or ask the user to do it in the console.
 7. **Draft the service.** `eridian_delivery_draft_save` with `name`, `domains`,
-   No DNS provider? Import a certificate with `eridian_certificate_change`, or
-   ask the user to do it in the console.
    `path_prefix: "/"`, `listeners: ["http", "https"]`, `share_id`, `site_ids`,
    `index_document` and `tls: {certificate_id}`. It returns problems and
    warnings; fix the problems with the `draft_id`.
