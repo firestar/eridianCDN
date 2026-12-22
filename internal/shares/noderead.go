@@ -75,6 +75,11 @@ func (n *Node) listFiles(ctx context.Context, op apiv1.ShareFileOp) (apiv1.Share
 	if err != nil {
 		return res, err
 	}
+	// Before reading the rows: what completes meanwhile is then in them.
+	whole, err := n.caughtUp(ctx, ix, sh)
+	if err != nil {
+		return res, err
+	}
 	rows, err := ix.FilesBelow(ctx, op.ShareID, op.Folder, op.After, op.Limit+1, op.Tombstones)
 	if err != nil {
 		return res, err
@@ -97,7 +102,31 @@ func (n *Node) listFiles(ctx context.Context, op apiv1.ShareFileOp) (apiv1.Share
 		}
 		res.Files = append(res.Files, e)
 	}
+	if whole && sh.Role == apiv1.ShareReceiveOnly {
+		// Its own edits and deletions hide the share's files.
+		through := ""
+		if res.More {
+			through = res.Files[len(res.Files)-1].Path
+		}
+		own, err := ix.OwnEdits(ctx, op.ShareID, op.Folder, op.After, through)
+		if err != nil {
+			return res, err
+		}
+		whole = !own
+	}
+	res.Whole = whole
 	return res, nil
+}
+
+// caughtUp reports whether this member's index is the share as its peers
+// know it now: it receives, may transfer now, has followed every peer
+// moments ago, has no work left and has indexed what it received.
+func (n *Node) caughtUp(ctx context.Context, ix *inventory.Index, sh apiv1.NodeShare) (bool, error) {
+	if !sh.Role.Receives() || n.Synced == nil || !n.TransfersAllowed(sh.ShareID, time.Now()) || !n.Synced(ctx, sh.ShareID) {
+		return false, nil
+	}
+	ahead, err := ix.Announced(ctx, sh.ShareID)
+	return !ahead, err
 }
 
 func (n *Node) statFile(ctx context.Context, op apiv1.ShareFileOp) (apiv1.ShareFileOpResult, error) {
