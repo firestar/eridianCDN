@@ -3,6 +3,7 @@
 
 import { api } from "../api/client";
 import type { Page, User } from "../api/types";
+import { SHARE_CONTENT_READ } from "../accounts/credentials";
 
 export const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
 
@@ -123,6 +124,16 @@ export function disconnectNames(gs: MCPGrant[], fmt: (iso: string) => string): M
 }
 export function approvedScopes(choices: OAuthScopeChoice[], checked: ReadonlySet<string>): string[] {
   return choices.filter((c) => c.held && checked.has(c.name)).map((c) => c.name);
+}
+
+/**
+ * Scopes ticked when the consent page opens: what the client asked for and
+ * the account holds, except reading share file contents. Clients often ask
+ * for every supported scope, and that one opens the data itself, so the
+ * user ticks it on purpose.
+ */
+export function preselectedScopes(choices: OAuthScopeChoice[]): string[] {
+  return choices.filter((c) => c.requested && c.held && c.name !== SHARE_CONTENT_READ).map((c) => c.name);
 }
 
 export function revokeReasonText(r?: string): string {

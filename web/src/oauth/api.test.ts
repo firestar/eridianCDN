@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { approvedScopes, disconnectNames, requestFromQuery, revokeReasonText, sortGrants, type MCPGrant } from "./api";
+import { approvedScopes, disconnectNames, preselectedScopes, requestFromQuery, revokeReasonText, sortGrants, type MCPGrant } from "./api";
 
 describe("consent request", () => {
   it("carries the query parameters as received, optional ones only when present", () => {
@@ -26,6 +26,18 @@ describe("consent request", () => {
     ];
     expect(approvedScopes(choices, new Set(["cluster.read", "cluster.edit"]))).toEqual(["cluster.read"]);
     expect(approvedScopes(choices, new Set())).toEqual([]);
+  });
+
+  it("ticks requested scopes the account holds, but never share file contents", () => {
+    const choices = [
+      { name: "cluster.read", requested: true, held: true },
+      { name: "cluster.edit", requested: true, held: false },
+      { name: "service.read", requested: false, held: true },
+      { name: "share_content.read", requested: true, held: true },
+    ];
+    expect(preselectedScopes(choices)).toEqual(["cluster.read"]);
+    // Ticked by hand, it is granted.
+    expect(approvedScopes(choices, new Set(["cluster.read", "share_content.read"]))).toEqual(["cluster.read", "share_content.read"]);
   });
 });
 

@@ -4,7 +4,11 @@
 import type { APICredential } from "../api/types";
 import type { Tone } from "./model";
 
-/** Permissions a credential may carry (internal/auth grantable), in API order. */
+/**
+ * Permissions a credential may carry (internal/auth grantable), in API order.
+ * internal/auth/console_permissions_test.go fails when this differs from the
+ * server's list.
+ */
 export const GRANTABLE = [
   "audit.read",
   "team.read",
@@ -16,7 +20,21 @@ export const GRANTABLE = [
   "service.read",
   "service.edit",
   "credentials.secret_write",
+  "share_content.read",
 ] as const;
+
+/**
+ * Selected in a new credential's form (internal/auth readOnlyGrants). A
+ * permission is never a default just because it reads: share_content.read
+ * opens the files themselves.
+ */
+export const DEFAULT_GRANTS = ["audit.read", "team.read", "cluster.read", "customer.read", "service.read"] as const;
+
+/** Reads the contents of share files; offered, never preselected, warned about. */
+export const SHARE_CONTENT_READ = "share_content.read";
+
+/** Shown wherever share_content.read is selected (credential form, MCP consent). */
+export const SHARE_CONTENT_WARNING = "Whoever holds this credential can read every file in every share.";
 
 /** Lifetimes offered in the form (days); the API accepts 1-365. */
 export const EXPIRY_DAYS = [7, 30, 90, 180, 365] as const;
@@ -28,9 +46,10 @@ export function grantableFor(held: readonly string[] | undefined): string[] {
   return GRANTABLE.filter((p) => have.has(p));
 }
 
-/** The server's default: every read permission the caller holds. */
+/** The server's default: every default read permission the caller holds. */
 export function defaultGrants(held: readonly string[] | undefined): string[] {
-  return grantableFor(held).filter((p) => p.endsWith(".read"));
+  const defaults: readonly string[] = DEFAULT_GRANTS;
+  return grantableFor(held).filter((p) => defaults.includes(p));
 }
 
 /** True when the selection writes anything (worth a warning). */

@@ -222,6 +222,7 @@ export const permissionText: Record<Permission, string> = {
   "service.edit": "Publish and change services",
   "setup.manage": "Run first-install setup",
   "credentials.secret_write": "Store and rotate secrets without a password",
+  "share_content.read": "Read the contents of share files",
 };
 
 export function permissionLabel(p: string): string {
@@ -230,8 +231,8 @@ export function permissionLabel(p: string): string {
 
 export const roleText: Record<UserRole, string> = {
   owner: "Owner — everything, including team and setup",
-  operator: "Operator — change delivery, replication and customers",
-  viewer: "Viewer — read configuration, status and audit",
+  operator: "Operator — change delivery, replication and customers; read share files",
+  viewer: "Viewer — read configuration, status and audit; not the contents of share files",
 };
 
 export function scopeText(scope: UserScope | undefined, ids: string[] | undefined, customerName: (id: string) => string): string {
