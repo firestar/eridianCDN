@@ -7,6 +7,15 @@ keywords: user, account, login, sign in, owner, operator, viewer, permission, sc
 related: controller.public_url, controller.origin_credentials[].customers, workflow-first-install
 sources: docs/operator-guide.md, docs/architecture.md
 ---
+**Over MCP:** `eridian_identity` shows whose rights you act with, and
+`eridian_discover` which tools they allow. Users, invitations of people, sign-in
+and MFA are managed only in the console.
+
+**Customers** group services, domains and quotas:
+`eridian_customers` and `eridian_customer` (usage) to look,
+`eridian_customer_create`, `eridian_customer_update` and
+`eridian_customer_delete` to change, `eridian_customer_suspension` to stop or
+resume every service of one customer.
 **Roles:** `owner` (everything, including setup), `operator` (cluster,
 customers, services, audit; no team management), `viewer` (read only).
 

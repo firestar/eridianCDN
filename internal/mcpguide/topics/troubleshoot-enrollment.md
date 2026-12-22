@@ -7,6 +7,12 @@ keywords: enroll fails, pending approval, held, token required, controller_url, 
 related: workflow-enroll-node, controller_url, controller.node_listen, env.ERIDIAN_ENROLL_TOKEN, remote-enrollment
 sources: internal/cli/cli.go, docs/operator-guide.md, internal/config/config.go
 ---
+Start with `eridian_enrollment_status` (servers waiting for approval, with their
+fingerprints, and remote enrollments with errors). `eridian_invitations` says
+whether the token was used, expired or revoked; `eridian_reach_enrollments` shows
+dial errors for servers the controller dials.
+
+Messages from `eridian enroll` and the server:
 - `eridian enroll: an invitation token is required (--token, --token-file or
   $ERIDIAN_ENROLL_TOKEN)` — pass the token by environment or file. Tokens
   are trimmed of whitespace.

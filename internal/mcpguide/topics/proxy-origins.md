@@ -4,32 +4,55 @@ title: Proxy and object-storage origins
 category: feature
 summary: Services that proxy upstream HTTP or S3-compatible object storage through edges with a disk cache, origin network restrictions and credential references.
 keywords: proxy, origin, upstream, object storage, s3, bucket, sigv4, credential_ref, cache, purge, private network, cidr
-related: edge.allow_origin_networks, controller.allow_origin_networks, edge.origin_credentials, controller.origin_credentials, edge.cache_max_bytes, publishing
-sources: docs/architecture.md, internal/config/config.go, internal/publish/originnet.go
+related: cache-sync-and-share, edge.allow_origin_networks, settings.origins.allow_networks, settings.origins.credentials, edge.origin_credentials, edge.cache_max_bytes, publishing
+sources: docs/architecture.md, internal/config/config.go, internal/publish/originnet.go, internal/mcpdelivery/proxy_draft.go, internal/mcpfleet/credentials.go
 ---
-A proxy service has ordered endpoints (up to 8): `upstream` (http/https base
-URL) or `object` (S3-compatible, path style, signed with SigV4 through a
-`credential_ref`, or anonymous). Any approved edge selected by the service
-serves it, including edges without the agent role. Responses are cached under
-`<data_dir>/edge/cache`, bounded by `edge.cache_max_bytes` (default 10 GiB);
-purges are issued from the console.
+A proxy service fetches files from an origin and caches them on the edges. Any
+selected edge can serve it, also one without the agent role.
 
-**Network restrictions.** Edges connect only to public addresses; loopback,
-private, link-local (including 169.254.169.254), CGNAT and reserved ranges
-are refused unless listed in `edge.allow_origin_networks`. The controller
-separately refuses endpoint IP literals outside
-`controller.allow_origin_networks`. Redirects are relayed, never followed.
+## Set one up over MCP
 
-**Credentials.** Store object-storage keys on the controller as stored
-credentials of kind `origin.s3` (Delivery > Origins > Origin credentials;
-password required) and set the endpoint's credential to the stored
-credential (`scred_...`) or its name. The controller sends the keys over
-the node mTLS connection only to edges serving a service that uses them;
-edges keep them in memory and drop them when the service leaves. List them
-(metadata only) with `eridian_origin_credentials`. Legacy key files
-(`edge.origin_credentials: [{name, file}]`, JSON with `access_key_id`,
-`secret_access_key`, optional `session_token`) still work until imported
-("Import from edge"). Name-to-customer bindings (`origins.credentials`)
-still apply: an owned service may use only names listing its customer, an
-unowned service only names bound to no customer; a stored credential is
-bound like its name. An unknown name fails the endpoint with `502`.
+1. **Private bucket:** `eridian_origin_credentials` lists stored keys (names and
+   use, never the keys). To add one: `eridian_credential_change` with
+   `action: "create"`, `kind: "origin.s3"`, a `name` and `secret_data`. It needs
+   the permission `credentials.secret_write`.
+2. **Private network:** allow it in both places, or the origin is refused:
+   `origins.allow_networks` in the `cluster` settings document, and
+   `edge.allow_origin_networks` in `node_defaults`, `group` or `server`
+   (`eridian_settings_set`).
+3. `eridian_delivery_draft_save` with `origin_kind: "proxy"` and `endpoints`
+   (up to 8, in order of preference):
+   - `kind: "upstream"`: `url` of an http or https server, optional
+     `host_header`.
+   - `kind: "object"`: S3-compatible storage; `url`, `bucket`, `region`,
+     optional `key_prefix`, and `auth_ref` (name or ID of the stored key; empty
+     for a public bucket).
+
+   Optional: `health_check` and `cache`.
+4. `eridian_delivery_publish`.
+
+## Clear the cache
+
+`eridian_delivery_purge` with `paths`, `prefixes` or `all: true`: preview, ask
+the user, confirm. Every edge drops the entries and fetches them again, so a
+large purge loads the origin. `eridian_delivery_service` with `purges: true`
+shows earlier purges.
+
+The cache is in `<data_dir>/edge/cache`, bounded by `edge.cache_max_bytes`
+(default 10 GiB). To let edges reuse each other's fetches, see
+`cache-sync-and-share`.
+
+## Rules
+
+- **Networks.** Edges connect only to public addresses. Loopback, private,
+  link-local (including 169.254.169.254), CGNAT and reserved ranges are refused
+  unless allowed as above. Redirects from the origin are passed to the client,
+  never followed.
+- **Keys.** The controller sends a key only to edges that serve a service using
+  it. Edges keep it in memory.
+- **Customers.** `origins.credentials` binds a key name to customers. A
+  customer's service may use only names bound to that customer; other services
+  only names bound to nobody.
+- An unknown key name answers `502`.
+- Old key files on edges (`edge.origin_credentials`) still work. Move them to
+  the controller with `eridian_credential_change` `action: "import_origin"`.

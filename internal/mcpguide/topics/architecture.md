@@ -4,8 +4,8 @@ title: Architecture and data flow
 category: architecture
 summary: How the four roles, the controller store, node indexes and the control stream fit together, and where content flows.
 keywords: roles, controller, agent, lookup, edge, control stream, snapshot, sqlite, mtls, design, components
-related: overview, ports, storage-layout, shares-replication, publishing, zones-routing, roles
-sources: docs/architecture.md, docs/operator-guide.md, internal/config/config.go
+related: overview, ports, reachability, storage-layout, shares-replication, publishing, zones-routing, roles
+sources: docs/architecture.md, docs/operator-guide.md, internal/config/config.go, api/v1/reach.go
 ---
 ## One binary, four roles
 
@@ -20,12 +20,15 @@ and stop in reverse, each fully stopped before the next (bounded by
 - The **controller** keeps cluster state in `<data_dir>/controller/eridian.db`
   (SQLite, append-only migrations, revisioned resources, audit events,
   leased jobs) and owns the cluster CA.
-- Nodes **enroll** with an invitation over `controller.node_listen`
-  (mutual TLS, controller name `eridian-controller` regardless of DNS),
-  then hold a long-lived **control stream**. Approved nodes receive a
-  *cluster snapshot* with their shares, peers, services, routes,
-  certificates, transport settings and agent settings, and report
-  heartbeats, health and telemetry back.
+- Nodes **enroll** with an invitation, then hold a long-lived **control
+  stream** over mutual TLS. Either the node dials `controller.node_listen`
+  (`node_dials`, for the controller's own network) or the controller dials the
+  node's `control_listener` (`controller_dials`, for cloud servers and other
+  sites). The controller therefore needs no inbound access from outside. See
+  `reachability`.
+- Approved nodes receive a *cluster snapshot* with their shares, peers, services,
+  routes, certificates and settings, and report heartbeats, health and
+  telemetry back.
 - The console (embedded React app) and API share `controller.listen`
   (plain HTTP; front it with TLS).
 

@@ -7,20 +7,26 @@ keywords: settings, runtime settings, cluster settings, configuration, file seed
 related: settings.origins.allow_networks, controller.allow_origin_networks, agent-settings, transport-settings, config-precedence
 sources: api/v1/cluster_settings.go, internal/clustersettings/service.go, docs/architecture.md
 ---
-The controller keeps one versioned document per scope (`settings/cluster`).
-Keys come from a catalog (`GET /api/v1/settings/catalog`) giving type,
-bounds, default, the configuration-file key that seeds it and who reads it.
-Keys missing from the document use their default. Per-server keys use the
-agent settings resolver (server override → group → file seed).
+## Change a setting over MCP
 
-**Upgrade import:** the first controller start after an upgrade imports the
-file value of every catalog key that has one, once per key, as a revision by
-`system:import` (audited). Afterwards the file value is a seed only: the
-console/API value wins and the effective-value report (`eridian_config_check`)
-marks the file key as shadowed. File values are never deleted, so a
-downgrade still finds them. Without file values no document is written and
-cluster snapshots stay unchanged.
+1. `eridian_settings_get`: the keys with their limits, current values and
+   sources. `eridian_help` with a `query` finds the right key.
+2. `eridian_settings_set` with only the keys to change (`null` returns a key to
+   its default). The first call is a preview; show it to the user.
+3. Call again with `mode: "apply"` and the `confirmation`. It applies at once.
 
+Undo: `eridian_settings_history`, then `eridian_settings_rollback`.
+
+The controller keeps one versioned document per scope. A catalog
+(`GET /api/v1/settings/catalog`) gives each key's type, limits, default, the
+configuration-file key that seeds it and who reads it. Keys missing from the
+document use their default. Server keys are resolved per server (server → group
+→ cluster default → its file, see `agent-settings`).
+
+**File values are imported once.** A controller start imports the file value of
+each key that was not imported before, as a revision by `system:import`. After
+that the stored value wins, and `eridian_settings_get` marks the file value as
+shadowed. File values are never deleted, so a downgrade still finds them.
 **Workflow (console Settings):** edit a section → validate → review the
 diff → save (If-Match on the current revision; a concurrent change is
 reported) → watch per-server delivery (applied, pending, offline, failed).

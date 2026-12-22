@@ -4,12 +4,14 @@ title: Ports and listeners
 category: architecture
 summary: Default ports per role, which config key sets each listener, what must be reachable from where, and forwarding 80/443.
 keywords: port, firewall, listener, 7400, 7401, 7402, 7403, 7404, 7405, 80, 443, forward, bind, network, private controller, control listener
-related: controller.listen, controller.node_listen, agent.listen, lookup.listen, edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, accept_enrollment.listen, control_listener
+related: reachability, listen-recovery, controller.listen, controller.node_listen, agent.listen, lookup.listen, edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, accept_enrollment.listen, control_listener
 sources: docs/operator-guide.md, internal/config/example.go, internal/config/config.go
 ---
+`eridian_listen` shows the addresses in use now. To change one, see
+`listen-recovery`: do not edit the file on a running installation.
+
 These are the ports `eridian config example` and the packages use. They are
-conventions, not built-in defaults: every listener is set explicitly in the
-configuration file.
+conventions, not built-in defaults: every listener is set explicitly.
 
 | Port | Config key | Protocol | Open to |
 | --- | --- | --- | --- |
@@ -21,6 +23,10 @@ configuration file.
 | 7402 | `lookup.listen` | HTTP zone requests | clients |
 | 7403 | `edge.listen` | HTTP content | clients |
 | your choice | `edge.tls_listen`, `edge.quic_listen` (UDP), `lookup.tls_listen` | HTTPS, HTTP/3 | clients |
+
+A server with both the lookup and edge roles answers its zone hostnames on the
+edge listeners too, so it does not need 7402 open.
+
 A lookup without the agent role gets `agent.listen: :7401` too (config
 example, packages, cloud servers): edges it cannot dial open reversed links
 to it there. Without a file value, the console's per-server "Peer listener"

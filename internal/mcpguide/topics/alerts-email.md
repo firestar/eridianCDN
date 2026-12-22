@@ -7,6 +7,24 @@ keywords: alert, notification, email, smtp, automation, rule, heartbeat, overdue
 related: controller.smtp, controller.smtp.security, controller.smtp.password_file, controller.smtp.port
 sources: docs/architecture.md, internal/config/smtp.go
 ---
+## What is wrong now?
+
+1. `eridian_alert_list` with `state: "open"`, then `eridian_alert_get` for one
+   alert. `eridian_alert_acknowledge` records that somebody saw it.
+2. `eridian_fleet_health` for servers that are offline or failing checks;
+   `eridian_node_actions` for what Eridian did on one server.
+3. `eridian_job_list` with `state: "failed"` for failed background work,
+   `eridian_job_get` for the reason, `eridian_job_control` to retry or cancel.
+4. `eridian_notifications` is the user's inbox;
+   `eridian_notifications_mark_read` clears it.
+5. `eridian_events` is the audit log: who changed what, and when (needs
+   `audit.read`).
+
+Servers that have not applied their configuration:
+`eridian_config_retry_reachable`. Give `node_ids`; without them it covers every
+server that is not decommissioned.
+
+## How alerts work
 The controller evaluates alerts every 30 s.
 
 - **Heartbeat alerts** (on by default): an approved node silent for the
@@ -23,10 +41,7 @@ The controller evaluates alerts every 30 s.
 - **Notifications** go to a shared inbox; per rule or heartbeat setting they
   are in-app, email (inbox + email) or disabled.
 
-Use `eridian_fleet_health` to check connectivity and `eridian_node_actions`
-to inspect agent outcomes. For pending configuration, preview
-`eridian_config_retry_reachable` with explicit `node_ids`. Omitting the
-list selects every non-decommissioned node.
+## Automation over MCP
 
 Use `eridian_automation_rules` to list or get rules, simulate a stored
 rule with `dry_run`, or try an unsaved `rule` with `dry_run_draft`.
@@ -36,14 +51,27 @@ An empty scope watches the whole fleet.
 List pending requests with `eridian_automation_approvals`. Before applying
 `eridian_automation_approval_change`, review the target, peer and any rate
 or duration. Approval queues a real job. Rejection closes the request.
-Use `eridian_events` with `audit.read` and type prefix `automation.`
-to review decisions.
+Review decisions with `eridian_events` and type prefix `automation.`.
+Cluster-wide limits and the heartbeat threshold are the `ops` settings document
+(`eridian_settings_set`).
 
-**Email** needs `controller.smtp` (restart the controller after setting it):
-`host`, `from`, optional `port` (default by `security`: 587 starttls, 465
-tls, 25 none), `security` (default `starttls`), `username` with
-`password_file` (read when a message is sent, never stored), `hello_name`
-(default localhost), `ca_file` and `timeout` (default 30s, 1s–5m).
-`security: none` with a username is refused unless the host is a loopback
-relay. Email goes to active infrastructure users with cluster read access who
-opted in.
+## Email
+
+Set it up in **Settings › Email (SMTP)** or over MCP. Changes apply at once.
+
+1. If the server needs a login, store the password: `eridian_credential_change`
+   (`action: "create"`, `kind: "smtp.password"`,
+   `secret_data: {password}`). It returns a `scred_…` ID.
+2. `eridian_settings_set` with `smtp.host`, `smtp.from` and, for a login,
+   `smtp.username` and `smtp.password` (the `scred_…` ID). `smtp.password` and
+   `smtp.ca_pem` need the permission `credentials.secret_write`.
+3. `eridian_ops_test_email` sends a test to the user; follow the job with
+   `eridian_job_get`.
+
+Other keys: `smtp.port` (0 = by security: 587 starttls, 465 tls, 25 none),
+`smtp.security` (default `starttls`), `smtp.hello_name` (default localhost) and
+`smtp.timeout` (default 30s, 1s to 5m). `none` with a username is refused unless
+the host is a loopback address. `controller.smtp` in the configuration file is
+only imported once; see `config-precedence`.
+
+Email goes to active infrastructure users with cluster read access who opted in.

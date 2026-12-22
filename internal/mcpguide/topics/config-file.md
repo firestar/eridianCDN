@@ -37,20 +37,22 @@ unreadable (`--json` prints the problem list).
 
 ## When changes take effect
 
-The file is read once at start; there is no reload signal. After editing,
-run `eridian config validate`, then restart the service
-(`sudo systemctl restart eridian`, or restart `EridianNode` on Windows).
-Exceptions: certificate files listed in `edge.certificates` /
-`lookup.certificates` are re-read when they change (about every 10 s), and
-credential files (SMTP, cloud, remote enrollment, edge origin keys) are read
-when used, so rotating their content needs no restart.
+**Most keys are read from the file only once.** Eridian imports them into the
+stored settings; from then on use the console, API or `eridian_settings_set`,
+which apply without a restart. `eridian_help` with a `key` names the setting
+that replaces a file key. See `config-precedence`.
 
-Settings changed in the console (transport settings, agent settings,
-services, zones) are stored by the controller and reach nodes live; they are
-not in this file. See `config-precedence`.
+The file stays in charge of a few keys: `roles`, `data_dir`, `controller_url`,
+`control_listener`, `accept_enrollment`, `agent.roots` and local certificate
+files. After changing one, run `eridian config validate`, then restart the
+service (`sudo systemctl restart eridian`, or restart `EridianNode` on Windows).
+There is no reload signal. The content of certificate and credential files is
+read again without a restart.
+
+`eridian_config_check` explains a file's values over MCP.
 
 ## Secrets
 
-The file never holds secret values: keys, passwords and provider credentials
-are referenced by absolute path to files readable only by the service user.
-Eridian reads them when needed and never stores or returns their content.
+The file never holds secret values, only absolute paths to files readable by the
+service user alone. Eridian never returns their content. New secrets belong in
+stored credentials (`eridian_credential_change`), not in files.

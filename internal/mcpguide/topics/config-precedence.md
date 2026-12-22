@@ -2,48 +2,46 @@
 id: config-precedence
 title: Defaults, overrides and effective values
 category: configuration
-summary: How built-in defaults, the configuration file, flags, cluster transport settings and per-group or per-server agent settings combine into the values a node runs with.
-keywords: precedence, override, inherit, default, effective, layering, priority, which wins, group, server, cluster
-related: config-file, transport-settings, agent-settings, agent.scan_interval, agent.transfer.concurrency, flag.--role, flag.--config
-sources: api/v1/agent_settings.go, api/v1/transport.go, internal/transfer/replicator.go, internal/config/config.go, internal/cli/cli.go, docs/architecture.md
+summary: Which value wins when a setting exists in the configuration file, the cluster settings, a group or a server, and why editing the file often does nothing.
+keywords: precedence, override, inherit, default, effective, layering, priority, which wins, group, server, cluster, file ignored, imported once, seed, shadowed, node_defaults
+related: config-file, runtime-settings, transport-settings, agent-settings, listen-recovery, agent.scan_interval, agent.transfer.concurrency, flag.--role, flag.--config
+sources: api/v1/cluster_settings.go, api/v1/node_settings.go, api/v1/agent_settings.go, api/v1/transport.go, api/v1/listen.go, internal/config/config.go, internal/cli/cli.go, docs/architecture.md
 ---
-A **default** is the built-in value used when a key is unset (or zero where
-the key says "0 = default"). The **effective** value is what the process
-actually runs with after every layer is applied. The guide reports both;
-they differ whenever a file value, flag or controller setting applies.
+**In short:** change settings with `eridian_settings_set` or in the console, not
+in the file. Eridian imports a file value **once**. After that the stored value
+wins, and editing the file does nothing.
 
-## Layers, lowest to highest
+To see what is in effect, call `eridian_settings_get`. It shows each value, where
+it comes from, and file values that are ignored (shadowed).
 
-1. **Built-in defaults** — e.g. `shutdown_timeout` 30s, `agent.scan_interval`
-   10m, `agent.transfer.concurrency` 4.
-2. **Configuration file** — per host. `eridian config validate` checks it.
-3. **Flags** — `--config` picks the file (over `$ERIDIAN_CONFIG`);
-   `--role` replaces the file's `roles`.
-4. **Cluster transport settings** (`transport.*`, console Network →
-   Protocols) — once saved, every approved node uses them instead of its local
-   replicator values: `transport.concurrency` replaces
-   `agent.transfer.concurrency`, and the poll interval and peer timeouts
-   replace the built-ins. An invalid delivered copy falls back to local
-   configuration.
-5. **Agent settings** (`agent_settings.*`) — per server group and per server.
-   For each knob: the server's own override, else its *defaults group*
-   (`defaults_group_id` if the server is in it, else its first group with
-   settings by name), else the server's local configuration.
-   `agent_settings.scan_interval_minutes` replaces `agent.scan_interval`;
-   clearing it restores the file value.
+## Which value wins
 
-## Scope of each layer
+Highest first:
 
-- File keys affect one host and need a restart.
-- `transport.*` is one cluster-wide document with history and rollback
-  (rollback writes an earlier version as a new revision).
-- `agent_settings.*` records apply only to approved servers and reach them
-  live; the server detail page shows each value with its source
-  (`node`, `group` or `default`) and delivery state.
+| Setting | Order |
+| --- | --- |
+| **Controller settings** (`settings.*`: SMTP, ACME, cloud, remote enrollment, MCP, origins, geolocation, uploads) | cluster settings document → file value not imported yet → built-in default |
+| **Server settings** (log, edge, agent, listeners) | server record → its defaults group → cluster default (`node_defaults`) → the server's own file → built-in default |
+| **Transport** (`transport.*`) | saved cluster document → built-in default. For concurrency, the server setting `agent.transfer.concurrency` wins over both |
+| **Controller listen addresses** (`listen`, `node_listen`, `public_url`, `node_url`) | the `listen_override` file → stored value → file value, used on the first start |
+| **File-only keys** (`roles`, `data_dir`, `controller_url`, `control_listener`, local certificate files) | flag → file → built-in default |
 
-## Checking effective values
+A server's *defaults group* is the group named in its `defaults_group_id`, else
+its first group with settings, by name. Values come from one group only, never a
+mix.
 
-- File: `eridian config validate` (problems), and the guide's effective
-  report, which marks each key as `file`, `default`, `derived`, `unset`,
-  `disabled` (optional section absent) or `inactive` (role not enabled).
-- Cluster: `GET /api/v1/transport`, `GET /api/v1/nodes/{id}/agent-settings`.
+`eridian_help` with a `key` says which live setting replaces a file key.
+
+## When a change takes effect
+
+- Settings in the console, API or MCP: at once, without a restart. Servers get
+  theirs with the next update; offline servers when they return.
+- Listen addresses: as a trial that undoes itself (`listen-recovery`).
+- File-only keys: after a restart of that server.
+
+## Check a file
+
+`eridian_config_check` explains a configuration file key by key: `file`,
+`default`, `derived`, `unset`, `disabled` (section missing) or `inactive` (role
+not enabled). It looks only at the file, not at stored settings.
+On a server: `eridian config validate`.
