@@ -275,12 +275,13 @@ func (s *Session) runTool(ctx context.Context, e *toolEntry, call *Call, args js
 	}
 	secrets = secretValues(inst, e.spec.SecretInputs)
 	if err := e.resolved.Validate(inst); err != nil {
-		if len(e.spec.SecretInputs) > 0 { // validator messages may quote values
-			return fail(apiv1.NewError(apiv1.CodeInvalidArgument, "arguments do not match the input schema (details withheld: "+
-				"the input holds secret material); check the tool's input schema"))
-		}
-		return fail(apiv1.Errorf(apiv1.CodeInvalidArgument, "arguments do not match the input schema: %v", err))
+		return fail(e.schemaError(err))
 	}
+	args, mode, err := normalizeConfirm(e.confirm, args)
+	if err != nil {
+		return fail(err)
+	}
+	call.Mode = mode
 	out, err := e.run(ctx, call, args)
 	if err != nil {
 		return fail(err)

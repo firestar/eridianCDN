@@ -111,7 +111,7 @@ func (m *module) playground(r *mcpserver.Registry) {
 		Name: "eridian_share_conflicts", Title: "Conflicts and retained versions", Group: mcpserver.GroupFleet, Permissions: readPerms, ReadOnly: true,
 		Description: "List a share's open conflicts (the winner stays at the path, the other version is kept as a conflict copy) and, with " +
 			"include_versions, its retained replaced or deleted versions, each with the decision behind it (rule, winner_by, both versions) " +
-			"and counts by rule. Filter by node_id or path. Restoring or resolving is done in the console.",
+			"and counts by rule. Filter by node_id or path. Restore a version or resolve a conflict with eridian_share_action (cluster.edit).",
 		Schema: func(in *jsonschema.Schema) {
 			limitSchema(in)
 			maxLen(in, 64, "share_id", "node_id")

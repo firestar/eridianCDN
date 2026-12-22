@@ -14,8 +14,11 @@ import (
 )
 
 // MaxActionNodes bounds the nodes of one fleet action through MCP (the
-// preview reads each node's state, health and services).
+// preview reads each node's state, health and services). The API allows
+// apiv1.MaxFleetAction.
 const MaxActionNodes = 100
+
+const splitNodes = "split larger sets into batches of at most 100 nodes, each previewed and confirmed on its own"
 
 // ActionTarget names one node of a fleet action.
 type ActionTarget struct {
@@ -103,7 +106,8 @@ func disruptiveAction(a apiv1.FleetActionKind) (bool, string) {
 func (m *module) fleetAction(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_fleet_action", Title: "Change servers", Group: mcpserver.GroupFleet, Permissions: writePerms, Destructive: true,
-		Description: "Apply one operation to up to 100 nodes: approve (with the fingerprint the user confirmed), revoke, release (serve traffic), " +
+		FieldHelp: map[string]string{"nodes": splitNodes},
+		Description: "Apply one operation to up to 100 nodes per call (" + splitNodes + "): approve (with the fingerprint the user confirmed), revoke, release (serve traffic), " +
 			"hold, drain, maintenance_on/off, decommission (permanent; held nodes only), set_site, add_group, remove_group. " +
 			"Preview first (default): per node the current state, the change, whether it stops serving, the published services and memberships " +
 			"affected, and refusals; then apply with the confirmation. Each node is changed at the previewed revision; one failure does not stop the others.",
@@ -226,7 +230,7 @@ func (m *module) fleetActionTool(ctx context.Context, c *mcpserver.Call, in Flee
 		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q", in.Action).WithField("action")
 	}
 	if len(in.Nodes) == 0 || len(in.Nodes) > MaxActionNodes {
-		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "nodes must list 1-%d nodes", MaxActionNodes).WithField("nodes")
+		return R{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "nodes must list 1-%d nodes; %s", MaxActionNodes, splitNodes).WithField("nodes")
 	}
 	switch a {
 	case apiv1.FleetSetSite:

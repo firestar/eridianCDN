@@ -21,7 +21,7 @@ import (
 // and the eridian://guide resources, served by both transports through
 // internal/mcpmodules.
 
-const guideInstructions = `eridian_help is the built-in guide: with no arguments it lists guide topics and tool groups; "query" searches topics, tools and configuration keys; "topic", "key" or "tool" open one entry. A tool page lists its arguments, required permissions, examples and whether this credential may use it now. For transport.* and agent_settings.* keys it also reports the controller's current value when the credential holds cluster.read (pass node_id or group_id for agent settings). eridian_config_check explains a eridian.json document key by key (defaults, effective values, problems) without reading any file. The same pages are browsable as resources under eridian://guide/ (start at eridian://guide/index).`
+const guideInstructions = `eridian_help is the built-in guide: with no arguments it lists guide topics and tool groups; "query" searches topics, tools and configuration keys; "topic", "key" or "tool" open one entry. A tool page lists its arguments, required permissions, examples and whether this credential may use it now. For settings.*, transport.*, cloud_settings.* and agent_settings.* keys it also reports the controller's current value when the credential holds cluster.read (pass node_id or group_id for agent settings). eridian_config_check explains a eridian.json document key by key (defaults, effective values, problems) without reading any file. The same pages are browsable as resources under eridian://guide/ (start at eridian://guide/index).`
 
 // Help tool names.
 const (
@@ -93,7 +93,7 @@ type ToolGroup struct {
 type LiveValue struct {
 	Available bool                   `json:"available" jsonschema:"false when the value could not be read; note says why"`
 	Value     string                 `json:"value,omitempty" jsonschema:"empty: unset (the documented default or the server's configuration applies)"`
-	Source    string                 `json:"source,omitempty" jsonschema:"cluster (saved), default (built-in, never saved), node, group, inherit (unset here) or default (agent configuration)"`
+	Source    string                 `json:"source,omitempty" jsonschema:"cluster (saved), default (built-in, never saved), file (seeded from the configuration file), node, group, inherit (unset here) or default (agent configuration)"`
 	Revision  uint64                 `json:"revision,omitempty"`
 	NodeID    string                 `json:"node_id,omitempty"`
 	GroupID   string                 `json:"group_id,omitempty" jsonschema:"the group asked for, or the server's defaults group"`
@@ -156,7 +156,7 @@ func Tools(r *mcpserver.Registry) {
 		Name: HelpToolName, Title: "Eridian guide", Group: mcpserver.GroupGuide, ReadOnly: true, Anonymous: true,
 		Description: "Explain Eridian: purpose, architecture, features, workflows, troubleshooting, every configuration key (values, defaults, units, precedence, scope, restart behavior) and every MCP tool (arguments, permissions, examples, availability for this credential). " +
 			"No arguments: the index with tool groups. query: keyword search. topic, key or tool: one entry. " +
-			"For transport.* and agent_settings.* keys the controller's current value is included when this credential holds cluster.read.",
+			"For settings.*, transport.*, cloud_settings.* and agent_settings.* keys the controller's current value is included when this credential holds cluster.read.",
 		Schema: func(in *jsonschema.Schema) {
 			strProp(in, "topic", 128)
 			strProp(in, "key", 128)
@@ -338,7 +338,30 @@ func (m *module) live(ctx context.Context, c *mcpserver.Call, k ConfigKey, nodeI
 	fail := func(err error) *LiveValue {
 		return &LiveValue{Note: "could not read the current value: " + apiv1.Envelope(err).Error.Message}
 	}
-	_, name, _ := strings.Cut(k.Key, ".")
+	prefix, name, _ := strings.Cut(k.Key, ".")
+	if k.Scope == ScopeCluster && prefix == "settings" {
+		var st apiv1.Settings
+		if err := mcpserver.Get(ctx, c.Controller, "/api/v1/settings/cluster", nil, &st); err != nil {
+			return fail(err)
+		}
+		for _, v := range st.Effective {
+			if v.Key == name {
+				return &LiveValue{Available: true, Value: rawText(v.Value), Source: v.Source, Revision: st.Current.Revision}
+			}
+		}
+		return &LiveValue{Note: "the controller's cluster settings do not list this key (an older controller?)"}
+	}
+	if k.Scope == ScopeCluster && prefix == "cloud_settings" {
+		var cs apiv1.CloudSettings
+		if err := mcpserver.Get(ctx, c.Controller, "/api/v1/cloud-settings", nil, &cs); err != nil {
+			return fail(err)
+		}
+		lv := &LiveValue{Available: true, Value: fieldValue(cs, name), Source: "cluster", Revision: cs.Revision}
+		if cs.Revision == 0 {
+			lv.Source = "default"
+		}
+		return lv
+	}
 	if k.Scope == ScopeCluster {
 		var t apiv1.Transport
 		if err := mcpserver.Get(ctx, c.Controller, "/api/v1/transport", nil, &t); err != nil {
@@ -410,6 +433,20 @@ func fieldValue(v any, name string) string {
 		return ""
 	}
 	return fmt.Sprint(m[name])
+}
+
+// rawText is a JSON value as text: a string unquoted, null or nothing as
+// "", anything else as compact JSON.
+func rawText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s // also null
+	}
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return ""
+	}
+	return b.String()
 }
 
 func renderLive(lv *LiveValue) string {

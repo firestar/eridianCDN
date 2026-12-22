@@ -346,7 +346,7 @@ func zoneChanges(cur, next apiv1.ZoneRoute) []FieldChange {
 		}
 	}
 	add("service_id", cur.ServiceID, next.ServiceID, cur.ServiceID == next.ServiceID)
-	add("service_id", cur.ServiceID, next.ServiceID, cur.ServiceID == next.ServiceID)
+	add("site_id", cur.SiteID, next.SiteID, cur.SiteID == next.SiteID)
 	add("scope", string(cur.Scope), string(next.Scope), cur.Scope == next.Scope)
 	add("site_ids", cur.SiteIDs, next.SiteIDs, slices.Equal(cur.SiteIDs, next.SiteIDs))
 	add("hostname", cur.Hostname, next.Hostname, cur.Hostname == next.Hostname)
@@ -493,6 +493,9 @@ func (m *module) zoneSave(ctx context.Context, c *mcpserver.Call, in ZoneSaveIn)
 	}
 	if next.ServiceID != cur.ServiceID {
 		imp.Warnings = append(imp.Warnings, "the host name starts routing a different service")
+	}
+	if next.SiteID != cur.SiteID && next.SiteID != "" && cur.SiteID != "" {
+		imp.Warnings = append(imp.Warnings, "clients are routed to the edges of site "+next.SiteID+" instead of site "+cur.SiteID+" at once")
 	}
 	if next.Scope != cur.Scope {
 		imp.Warnings = append(imp.Warnings, "the zone changes from "+string(cur.Scope)+" to "+string(next.Scope)+" routing at once")

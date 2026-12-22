@@ -46,7 +46,7 @@ var (
 )
 
 const instructions = `Fleet tools (eridian_fleet_*, eridian_node_*, eridian_enrollment_*, eridian_share_*, eridian_transfer_*, eridian_telemetry, eridian_alert_*, eridian_job_*, eridian_automation_*, eridian_config_retry_reachable, eridian_events) read and change the controller's servers, shares and operations.
-Write tools default to mode "preview": nothing changes, the result shows the impact and a single-use confirmation. Show disruptive previews (disruptive: true) to the user and apply (same arguments, mode "apply", the confirmation) only after they explicitly approve. A revision_mismatch means something changed since the preview: preview again. Approving nodes needs the key fingerprint the user confirmed on the node itself; never copy it from the preview without their confirmation.`
+Write tools default to mode "preview": nothing changes, the result shows the impact and a single-use confirmation. Show disruptive previews (disruptive: true) to the user and apply (same arguments, mode "apply", the confirmation) only after they explicitly approve. confirm=<confirmation> alone, the delivery tools' spelling, does the same. A revision_mismatch means something changed since the preview: preview again. Approving nodes needs the key fingerprint the user confirmed on the node itself; never copy it from the preview without their confirmation.`
 
 // Options configure Module.
 type Options struct {
@@ -178,7 +178,7 @@ func enum(in *jsonschema.Schema, prop string, vals ...string) {
 
 func modeSchema(in *jsonschema.Schema) {
 	enum(in, "mode", ModePreview, ModeApply)
-	in.Properties["mode"].Description = "preview (default): change nothing, report the impact and a confirmation; apply: perform the change."
+	in.Properties["mode"].Description = "preview (default): change nothing, report the impact and a confirmation; apply (default with a confirmation): perform the change."
 	n := 64
 	in.Properties["confirmation"].MaxLength = &n
 	in.Properties["confirmation"].Description = "confirmation from the preview of exactly these arguments (required for disruptive changes)."

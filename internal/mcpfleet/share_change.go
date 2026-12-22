@@ -109,6 +109,7 @@ func (m *module) shareLifecycle(r *mcpserver.Registry) {
 	}, shareActions)
 	mcpserver.Register(r, mcpserver.ToolSpec{
 		Name: "eridian_share_action", Title: "Restore a version or resolve a conflict", Group: mcpserver.GroupFleet, Permissions: writePerms,
+		Destructive: true,
 		Description: "Ask a receiving member to restore a retained version of a file or resolve a conflict it reported. The member " +
 			"executes it with its next snapshot and the result replicates to the other members as a normal edit, replacing their " +
 			"current copy: disruptive. Preview first (default), confirm with the user, then apply. Find versions and conflicts with " +

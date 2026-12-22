@@ -91,7 +91,7 @@ type ProvisionIn struct {
 	// Approval and OpenWeb (card PD2).
 	Approval string `json:"approval,omitempty" jsonschema:"manual (default: nodes wait for an operator) or auto (the controller approves each node with the fingerprint it verified; delivery stays held)"`
 	OpenWeb  bool   `json:"open_web,omitempty" jsonschema:"open TCP 80/443 to everyone on edge servers (ACME http-01); needs the edge role"`
-	Confirm     string              `json:"confirm,omitempty"`
+	Confirm  string `json:"confirm,omitempty"`
 	// ConfirmHighCost acknowledges an estimate above the controller's
 	// high-cost threshold; not part of the confirmation binding.
 	ConfirmHighCost bool `json:"confirm_high_cost,omitempty" jsonschema:"required (with confirm) when the estimate is above the controller's high-cost threshold; set it only after the user explicitly accepted that cost"`
@@ -363,13 +363,18 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 	for i, r := range roles {
 		rs[i] = string(r)
 	}
+	approval := "servers enroll pending with delivery held; nothing replicates or serves until an operator approves each node"
+	if req.Approval == apiv1.CloudApprovalAuto {
+		approval = "the controller approves each node automatically with the fingerprint it verified: it joins the cluster and its shares " +
+			"replicate at once, with delivery held (nothing is served until it is released)"
+	}
 	imp := Impact{Action: fmt.Sprintf("create %d %s server(s) in %s through %s (%s)", req.Quantity, req.Size, req.Region, pv.Account.Name, pv.Account.Provider),
 		Disruptive: false, Billable: true,
 		Summary: []string{
 			fmt.Sprintf("estimated %s per month in total (%s per server: compute %s + disk %s), list price excluding traffic and taxes",
 				usd(e.MonthlyUSDMicros), usd(e.PerServerUSDMicros), usd(e.ComputeUSDMicros), usd(e.DiskUSDMicros)),
 			fmt.Sprintf("image %s, %d GiB disk, network %s, roles %s, nodes named %s-<n>", req.Image, req.DiskGiB, req.Network, strings.Join(rs, ","), req.Prefix()),
-			"servers enroll pending with delivery held; nothing replicates or serves until an operator approves each node",
+			approval,
 		}}
 	// The inbound firewall the servers get (card CS7): ports opened and to
 	// which sources, before anything is paid for.

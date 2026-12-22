@@ -16,8 +16,9 @@
 //     disruptive or billable change: calling again with confirm set to that
 //     code applies exactly the previewed change, or fails when the impact
 //     changed in between (see confirm.go);
-//   - never take secrets as arguments: cloud accounts and proxy origin
-//     credentials are connected in the console only.
+//   - never take secrets as arguments: cloud accounts and proxy origins
+//     name a stored credential (eridian_credential_change stores the
+//     secret, with credentials.secret_write).
 //
 // Register with mcpserver.NewRegistry(mcpdelivery.Tools) (stdio:
 // internal/cli/mcp.go mcpModules; remote transport: the same list).
@@ -51,7 +52,8 @@ const (
 
 const instructions = `Delivery tools (eridian_delivery_*, eridian_zone*, eridian_customer*, eridian_cloud_*) manage what Eridian publishes and who pays for it. Replication never publishes anything: content is served only through a service (domains + path prefix + share folder or proxy origin, placed on edge nodes).
 Publishing is draft -> preview -> publish: eridian_delivery_draft_save writes a draft and returns its preview; eridian_delivery_publish rolls it out. Disruptive or billable tools (publish, rollout actions other than pause, unpublish, purge, zone updates and deletes, customer suspension and risky edits, customer delete, cloud provisioning and provision actions, cloud account disconnect/delete) never act on the first call: they return applied=false, an impact preview and confirmation.code. Show the impact to the user, and only after the user agrees call the same tool again with the same arguments plus confirm=<code>. A code is bound to the credential, the arguments and the state previewed and expires after a few minutes; if the state changed the call fails with failed_precondition and you must preview again. Never invent or reuse a code across different changes.
-Writes are conditional on the revision read; pass expected_revision when you showed the user a specific revision. Cloud provisioning creates billable servers: always present the monthly estimate before confirming. Cloud account credentials and proxy origin credentials are configured in the console only.`
+Writes are conditional on the revision read; pass expected_revision when you showed the user a specific revision. Cloud provisioning creates billable servers: always present the monthly estimate before confirming. Delivery tools never take secrets: eridian_cloud_account_connect and proxy origins name a stored credential in auth_ref. Store or rotate its secret with eridian_credential_change (kinds cloud.aws, cloud.azure, cloud.gcp, origin.s3), which needs a credential granted credentials.secret_write.
+These tools also accept the fleet tools' spelling: mode preview only shows the impact, mode apply with confirmation=<code> equals confirm=<code>.`
 
 // Options configure the module (tests set the clock and code lifetime).
 type Options struct {
