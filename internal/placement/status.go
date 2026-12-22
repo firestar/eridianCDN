@@ -37,13 +37,18 @@ func Status(shareID string, policy *apiv1.SharePlacement, members []StatusMember
 	if plan.Hashed() {
 		st.Mode = apiv1.PlacementHashed
 	}
+	// Full replication is priced over the servers every other figure of
+	// the plan uses: receiving members that are not lost. Counting lost
+	// members too made a share in full mode look cheaper than "full"
+	// whenever a member was offline, and the what-if's Full row disagree
+	// with its own headline.
 	receiving := int64(0)
 	for _, m := range members {
 		if r := m.Report; r != nil {
 			st.LogicalBytes = max(st.LogicalBytes, r.Bytes)
 			st.LogicalFiles = max(st.LogicalFiles, r.Files)
 		}
-		if m.Role.Receives() {
+		if m.Role.Receives() && m.LostReason == "" {
 			receiving++
 		}
 	}

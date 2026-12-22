@@ -140,9 +140,10 @@ func TestPlacementPolicyAndStatus(t *testing.T) {
 	if got, _ := f.svc.GetShare(f.ctx, sh.ID); got.Policy.Placement.Copies != 2 || got.Revision != sh.Revision {
 		t.Fatalf("dry run changed the share: %+v", got)
 	}
-	// Full replication plan.
+	// Full replication plan: priced over the three available receivers (c
+	// is lost), so it stores exactly the full figure.
 	full, err := f.svc.Placement(f.ctx, sh.ID, nil, true)
-	if err != nil || full.Mode != apiv1.PlacementFull || full.FullBytes != 9000*4 {
+	if err != nil || full.Mode != apiv1.PlacementFull || full.FullBytes != 9000*3 || full.PlannedBytes != full.FullBytes {
 		t.Fatalf("full plan %v %+v", err, full)
 	}
 
@@ -164,7 +165,7 @@ func TestPlacementPolicyAndStatus(t *testing.T) {
 		}
 	}
 	// nyc-a plus two hypothetical: 3 available, 2 copies.
-	if wn.Members != 3 || wn.Available != 3 || wn.EffectiveCopies != 2 || wn.Insufficient || w.Plan.FullBytes != 9000*6 {
+	if wn.Members != 3 || wn.Available != 3 || wn.EffectiveCopies != 2 || wn.Insufficient || w.Plan.FullBytes != 9000*5 {
 		t.Fatalf("nyc what-if %+v full %d", wn, w.Plan.FullBytes)
 	}
 	// Same plan as the plan endpoint when no servers are added.
