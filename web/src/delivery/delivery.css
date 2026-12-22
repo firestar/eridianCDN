@@ -548,3 +548,27 @@
 .table:has(.dl-lookup-cell) .zd-cell {
   min-width: 130px;
 }
+/* Long server and host names still pushed Edit out of the card, so below
+   wide screens the four actions stack two by two (rows are that tall),
+   and the actions column stays pinned to the right edge while the rest
+   of the table scrolls under it. */
+@media (min-width: 641px) and (max-width: 1720px) {
+  .table:has(.dl-lookup-cell) .actions.dl-row-actions {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+    justify-content: end;
+  }
+  .table:has(.dl-lookup-cell) .actions.dl-row-actions > * {
+    justify-content: center;
+    text-align: center;
+  }
+  .table:has(.dl-lookup-cell) tbody td:last-child {
+    position: sticky;
+    right: 0;
+    background: var(--panel);
+  }
+  .table:has(.dl-lookup-cell) thead th:last-child {
+    position: sticky;
+    right: 0;
+  }
+}
