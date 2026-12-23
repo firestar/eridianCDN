@@ -285,7 +285,7 @@ func flowOriginFailure(l *lab) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	a = l.send(ctx, e, cs, "GET", p)
 	cancel()
-	r.info("origin stalls mid-body (timeout_seconds 1, healthy backup)", "client gave up after %s with %d, %d bytes, err %v; backup requests %d (fills may take up to fillTimeout, 10 min)",
+	r.info("origin stalls mid-body (timeout_seconds 1, healthy backup)", "client gave up after %s with %d, %d bytes, err %v; backup requests %d (a fill waits timeout_seconds, at least 10 s, for the next byte, then asks the next endpoint)",
 		a.took.Round(time.Second), a.status, len(a.body), a.err, l.b.count(p))
 }
 

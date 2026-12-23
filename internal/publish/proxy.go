@@ -36,6 +36,10 @@ const fillTimeout = 10 * time.Minute
 // timeout_seconds).
 const defaultBodyIdle = 10 * time.Second
 
+// defaultRelayIdle is how long an uncached stream waits for the next byte
+// from the origin. Time spent waiting for a slow client does not count.
+const defaultRelayIdle = 10 * time.Minute
+
 // Proxy serves proxy-origin services for an Edge (card 26): it fetches
 // from the service's endpoints in health order, caches GET answers on
 // local disk per the service's cache policy, revalidates expired entries,
@@ -68,6 +72,7 @@ type Proxy struct {
 	creds  *credStore
 
 	minBodyIdle time.Duration // set by init unless a test did (defaultBodyIdle)
+	relayIdle   time.Duration // likewise (defaultRelayIdle)
 
 	fmu     sync.Mutex
 	flights map[string]*flight
@@ -114,6 +119,9 @@ func (p *Proxy) init() error {
 		}
 		if p.minBodyIdle <= 0 {
 			p.minBodyIdle = defaultBodyIdle
+		}
+		if p.relayIdle <= 0 {
+			p.relayIdle = defaultRelayIdle
 		}
 		p.cache, p.initErr = openCache(p.Dir, p.MaxBytes, p.now())
 		p.client.Store(newOriginClient(p.Allow))
@@ -450,7 +458,7 @@ func (p *Proxy) fetch(ctx context.Context, svc *apiv1.NodeService, eps []apiv1.O
 				p.health.record(svc, ep, checkNoBody, "", p.now())
 			} else {
 				cancel := resp.Body.(*cancelBody).cancel
-				resp.Body = &originBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, settle: func(err error) { p.bodyDone(svc, ep, err) }}
+				resp.Body = &originBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, idle: p.relayIdle, settle: func(err error) { p.bodyDone(svc, ep, err) }}
 			}
 			return resp, eps[i:], nil
 		}
@@ -490,7 +498,7 @@ type originBody struct {
 	ctx     context.Context
 	settle  func(error)
 	settled bool
-	// idle, when set, gives the origin up after that long without a byte
+	// idle gives the origin up when one read waits that long for a byte
 	// (errStalled).
 	idle    time.Duration
 	cancel  context.CancelFunc
@@ -498,9 +506,7 @@ type originBody struct {
 }
 
 func (b *originBody) Read(buf []byte) (int, error) {
-	if b.idle > 0 {
-		defer time.AfterFunc(b.idle, func() { b.stalled.Store(true); b.cancel() }).Stop()
-	}
+	defer time.AfterFunc(b.idle, func() { b.stalled.Store(true); b.cancel() }).Stop()
 	n, err := b.ReadCloser.Read(buf)
 	if err == nil || b.settled {
 		return n, err
@@ -1001,7 +1007,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 	}
 	if n > limit {
 		tooLarge()
-		ob.idle = 0 // streamed to one client from here on
+		ob.idle = p.relayIdle // streamed to one client from here on
 		// Too large after all (no Content-Length): send what was read and
 		// the rest, uncached.
 		part, err := cw.spill()
