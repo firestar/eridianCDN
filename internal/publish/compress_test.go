@@ -1284,3 +1284,26 @@ func TestCompressionWithHeadersAndCORS(t *testing.T) {
 		t.Errorf("busy: %d %v", r.code, r.h)
 	}
 }
+
+// TestVaryOnUncacheable304: a 304 the edge makes from a full answer it may
+// not store says the same in Vary as the 200 would.
+func TestVaryOnUncacheable304(t *testing.T) {
+	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Cache-Control", "private")
+		w.Header().Set("ETag", `"v1"`)
+		if r.URL.Path != "/plain" {
+			w.Header().Set("Content-Encoding", "br")
+		}
+		io.WriteString(w, encode(t, "br", "hello"))
+	})
+	f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)))
+	for path, vary := range map[string]string{"/page": "Accept-Encoding", "/file.br": "", "/plain": ""} {
+		if r := f.get("GET", path, "br"); r.code != 200 || r.h.Get("Vary") != vary {
+			t.Errorf("%s: %d %v", path, r.code, r.h)
+		}
+		if r := f.get("GET", path, "br", "If-None-Match", `"v1"`); r.code != 304 || r.h.Get("Vary") != vary || r.coding() != "" {
+			t.Errorf("%s, 304: %d %v", path, r.code, r.h)
+		}
+	}
+}

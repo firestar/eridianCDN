@@ -627,6 +627,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel 
 		}
 	case res.resp != nil:
 		if whole := res.resp.StatusCode == http.StatusOK; whole && notModified(r, res.resp.Header) {
+			varyDecoded(r, res.resp.Header) // while the encoding is known
 			res.resp.Body.Close()
 			res.resp.StatusCode, res.resp.Body = http.StatusNotModified, http.NoBody
 			for _, k := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
