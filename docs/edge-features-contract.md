@@ -209,7 +209,9 @@ or later edge that finds a name it does not know refuses that service (503,
 mechanism. The edge also derives the list from the settings it knows, so a
 controller that forgot `requires` leaks nothing. An edge does not reject a
 snapshot because of edge settings it cannot read; that would stop updates of
-every other service. It refuses the one service.
+every other service. It refuses the one service: decoding adds
+`unreadable_settings` to its `requires`. It also refuses a service that
+requires a protection whose settings are missing.
 
 ### 4.2 On the wire
 
@@ -251,7 +253,9 @@ correct.
   features", not "unknown".
 - A change of reported features marks snapshots dirty when some service needs
   the feature. Otherwise the first heartbeats after a controller upgrade
-  would rebuild every snapshot many times.
+  would rebuild every snapshot many times. Counters such as `log_dropped`
+  and another version of a loaded database do not count. A rebuild that fails,
+  also while it is stored, is repeated.
 - New target state `unsupported`: "this server runs a version without signed
   URLs; upgrade it".
 
@@ -265,6 +269,18 @@ correct.
 | A setting this build has no step for | **error**, also on a direct write |
 | An edge lacks a non-protecting feature | warning |
 | Country rules, and an edge has not loaded the database | error until it has (section 10.3) |
+
+**Only problems that the change adds are errors.** What the stored version has
+already (no edge supports the feature, a server still loads the database) is
+a warning, so that another setting, such as one more `deny_ips` entry or the
+description, can still change; the edges refuse what they cannot protect in
+any case. A new protection, or a server added while it loads the database, is
+a new problem. **A rollback is never refused** for `unsupported` or
+`country_database_loading`: it may restore protection.
+
+A change is refused when it gives an edge more than 2000 different signing
+keys (`too_many_signing_keys`), because the edge would reject the whole
+snapshot. Both versions of a service in a staged rollout count.
 
 In a staged rollout, edges not yet released keep the previous spec
 (`Rollouts.Effective`). **A new protection is complete only when the rollout
@@ -295,6 +311,13 @@ has a guarded prefix that covers the path.
   upstream origin sees `%2F` as another object: refusing too much is safe
   here. `//private/x`, `/a/../private/x`, `\` and control characters are
   refused by the path check before content is looked at.
+- Some origin servers read `/private;x/`, `/private./`, `/private::$DATA/` or
+  `/x/..;/private/` as `/private/`. A service with guarded prefixes refuses
+  these, too. Services without them are not affected.
+- On Windows a file also opens by its short name (`PRIVAT~1`). The edge serves
+  a file only under its own name, in any letter case, and checks share
+  exclusions with the names on disk. This costs one lookup per path segment,
+  not a directory listing.
 - Computed from **all** stored services: before `HoldRefusedCredentials`, so a
   held service still guards its path, and also from records that are not
   valid. During a rollout the old and the new spec count together.
@@ -393,9 +416,9 @@ of them; reflection tests check that.
 | `cors.origins` | required | 1 to 32; `*` alone, or `scheme://host[:port]` in lowercase without path; `null` refused |
 | `cors.allow_headers`, `expose_headers` | empty | 32 each; HTTP tokens; no `*` |
 | `cors.max_age_seconds` | 600 | 0 to 86400 |
-| `signed_urls.key_ids` | required | 1 to 2; stored credentials of kind `edge.url_signing` |
+| `signed_urls.key_ids` | required | 1 to 2; stored credentials of kind `edge.url_signing`; at most 2000 different keys on one edge (`too_many_signing_keys`) |
 | `signed_urls.max_lifetime_seconds` | 604800 | 60 to 31536000 |
-| `access.*_ips` | empty | 256 each; address or CIDR, stored masked; `/0` and duplicates refused |
+| `access.*_ips` | empty | 256 each; address or CIDR, stored masked; `/0` and duplicates refused; an allow list that is given but empty is refused, here and for countries |
 | `access.*_countries` | empty | ISO 3166-1 alpha-2 from a built-in list, plus XK (Kosovo in geolocation data); only one of allow and deny |
 | `access.unknown_country` | `deny` with an allow list, `allow` with a deny list | known set; needs a country list |
 | `rate_limit.requests` | required | 1 to 1000000 |
@@ -808,7 +831,8 @@ uses the address of the QUIC connection.
 - **Loading before use:** snapshots carry the reference already when a *draft*
   with country rules selects the edge. The preview is an error ("3 servers are
   still loading the country database") until heartbeats report it. A direct
-  `PUT` that adds country rules is refused with the same reason.
+  `PUT` that adds country rules, or a server that is still loading, is
+  refused with the same reason. Other changes of the service are not (4.4).
 - **Without a database: fail closed.** The edge answers 503, not 403, and
   reports "not serving", so lookups choose another edge. An old database stays
   in use when a new one cannot be fetched. An address that is not in the
@@ -943,7 +967,8 @@ the wire contracts in `docs/architecture.md`. Instead, for services and drafts:
 1. **Report.** Write answers carry `unknown_fields` (JSON paths) next to the
    document and the header `Eridian-Unknown-Fields`. Neither is stored in the
    service. A draft stores them, and its preview shows a warning for each. At
-   most 50 paths of 256 bytes; `...` stands for more. Names are compared
+   most 50 paths of 256 bytes; `...` stands for more. Repeated objects are
+   read copy by copy, as the JSON decoder merges them. Names are compared
    without letter case, as the JSON decoder does.
 2. **Refuse known mistakes.** A short list of wrong top-level names is an
    error with the right name: `deny_ips`, `allow_ips`, `deny_countries`,
@@ -1172,3 +1197,7 @@ Rules that avoid conflicts:
 | 5.3 | `ControlResponse.edge_log_ops` | left to package G |
 | 13.3 | deletion only | also moving a protected service away from its path |
 | 16 | J replaces G.3 | P0 did, since the gap is closed |
+| 4.1 | | an unreadable setting marks its service `unreadable_settings`; only that service is refused |
+| 4.4 | every problem of the new spec is an error | only problems the change adds; rollbacks are not refused for the state of the edges |
+| 4.5 | prefixes match the decoded path | also spellings that origin servers read as the folder, and Windows short names |
+| 5.2 | | at most 2000 signing keys per edge; empty allow lists refused |
