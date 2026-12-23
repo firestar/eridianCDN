@@ -36,6 +36,7 @@ import {
   when,
   type Labels,
   type Sel,
+  deliveryActionText,
 } from "./common";
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -810,7 +811,7 @@ function BulkReview({
             Revoked servers lose their certificates at once and their keys can never enroll again. Pending servers are rejected.
           </p>
         ) : null}
-        {action === "drain" ? <p className="notice">Draining stops new lookups selecting these servers; in-flight requests finish. Shares keep syncing.</p> : null}
+        {action === "drain" ? <p className="notice">{deliveryActionText.bulkDrain}</p> : null}
         {info.reason ? (
           <Field label="Reason (optional, audited)">{(p) => <input {...p} value={reason} maxLength={256} onChange={(e) => setReason(e.target.value)} />}</Field>
         ) : null}
