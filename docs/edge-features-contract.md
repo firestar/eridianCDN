@@ -984,6 +984,8 @@ are targets, because clients then see different answers per edge.
 `status`, `bytes`, `duration_ms`, `cache`, `encoding`, `protocol`, `tls`,
 `client_ip`, `country` (only when the edge has the database), `range`,
 `referer_host`, `user_agent` (at most 256 bytes), `rule`, `refused` (reason).
+Control characters from 0x7F on and invisible ones, such as those that turn the
+text direction, are written as `\u202e`.
 
 Never written: any query string, signatures, the full `Referer` (it may hold a
 signed URL), cookies, authorization, other request headers. `truncated`

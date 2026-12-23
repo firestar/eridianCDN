@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -184,11 +185,16 @@ func (w *logWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // ---- values ----
 
-// clip copies at most n bytes of s, cut between characters.
+// clip copies at most n bytes of s, cut between characters. Bytes that are
+// no UTF-8 have no such place near and are cut at n.
 func clip(s string, n int) string {
 	if len(s) > n {
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
+		cut := n
+		for cut > max(n-utf8.UTFMax+1, 0) && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		if utf8.RuneStart(s[cut]) {
+			n = cut
 		}
 		s = s[:n]
 	}
@@ -276,15 +282,29 @@ func logAddr(addr netip.Addr, mode apiv1.LogClientIP) string {
 	return p.Addr().String()
 }
 
-// printable replaces the control characters JSON leaves as they are; a
-// terminal could act on them.
+// printable writes the characters that JSON leaves as they are and nobody
+// sees as \u202e and the like: control characters a terminal could act on,
+// and invisible ones, some of which turn the text around them (bidirectional
+// controls).
 func printable(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 0x7f && unicode.IsControl(r) {
-			return utf8.RuneError
+	hidden := func(r rune) bool {
+		return r >= 0x7f && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Other_Default_Ignorable_Code_Point))
+	}
+	if strings.IndexFunc(s, hidden) < 0 {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case !hidden(r):
+			b.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
 		}
-		return r
-	}, s)
+	}
+	return b.String()
 }
 
 // appendLine writes rec as one line of JSON to b.
