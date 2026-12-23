@@ -123,7 +123,18 @@ type Agent struct {
 	applyErr    string
 	ctrlBoot    string
 	lastContact time.Time
-	wait        int // heartbeat seconds from the controller
+	// heldContact is the last contact of an earlier process (contact.go);
+	// snapSum the sha256 of the held snapshot's file; confirmed (and
+	// confirmedUp, the host uptime then) the last contact that left the
+	// held snapshot in force; saved/savedSum what last_contact.json has.
+	heldContact time.Time
+	snapSum     string
+	confirmed   time.Time
+	confirmedUp time.Duration
+	saved       time.Time
+	savedSum    string
+	uptime      func() time.Duration // tests; nil: hostUptime
+	wait        int                  // heartbeat seconds from the controller
 	staleAfter  time.Duration
 	bootID      string
 	startedAt   time.Time
@@ -191,7 +202,8 @@ func (a *Agent) initLocked() {
 		a.Logger.Warn("discarding unreadable persisted cluster snapshot", "err", err)
 		return
 	}
-	a.snap = &s
+	a.snap, a.snapSum = &s, snapshotSum(b)
+	a.heldContact = a.loadContactLocked()
 	a.loadPeerSetsLocked()
 	a.reachModeLocked()
 	a.refreshViewLocked()
@@ -272,7 +284,9 @@ func (a *Agent) Changed() <-chan struct{} {
 // AgentStatus summarizes the agent's connection to the controller.
 type AgentStatus struct {
 	// Connected: a controller response arrived within stale_after.
-	Connected      bool
+	Connected bool
+	// LastContact is the last controller response, before the first one the
+	// persisted contact of an earlier process (contact.go); zero: unknown.
 	LastContact    time.Time
 	ControllerBoot string
 	Revision       uint64 // applied snapshot revision (0: none)
@@ -287,6 +301,9 @@ func (a *Agent) Status() AgentStatus {
 	a.initLocked()
 	st := AgentStatus{LastContact: a.lastContact, ControllerBoot: a.ctrlBoot}
 	st.Connected = !a.lastContact.IsZero() && a.now().Sub(a.lastContact) < a.staleAfter
+	if st.LastContact.IsZero() {
+		st.LastContact = a.heldContact
+	}
 	if a.snap != nil {
 		st.Revision = a.snap.Revision
 	}
@@ -555,6 +572,7 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 // sets. It reports whether either changed (the agent then acknowledges
 // at once).
 func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, error) {
+	uptime := a.hostUptime()
 	a.mu.Lock()
 	a.initLocked()
 	a.lastContact = a.now()
@@ -596,6 +614,14 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 		a.changed = make(chan struct{})
 		a.mu.Unlock()
 	}
+	// A response confirms the held snapshot when it asks for no other one;
+	// after a rejected snapshot the old one is no longer the wanted one.
+	a.mu.Lock()
+	if a.snap != nil && a.snap.Revision == resp.Revision && (applied || resp.Snapshot == nil) {
+		a.confirmed, a.confirmedUp = a.lastContact, uptime
+	}
+	a.mu.Unlock()
+	a.saveContact(false)
 	if snap == nil {
 		return peerAcks, nil
 	}
@@ -632,11 +658,12 @@ func (a *Agent) apply(s apiv1.ClusterSnapshot) error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(a.Dir, snapshotFile), append(b, '\n')); err != nil {
+	b = append(b, '\n')
+	if err := writeFileAtomic(filepath.Join(a.Dir, snapshotFile), b); err != nil {
 		return fmt.Errorf("persist snapshot: %w", err)
 	}
 	a.mu.Lock()
-	a.snap, a.applyErr = &s, ""
+	a.snap, a.snapSum, a.applyErr = &s, snapshotSum(b), ""
 	a.mu.Unlock()
 	// Card ST5: the controller's node listener endpoint (pushed before it
 	// moves; persisted in the identity state).
@@ -716,6 +743,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			return true
 		}
 	}
+	defer a.saveContact(true)
 	defer func() {
 		a.mu.Lock()
 		if a.tr != nil {

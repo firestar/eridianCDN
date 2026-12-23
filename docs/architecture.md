@@ -466,6 +466,18 @@ The next request is heartbeat, acknowledgment and poll at once.
   without one (`unknown` before the first). After a controller restart,
   nodes that were online get 60s from the restart before they are flagged.
   Heartbeat details are flushed every 30s; transitions are written at once.
+- Last contact (`control/contact.go`): `last_contact.json` next to the
+  snapshot keeps the time of the last response that confirmed the held
+  snapshot, so a restarted edge or lookup counts `policy_ttl_seconds` from
+  there. Written atomically at most every 20 s, plus once per new snapshot
+  and at a clean stop; after a crash it is less than 20 s behind the real
+  last contact, which can only end the lifetime earlier.
+  It counts only for the same node ID, cluster CA pin and snapshot bytes
+  (sha256). A time in the future is not trusted, and the age is at least the
+  host uptime passed since the contact, so setting the clock back does not
+  extend the lifetime; after a reboot with the clock set back as well, only
+  the time the host was off can be missed. Missing, corrupt or not matching:
+  the snapshot's `generated_at` counts, and one in the future is stale.
 - Agent loop: waits for an approved identity with a certificate; capped,
   jittered backoff 1s→10s forever (a longer cap let reconnects
   after a restart or healed partition run past the 60s stale grace); ≥1s between requests unless
@@ -1339,8 +1351,8 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
   on HTTPS must equal SNI, else 421) and longest path prefix (`/p` → 308
   `/p/`). Gates in order: method GET/HEAD (405), node approved, not in
   maintenance, delivery `active` (held/draining → 503 + Retry-After), last
-  controller contact (`Agent.Status().LastContact`, else snapshot
-  `generated_at`) younger than `policy_ttl_seconds` (default 3600, 60s–7d;
+  controller contact (`Agent.Status().LastContact`, kept across restarts;
+  when unknown, snapshot `generated_at`) younger than `policy_ttl_seconds` (default 3600, 60s–7d;
   stale → 503), local share folder accepted by `shares.Node` (active or
   paused; else 503). An edge without the agent role serves nothing.
 - Files: request rest must be a canonical portable path; served through

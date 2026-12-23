@@ -48,9 +48,9 @@ type Edge struct {
 	// Shares resolves share folders; nil serves nothing (an edge without
 	// the agent role has no replicas).
 	Shares LocalShares
-	// LastContact is the last controller response (control.Agent.Status);
-	// zero falls back to the snapshot's generated_at (e.g. right after a
-	// restart, before the first response).
+	// LastContact is the last controller response, kept across restarts
+	// (control.Agent.Status); zero (unknown) falls back to the snapshot's
+	// generated_at, which is not trusted when it is in the future.
 	LastContact func() time.Time
 	// Proxy serves proxy-origin services (card 26); nil: they answer 503.
 	Proxy *Proxy
@@ -192,14 +192,16 @@ func (e *Edge) gate(snap *apiv1.ClusterSnapshot, sv *apiv1.NodeService) (apiv1.N
 	case n.Delivery != apiv1.DeliveryActive:
 		return apiv1.NodeShare{}, "this node is draining"
 	}
-	fresh := time.Time{}
+	now, fresh := e.now(), time.Time{}
 	if e.LastContact != nil {
 		fresh = e.LastContact()
 	}
+	future := false
 	if fresh.IsZero() {
 		fresh = snap.GeneratedAt
+		future = fresh.After(now)
 	}
-	if e.now().Sub(fresh) > time.Duration(sv.PolicyTTLSeconds)*time.Second {
+	if future || now.Sub(fresh) > time.Duration(sv.PolicyTTLSeconds)*time.Second {
 		return apiv1.NodeShare{}, "publication policy is stale: no controller contact within the policy lifetime"
 	}
 	if sv.OriginKind == apiv1.OriginProxy {

@@ -60,8 +60,9 @@ func probeWorkers(items int) int { return min(max(items/4, minWorkers), maxWorke
 // HEAD; 421 when an HTTPS request's Host differs from its SNI name.
 type Lookup struct {
 	Snapshots Snapshots
-	// LastContact is the last controller response (control.Agent.Status);
-	// zero falls back to the snapshot's generated_at.
+	// LastContact is the last controller response, kept across restarts
+	// (control.Agent.Status); zero (unknown) falls back to the snapshot's
+	// generated_at, which is not trusted when it is in the future.
 	LastContact func() time.Time
 	Creds       transfer.Credentials
 	// Reverse carries reversed links (card PD3): edges that dial this
@@ -729,15 +730,16 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 			Details: map[string]string{"reason": string(rt.r.Suspended)}}})
 		return
 	}
-	fresh := time.Time{}
+	now, fresh := l.now(), time.Time{}
 	if l.LastContact != nil {
 		fresh = l.LastContact()
 	}
+	future := false
 	if fresh.IsZero() {
 		fresh = snap.GeneratedAt
+		future = fresh.After(now)
 	}
-	now := l.now()
-	if now.Sub(fresh) > time.Duration(rt.r.PolicyTTLSeconds)*time.Second {
+	if future || now.Sub(fresh) > time.Duration(rt.r.PolicyTTLSeconds)*time.Second {
 		unavailable(w, "routing policy is stale: no controller contact within the policy lifetime")
 		return
 	}

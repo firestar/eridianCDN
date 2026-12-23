@@ -429,6 +429,19 @@ func TestLookupRedirects(t *testing.T) {
 	}
 	w.contact.Store(time.Now().UnixNano())
 
+	// Unknown contact: the snapshot's generation time counts, unless it is
+	// in the future (the clock was set back).
+	contact := w.lookup.LastContact
+	w.lookup.LastContact = nil
+	location(t, w.get("GET", "http://sfo.cdn.mysite.com/share/test/only-lax.jpg"))
+	w.snap.mu.Lock()
+	w.snap.s.GeneratedAt = time.Now().Add(time.Minute)
+	w.snap.mu.Unlock()
+	if rec := w.get("GET", "http://sfo.cdn.mysite.com/share/test/only-lax.jpg"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("snapshot from the future: %d", rec.Code)
+	}
+	w.lookup.LastContact = contact
+
 	// Suspension wins over everything else.
 	w.snap.update(func(s *apiv1.ClusterSnapshot) { s.Routes[0].Suspended = apiv1.SuspendedByOperator })
 	rec = w.get("GET", "http://sfo.cdn.mysite.com/share/test/only-lax.jpg")

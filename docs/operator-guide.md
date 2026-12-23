@@ -392,7 +392,7 @@ Certificates (console Delivery → certificates; contract in architecture.md
 | --- | --- | --- |
 | Config | `/etc/eridian/eridian.json` (0640 root:eridian); Windows `%ProgramData%\Eridian\eridian.json` | back up separately |
 | Controller state | `<data_dir>/controller` (database, CA, backups) | `data_dir` default `/var/lib/eridian`, mode 0750 |
-| Node state | `<data_dir>/node` (identity, `inventory.db`, `routing.db`) | indexes are caches; delete to rescan |
+| Node state | `<data_dir>/node` (identity, `control/` with the last snapshot and controller contact, `inventory.db`, `routing.db`) | indexes are caches; delete to rescan |
 | Share content | `agent` share roots, absolute, outside `data_dir`, non-overlapping | assigned in the console |
 | Edge proxy cache | `<data_dir>/edge/cache` | `edge.cache_max_bytes`, default 10 GiB |
 
@@ -621,7 +621,8 @@ An AI agent can do the same over MCP: guide topic `workflow-mcp-publish`.
 when no local edge is healthy and has the file; never a third site. A global zone
 has no fallback site: it tries all its sites, nearest to the client first (§5). No candidate → `503` if the file is
 known, else `404`. A lookup keeps working through a controller outage for the
-service's `policy_ttl_seconds`, then answers `503`. Run two lookups per site.
+service's `policy_ttl_seconds`, then answers `503`. Restarting a lookup or an edge
+during the outage does not change that. Run two lookups per site.
 
 **Service rollback.** Changes to a published service go through draft → preview →
 staged rollout (canary stages, bake time, max failures). Rollback restores the
