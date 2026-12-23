@@ -33,6 +33,9 @@ import { fromRequest, neverServes, rolloutsHref, toRequest } from "./serviceMode
 import { MultiPick } from "./MultiPick";
 import { failureStatement, firstStageNote, nextAction, planPresets, planPresetText, planSummary, stageCuts, stageFact, toleranceUsed, type PlanPreset } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
+import { fieldAt, protectionName, unprotectFields } from "./edge/model";
+import { UnprotectDialog } from "./edge/UnprotectDialog";
+import "./edge/edge.css";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
 const stateText: Record<ServiceRollout["state"], string> = {
@@ -153,6 +156,8 @@ function DraftPanel({
   const [pv, setPv] = useState<ServicePreview | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  // A rollout that removes protection waits for a confirmation that names what becomes public (v47 section 13.3).
+  const [unprotect, setUnprotect] = useState<{ fields: string[]; strategy: RolloutStrategy } | null>(null);
   // Reset the form only when the draft is replaced or rebased, not on each save.
   const initial = useMemo(() => fromRequest(d.spec), [d.id, d.base_revision]);
   const loadPreview = useCallback(async (id: string) => {
@@ -175,6 +180,27 @@ function DraftPanel({
     }
   };
   const current = data.services.find((s) => s.id === d.service_id);
+  const start = (strategy: RolloutStrategy, allow: boolean) =>
+    act(async () => {
+      // What the preview says this draft removes. The server has the last word: it refuses such a rollout without the flag.
+      const removed = [
+        ...(pv?.protection?.removed ?? []),
+        ...(pv?.problems.some((p) => p.details?.["reason"] === "unprotect" && fieldAt(p.field, "path_prefix")) ? ["path_prefix"] : []),
+      ];
+      if (!allow && removed.length) {
+        setUnprotect({ fields: removed, strategy });
+        return;
+      }
+      try {
+        const ro = await delivery.startRollout(d, strategy, allow);
+        setUnprotect(null);
+        onGone(ro.service_id);
+      } catch (e) {
+        const lost = allow ? null : unprotectFields(toApiError(e));
+        if (!lost) throw e;
+        setUnprotect({ fields: lost, strategy });
+      }
+    });
   return (
     <section className="panel stack wide" aria-labelledby="draft-h">
       <h3 id="draft-h">
@@ -232,20 +258,29 @@ function DraftPanel({
       {edit && pv ? (
         <StrategyForm
           draft={d}
+          // A draft that adds protection starts with "all at once": remount when that changes.
+          key={pv.protection?.added?.length ? "protect" : "plain"}
+          protect={!!pv.protection?.added?.length}
           disabled={busy || !pv.valid || !!pv.stale}
           labels={labels}
           after={Object.fromEntries(pv.targets.map((t) => [t.node_id, t.after ?? ""]))}
           // Edges meant to serve only: a lookup in a targeted site or an excluded server never receives the service.
           targets={pv.targets.filter((t) => !neverServes(t.after)).map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
-          onStart={(strategy) =>
-            act(async () => {
-              const ro = await delivery.startRollout(d, strategy);
-              onGone(ro.service_id);
-            })
-          }
+          onStart={(strategy) => void start(strategy, false)}
         />
       ) : null}
       <InlineError error={error ?? edges.error} />
+      <UnprotectDialog
+        fields={unprotect?.fields ?? null}
+        service={d.spec.name || "this service"}
+        action="Start rollout"
+        busy={busy}
+        error={unprotect && error ? error.message : undefined}
+        onConfirm={() => unprotect && void start(unprotect.strategy, true)}
+        onClose={() => {
+          if (!busy) setUnprotect(null);
+        }}
+      />
     </section>
   );
 }
@@ -265,6 +300,17 @@ function Preview({ pv, labels }: { pv: ServicePreview; labels: Labels }) {
         Changes: {pv.changes.length ? pv.changes.join(", ") : "none"} · {pv.summary.add} added · {pv.summary.update} updated · {pv.summary.remove} removed ·{" "}
         {pv.summary.unchanged} unchanged · {pv.summary.serving_after} serving after
       </p>
+      {pv.protection?.added?.length ? (
+        <p className="eg-fixed" role="note">
+          Adds protection: {pv.protection.added.map((f) => protectionName[f] ?? f).join(", ")}. <strong>A new protection is complete only when the rollout is complete.</strong> Servers of
+          later stages keep serving without it until their stage is released.
+        </p>
+      ) : null}
+      {pv.protection?.removed?.length ? (
+        <p className="eg-fixed" role="note">
+          Removes protection: {pv.protection.removed.map((f) => protectionName[f] ?? f).join(", ")}. Starting the rollout asks you to confirm what becomes public.
+        </p>
+      ) : null}
       {pv.problems.length ? (
         <ul className="checks">
           {pv.problems.map((p, i) => (
@@ -344,6 +390,7 @@ function StrategyForm({
   disabled,
   targets,
   after,
+  protect,
   onStart,
 }: {
   draft: ServiceDraft;
@@ -352,10 +399,12 @@ function StrategyForm({
   targets: { value: string; label: string; hint: string }[];
   /** Each selected server's state after the change (preview), by node ID. */
   after: Record<string, string>;
+  /** The draft adds a protection, which is complete only when every stage is released: "all at once" is preselected. */
+  protect: boolean;
   onStart: (s: RolloutStrategy) => void;
 }) {
-  const [preset, setPreset] = useState<PlanPreset>("canary");
-  const [stages, setStages] = useState<StageRow[]>(() => planPresets.canary.map((p) => ({ key: ++stageKey, percent: String(p), nodes: [] })));
+  const [preset, setPreset] = useState<PlanPreset>(protect ? "all" : "canary");
+  const [stages, setStages] = useState<StageRow[]>(() => planPresets[protect ? "all" : "canary"].map((p) => ({ key: ++stageKey, percent: String(p), nodes: [] })));
   const [manual, setManual] = useState(false);
   const [bake, setBake] = useState("60");
   const [timeout, setTimeoutS] = useState("");
@@ -411,7 +460,7 @@ function StrategyForm({
         last stage must be 100%.
       </p>
       <div className="form-grid">
-        <Field label="Plan">
+        <Field label="Plan" hint={protect ? "This draft adds a protection. All at once is chosen, because servers of later stages serve without it until their stage is released." : undefined}>
           {(p) => (
             <select {...p} value={preset} onChange={(e) => choosePreset(e.target.value as PlanPreset)}>
               {(["canary", "two", "all", "custom"] as PlanPreset[]).map((k) => (
@@ -505,6 +554,11 @@ function StrategyForm({
               </p>
             ) : null}
             {plan.blocked ? <p className="rl-note tone-bad">Cannot start yet: {plan.blocked}</p> : null}
+            {plan.warnings?.map((w, i) => (
+              <p key={i} className="rl-note tone-warn" role="status">
+                {w}
+              </p>
+            ))}
             <p className="muted small">Computed by the controller from the current fleet; the rollout freezes this plan when it starts.</p>
           </>
         ) : null}
@@ -552,6 +606,7 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
   const [drift, setDrift] = useState<ServiceDrift | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unprotect, setUnprotect] = useState<string[] | null>(null);
   // The service list says which services have a rollout: one that has none is not asked for (the 404 lands in the browser's log).
   const none = neverRolledOut(data.rollouts, serviceId);
   const load = useCallback(async () => {
@@ -580,12 +635,37 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
     }
   };
   const name = (id: string) => data.services.find((s) => s.id === serviceId)?.name ?? id;
-  const doAction = (a: RolloutAction) => () => ro && act(() => delivery.rolloutAction(ro, a));
+  // A rollback to a revision without the protection is refused until the user confirms what becomes public (v47).
+  const doAction =
+    (a: RolloutAction, allow = false) =>
+    () =>
+      ro &&
+      act(async () => {
+        try {
+          await delivery.rolloutAction(ro, a, allow);
+          setUnprotect(null);
+        } catch (e) {
+          const lost = allow ? null : unprotectFields(toApiError(e));
+          if (!lost) throw e;
+          setUnprotect(lost);
+        }
+      });
   if (ro === undefined && !error) return <Loading label="Loading rollout" />;
   const nodes = ro?.nodes ?? [];
   return (
     <div className="stack" aria-live="polite">
       <InlineError error={error} />
+      <UnprotectDialog
+        fields={unprotect}
+        service={name(serviceId)}
+        action="Roll back"
+        busy={busy}
+        error={unprotect && error ? error.message : undefined}
+        onConfirm={() => void doAction("rollback", true)()}
+        onClose={() => {
+          if (!busy) setUnprotect(null);
+        }}
+      />
       {ro === null ? <p className="muted small">{name(serviceId)} has never been rolled out (it was published directly).</p> : null}
       {ro ? (
         <>
@@ -604,6 +684,7 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
               <div className="small">
                 {ro.progress.applied} applied · {ro.progress.applying} applying · {ro.progress.pending} pending · {ro.progress.failed} failed ·{" "}
                 {ro.progress.disconnected} disconnected · {ro.progress.skipped} skipped
+                {ro.progress.unsupported ? ` · ${ro.progress.unsupported} need an upgrade and do not get the service` : ""}
               </div>
             </div>
             {edit ? (
