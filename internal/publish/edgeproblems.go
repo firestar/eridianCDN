@@ -279,6 +279,11 @@ func (s *Service) checkEdgeChange(r *store.ReadTx, sv *apiv1.Service, ignore fun
 	if err != nil {
 		return err
 	}
+	keys, err := keyProblems(c)
+	if err != nil {
+		return err
+	}
+	probs = append(probs, keys...)
 	for _, p := range probs {
 		if p.Severity == apiv1.SeverityError && !ignore(p.Details["reason"]) {
 			return &apiv1.Error{Code: p.Code, Field: p.Field, Message: p.Message, Details: p.Details}
@@ -311,6 +316,11 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 	if err != nil {
 		return nil, err
 	}
+	keys, err := keyProblems(change)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, keys...)
 	may := mayReadService(ctx)
 	protectedNow := len(next.Protections()) > 0
 	for i := range svcs {
