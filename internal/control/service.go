@@ -182,7 +182,7 @@ type Service struct {
 	modeDirty atomic.Bool
 	// edgeDirty: an edge gained or lost a feature that a service needs
 	// (contract v47, edgereport.go). neededFeatures are those features and
-	// edgeGen counts report changes (both guarded by mu).
+	// edgeGen counts the report changes that matter (both guarded by mu).
 	edgeDirty      atomic.Bool
 	neededFeatures map[apiv1.EdgeFeature]bool
 	edgeGen        uint64
@@ -1296,6 +1296,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 		extra = append(extra, plan.persist(now))
 	}
 	if err := s.write(ctx, rows, nil, extra...); err != nil {
+		s.edgeDirty.Store(true) // no edge gets this rebuild; the next step retries
 		return err
 	}
 	s.mu.Lock()
