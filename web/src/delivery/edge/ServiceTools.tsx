@@ -1,7 +1,7 @@
 // Edge settings on the service page (contract v47 section 15): what is on,
 // and the three tools "Check a request", "Create link" and "Access log".
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { can } from "../../access";
 import type { ApiError } from "../../api/client";
 import type { Session } from "../../api/types";
@@ -13,8 +13,8 @@ import { Card, Dialog, StatusBadge } from "../../ui";
 import { delivery, type DeliveryService, type ServiceDraft } from "../api";
 import { Facts } from "../parts";
 import { edgeApi } from "./api";
-import { accessSummary, checkGaps, deliverySummary, fromEdge, linkHosts, logsSummary, protections, rulesSummary, secondsText, sizeText, stepName } from "./model";
-import type { AccessLogLine, AccessLogList, EdgeCheck, EdgeCheckRequest, SignedLink, SignedLinkRequest } from "./types";
+import { accessSummary, checkGaps, deliverySummary, fromEdge, linkHosts, logsSummary, orderSteps, protections, rulesSummary, secondsText, sizeText, stepName } from "./model";
+import type { AccessLogLine, AccessLogList, EdgeCheck, EdgeCheckRequest, EdgeCheckStep, SignedLink, SignedLinkRequest } from "./types";
 import "./edge.css";
 
 /** "Protected": the service has a setting without which a server must not serve it. */
@@ -231,6 +231,23 @@ function LinkDialog({ open, s, hosts, onClose }: { open: boolean; s: DeliverySer
 
 // "Not checked" is never shown as passed: an edge runs that step and may refuse the request there.
 const resultText = { pass: "Passed", stop: "Stopped here", not_used: "Not used", not_checked: "Not checked" } as const;
+
+function StepList({ steps, label }: { steps: readonly EdgeCheckStep[]; label: string }) {
+  return (
+    <ol className="eg-steps" aria-label={label}>
+      {steps.map((st, i) => (
+        <li key={i}>
+          <StatusBadge tone={resultTone[st.result] ?? "muted"}>{resultText[st.result] ?? st.result}</StatusBadge>
+          <span>
+            <strong>{stepName(st.step)}</strong>
+            {st.message || st.reason ? <span className="muted"> · {st.message ?? st.reason}</span> : null}
+            {st.message && st.reason ? <span className="mono small muted"> ({st.reason})</span> : null}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
 const resultTone = { pass: "good", stop: "bad", not_used: "muted", not_checked: "warn" } as const;
 const cacheText = { share: "a file of the share folder, not cached", uncached: "not cached (no cache policy)", bypass: "kept out of the cache by a path rule", cache: "cached" } as const;
 const CHECK_LIMITS = "The check runs this service's rules on the controller. It contacts no server and changes nothing. It does not cover rate limits, and it does not know whether the file exists.";
@@ -247,6 +264,11 @@ function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [res, setRes] = useState<EdgeCheck | null>(null);
+  // A new answer comes into view: the status and any stop or unchecked step are right below its top.
+  const resultRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (res) resultRef.current?.scrollIntoView({ block: "start" });
+  }, [res]);
   useEffect(() => {
     if (!open) return;
     const ctl = new AbortController();
@@ -342,7 +364,7 @@ function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; 
         </div>
         <InlineError error={error && !["url", "method", "client_ip", "origin", "accept_encoding", "draft_id"].includes(error.field ?? "") ? error : null} />
       </form>
-      <div className="stack wide eg-result" aria-live="polite">
+      <div ref={resultRef} className="stack wide eg-result" aria-live="polite">
         {res ? (
           <>
             <p className="eg-status">
@@ -374,18 +396,13 @@ function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; 
                 still refuse the request there.
               </p>
             ) : null}
-            <ol className="eg-steps">
-              {res.steps.map((st, i) => (
-                <li key={i}>
-                  <StatusBadge tone={resultTone[st.result] ?? "muted"}>{resultText[st.result] ?? st.result}</StatusBadge>
-                  <span>
-                    <strong>{stepName(st.step)}</strong>
-                    {st.message || st.reason ? <span className="muted"> · {st.message ?? st.reason}</span> : null}
-                    {st.message && st.reason ? <span className="mono small muted"> ({st.reason})</span> : null}
-                  </span>
-                </li>
-              ))}
-            </ol>
+            <StepList steps={orderSteps(res.steps).shown} label="Steps" />
+            {orderSteps(res.steps).unused.length ? (
+              <details className="dl-more-options">
+                <summary>Show steps that are not used ({orderSteps(res.steps).unused.length})</summary>
+                <StepList steps={orderSteps(res.steps).unused} label="Steps that are not used" />
+              </details>
+            ) : null}
             {res.headers?.length ? (
               <div className="table-wrap">
                 <table className="table">

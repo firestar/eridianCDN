@@ -597,6 +597,15 @@ const STEP_NAMES: Record<string, string> = {
 /** A step of the edge's request pipeline in words; an unknown one as the server names it. */
 export const stepName = (step: string) => STEP_NAMES[step] ?? step;
 
+/**
+ * The steps to show at once, and the unused ones kept behind a disclosure. A stop and every unchecked step come
+ * first, so they are seen without scrolling; passed steps follow in the order the edge runs them.
+ */
+export function orderSteps<T extends { result: string }>(steps: readonly T[]): { shown: T[]; unused: T[] } {
+  const first = steps.filter((s) => s.result === "stop" || s.result === "not_checked");
+  const rest = steps.filter((s) => s.result !== "stop" && s.result !== "not_checked" && s.result !== "not_used");
+  return { shown: [...first, ...rest], unused: steps.filter((s) => s.result === "not_used") };
+}
 /** "Not checked: Rate limit, Address and country rules." for the steps the controller could not run; "" when it ran all. */
 export function checkGaps(steps: readonly { step: string; result: string }[]): string {
   const l = steps.filter((s) => s.result === "not_checked").map((s) => stepName(s.step));

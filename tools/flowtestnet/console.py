@@ -5,8 +5,10 @@
 
 A fixture on another port: set ROUTEFIXTURE_PORT to its -port (the console,
 first edge and origin follow from it). A console served from another local
-address than the fixture's controller (the edge feature mock, web/mock):
-set CONSOLE_URL to it.
+address than the fixture's controller: set CONSOLE_URL to it.
+EDGE_WALK=1 adds the walk of the edge features (a protected service: key,
+link, request check, country rule, access log, removal; fixture -proxy -geo),
+EDGE_WALK=only runs nothing else.
 At each width: publish a share and a proxy service from scratch, create a
 zone, run a URL test, purge with a dry run, roll out a draft, roll it back
 and drain a server. Every step saves a screenshot under .fixture/shots and
@@ -314,7 +316,7 @@ class Walk:
         check(f"{w}: no layout overflow in {self.n} screens", not self.overflow, self.overflow[:8])
 
     def protect(self):
-        """Edge features against the real endpoints (EDGE_WALK=real; fixture -proxy -geo): a signing
+        """Edge features against the real endpoints (EDGE_WALK=1 or only; fixture -proxy -geo): a signing
         key shown once, the protected badge, Create link, Check a request, the country database,
         the access log, and the confirmation for removing a protection. The edge is asked too."""
         w, p = self.w, self.p
@@ -400,6 +402,11 @@ class Walk:
         p.wait_for_timeout(1200)
         no = flat(self.top().locator(".eg-result").inner_text())
         self.shot("check-blocked")
+        stop = self.top().locator(".eg-steps li", has_text="Stopped here").first
+        seen = stop.evaluate("e => { const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + 5, r.top + 5); return !!t && (e.contains(t) || t.contains(e)) && r.bottom <= innerHeight; }") if stop.count() else False
+        aside = self.top().locator("details:not([open]) .eg-steps li").count()
+        check(f"{w}: the step that stops the request is visible without scrolling; unused steps wait behind a disclosure", seen and aside > 0 and "Show steps that are not used" in self.text(),
+              f"stop visible {seen}; {aside} unused steps closed")
         check(f"{w}: Check a request passes the signed link and stops a blocked address", "would answer 200" in ok and "would answer 403" in no and "Stopped here" in no, f"allowed: {ok[:260]} || blocked: {no[:260]}")
         p.keyboard.press("Escape")
 
@@ -430,11 +437,22 @@ class Walk:
         check(f"{w}: a field the controller itself sent does not block saving: refused with strict, then saved without", puts == [(400, True), (200, False)] and m.locator(".form-error").count() == 0,
               f"PUT (status, strict): {puts}; preview: {re.findall(r'[^\n]*zz_from_newer[^\n]*', t)[:2]}")
 
+        # The four sections are closed and say what is on; each opens with the keyboard.
+        closed = m.locator("details.eg-section:not([open])").count()
+        lines = [flat(s.inner_text()) for s in m.locator("details.eg-section > summary").all()]
+        check(f"{w}: the four sections are closed and say what is on", closed == 4 and len(lines) == 4 and "Signed links only" in lines[1], lines)
+        for s in m.locator("details.eg-section > summary").all():
+            s.focus()
+            p.keyboard.press("Enter")
+        check(f"{w}: Enter on a section's summary opens it", m.locator("details.eg-section[open]").count() == 4, m.locator("details.eg-section[open]").count())
+        m.get_by_label("Scripts of other websites may read this service", exact=True).select_option("any")
+        m.get_by_label("Limit how many requests one visitor may make").check()
+        t = m.inner_text()
+        fixed = ("it is not DDoS protection", "It is not access control", "all visitors share its address")
+        check(f"{w}: rate limit, CORS and client address carry the required wording", all(x in t for x in fixed), [x for x in fixed if x not in t])
         # Each section open, for review; then a country rule and logs: the preview waits for the country database.
         for title in ("Delivery", "Access", "Path rules", "Logs"):
             s = m.locator("details.eg-section > summary", has_text=re.compile("^" + title)).first
-            s.click()
-            p.wait_for_timeout(250)
             s.scroll_into_view_if_needed()
             p.evaluate("window.scrollBy(0, -70)")
             p.wait_for_timeout(150)
@@ -543,68 +561,6 @@ class Walk:
             check(f"{w}: after the confirmation the rollout removes the protection", got[0] == 200, f"{got} {flat(p.locator('main').inner_text())[-400:] if got[0] != 200 else ''}")
         check(f"{w}: no layout overflow in {self.n - first} screens of the protected service", not self.overflow, self.overflow[:8])
 
-    def edge(self):
-        """Edge feature screens (contract v47) on the fixture's proxy service "media" (-proxy):
-        Check a request, and the four sections of the editor. Needs a controller that accepts
-        the settings: every feature built, or web/mock in front of it. EDGE_WALK=1 adds this
-        to the walk, EDGE_WALK=only runs nothing else."""
-        w, p = self.w, self.p
-        self.overflow, first = [], self.n
-        self.go("/delivery")
-        p.get_by_role("link", name=re.compile(r"^media\.route\.test")).first.click()
-        p.wait_for_timeout(1200)
-        p.get_by_role("button", name="Check a request").click()
-        self.press("Check")
-        p.wait_for_timeout(1000)
-        self.shot("edge-check")
-        t = self.text()
-        check(f"{w}: Check a request shows the answer and what it does not cover", "A server would answer" in t and "It does not cover rate limits" in t, re.sub(r"\s+", " ", t)[-300:])
-        p.keyboard.press("Escape")
-        p.wait_for_timeout(300)
-        p.get_by_role("button", name="Access log").click()
-        p.wait_for_timeout(1500)
-        before = self.text()
-        self.press("Show latest lines")
-        p.wait_for_timeout(1200)
-        self.shot("edge-access-log")
-        t = self.text()
-        # Every read is audited: lines appear only when asked for, and the list has a refresh button.
-        check(f"{w}: Access log shows each server's state and reads lines only on request", "Refresh the list" in t and "Latest " not in before.replace("Latest lines", "") and "newest last" in t,
-              re.sub(r"\s+", " ", t)[:300])
-        p.keyboard.press("Escape")
-        p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
-        p.wait_for_timeout(1500)
-        m = p.locator("main")
-        closed = m.locator("details.eg-section:not([open])").count()
-        lines = [s.inner_text().replace("\n", " ") for s in m.locator("details.eg-section > summary").all()]
-        check(f"{w}: the four sections are closed and say what is on", closed == 4 and len(lines) == 4, lines)
-        # Open each with the keyboard.
-        for s in m.locator("details.eg-section > summary").all():
-            s.focus()
-            p.keyboard.press("Enter")
-        check(f"{w}: Enter on a section's summary opens it", m.locator("details.eg-section[open]").count() == 4, m.locator("details.eg-section[open]").count())
-        m.get_by_label("Compression", exact=True).select_option("gzip_br")
-        m.get_by_label("Scripts of other websites may read this service", exact=True).select_option("any")
-        m.get_by_label("Limit how many requests one visitor may make").check()
-        if not m.get_by_label("Blocked address 1", exact=True).count():
-            m.get_by_role("button", name="Block an address").click()
-        m.get_by_label("Blocked address 1", exact=True).fill("203.0.113.0/24")
-        if not m.get_by_label("Send visitors to", exact=True).count():
-            m.get_by_role("button", name="Add a rule").click()
-        m.get_by_label("Send visitors to", exact=True).first.fill("/new/")
-        m.get_by_label("Write an access log on each server").check()
-        self.shot("edge-sections")
-        t = m.inner_text()
-        fixed = ("it is not DDoS protection", "It is not access control", "all visitors share its address")
-        check(f"{w}: rate limit, CORS and client address carry the required wording", all(x in t for x in fixed), [x for x in fixed if x not in t])
-        m.get_by_role("button", name=re.compile("^Save")).first.click()
-        p.wait_for_timeout(2000)
-        self.shot("edge-draft-saved")
-        t = m.inner_text()
-        plan = m.get_by_label("Plan", exact=True).input_value() if m.get_by_label("Plan", exact=True).count() else ""
-        check(f"{w}: a draft that adds protection says when it is complete and plans all at once", "complete only when the rollout is complete" in t and plan == "all", f"plan {plan}")
-        check(f"{w}: no layout overflow in {self.n - first} edge screens", not self.overflow, self.overflow[:8])
-
     def publish_retry(self, name, domain):
         """Fix the refused domain in the open dialog, as an operator would."""
         d = self.top()
@@ -640,19 +596,16 @@ def main():
             k = Walk(page, w)
             try:
                 mode = os.environ.get("EDGE_WALK", "")
-                if mode == "real":
+                if mode not in ("only", "real"):
+                    k.run()
+                if mode:
                     k.protect()
-                else:
-                    if mode != "only":
-                        k.run()
-                    if mode:
-                        k.edge()
             except Exception as e:
                 page.screenshot(path=f"{OUT}/{w}-stopped.png", full_page=True)
                 check(f"{w}: walk completed", False, f"after screen {k.n}: {str(e)[:400]}")
             # A refused publish answers 409 on purpose; Chrome logs it.
             # The strict refusal of the real walk (400) is on purpose too.
-            real = [e for e in errs if not re.search(r"status of (400|401|409)" if os.environ.get("EDGE_WALK") == "real" else r"status of (401|409)", e)]
+            real = [e for e in errs if not re.search(r"status of (400|401|409)" if os.environ.get("EDGE_WALK") else r"status of (401|409)", e)]
             check(f"{w}: no browser console errors", not real, f"{real[:3]}; refused requests: {sorted(set(bad))}")
         b.close()
     with open(".fixture/console.json", "w") as f:

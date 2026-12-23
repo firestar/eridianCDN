@@ -349,16 +349,16 @@ function Delivery({ e, set, error, problems, proxy, https }: PartProps & { proxy
         ) : null}
       </fieldset>
 
-      <div className="eg-group" role="group" aria-label="Response headers">
-        <h5>Response headers</h5>
+      <fieldset className="field eg-group">
+        <legend>Response headers</legend>
         <p className="muted small">Set or remove headers on files and redirects. Content-Type, cookies, HSTS and CORS headers cannot be changed here.</p>
         <HeaderRows rows={e.headers} onChange={(headers) => set({ headers })} error={error} errorPath="headers" label="Response headers" />
         {errAt(error, "headers", "headers.set", "headers.remove") ? <p className="field-error">{errAt(error, "headers", "headers.set", "headers.remove")}</p> : null}
-      </div>
+      </fieldset>
       <Notes problems={problems} at={["headers"]} />
 
-      <div className="eg-group" role="group" aria-label="Other websites (CORS)">
-        <h5>Other websites (CORS)</h5>
+      <fieldset className="field eg-group">
+        <legend>Other websites (CORS)</legend>
         <div className="form-grid">
           <Field label="Scripts of other websites may read this service" error={errAt(error, "cors")}>
             {(p) => (
@@ -409,7 +409,7 @@ function Delivery({ e, set, error, problems, proxy, https }: PartProps & { proxy
             <p className="eg-fixed">{WORDING.cors}</p>
           </>
         ) : null}
-      </div>
+      </fieldset>
       <Notes problems={problems} at={["cors"]} />
     </>
   );
@@ -500,8 +500,8 @@ function Access({ e, set, error, problems }: PartProps) {
         <Notes problems={problems} at={["signed_urls"]} />
       </fieldset>
 
-      <div className="eg-group" role="group" aria-label="Addresses">
-        <h5>Addresses</h5>
+      <fieldset className="field eg-group">
+        <legend>Addresses</legend>
         <div className="eg-two">
           <div>
             <p className="eg-label">Blocked addresses</p>
@@ -518,10 +518,10 @@ function Access({ e, set, error, problems }: PartProps) {
           with a country rule they are exceptions to it.
         </p>
         <Notes problems={problems} at={["access.deny_ips", "access.allow_ips"]} />
-      </div>
+      </fieldset>
 
-      <div className="eg-group" role="group" aria-label="Country rules">
-        <h5>Country rules</h5>
+      <fieldset className="field eg-group">
+        <legend>Country rules</legend>
         <div className="form-grid">
           <Field label="Visitors by country" error={errAt(error, "access.allow_countries", "access.deny_countries")}>
             {(p) => (
@@ -563,7 +563,7 @@ function Access({ e, set, error, problems }: PartProps) {
           </>
         ) : null}
         <Notes problems={problems} at={["access.allow_countries", "access.deny_countries", "access.unknown_country"]} />
-      </div>
+      </fieldset>
 
       <fieldset className="field eg-group">
         <legend>Rate limit</legend>
@@ -714,10 +714,13 @@ function Rules({ e, set, error, problems, prefix, proxy, cacheOn }: PartProps & 
 function Logs({ e, set, error, problems }: PartProps) {
   return (
     <>
+      {/* In a .field like every other checkbox of the editor, so it has the same size. */}
+      <div className="field">
       <label className="check">
         <input type="checkbox" checked={e.logOn} onChange={(ev) => set({ logOn: ev.target.checked })} />
         Write an access log on each server
       </label>
+      </div>
       <p className="muted small">
         One line per request: time, path, status, size and cache result. Never the query string, cookies, signatures or the full referring address. Logs stay on the servers and hold
         personal data; reading them needs the permission to read access logs.

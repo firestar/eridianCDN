@@ -387,3 +387,16 @@ describe("log file sizes", () => {
     expect([0, 812, 1024, 14 * 1024, 3.2 * 2 ** 20, 256 * 2 ** 20, 2 ** 31].map(sizeText)).toEqual(["0 B", "812 B", "1 KiB", "14 KiB", "3.2 MiB", "256 MiB", "2 GiB"]);
   });
 });
+
+import { orderSteps } from "./model";
+
+describe("edge check steps on screen", () => {
+  it("puts a stop and unchecked steps first and keeps unused ones aside", () => {
+    const s = (step: string, result: string) => ({ step, result });
+    const steps = [s("route", "pass"), s("protected_path", "not_used"), s("method", "pass"), s("access", "not_checked"), s("rate_limit", "not_used"), s("signature", "stop")];
+    const o = orderSteps(steps);
+    expect(o.shown.map((x) => x.step)).toEqual(["access", "signature", "route", "method"]);
+    expect(o.unused.map((x) => x.step)).toEqual(["protected_path", "rate_limit"]);
+    expect(orderSteps([s("route", "pass")])).toEqual({ shown: [s("route", "pass")], unused: [] });
+  });
+});
