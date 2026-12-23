@@ -29,7 +29,7 @@ import {
 } from "./api";
 import type { DeliveryData } from "./DeliveryPage";
 import { ServiceForm, useEdges } from "./ServiceForm";
-import { fromRequest, rolloutsHref, toRequest } from "./serviceModel";
+import { fromRequest, neverServes, rolloutsHref, toRequest } from "./serviceModel";
 import { MultiPick } from "./MultiPick";
 import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, stageFact, toleranceUsed, type PlanPreset } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
@@ -234,8 +234,8 @@ function DraftPanel({
           draft={d}
           disabled={busy || !pv.valid || !!pv.stale}
           labels={labels}
-          // Edges only: a lookup in a targeted site is selected but never receives the service.
-          targets={pv.targets.filter((t) => t.after !== "not_edge").map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
+          // Edges meant to serve only: a lookup in a targeted site or an excluded server never receives the service.
+          targets={pv.targets.filter((t) => !neverServes(t.after)).map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
           onStart={(strategy) =>
             act(async () => {
               const ro = await delivery.startRollout(d, strategy);

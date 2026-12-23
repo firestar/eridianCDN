@@ -10,6 +10,7 @@ import {
   lookupState,
   missing,
   newEndpoint,
+  neverServes,
   nameServiceInMessage,
   originSummary,
   parseTestUrl,
@@ -215,6 +216,23 @@ describe("route test helpers", () => {
     expect(serviceStatus({ serving: 2, targets: [...targets.slice(0, 4), { state: "held", node_id: "n4" }] }).text).toBe("Partly serving");
     // Only lookups selected: nothing can serve.
     expect(serviceStatus({ serving: 0, targets: [{ state: "not_edge" }] })).toEqual({ text: "No targets", tone: "warn" });
+  });
+
+  it("leaves servers excluded on purpose out too, while blocked edges still count", () => {
+    const t = (...states: string[]) => states.map((state) => ({ state }));
+    // Two edges serve, one is excluded by the placement: a healthy service.
+    expect(readyEdges({ serving: 2, targets: t("serving", "serving", "excluded") })).toEqual({ serving: 2, total: 2 });
+    expect(serviceStatus({ serving: 2, targets: t("serving", "serving", "excluded") })).toEqual({ text: "Serving", tone: "good" });
+    expect(serviceStatus({ serving: 0, targets: t("excluded", "not_edge") }).text).toBe("No targets");
+    // Held, draining, in maintenance, not approved, without the share or its folder: meant to serve, so they count.
+    for (const s of ["held", "draining", "maintenance", "not_approved", "no_member", "folder_unavailable"]) {
+      expect(neverServes(s)).toBe(false);
+      expect(readyEdges({ serving: 1, targets: t("serving", s, "excluded") })).toEqual({ serving: 1, total: 2 });
+      expect(serviceStatus({ serving: 1, targets: t("serving", s, "excluded") }).text).toBe("Partly serving");
+    }
+    expect(neverServes("excluded")).toBe(true);
+    expect(neverServes("not_edge")).toBe(true);
+    expect(neverServes(undefined)).toBe(false);
   });
 
   it("flags zones without two healthy lookups", () => {
