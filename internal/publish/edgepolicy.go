@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/urlsign"
 )
 
 // Which edges may have which services (contract v47, section 4). A service
@@ -202,7 +203,7 @@ func foldPath(p string) string {
 
 // guards reports whether one of the folded prefixes covers request path p,
 // also when p names the folder without its slash, or in a way that some
-// origin servers read as the folder (plainSegments).
+// origin servers read as the folder (urlsign.AnyReading, plainSegments).
 func guards(folded []string, p string) bool {
 	if len(folded) == 0 {
 		return false
@@ -210,17 +211,21 @@ func guards(folded []string, p string) bool {
 	covered := func(f string) bool {
 		return slices.ContainsFunc(folded, func(g string) bool { return strings.HasPrefix(f, g) || f+"/" == g })
 	}
-	if covered(foldPath(p)) {
-		return true
+	reads := func(p string) bool {
+		if covered(foldPath(p)) {
+			return true
+		}
+		q := plainSegments(p)
+		return q != p && covered(foldPath(q))
 	}
-	q := plainSegments(p)
-	return q != p && covered(foldPath(q))
+	// A name encoded twice is another name. Only a path that may go back to
+	// a folder above is looked at in every spelling.
+	return reads(p) || urlsign.HasDotSegment(p) && urlsign.AnyReading(p, reads)
 }
 
-// plainSegments reads p like the most lenient origin server: a segment ends
-// at a ";parameter" (Java servers) or a ":stream" name, and dots and spaces
-// at its end do not count (Windows). A segment that is then "." or empty is
-// left out, and ".." goes back one, as in "/x/..;/private/".
+// plainSegments reads p like the most lenient origin server
+// (urlsign.PlainSegment). A segment that is then "." or empty is left out,
+// and ".." goes back one, as in "/x/..;/private/".
 func plainSegments(p string) string {
 	if !strings.ContainsAny(p, ";:. ") {
 		return p
@@ -232,18 +237,14 @@ func plainSegments(p string) string {
 			out = append(out, s)
 			continue
 		}
-		if at := strings.IndexAny(s, ";:"); at >= 0 {
-			s = s[:at]
-		}
-		switch s = strings.TrimRight(s, " "); s {
+		switch s = urlsign.PlainSegment(s); s {
 		case "..":
 			if len(out) > 1 {
 				out = out[:len(out)-1]
 			}
+		case "":
 		default:
-			if s = strings.TrimRight(s, ". "); s != "" {
-				out = append(out, s)
-			}
+			out = append(out, s)
 		}
 	}
 	return strings.Join(out, "/")

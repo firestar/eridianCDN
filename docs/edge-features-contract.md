@@ -92,7 +92,7 @@ Steps run in this order. A step answers and stops, or passes on.
 | 12 | HTTP to HTTPS redirect | 308 | `edge.go` (exists) |
 | 13 | CORS preflight | 204 | `cors.go` (B) |
 | 14 | service prefix redirect `/p` to `/p/` | 308 | `edge.go` (exists) |
-| 15a | signed service: path with an encoded slash (9.3) | 403 `encoded_slash` | `pipeline.go` (P0) |
+| 15a | signed service: path with an encoded slash or a dot segment in any spelling (9.2) | 403 `encoded_slash`, `dot_segment` | `pipeline.go` (P0) |
 | 15 | signature check; signature parameters removed | 403 | `signedurl.go` (D) |
 | 16 | path rule match; redirect rule | 30x | `rules.go` (F) |
 | 17 | content: share file, or proxy with negative cache | | `edge.go`, `proxy.go`, `negcache.go` (C) |
@@ -313,7 +313,10 @@ has a guarded prefix that covers the path.
   refused by the path check before content is looked at.
 - Some origin servers read `/private;x/`, `/private./`, `/private::$DATA/` or
   `/x/..;/private/` as `/private/`. A service with guarded prefixes refuses
-  these, too. Services without them are not affected.
+  these, too, and dot segments in every spelling of 9.2. A name that is only
+  encoded twice (`/%2570rivate/`) is another name. Services without guarded
+  prefixes are not affected. Path rules match the path as text: they protect
+  nothing, and a rule never overrides an origin's `no-store` or `private`.
 - On Windows a file also opens by its short name (`PRIVAT~1`). The edge serves
   a file only under its own name, in any letter case, and checks share
   exclusions with the names on disk. This costs one lookup per path segment,
@@ -722,6 +725,15 @@ path | prefix
   the signature. Objects with a slash in a name cannot be served signed.
   Creating a link (9.5) refuses such paths, too. A `%252F` is an ordinary
   name with a percent sign and is signed as decoded once.
+- **No dot segments, in no spelling.** `/media/show/..;/other` starts with the
+  signed folder `/media/show/`, but Java servers, Windows servers and proxies
+  that decode once more read it as `/media/other`. A signed service refuses
+  (403, reason `dot_segment`) every path with a segment that is `.`, `..` or
+  only dots once a `;parameter`, `:stream`, `?`, `#`, spaces or control
+  characters are cut off, also when it is encoded again (up to three times), in
+  overlong UTF-8, `%u002e`, full-width characters or with `\` as the slash
+  (`urlsign.HasDotSegment`). Such links cannot be made either. A name such as
+  `a..b`, `..a` or `v1..` is ordinary.
 - **Query** (path links) is the raw query split at `&`, without pieces whose
   name starts with `eri_`, in the given order, joined with `&`. No decoding or
   sorting. Changing or adding a parameter breaks a path link. For prefix links
@@ -1234,7 +1246,7 @@ Rules that avoid conflicts:
 | 3 | compile error drops the service | 503 for a protecting setting; otherwise the feature is off |
 | 3 | `wrapHeaders` outside `countingWriter` | inside it, from step 5 on, so refusals have the headers |
 | 3 | `entity` holds header, ETag, type, encoding | they are in the response already |
-| 3, 9.2 | | signed services refuse `%2F` (step 15a) |
+| 3, 9.2 | | signed services refuse `%2F` and segments that servers may read as `.` or `..` (step 15a) |
 | 4.2 | split by `requires` | by `requires` or a protecting setting |
 | 4.3 | `publish.Supports(sv, node)` | `EdgePolicy.Supports`; dirty only when a service needs the feature |
 | 4.4 | | settings without a built step are errors; `protection` and `warnings` fields |

@@ -75,7 +75,9 @@ Every request needs a valid signature; without one the answer is `403`.
   down answers `503` for signed services until the controller is back.
 - One edge takes at most 2000 different keys. Services whose keys are over that limit
   answer `503` there. Use one key for several services, or fewer services per edge.
-- Paths with an encoded slash (`%2F`) are refused (`encoded_slash`).
+- Paths with an encoded slash (`%2F`) are refused (`encoded_slash`), and so are paths
+  with a segment that some servers read as the folder above, such as `..;`
+  (`dot_segment`).
 
 **Change the key:** add the new key as the second of `key_ids` and publish; put the
 new key first and publish, and switch the application to it; wait until the old

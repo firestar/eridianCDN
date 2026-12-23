@@ -182,10 +182,8 @@ func pathProblem(p string) string {
 			return "must not contain control characters"
 		}
 	}
-	for seg := range strings.SplitSeq(p, "/") {
-		if seg == "." || seg == ".." {
-			return "must not contain . or .. segments"
-		}
+	if HasDotSegment(p) {
+		return `must not contain . or .. segments, nor what servers may read as one, such as "..;"`
 	}
 	return ""
 }
@@ -241,14 +239,17 @@ func reserved(piece string) bool {
 
 // lenientUnescape decodes the valid percent escapes of s and "+", and keeps
 // the rest.
-func lenientUnescape(s string) string {
+func lenientUnescape(s string) string { return unescape(s, true) }
+
+// unescape decodes the valid percent escapes of s, and "+" if plus is set.
+func unescape(s string, plus bool) string {
 	if !strings.ContainsAny(s, "%+") {
 		return s
 	}
 	b := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		switch {
-		case s[i] == '+':
+		case s[i] == '+' && plus:
 			b = append(b, ' ')
 		case s[i] == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
 			n, _ := strconv.ParseUint(s[i+1:i+3], 16, 8)
