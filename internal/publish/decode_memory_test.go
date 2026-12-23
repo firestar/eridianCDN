@@ -216,35 +216,41 @@ func TestStalledClientLosesDecoder(t *testing.T) {
 		w.Write(bomb)
 	})
 	for name, cached := range map[string]*apiv1.CachePolicy{"cached": policy(60), "uncached": nil} {
-		f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", cached, upstream("o", o.URL)))
 		for _, limit := range []string{"stall", "slow"} {
+			// The limits change only while no server runs.
 			decodeStall, decodeSlow = 300*time.Millisecond, time.Hour
 			if limit == "slow" {
 				decodeStall, decodeSlow = time.Hour, -time.Hour
 			}
-			c, err := net.Dial("tcp", f.srv.Listener.Addr().String())
-			if err != nil {
-				t.Fatal(err)
-			}
-			fmt.Fprintf(c, "GET /x HTTP/1.1\r\nHost: p.example.test\r\nAccept-Encoding: gzip\r\n\r\n")
-			if limit == "stall" {
-				for end := time.Now().Add(10 * time.Second); decodeInUse.Load() == 0; time.Sleep(time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatalf("%s: nothing is decoded", name)
+			t.Run(name+", "+limit, func(t *testing.T) {
+				f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", cached, upstream("o", o.URL)))
+				c, err := net.Dial("tcp", f.srv.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				fmt.Fprintf(c, "GET /x HTTP/1.1\r\nHost: p.example.test\r\nAccept-Encoding: gzip\r\n\r\n")
+				if limit == "stall" {
+					for end := time.Now().Add(10 * time.Second); decodeInUse.Load() == 0; time.Sleep(time.Millisecond) {
+						if time.Now().After(end) {
+							t.Fatal("nothing is decoded")
+						}
+					}
+					for end := time.Now().Add(10 * time.Second); f.edge.InFlight() > 0 || decodeInUse.Load() > 0; time.Sleep(10 * time.Millisecond) {
+						if time.Now().After(end) {
+							t.Fatal("the decoder is kept")
+						}
 					}
 				}
-			}
-			for end := time.Now().Add(10 * time.Second); f.edge.InFlight() > 0 || decodeInUse.Load() > 0; time.Sleep(10 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatalf("%s, %s: the decoder is kept", name, limit)
+				c.SetReadDeadline(time.Now().Add(10 * time.Second))
+				b, _ := io.ReadAll(c)
+				if len(b) >= 1<<24 || bytes.HasSuffix(b, []byte("\r\n0\r\n\r\n")) {
+					t.Errorf("the body looks complete, %d bytes", len(b))
 				}
+			})
+			if n := decodeInUse.Load(); n != 0 {
+				t.Errorf("%s, %s: %d bytes not given back", name, limit, n)
 			}
-			c.SetReadDeadline(time.Now().Add(10 * time.Second))
-			b, _ := io.ReadAll(c)
-			if len(b) >= 1<<24 || bytes.HasSuffix(b, []byte("\r\n0\r\n\r\n")) {
-				t.Errorf("%s, %s: the body looks complete, %d bytes", name, limit, len(b))
-			}
-			c.Close()
 		}
 	}
 }
