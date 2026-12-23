@@ -1005,8 +1005,10 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 			(ep.Kind == apiv1.EndpointObject && resp.StatusCode == http.StatusForbidden)) {
 			p.cache.remove(key)
 		}
-		if f.neg != (negKey{}) {
-			p.negativePut(f.neg, svc, f.reqPath, ep, resp)
+		if f.neg != (negKey{}) && p.negativePut(f.neg, svc, f.reqPath, ep, resp) && have {
+			// A normal entry comes first, so the expired one would hide
+			// this answer and every request would go to the origin.
+			p.cache.remove(key)
 		}
 		return fillResult{resp: resp, ep: ep}
 	}
