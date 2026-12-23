@@ -4,7 +4,7 @@ title: Proxy and object-storage origins
 category: feature
 summary: Services that proxy upstream HTTP or S3-compatible object storage through edges with a disk cache, origin network restrictions and credential references.
 keywords: proxy, origin, upstream, object storage, s3, bucket, sigv4, credential_ref, cache, purge, private network, cidr
-related: cache-sync-and-share, edge.allow_origin_networks, settings.origins.allow_networks, settings.origins.credentials, edge.origin_credentials, edge.cache_max_bytes, publishing
+related: cache-sync-and-share, edge-content, edge-access, edge.allow_origin_networks, settings.origins.allow_networks, settings.origins.credentials, edge.origin_credentials, edge.cache_max_bytes, publishing
 sources: docs/architecture.md, internal/config/config.go, internal/publish/originnet.go, internal/publish/proxy.go, internal/mcpdelivery/proxy_draft.go, internal/mcpfleet/credentials.go
 ---
 A proxy service fetches files from an origin and caches them on the edges. Any
@@ -65,6 +65,20 @@ The cache is in `<data_dir>/edge/cache`, bounded by `edge.cache_max_bytes`
   resumed downloads of them need an origin that supports range requests.
 - An encoded slash (`%2F`) in a path reaches an upstream origin unchanged and is
   a different object than `/`. In object storage both are the same key.
+
+## Answers of the origin
+
+- **Security headers** (CSP, `X-Frame-Options` and similar) are dropped unless
+  `headers.origin_security` is `pass`. Upgrade the edges, then purge, before you rely
+  on them.
+- **404, 410, 301 and 308** can be kept for a short time with `cache.negative`. Junk
+  paths still reach the origin once each.
+- **Per path:** a rule can bypass the cache or set the time (`ttl`). Objects already
+  cached need a purge.
+- Access rules and signed links protect the edges only. Visitors who know the
+  origin's address can still ask it directly, so protect the origin, too.
+
+See `edge-content` and `edge-access`.
 
 ## Rules
 

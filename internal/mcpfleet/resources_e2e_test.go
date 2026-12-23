@@ -214,6 +214,13 @@ func TestCredentialSecretWrites(t *testing.T) {
 		"secret_data": map[string]any{"password": first}}); e.Code != apiv1.CodeFailedPrecondition || !strings.Contains(e.Message, "cannot be tested") {
 		t.Fatalf("test %+v", e)
 	}
+	// Keys of signed links are for the console only.
+	for _, a := range []map[string]any{{"action": "create", "name": "links"}, {"action": "test"}} {
+		a["kind"], a["secret_data"] = apiv1.CredentialKindURLSigning, map[string]any{"key": strings.Repeat("A", 43)}
+		if e := fails(sw, "eridian_credential_change", a); e.Code != apiv1.CodeInvalidArgument || e.Field != "kind" || !strings.Contains(e.Message, "never pass through MCP") {
+			t.Fatalf("signing key %v: %+v", a["action"], e)
+		}
+	}
 	// create: the preview shows field names only.
 	pv := ok(sw, "eridian_credential_change", create)
 	if pv.Impact.Proposed["secret_data"] != mcpfleet.Redacted || pv.Impact.Proposed["name"] != "relay" {

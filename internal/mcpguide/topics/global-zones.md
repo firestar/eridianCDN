@@ -4,7 +4,7 @@ title: "Global zones: one hostname, nearest site"
 category: feature
 summary: A zone with scope global sends each client to the nearest site that can serve the file, using an IP geolocation database the controller downloads.
 keywords: global zone, geoip, geolocation, nearest site, distance, latitude, longitude, db-ip, geo routing, anycast alternative, x-eridian-site, multi-region
-related: zones-routing, troubleshoot-routing, settings.geoip.enabled, settings.geoip.url_template, settings.geoip.refresh_interval, workflow-mcp-publish
+related: zones-routing, troubleshoot-routing, edge-access, edge-content, settings.geoip.enabled, settings.geoip.url_template, settings.geoip.refresh_interval, workflow-mcp-publish
 sources: api/v1/geo.go, internal/routing/geo.go, internal/geoip/controller.go, internal/mcpdelivery/zones.go, internal/mcpdelivery/geoip.go, docs/operator-guide.md
 ---
 Use a global zone when one hostname must serve clients everywhere. Use a site
@@ -21,7 +21,8 @@ zone (`zones-routing`) when one hostname belongs to one site.
    zone to some sites; `clear_site_ids` removes the limit. Lookups need Eridian
    1.1.11 or later.
 3. `eridian_geoip`: wait for state `ok`. The controller downloads the database
-   only while a global zone exists. `eridian_geoip_refresh` downloads it now.
+   only while a global zone exists, or a service or draft with country rules.
+   `eridian_geoip_refresh` downloads it now.
 4. `eridian_zone_test` with `client_ip`, or `client_latitude` and
    `client_longitude`, to test as a client in another place. `trace.geo` lists
    the sites by distance and says which was chosen and why.
@@ -38,6 +39,20 @@ zone (`zones-routing`) when one hostname belongs to one site.
 A client that cannot be located (private address, not in the database, no
 database yet) is routed from the lookup's own site: that site first, then the
 sites nearest to it. `trace.geo.detail` says why.
+
+## Services with edge settings behind a zone
+
+This applies to site zones, too.
+
+- The edge decides about access rules and signed links, never the lookup. A signed
+  link may use the zone's host name; the redirect keeps the signature.
+- Upgrade lookups before edges, and both before you turn protection on. An older
+  lookup reveals whether a protected file exists.
+- `cors.origins` works only as `*`, except for pages on the zone's own host: after
+  the redirect browsers send `Origin: null`.
+- The rate limit counts on each edge separately.
+- A zone sends clients to the nearest site; it does not block countries. For that
+  use `access` (`edge-access`).
 
 ## Settings
 

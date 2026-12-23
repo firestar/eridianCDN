@@ -4,8 +4,8 @@ title: Architecture and data flow
 category: architecture
 summary: How the four roles, the controller store, node indexes and the control stream fit together, and where content flows.
 keywords: roles, controller, agent, lookup, edge, control stream, snapshot, sqlite, mtls, design, components
-related: overview, ports, reachability, storage-layout, shares-replication, publishing, zones-routing, roles
-sources: docs/architecture.md, docs/operator-guide.md, internal/config/config.go, api/v1/reach.go
+related: overview, ports, reachability, storage-layout, shares-replication, publishing, edge-access, edge-content, zones-routing, roles
+sources: docs/architecture.md, docs/operator-guide.md, docs/edge-features-contract.md, internal/config/config.go, internal/publish/pipeline.go, api/v1/reach.go
 ---
 ## One binary, four roles
 
@@ -43,6 +43,12 @@ and stop in reverse, each fully stopped before the next (bounded by
 - **Lookups** keep a replica index of which edge holds which file
   (`<data_dir>/node/routing.db`), probe edge status every 5 s, and redirect
   clients to the best healthy edge.
+- For each request an edge checks, in this order: domain and path, paths protected
+  by other services, method, server state, access rules, rate limit, redirect to
+  HTTPS, signature, path rules, then the content. Lookups check none of these
+  protections. See `edge-access` and `edge-content`.
+- **Access logs** stay on the edges; the controller stores none and only passes them
+  on when someone reads them (`access-logs`).
 
 ## Resilience
 
@@ -50,3 +56,15 @@ Lookups and edges keep serving through a controller outage for the service's
 `policy_ttl_seconds` (default 3600 s) after the last contact, then answer `503`.
 A node restarted during the outage remembers that contact and goes on. Node
 indexes are caches: delete them to rescan.
+
+Signing keys and origin keys are only in an edge's memory. An edge that restarts
+during the outage answers `503` for services with signed links until it reaches the
+controller again.
+
+## Mixed versions
+
+Upgrade in this order: controller, lookups, edges. Then turn on protection (signed
+links, IP or country rules). A protected service is sent in a form that older edges
+cannot read, so they never serve it unprotected: they stop serving it, and also the
+parent service on the same domain. The other settings (compression, headers, path
+rules, rate limits, access logs) are ignored by older edges.

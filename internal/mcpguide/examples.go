@@ -39,6 +39,7 @@ var (
 	relShares   = []string{"shares-replication", "troubleshoot-replication"}
 	relOps      = []string{"alerts-email", "troubleshoot-replication"}
 	relDelivery = []string{"publishing", "troubleshoot-delivery", "proxy-origins"}
+	relEdge     = []string{"edge-access", "edge-content", "troubleshoot-delivery"}
 	relZones    = []string{"zones-routing", "troubleshoot-routing", "workflow-sfo-site"}
 	relCustomer = []string{"accounts-access", "publishing"}
 	relCloud    = []string{"cloud-provisioning", "workflow-enroll-node"}
@@ -296,6 +297,11 @@ var toolCatalog = map[string]toolNotes{
 		ex("Draft a proxy service from an S3 bucket", `{"name":"assets","domains":["assets.example.com"],"path_prefix":"/","listeners":["https"],"origin_kind":"proxy","endpoints":[{"name":"bucket","kind":"object","url":"https://s3.eu-west-1.amazonaws.com","bucket":"example-assets","region":"eu-west-1","key_prefix":"public","auth_ref":"assets-reader"}],"site_ids":["site_sfo"]}`),
 		ex("Change only the cache TTL of a proxy service", `{"service_id":"svc_api","cache":{"default_ttl_seconds":600}}`),
 		ex("Switch a service from a share to a proxy origin", `{"service_id":"svc_web","origin_kind":"proxy","endpoints":[{"name":"primary","kind":"upstream","url":"https://origin.example.com"}]}`),
+		ex("Allow only two countries, and an office everywhere", `{"service_id":"svc_web","access":{"allow_countries":["DE","AT"],"allow_ips":["203.0.113.0/24"]}}`),
+		ex("Require signed links", `{"service_id":"svc_web","signed_urls":{"key_ids":["scred_7x2m9k"],"max_lifetime_seconds":86400}}`),
+		ex("Compression, security headers and CORS for everyone", `{"service_id":"svc_api","compression":{"mode":"gzip_br"},"headers":{"origin_security":"pass","hsts":{"max_age_seconds":86400}},"cors":{"origins":["*"]}}`),
+		ex("Redirect an old folder and cache scripts for a day", `{"service_id":"svc_api","rules":[{"name":"old-docs","match":{"kind":"prefix","path":"/docs/v1/"},"redirect":{"to":"/docs/v2/","keep_rest":true}},{"name":"scripts","match":{"kind":"suffix","path":".js"},"cache":{"mode":"ttl","ttl_seconds":86400}}]}`),
+		ex("Turn access logs on and the rate limit off", `{"service_id":"svc_web","access_log":{"enabled":true},"clear":["rate_limit"]}`),
 		ex("Edit a draft's domains", `{"draft_id":"sdr_3n8v1k","expected_revision":2,"domains":["www.example.com","static.example.com"]}`)),
 	"eridian_delivery_draft_delete": notes(relDelivery, ex("Delete a draft", `{"draft_id":"sdr_3n8v1k","expected_revision":2}`)),
 	"eridian_delivery_rollout_preview": notes(relDelivery,
@@ -303,17 +309,30 @@ var toolCatalog = map[string]toolNotes{
 		ex("Two canaries first, manual stages", `{"draft_id":"sdr_3n8v1k","stages":[{"percent":0,"node_ids":["node_2kq9w4x7","node_5mz1p8r3"]},{"percent":100}],"manual":true,"max_failed_nodes":1}`)),
 	"eridian_delivery_publish": notes(relDelivery,
 		ex("Preview a staged rollout", `{"draft_id":"sdr_3n8v1k","stages":[{"percent":10},{"percent":100}],"bake_seconds":300}`),
+		ex("Preview a draft that removes protection, after the user agreed to what becomes public", `{"draft_id":"sdr_3n8v1k","allow_unprotect":true}`),
 		ex("Publish after the user approved the preview", `{"draft_id":"sdr_3n8v1k","stages":[{"percent":10},{"percent":100}],"bake_seconds":300,"confirm":"mcf1.AbC123"}`)),
 	"eridian_delivery_rollout_action": notes(relDelivery,
 		ex("Preview pausing a rollout", `{"service_id":"svc_web","action":"pause"}`),
 		ex("Roll back after approval", `{"service_id":"svc_web","action":"rollback","confirm":"mcf1.AbC123"}`)),
-	"eridian_delivery_unpublish": notes(relDelivery, ex("Preview unpublishing", `{"service_id":"svc_web"}`)),
+	"eridian_delivery_unpublish": notes(relDelivery,
+		ex("Preview unpublishing", `{"service_id":"svc_web"}`),
+		ex("Preview it after the user agreed that another service answers the protected paths", `{"service_id":"svc_web","allow_unprotect":true}`)),
 	"eridian_delivery_purge": notes(relDelivery,
 		ex("Preview purging one path", `{"service_id":"svc_web","paths":["/img/logo.png"]}`),
 		ex("Purge a prefix after approval", `{"service_id":"svc_web","prefixes":["/img/"],"confirm":"mcf1.AbC123"}`)),
 	"eridian_delivery_drift_reconcile": notes(relDelivery,
 		ex("Preview redelivering to drifted servers", `{"service_id":"svc_web"}`),
 		ex("Redeliver after the user approved", `{"service_id":"svc_web","confirm":"mcf1.AbC123"}`)),
+	"eridian_delivery_edge_check": notes(relEdge,
+		ex("Would this visitor get the file?", `{"service_id":"svc_web","url":"https://www.example.com/docs/a.pdf","client_ip":"203.0.113.7"}`),
+		ex("Try a draft's path rules before publishing", `{"service_id":"svc_web","draft_id":"sdr_3n8v1k","url":"https://www.example.com/docs/v1/start"}`),
+		ex("CORS preflight from another site", `{"service_id":"svc_web","url":"https://www.example.com/data.json","method":"OPTIONS","origin":"https://app.example.com"}`)),
+	"eridian_delivery_access_log": notes([]string{"access-logs", "accounts-access", "troubleshoot-delivery"},
+		ex("Which servers have logs (needs service_log.read)", `{"service_id":"svc_web"}`),
+		ex("The newest 50 requests on one server", `{"service_id":"svc_web","node_id":"node_2kq9w4x7","tail":50}`)),
+	"eridian_delivery_signed_link": notes(relEdge,
+		ex("A link to one file, valid for an hour", `{"service_id":"svc_web","path":"/private/report.pdf","expires_in_seconds":3600}`),
+		ex("Everything below a folder, for one address", `{"service_id":"svc_web","path":"/private/show/","scope":"prefix","expires_in_seconds":600,"client_ip":"203.0.113.7"}`)),
 	"eridian_zones": notes(relZones, ex("Routes of one service", `{"service_id":"svc_web"}`)),
 	"eridian_zone":  notes(relZones, ex("One zone route", `{"zone_id":"zone_sfo_web"}`)),
 	"eridian_zone_save": notes(relZones,

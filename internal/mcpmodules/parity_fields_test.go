@@ -3,7 +3,6 @@ package mcpmodules_test
 import (
 	"encoding/json"
 	"reflect"
-	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -11,7 +10,6 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/mcpserver"
-	"eridian/internal/publish"
 )
 
 // Field parity: a write route mapped to a tool in mcpRoutes is only covered
@@ -132,6 +130,7 @@ func routeBodies() map[string]body {
 		"POST /api/v1/services/{id}/rollout/{action}": none,
 		"POST /api/v1/services/{id}/drift/reconcile":  none,
 		"POST /api/v1/services/{id}/purges":           {doc: apiv1.CachePurgeRequest{}},
+		"POST /api/v1/services/{id}/edge-check":       {doc: apiv1.EdgeCheckRequest{}},
 		"POST /api/v1/drafts":                         {doc: apiv1.ServiceDraftRequest{}},
 		"PUT /api/v1/drafts/{id}":                     {doc: apiv1.ServiceDraftRequest{}},
 		"POST /api/v1/drafts/{id}/rollout":            {doc: apiv1.RolloutRequest{}},
@@ -216,16 +215,6 @@ func init() {
 		if p != "" {
 			renamed[route+" "+p+"*"] = "*"
 			omitted[route+" "+p+"schema"] = "a constant the tool adds"
-		}
-		// Edge features (contract v47): the controller refuses the setting
-		// until its step is built. The entry goes away with that, so this
-		// test then asks for the tool's input.
-		for f, field := range map[apiv1.EdgeFeature]string{apiv1.FeatureCompression: "compression.*", apiv1.FeatureHeaders: "headers.*",
-			apiv1.FeatureCORS: "cors.*", apiv1.FeatureSignedURLs: "signed_urls.*", apiv1.FeatureAccessRules: "access.*", apiv1.FeatureRateLimit: "rate_limit.*",
-			apiv1.FeaturePathRules: "rules[]*", apiv1.FeatureAccessLog: "access_log.*", apiv1.FeatureNegativeCache: "cache.negative.*"} {
-			if !slices.Contains(publish.BuiltFeatures(), f) {
-				omitted[route+" "+p+field] = "not built yet: the controller refuses it (docs/edge-features-contract.md section 17)"
-			}
 		}
 	}
 	for _, r := range []string{"POST /api/v1/automation/rules", "PUT /api/v1/automation/rules/{id}", "POST /api/v1/automation/dry-run"} {

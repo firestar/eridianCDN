@@ -291,6 +291,11 @@ var mcpRoutes = map[string]string{
 	"PUT /api/v1/customers/{id}":                  "eridian_customer_update",
 	"POST /api/v1/customers/{id}/suspension":      "eridian_customer_suspension",
 	"DELETE /api/v1/customers/{id}":               "eridian_customer_delete",
+	// edge features (contract v47). eridian_delivery_signed_link is for
+	// POST /api/v1/services/{id}/signed-links, which package D registers.
+	"POST /api/v1/services/{id}/edge-check":        "eridian_delivery_edge_check",
+	"GET /api/v1/services/{id}/access-log":         "eridian_delivery_access_log",
+	"GET /api/v1/services/{id}/access-log/content": "eridian_delivery_access_log", // the newest 200 lines; the route also gives whole files
 	// ops (internal/ops)
 	"GET /api/v1/alerts":                   "eridian_alert_list",
 	"GET /api/v1/alerts/{id}":              "eridian_alert_get",

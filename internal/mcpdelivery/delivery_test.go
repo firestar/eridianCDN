@@ -73,6 +73,7 @@ type fixture struct {
 	lk    string
 	edge  string
 	st    *store.Store
+	logs  *fakeLogs
 }
 
 type client struct {
@@ -184,12 +185,14 @@ func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 	cl := cloud.New(auth.Static(st), en, &config.Cloud{EgressAddresses: []string{"198.51.100.7/32"},
 		Credentials: []config.CloudCredential{{Name: "fake-main", Provider: apiv1.CloudFake, File: credFile}}},
 		ctl.Options(cloud.Options{Providers: providers, Secrets: sec, Poll: time.Hour, BootPoll: time.Hour, EnrollTimeout: time.Minute}))
+	logs := &fakeLogs{}
 	health := httpapi.NewHealth(apiv1.RoleController)
 	health.Set(apiv1.HealthOK)
 	srv := httptest.NewServer(controller.Handler(health, a, func(mux *http.ServeMux) {
 		pub.Routes(mux, a)
 		pub.RolloutRoutes(mux, a)
 		pub.CacheRoutes(mux, a)
+		pub.LogRoutes(mux, a, logs)
 		ten.Routes(mux, a)
 		zr.Routes(mux, a)
 		en.Routes(mux, a)
@@ -201,7 +204,7 @@ func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 	t.Cleanup(srv.Close)
 
 	f := &fixture{t: t, srv: srv, clk: newClock(), site: apiv1.NewID(apiv1.PrefixSite), share: apiv1.NewID(apiv1.PrefixShare),
-		lk: apiv1.NewID(apiv1.PrefixNode), edge: apiv1.NewID(apiv1.PrefixNode), st: st}
+		lk: apiv1.NewID(apiv1.PrefixNode), edge: apiv1.NewID(apiv1.PrefixNode), st: st, logs: logs}
 	node := func(id, name string, role apiv1.Role, fp string) apiv1.NodeIdentity {
 		return apiv1.NodeIdentity{Schema: apiv1.SchemaNode, ID: id, Name: name, Hostname: name,
 			Fingerprint: "sha256:" + strings.Repeat(fp, 32), Platform: apiv1.Platform{OS: "linux", Arch: "amd64"},
@@ -382,7 +385,7 @@ func TestRegistration(t *testing.T) {
 		if ti.Group == mcpserver.GroupDelivery {
 			got = append(got, ti.Name)
 			if !ti.ReadOnly && !ti.Destructive && !slices.Contains([]string{"eridian_delivery_draft_save", "eridian_customer_create",
-				"eridian_cloud_provision", "eridian_delivery_drift_reconcile", "eridian_cloud_account_connect"}, ti.Name) {
+				"eridian_cloud_provision", "eridian_delivery_drift_reconcile", "eridian_cloud_account_connect", "eridian_delivery_signed_link"}, ti.Name) {
 				t.Errorf("%s writes but is neither read-only nor destructive", ti.Name)
 			}
 		}
@@ -404,7 +407,7 @@ func TestRegistration(t *testing.T) {
 		}
 	}
 	editor := f.connect(f.issue(f.owner, ownerPassword, allPerms...))
-	if n := editor.tools(); len(n) != len(mcpdelivery.ToolNames)+3 {
+	if n := editor.tools(); len(n) != len(mcpdelivery.ToolNames)-1+3 || has(n, "eridian_delivery_access_log") { // service_log.read is granted on its own
 		t.Fatalf("editor tools = %d %v", len(n), n)
 	}
 }
