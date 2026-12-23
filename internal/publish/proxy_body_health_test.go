@@ -160,3 +160,38 @@ func TestProxyClientLeavingIsNoFailure(t *testing.T) {
 		}
 	}
 }
+
+// TestProxyStalledFill: a fill gives up an endpoint that stops sending and
+// asks the next one; without one the client gets a 504.
+func TestProxyStalledFill(t *testing.T) {
+	stalled := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "5000")
+		io.WriteString(w, "start")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	slow := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		for range 8 {
+			io.WriteString(w, "x")
+			w.(http.Flusher).Flush()
+			time.Sleep(200 * time.Millisecond)
+		}
+	})
+	ep := upstream("stalled", stalled.URL)
+	ep.TimeoutSeconds = 1
+	next := upstream("slow", slow.URL)
+	next.TimeoutSeconds = 1
+	f := newProxyFixture(t, "", proxyService(1, "a.example.test", "/", policy(60), ep, next), proxyService(2, "b.example.test", "/", policy(60), ep))
+	f.proxy.minBodyIdle = time.Millisecond // the endpoint timeout decides
+	start := time.Now()
+	f.expect(f.do("GET", "a.example.test", "/x"), 200, "xxxxxxxx", "MISS")
+	if d := time.Since(start); d > 8*time.Second {
+		t.Fatalf("took %s", d)
+	}
+	if st := f.health(0, 0); st.Failures != 1 || !strings.Contains(st.LastError, "no data") {
+		t.Fatalf("%+v", st)
+	}
+	if r := f.do("GET", "b.example.test", "/x"); r.code != 504 {
+		t.Fatalf("stalled without a backup: %d", r.code)
+	}
+}

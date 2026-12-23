@@ -31,6 +31,11 @@ const DefaultCacheMaxBytes = 10 << 30
 // when the requesting client goes away, for the clients waiting on it).
 const fillTimeout = 10 * time.Minute
 
+// defaultBodyIdle is the least time a fill waits for the next byte of a
+// body before it gives the endpoint up (longer with a longer endpoint
+// timeout_seconds).
+const defaultBodyIdle = 10 * time.Second
+
 // Proxy serves proxy-origin services for an Edge (card 26): it fetches
 // from the service's endpoints in health order, caches GET answers on
 // local disk per the service's cache policy, revalidates expired entries,
@@ -61,6 +66,8 @@ type Proxy struct {
 	client atomic.Pointer[http.Client]
 	health healthBook
 	creds  *credStore
+
+	minBodyIdle time.Duration // set by init unless a test did (defaultBodyIdle)
 
 	fmu     sync.Mutex
 	flights map[string]*flight
@@ -99,6 +106,9 @@ func (p *Proxy) init() error {
 	p.once.Do(func() {
 		if p.MaxBytes <= 0 {
 			p.MaxBytes = DefaultCacheMaxBytes
+		}
+		if p.minBodyIdle <= 0 {
+			p.minBodyIdle = defaultBodyIdle
 		}
 		p.cache, p.initErr = openCache(p.Dir, p.MaxBytes, p.now())
 		p.client.Store(newOriginClient(p.Allow))
@@ -374,7 +384,10 @@ func (b *cancelBody) Close() error {
 	return err
 }
 
-var errTimeout = errors.New("origin timed out")
+var (
+	errTimeout = errors.New("origin timed out")
+	errStalled = fmt.Errorf("%w: no data", errTimeout)
+)
 
 // try sends one request to ep; timeout covers connect to response headers.
 func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.Duration, method, objPath, query string, hdr http.Header) (*http.Response, error) {
@@ -423,7 +436,8 @@ func (p *Proxy) fetch(ctx context.Context, svc *apiv1.NodeService, eps []apiv1.O
 			if method == http.MethodHead || resp.StatusCode == http.StatusNotModified || resp.ContentLength == 0 {
 				p.health.record(svc, ep, checkNoBody, "", p.now())
 			} else {
-				resp.Body = &originBody{ReadCloser: resp.Body, ctx: ctx, settle: func(err error) { p.bodyDone(svc, ep, err) }}
+				cancel := resp.Body.(*cancelBody).cancel
+				resp.Body = &originBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, settle: func(err error) { p.bodyDone(svc, ep, err) }}
 			}
 			return resp, eps[i:], nil
 		}
@@ -463,12 +477,23 @@ type originBody struct {
 	ctx     context.Context
 	settle  func(error)
 	settled bool
+	// idle, when set, gives the origin up after that long without a byte
+	// (errStalled).
+	idle    time.Duration
+	cancel  context.CancelFunc
+	stalled atomic.Bool
 }
 
 func (b *originBody) Read(buf []byte) (int, error) {
+	if b.idle > 0 {
+		defer time.AfterFunc(b.idle, func() { b.stalled.Store(true); b.cancel() }).Stop()
+	}
 	n, err := b.ReadCloser.Read(buf)
 	if err == nil || b.settled {
 		return n, err
+	}
+	if err != io.EOF && b.stalled.Load() {
+		err = errStalled
 	}
 	b.settled = true
 	if err == io.EOF {
@@ -887,6 +912,10 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		dst = io.MultiWriter(cw, sum)
 	}
 	src := &readErrors{Reader: resp.Body}
+	ob, _ := resp.Body.(*originBody)
+	if ob != nil {
+		ob.idle = max(secs(ep.TimeoutSeconds), p.minBodyIdle)
+	}
 	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
 	if err != nil {
 		cw.abort()
@@ -904,6 +933,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{err: &originError{last: err}}
 	}
 	if n > limit {
+		ob.idle = 0 // streamed to one client from here on
 		// Too large after all (no Content-Length): send what was read and
 		// the rest, uncached.
 		part, err := cw.spill()
