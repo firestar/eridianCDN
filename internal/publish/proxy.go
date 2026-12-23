@@ -408,36 +408,85 @@ type originError struct{ last error }
 func (e *originError) Error() string { return "no origin endpoint answered: " + e.last.Error() }
 func (e *originError) Unwrap() error { return e.last }
 
-// fetch tries svc's endpoints in health order. Connection errors,
-// timeouts and 5xx answers fail over to the next endpoint.
-func (p *Proxy) fetch(ctx context.Context, svc *apiv1.NodeService, method, objPath, query string, hdr http.Header) (*http.Response, apiv1.OriginEndpoint, error) {
+// fetch tries eps (svc's endpoints in health order) in turn. Connection
+// errors, timeouts and 5xx answers fail over to the next one. It returns
+// the answer and the endpoints from the answering one on; reading the body
+// to its end, or failing to, settles that endpoint's health (originBody).
+func (p *Proxy) fetch(ctx context.Context, svc *apiv1.NodeService, eps []apiv1.OriginEndpoint, method, objPath, query string, hdr http.Header) (*http.Response, []apiv1.OriginEndpoint, error) {
 	var last error = errors.New("no endpoints")
-	var lastEp apiv1.OriginEndpoint
-	for _, ep := range p.health.order(svc, p.now()) {
-		lastEp = ep
+	for i, ep := range eps {
 		resp, err := p.try(ctx, ep, time.Duration(ep.TimeoutSeconds)*time.Second, method, objPath, query, hdr)
 		if errors.Is(err, errNoObject) {
-			return nil, ep, err
+			return nil, nil, err
 		}
 		if err == nil && resp.StatusCode < 500 {
-			p.health.record(svc, ep, true, "", p.now())
-			return resp, ep, nil
+			if method == http.MethodHead || resp.StatusCode == http.StatusNotModified || resp.ContentLength == 0 {
+				p.health.record(svc, ep, checkNoBody, "", p.now())
+			} else {
+				resp.Body = &originBody{ReadCloser: resp.Body, ctx: ctx, settle: func(err error) { p.bodyDone(svc, ep, err) }}
+			}
+			return resp, eps[i:], nil
 		}
 		if ctx.Err() != nil {
 			if resp != nil {
 				resp.Body.Close()
 			}
-			return nil, ep, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		if err == nil {
 			err = fmt.Errorf("status %d", resp.StatusCode)
 			resp.Body.Close()
 		}
-		p.health.record(svc, ep, false, err.Error(), p.now())
+		p.health.record(svc, ep, checkFailed, err.Error(), p.now())
 		p.log().Warn("origin endpoint failed", "service", svc.ServiceID, "endpoint", ep.Name, "err", err)
 		last = err
 	}
-	return nil, lastEp, &originError{last: last}
+	return nil, nil, &originError{last: last}
+}
+
+// bodyDone records how the body of an answer of ep ended.
+func (p *Proxy) bodyDone(svc *apiv1.NodeService, ep apiv1.OriginEndpoint, err error) {
+	if err == nil {
+		p.health.record(svc, ep, checkOK, "", p.now())
+		return
+	}
+	p.health.record(svc, ep, checkBodyFailed, "body: "+err.Error(), p.now())
+	p.log().Warn("origin endpoint broke off a body", "service", svc.ServiceID, "endpoint", ep.Name, "err", err)
+}
+
+// originBody reports once how reading an answer ended: nil at the end of
+// the body, the error when the origin broke off. It reports nothing when
+// the request itself was given up (ctx, the client left) or the body is
+// closed before its end.
+type originBody struct {
+	io.ReadCloser
+	ctx     context.Context
+	settle  func(error)
+	settled bool
+}
+
+func (b *originBody) Read(buf []byte) (int, error) {
+	n, err := b.ReadCloser.Read(buf)
+	if err == nil || b.settled {
+		return n, err
+	}
+	b.settled = true
+	if err == io.EOF {
+		b.settle(nil)
+	} else if b.ctx.Err() == nil {
+		b.settle(err)
+	}
+	return n, err
+}
+
+// drainMax bounds what is read of a body nobody wants: its end settles the
+// endpoint's health and lets the connection be reused.
+const drainMax = 64 << 10
+
+func drain(body io.ReadCloser) error {
+	_, err := io.Copy(io.Discard, io.LimitReader(body, drainMax))
+	body.Close()
+	return err
 }
 
 // ---- serving ----
@@ -579,6 +628,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Respons
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
 		case http.StatusNotFound, http.StatusForbidden:
+			drain(resp.Body)
 			notFound(w)
 			return
 		default:
@@ -629,7 +679,7 @@ func (e *readErrors) Read(b []byte) (int, error) {
 // headers forwarded).
 func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query string) {
 	method := r.Method
-	resp, ep, err := p.fetch(r.Context(), svc, method, objPath, query, outHeaders(r, svc, true))
+	resp, eps, err := p.fetch(r.Context(), svc, p.health.order(svc, p.now()), method, objPath, query, outHeaders(r, svc, true))
 	if err != nil {
 		if errors.Is(err, errNoObject) {
 			notFound(w)
@@ -641,7 +691,7 @@ func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 		p.originFailed(w, err)
 		return
 	}
-	p.relay(w, r, resp, ep)
+	p.relay(w, r, resp, eps[0])
 }
 
 type fillResult struct {
@@ -739,11 +789,32 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 			hdr.Set("If-Modified-Since", lm)
 		}
 	}
-	resp, ep, err := p.fetch(ctx, svc, http.MethodGet, objPath, q, hdr)
+	return p.download(ctx, originFill{svc: svc, key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: hdr, keyHdr: keyHdr, shared: shared,
+		mark: mark, m: m, have: have, sc: sc}, p.health.order(svc, now))
+}
+
+// originFill is one fill's origin request and what is known before it.
+type originFill struct {
+	svc                      *apiv1.NodeService
+	key, reqPath, objPath, q string
+	hdr, keyHdr              http.Header
+	shared                   bool
+	mark                     uint64
+	m                        cacheMeta // the expired entry, when have
+	have                     bool
+	sc                       *shareCopy // the expired share copy, or nil
+}
+
+// download asks eps for f and stores the answer. The body is complete
+// before a client gets any of it, so when an endpoint breaks off the next
+// one is asked.
+func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEndpoint) fillResult {
+	svc, key, m, have, sc, mark := f.svc, f.key, f.m, f.have, f.sc, f.mark
+	resp, eps, err := p.fetch(ctx, svc, eps, http.MethodGet, f.objPath, f.q, f.hdr)
 	if err != nil {
-		return fillResult{err: err, ep: ep}
+		return fillResult{err: err}
 	}
-	now = p.now()
+	ep, now := eps[0], p.now()
 	if have && resp.StatusCode == http.StatusNotModified {
 		resp.Body.Close()
 		merged := m.Header.Clone()
@@ -815,15 +886,22 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		sum = sha256.New()
 		dst = io.MultiWriter(cw, sum)
 	}
-	n, err := io.Copy(dst, io.LimitReader(resp.Body, limit+1))
-	if err == nil && resp.ContentLength >= 0 && n != resp.ContentLength {
-		err = io.ErrUnexpectedEOF
-	}
+	src := &readErrors{Reader: resp.Body}
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
 	if err != nil {
 		cw.abort()
 		resp.Body.Close()
-		p.health.record(svc, ep, false, "body: "+err.Error(), p.now())
-		return fillResult{err: &originError{last: err}, ep: ep}
+		if src.err == nil {
+			// Not the origin's fault: serve without the cache.
+			p.log().Warn("cannot write cache", "err", err)
+			return fillResult{follow: true}
+		}
+		if ctx.Err() != nil {
+			p.bodyDone(svc, ep, fmt.Errorf("not complete after %s", fillTimeout))
+		} else if len(eps) > 1 {
+			return p.download(ctx, f, eps[1:])
+		}
+		return fillResult{err: &originError{last: err}}
 	}
 	if n > limit {
 		// Too large after all (no Content-Length): send what was read and
@@ -841,14 +919,14 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		return fillResult{resp: resp, ep: ep}
 	}
 	resp.Body.Close()
-	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: reqPath, Header: pick(resp.Header, storedHeaders),
+	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: pick(resp.Header, storedHeaders),
 		StoredAt: now, FreshTill: now.Add(ttl), Mark: mark}
 	if err := cw.commit(meta); err != nil {
 		p.log().Warn("cannot commit cache entry", "err", err)
 		return fillResult{follow: true}
 	}
 	meta.Size = n
-	info := fillInfo{objPath: objPath, query: q, keyHeaders: keyHdr, shared: shared, header: resp.Header}
+	info := fillInfo{objPath: f.objPath, query: f.q, keyHeaders: f.keyHdr, shared: f.shared, header: resp.Header}
 	if sum != nil {
 		// Cache sync (v42): offer the fresh fill to the service's peers.
 		si := info
@@ -887,8 +965,7 @@ func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q 
 		defer cancel()
 		res := p.fill(ctx, &svc, key, reqPath, objPath, q, hdr, shared)
 		if res.resp != nil {
-			io.Copy(io.Discard, io.LimitReader(res.resp.Body, 64<<10))
-			res.resp.Body.Close()
+			drain(res.resp.Body)
 		}
 	}()
 }
@@ -987,18 +1064,26 @@ func (p *Proxy) probe(ctx context.Context, svc *apiv1.NodeService, e apiv1.Origi
 		}
 		return
 	}
-	ok := err == nil && resp.StatusCode < 400
-	msg := ""
+	res, msg := checkProbeOK, ""
 	if err != nil {
-		msg = err.Error()
-	} else {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		resp.Body.Close()
-		if !ok {
-			msg = fmt.Sprintf("health check status %d", resp.StatusCode)
+		res, msg = checkFailed, err.Error()
+	} else if err := p.drainProbe(resp, secs(svc.HealthCheck.TimeoutSeconds)); resp.StatusCode >= 400 {
+		res, msg = checkFailed, fmt.Sprintf("health check status %d", resp.StatusCode)
+	} else if err != nil {
+		if ctx.Err() != nil {
+			return
 		}
+		res, msg = checkFailed, "health check body: "+err.Error()
 	}
-	p.health.record(svc, e, ok, msg, p.now())
+	p.health.record(svc, e, res, msg, p.now())
+}
+
+// drainProbe reads a probe's body, for at most timeout.
+func (p *Proxy) drainProbe(resp *http.Response, timeout time.Duration) error {
+	if b, ok := resp.Body.(*cancelBody); ok {
+		defer time.AfterFunc(timeout, b.cancel).Stop()
+	}
+	return drain(resp.Body)
 }
 
 // Status reports endpoint health for the proxy services in snap.
