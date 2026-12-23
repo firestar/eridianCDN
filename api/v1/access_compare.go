@@ -10,10 +10,11 @@ import (
 // What a change of the access rules opens. Address lists are compared as
 // sets of addresses: 0.0.0.0/1 and 128.0.0.0/1 are every IPv4 address.
 
-// AccessChange is one way in which new access rules let more in than the
 // ReasonProtectionWeakened is the reason (problem detail "reason") of the
 // preview warnings made from WeakerAccess.
 const ReasonProtectionWeakened = "protection_weakened"
+
+// AccessChange is one way in which new access rules let more in than the
 // ones before.
 type AccessChange struct {
 	Field string // such as "access.allow_ips"

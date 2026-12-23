@@ -431,6 +431,7 @@ func withoutURL(err error) error {
 	}
 	return withoutURL(ue.Err)
 }
+
 // try sends one request to ep; timeout covers connect to response headers.
 func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.Duration, method, objPath, query string, hdr http.Header) (*http.Response, error) {
 	tctx, cancel := context.WithCancel(ctx)

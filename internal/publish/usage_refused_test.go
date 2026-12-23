@@ -39,7 +39,9 @@ func TestRefusedRequestsAreNoUsage(t *testing.T) {
 	none("method", 405, f.do("POST", host, good))
 	f.snap.update(func(s *apiv1.ClusterSnapshot) { s.Services[0].GuardedPrefixes = []string{"/media/private/"} })
 	none("guarded path", 403, f.do("GET", host, "/media/private/x"))
-	f.snap.update(func(s *apiv1.ClusterSnapshot) { s.Services[0].Access = &apiv1.AccessRules{DenyIPs: []string{"127.0.0.0/8"}} })
+	f.snap.update(func(s *apiv1.ClusterSnapshot) {
+		s.Services[0].Access = &apiv1.AccessRules{DenyIPs: []string{"127.0.0.0/8"}}
+	})
 	none("denied address", 403, f.do("GET", host, good))
 	f.snap.update(func(s *apiv1.ClusterSnapshot) {
 		s.Services[0].Access, s.Services[0].EdgeFeatures.SignedURLs = nil, signing(keyID1, keyID2).SignedURLs
