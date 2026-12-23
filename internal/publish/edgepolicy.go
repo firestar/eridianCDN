@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode"
@@ -78,9 +79,13 @@ func (p *EdgePolicy) deliver(sv apiv1.Service) apiv1.NodeService {
 	return ns
 }
 
-// Guards are the paths of protected services by the ID of each service
-// that would otherwise answer them.
+// Guards are the paths of protected services by the version (guardKey) of
+// each service that would otherwise answer them, ready for delivery.
 type Guards map[string][]string
+
+// guardKey names a version of sv: during a staged rollout the previous one
+// may have another prefix.
+func guardKey(sv *apiv1.Service) string { return sv.ID + " " + sv.PathPrefix }
 
 // ComputeGuards finds, for every service, the protected services on one of
 // its domains with a longer prefix below its own. services are all stored
@@ -88,8 +93,8 @@ type Guards map[string][]string
 // paths stay closed. During a staged rollout the previous and the new
 // version count, because edges have either.
 func ComputeGuards(services []apiv1.Service, ro Rollouts) Guards {
-	type protected struct{ id, prefix string }
-	byDomain := map[string][]protected{}
+	type protected struct{ id, prefix, fold string }
+	byDomain := map[string][]protected{} // sorted by fold below
 	versions := func(i int, f func(sv *apiv1.Service)) {
 		f(&services[i])
 		ro.Previous(services[i], f)
@@ -100,24 +105,49 @@ func ComputeGuards(services []apiv1.Service, ro Rollouts) Guards {
 				return
 			}
 			for _, d := range sv.Domains {
-				byDomain[d] = append(byDomain[d], protected{sv.ID, sv.PathPrefix})
+				byDomain[d] = append(byDomain[d], protected{sv.ID, sv.PathPrefix, foldPath(sv.PathPrefix)})
 			}
 		})
 	}
 	if len(byDomain) == 0 {
 		return nil
 	}
-	out := Guards{}
+	order := func(a, b protected) int {
+		return cmp.Or(strings.Compare(a.fold, b.fold), strings.Compare(a.prefix, b.prefix))
+	}
+	for _, l := range byDomain {
+		slices.SortFunc(l, order)
+	}
+	found := map[string][]protected{}
 	for i := range services {
 		versions(i, func(sv *apiv1.Service) {
+			f, key := foldPath(sv.PathPrefix), guardKey(sv)
 			for _, d := range sv.Domains {
-				for _, x := range byDomain[d] {
-					if x.id != sv.ID && belowPrefix(sv.PathPrefix, x.prefix) && !slices.Contains(out[sv.ID], x.prefix) {
-						out[sv.ID] = append(out[sv.ID], x.prefix)
+				l := byDomain[d]
+				// The prefixes that start with f are next to each other.
+				at, _ := slices.BinarySearchFunc(l, f, func(x protected, f string) int { return strings.Compare(x.fold, f) })
+				for ; at < len(l) && strings.HasPrefix(l[at].fold, f); at++ {
+					if l[at].id != sv.ID && len(l[at].fold) > len(f) {
+						found[key] = append(found[key], l[at])
 					}
 				}
 			}
 		})
+	}
+	out := Guards{}
+	for key, l := range found {
+		// Leave out what another one of the same version covers: in this
+		// order it comes right after it.
+		slices.SortFunc(l, order)
+		var kept []string
+		last := ""
+		for _, x := range l {
+			if last == "" || !strings.HasPrefix(x.fold, last) {
+				kept, last = append(kept, x.prefix), x.fold
+			}
+		}
+		slices.Sort(kept)
+		out[key] = slices.Clip(kept)
 	}
 	return out
 }
@@ -131,29 +161,13 @@ func (ro Rollouts) Previous(sv apiv1.Service, f func(*apiv1.Service)) {
 }
 
 // For lists the guarded prefixes below sv's prefix, sorted, without those
-// that another one covers.
+// that another one covers. sv is one of the versions the guards were
+// computed from. Every edge gets the same slice; do not change it.
 func (g Guards) For(sv *apiv1.Service) []string {
-	all := g[sv.ID]
-	if len(all) == 0 {
+	if len(g) == 0 {
 		return nil
 	}
-	var out []string
-	for i, p := range all {
-		if !belowPrefix(sv.PathPrefix, p) || slices.ContainsFunc(all, func(q string) bool { return belowPrefix(q, p) }) ||
-			slices.ContainsFunc(all[:i], func(q string) bool { return foldPath(q) == foldPath(p) }) {
-			continue
-		}
-		out = append(out, p)
-	}
-	slices.Sort(out)
-	return out
-}
-
-// belowPrefix reports whether prefix p is longer than parent and below it,
-// without regard to letter case.
-func belowPrefix(parent, p string) bool {
-	a, b := foldPath(parent), foldPath(p)
-	return len(b) > len(a) && strings.HasPrefix(b, a)
+	return g[guardKey(sv)]
 }
 
 // foldPath maps paths that differ only in letter case to one string. Some
