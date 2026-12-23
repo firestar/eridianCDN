@@ -457,43 +457,99 @@ func TestAccessLogTool(t *testing.T) {
 	}
 }
 
-// TestSignedLinkTool runs against contract section 9.5: the route comes
-// with package D.
+// TestSignedLinkTool: a key by ID, signing on through a draft, a link from
+// the real route, and the edge check accepts exactly that link.
 func TestSignedLinkTool(t *testing.T) {
-	f := newFixture(t)
-	sv := f.proxyService("files", "/", nil)
-	var got map[string]any
-	exp := time.Unix(1800000000, 0).UTC()
-	const link = "https://files.example.test/a%20b.txt?eri_exp=1800000000&eri_sig=c2lnbmF0dXJl"
-	tok := f.issue(f.owner, ownerPassword, allPerms...)
-	ed := f.behind(map[string]http.HandlerFunc{"POST /api/v1/services/" + sv.ID + "/signed-links": func(w http.ResponseWriter, r *http.Request) {
-		got = nil
-		_ = json.NewDecoder(r.Body).Decode(&got)
-		if got["scope"] == "prefix" {
-			answer(w, 422, apiv1.Envelope(apiv1.NewError(apiv1.CodeFailedPrecondition, "this service does not use signed URLs").WithField("signed_urls")))
-			return
+	f := newFixture(t, withAzure) // with stored credentials
+	ed := f.connect(f.issue(f.owner, ownerPassword, allPerms...))
+	sv := f.proxyService("files", "/media/", nil)
+	args := map[string]any{"service_id": sv.ID, "path": "/media/a b.txt", "query": "v=2", "expires_in_seconds": 60}
+	reason(t, ed.fail("eridian_delivery_signed_link", args), apiv1.CodeFailedPrecondition, "not_signed")
+
+	var key apiv1.StoredCredential
+	f.owner.ok("POST", "/api/v1/credentials", apiv1.StoredCredentialRequest{Schema: apiv1.SchemaStoredCredentialRequest, Kind: apiv1.CredentialKindURLSigning,
+		Name: "links", Data: json.RawMessage(`{"key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}`), CredentialReauth: apiv1.CredentialReauth{Password: ownerPassword}}, nil, &key)
+	var dv mcpdelivery.DraftView
+	ed.call("eridian_delivery_draft_save", map[string]any{"service_id": sv.ID, "signed_urls": map[string]any{"key_ids": ids(key.ID), "max_lifetime_seconds": 3600}}, &dv)
+	pub := map[string]any{"draft_id": dv.Draft.ID}
+	pv := ed.preview("eridian_delivery_publish", pub)
+	if !strings.Contains(strings.Join(pv.Impact.Summary, "\n"), "adds protection: signed_urls") {
+		t.Errorf("impact = %+v", pv.Impact)
+	}
+	ed.confirm("eridian_delivery_publish", pub, pv, nil)
+
+	link := func(args map[string]any) string {
+		t.Helper()
+		var out mcpdelivery.SignedLinkOut
+		ed.call("eridian_delivery_signed_link", args, &out)
+		if !strings.HasPrefix(out.URL, "http://files.example.test/media/") || time.Until(out.ExpiresAt) > time.Minute || !strings.Contains(out.Notice, "Anyone") {
+			t.Fatalf("link = %+v", out)
 		}
-		answer(w, 201, map[string]any{"schema": "eridian.signed_link/v1", "url": link, "expires_at": exp})
-	}}).connect(tok)
-	args := map[string]any{"service_id": sv.ID, "path": "/a b.txt", "query": "v=2", "expires_in_seconds": 60, "client_ip": "192.0.2.1", "host": "files.example.test"}
-	var out mcpdelivery.SignedLinkOut
-	ed.call("eridian_delivery_signed_link", args, &out)
-	if out.URL != link || !out.ExpiresAt.Equal(exp) || !strings.Contains(out.Notice, "Anyone") {
-		t.Fatalf("link = %+v", out)
+		return out.URL
 	}
-	want := `{"client_ip":"192.0.2.1","expires_in_seconds":60,"host":"files.example.test","path":"/a b.txt","query":"v=2","schema":"eridian.signed_link_request/v1"}`
-	if jsonOf(got) != want {
-		t.Errorf("sent %s", jsonOf(got))
-	}
-	if e := ed.fail("eridian_delivery_signed_link", with(args, "scope", "prefix")); e.Code != apiv1.CodeFailedPrecondition || e.Field != "signed_urls" {
-		t.Errorf("refused: %+v", e)
-	}
-	for field, bad := range map[string]map[string]any{"path": with(args, "path", "a"), "scope": with(args, "scope", "all"), "expires_in_seconds": with(args, "expires_in_seconds", 0)} {
-		if e := ed.fail("eridian_delivery_signed_link", bad); e.Field != field {
-			t.Errorf("%s: %+v", field, e)
+	// check returns the status and the reason of the signature step.
+	check := func(u, ip string) (int, string, bool) {
+		t.Helper()
+		var c apiv1.EdgeCheck
+		ed.call("eridian_delivery_edge_check", map[string]any{"service_id": sv.ID, "url": u, "client_ip": ip}, &c)
+		for _, s := range c.Steps {
+			if s.Step == apiv1.EdgeStepSignature {
+				return c.Status, s.Reason, c.Complete
+			}
 		}
+		t.Fatalf("no signature step: %s", jsonOf(c))
+		return 0, "", false
+	}
+	u := link(args)
+	folder := link(map[string]any{"service_id": sv.ID, "path": "/media/show/", "scope": "prefix", "expires_in_seconds": 60})
+	bound := link(with(args, "client_ip", "192.0.2.1"))
+	for name, c := range map[string]struct {
+		url, ip  string
+		status   int
+		reason   string
+		complete bool
+	}{
+		"link":          {u, "192.0.2.9", 200, "", true},
+		"no signature":  {"http://files.example.test/media/a%20b.txt?v=2", "", 403, "signature_missing", true},
+		"other query":   {strings.Replace(u, "v=2", "v=3", 1), "", 403, "signature_invalid", true},
+		"below folder":  {strings.Replace(folder, "/show/", "/show/1/seg.ts", 1), "", 200, "", true},
+		"bound":         {bound, "192.0.2.1", 200, "", true},
+		"wrong address": {bound, "192.0.2.2", 403, "link_wrong_address", true},
+		"no address":    {bound, "", 200, "client_ip_missing", false},
+	} {
+		if status, why, complete := check(c.url, c.ip); status != c.status || why != c.reason || complete != c.complete {
+			t.Errorf("%s: %d %s complete=%v", name, status, why, complete)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		args  map[string]any
+		field string
+	}{
+		"relative":      {with(args, "path", "a"), "path"},
+		"outside":       {with(args, "path", "/other/a"), "path"},
+		"encoded slash": {with(args, "path", "/media/a%2Fb"), "path"},
+		"scope":         {with(args, "scope", "all"), "scope"},
+		"no lifetime":   {with(args, "expires_in_seconds", 0), "expires_in_seconds"},
+		"too long":      {with(args, "expires_in_seconds", 3601), "expires_in_seconds"},
+		"foreign host":  {with(args, "host", "evil.example"), "host"},
+	} {
+		if e := ed.fail("eridian_delivery_signed_link", c.args); e.Code != apiv1.CodeInvalidArgument || e.Field != c.field {
+			t.Errorf("%s: %+v", name, e)
+		}
+	}
+	// Audited, without the link.
+	st, ev, _ := f.owner.do("GET", "/api/v1/events?type=service.link_created", nil, nil)
+	if st != 200 || !strings.Contains(string(ev), "/media/a b.txt") || strings.Contains(string(ev), "eri_sig") {
+		t.Errorf("audit = %d %s", st, ev)
 	}
 	if has(f.connect(f.issue(f.owner, ownerPassword)).tools(), "eridian_delivery_signed_link") {
 		t.Error("a reader may create links")
 	}
+
+	// A controller without the route.
+	old := f.behind(map[string]http.HandlerFunc{"POST /api/v1/services/" + sv.ID + "/signed-links": func(w http.ResponseWriter, _ *http.Request) {
+		answer(w, 404, apiv1.Envelope(apiv1.NewError(apiv1.CodeNotFound, "no such route")))
+	}}).connect(f.issue(f.owner, ownerPassword, allPerms...))
+	reason(t, old.fail("eridian_delivery_signed_link", args), apiv1.CodeFailedPrecondition, "unsupported")
 }

@@ -44,7 +44,7 @@ server. Details: `edge-access`, `edge-content`.
 | `403` `signature_missing`, `signature_invalid`, `link_expired`, `link_too_long`, `link_wrong_address` | signed service: no link, a changed link, too old, valid for longer than allowed, or used from another address | create a new link with `eridian_delivery_signed_link` |
 | `403` `encoded_slash` | a signed service refuses `%2F` in a path | rename the file |
 | `429` | rate limit of this server reached | wait for `Retry-After`, or raise `rate_limit` |
-| `503` on one service only | the edge has no signing keys (restarted while the controller was down), is still loading the country database, or is too old for the protection | restore the control connection, wait, or upgrade the server |
+| `503` on one service only | the edge has no signing keys (restarted while the controller was down, or over 2000 different keys on this edge), is still loading the country database, or is too old for the protection | restore the control connection, share keys between services, wait, or upgrade the server |
 
 - **A server has the state `unsupported`:** it runs a version without a protection
   that the service needs. It serves neither that service nor the parent service on

@@ -169,7 +169,8 @@ the secret. Outputs pass through the core's credential screening.
 `internal/mcpdelivery/edge_features_test.go` covers the edge features: partial edits
 and `clear`, unknown settings of a newer controller, an older controller that drops a
 setting, `allow_unprotect` for publish, rollback and unpublish, edge check, access
-logs (permission, untrusted lines, bounds) and signed links against a fake route.
+logs (permission, untrusted lines, bounds) and signed links (real route, each link
+verified by the edge check).
 
 `internal/mcpdelivery/delivery_test.go` drives the SDK client against a real
 controller handler (auth, team, publish + rollout + purge, tenancy, routing,

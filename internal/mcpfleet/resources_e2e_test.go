@@ -274,6 +274,17 @@ func TestCredentialSecretWrites(t *testing.T) {
 	if !rr.Applied || (*rr.Result)["rotated_at"] == nil {
 		t.Fatalf("rotate %+v", rr.Result)
 	}
+	// The key of signed links is not rotated over MCP either.
+	var sk apiv1.StoredCredential
+	if res, body := f.do("POST", "/api/v1/credentials", apiv1.StoredCredentialRequest{Schema: apiv1.SchemaStoredCredentialRequest,
+		Kind: apiv1.CredentialKindURLSigning, Name: "links", Data: json.RawMessage(`{"key":"` + strings.Repeat("A", 43) + `"}`)}, swTok); res.StatusCode != 201 ||
+		json.Unmarshal(body, &sk) != nil {
+		t.Fatalf("signing key: %d %s", res.StatusCode, body)
+	}
+	if e := fails(sw, "eridian_credential_change", map[string]any{"action": "rotate", "id": sk.ID,
+		"secret_data": map[string]any{"key": strings.Repeat("E", 43)}}); e.Field != "id" || !strings.Contains(e.Message, "never pass through MCP") {
+		t.Fatalf("rotate signing key: %+v", e)
+	}
 
 	// A result that would repeat secret input is withheld.
 	echo := map[string]any{"action": "create", "kind": apiv1.CredentialKindSMTPPassword, "name": "echo-secret-value-0001",

@@ -131,6 +131,7 @@ func routeBodies() map[string]body {
 		"POST /api/v1/services/{id}/drift/reconcile":  none,
 		"POST /api/v1/services/{id}/purges":           {doc: apiv1.CachePurgeRequest{}},
 		"POST /api/v1/services/{id}/edge-check":       {doc: apiv1.EdgeCheckRequest{}},
+		"POST /api/v1/services/{id}/signed-links":     {doc: apiv1.SignedLinkRequest{}},
 		"POST /api/v1/drafts":                         {doc: apiv1.ServiceDraftRequest{}},
 		"PUT /api/v1/drafts/{id}":                     {doc: apiv1.ServiceDraftRequest{}},
 		"POST /api/v1/drafts/{id}/rollout":            {doc: apiv1.RolloutRequest{}},

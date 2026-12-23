@@ -5,15 +5,21 @@ category: feature
 summary: Serve a service only with signed links or to chosen addresses and countries, limit requests per client, and turn protection on or off without gaps.
 keywords: signed url, signed link, access rules, allow list, deny list, ip rules, geo blocking, country, rate limit, 429, protection, private content, allow_unprotect, unprotect, key rotation, eri_sig, hotlink
 related: publishing, edge-content, access-logs, troubleshoot-delivery, global-zones
-sources: docs/edge-features-contract.md, api/v1/edge_features.go, internal/publish/access.go, internal/publish/ratelimit.go, internal/publish/edgeproblems.go, internal/mcpdelivery/edge_features.go
+sources: docs/edge-features-contract.md, api/v1/edge_features.go, api/v1/signed_urls.go, internal/publish/access.go, internal/publish/ratelimit.go, internal/publish/signedurl.go, internal/publish/signedlink_http.go, internal/publish/edgecheck.go, internal/control/urlkeys.go, internal/publish/edgeproblems.go, internal/mcpdelivery/edge_features.go
 ---
 All settings are optional fields of `eridian_delivery_draft_save` and belong to a
 whole service. To protect one folder, publish it as its own service with a longer
 path prefix; the service above it then refuses those paths.
 
 Test before and after publishing with `eridian_delivery_edge_check` (`url`,
-`client_ip`, optional `draft_id`). It asks no server. `complete: false` means that a
-step was not checked and an edge may still refuse.
+`client_ip`, optional `draft_id`). It asks no server. It checks addresses, countries
+and signatures, but not rate limits. `complete: false` means that a step has the
+result `not_checked` and an edge may still refuse:
+
+- `client_ip_missing`: give `client_ip`; needed for access rules and for links bound
+  to an address.
+- `signing_keys_missing`, `country_database_missing`: the controller cannot read the
+  key or has not loaded the database yet.
 
 ## Before you turn protection on
 
@@ -60,17 +66,21 @@ Every request needs a valid signature; without one the answer is `403`.
 2. `eridian_delivery_draft_save` with `signed_urls: {"key_ids": ["scred_..."]}`,
    then publish.
 3. `eridian_delivery_signed_link` creates a link; an application with the key can
-   sign its own.
+   sign its own. Check a link with `eridian_delivery_edge_check` and the complete
+   URL as `url`.
 
 - **Anyone who has a link has access** until it expires. A single link cannot be
   revoked. Give it only to the user and keep the lifetime short.
 - Edges keep the keys only in memory. An edge that restarts while the controller is
   down answers `503` for signed services until the controller is back.
+- One edge takes at most 2000 different keys. Services whose keys are over that limit
+  answer `503` there. Use one key for several services, or fewer services per edge.
 - Paths with an encoded slash (`%2F`) are refused (`encoded_slash`).
 
 **Change the key:** add the new key as the second of `key_ids` and publish; put the
 new key first and publish, and switch the application to it; wait until the old
-links have expired (`max_lifetime_seconds`); remove the old key and publish.
+links have expired (`max_lifetime_seconds`); remove the old key and publish. A key in
+use cannot be replaced in place, because that would break every link at once.
 
 ## Take protection away
 

@@ -5,7 +5,7 @@ category: feature
 summary: Compress answers, set security and custom headers, allow scripts of other sites, keep not-found answers for a short time, and redirect or cache by path.
 keywords: compression, gzip, brotli, headers, security headers, csp, hsts, cors, access-control-allow-origin, preflight, negative cache, 404 cache, path rules, redirect, rewrite, bypass cache, ttl, cache-control
 related: publishing, proxy-origins, edge-access, troubleshoot-delivery, global-zones
-sources: docs/edge-features-contract.md, api/v1/edge_features.go, internal/publish/headers.go, internal/publish/cors.go, internal/publish/negcache.go, internal/publish/rules.go, internal/mcpdelivery/edge_features.go
+sources: docs/edge-features-contract.md, api/v1/edge_features.go, internal/publish/compress.go, internal/publish/headers.go, internal/publish/cors.go, internal/publish/negcache.go, internal/publish/rules.go, internal/mcpdelivery/edge_features.go
 ---
 All settings are optional fields of `eridian_delivery_draft_save`. Only the fields
 you give change; `clear` removes a setting. Servers that are not upgraded serve the
@@ -18,7 +18,8 @@ for a URL, also for a draft (`draft_id`). `eridian_zone_test` makes a real reque
 
 `compression.mode`: `gzip_br`, `gzip` or `off`. Edges compress text-like files (HTML,
 CSS, JavaScript, JSON, SVG) from a share or the cache in the background, so the first
-answers are still uncompressed.
+answers are still uncompressed. Archives and other compressed files are sent
+unchanged.
 
 ## Headers
 

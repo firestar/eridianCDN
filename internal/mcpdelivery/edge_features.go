@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -801,20 +800,6 @@ type SignedLinkIn struct {
 	Host             string `json:"host,omitempty" jsonschema:"domain of the service or host name of its zone (default: the first domain)"`
 }
 
-// signedLinkRequest and SignedLinkOut follow contract section 9.5
-// (eridian.signed_link_request/v1).
-type signedLinkRequest struct {
-	Schema           string `json:"schema"`
-	Path             string `json:"path"`
-	Query            string `json:"query,omitempty"`
-	Scope            string `json:"scope,omitempty"`
-	ExpiresInSeconds int    `json:"expires_in_seconds"`
-	ClientIP         string `json:"client_ip,omitempty"`
-	Host             string `json:"host,omitempty"`
-}
-
-const schemaSignedLinkRequest = "eridian.signed_link_request/v1"
-
 // SignedLinkOut is a new link.
 type SignedLinkOut struct {
 	URL       string    `json:"url" jsonschema:"gives access to anyone who has it"`
@@ -849,7 +834,8 @@ func (m *module) edgeTools(r *mcpserver.Registry) {
 		Description: "Explain what an edge would do with one request to a service or its draft: expected status, each step (pass, stop, not_used, " +
 			"not_checked) with the reason, the path rule that matched, the cache decision and the headers the edge sets. Worked out on the " +
 			"controller from the settings; no edge is contacted and nothing is stored. Not covered: rate limits and whether the file exists. " +
-			"complete=false means a step was not checked and the edge may still refuse there. For a real request use eridian_zone_test.",
+			"complete=false means a step was not checked and the edge may still refuse there: client_ip_missing (give client_ip), " +
+			"signing_keys_missing or country_database_missing (the controller lacks them). For a real request use eridian_zone_test.",
 		Schema: enumOf("method", "GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE")}, edgeCheck)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_access_log", Title: "Read access logs", Group: g,
 		Permissions: []string{permServiceLogRead}, ReadOnly: true,
@@ -968,13 +954,13 @@ func signedLink(ctx context.Context, c *mcpserver.Call, in SignedLinkIn) (Signed
 	if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
 		return out, err
 	}
-	if !strings.HasPrefix(in.Path, "/") {
-		return out, apiv1.NewError(apiv1.CodeInvalidArgument, "path must start with /").WithField("path")
+	req := apiv1.SignedLinkRequest{Schema: apiv1.SchemaSignedLinkRequest, Path: in.Path, Query: in.Query, Scope: apiv1.SignedLinkScope(in.Scope),
+		ExpiresInSeconds: in.ExpiresInSeconds, ClientIP: in.ClientIP, Host: in.Host}
+	if err := req.Validate(); err != nil {
+		return out, err
 	}
 	p := "/api/v1/services/" + esc(in.ServiceID)
-	err := c.Controller.Call(ctx, mcpserver.Request{Method: http.MethodPost, Path: p + "/signed-links",
-		Body: signedLinkRequest{Schema: schemaSignedLinkRequest, Path: in.Path, Query: in.Query, Scope: in.Scope,
-			ExpiresInSeconds: in.ExpiresInSeconds, ClientIP: in.ClientIP, Host: in.Host}}, &out)
+	err := post(ctx, c, p+"/signed-links", 0, req, &out)
 	if notFound(err) {
 		// The service, or the whole route on an older controller?
 		var sv apiv1.Service

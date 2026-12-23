@@ -178,6 +178,7 @@ func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 				p, _ := auth.PrincipalFrom(r.Context())
 				return a.Reauthenticate(r.Context(), p, pw, code, auth.Client(r))
 			}})
+		pub.RegisterURLKeys(sec)
 	}
 	// Card PD2: a private controller dials new servers (simulated); nothing
 	// is provisioned here (no worker runs: Poll is an hour).
