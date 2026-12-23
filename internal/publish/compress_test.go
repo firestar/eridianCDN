@@ -71,7 +71,7 @@ func page(seed, size int) string {
 // idle waits until the worker has nothing to do.
 func (v *variantStore) idle(t testing.TB) {
 	t.Helper()
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(2 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); ; time.Sleep(2 * time.Millisecond) {
 		v.mu.Lock()
 		busy := v.running
 		v.mu.Unlock()

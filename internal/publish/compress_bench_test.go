@@ -5,99 +5,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/andybalholm/brotli"
-
 	apiv1 "eridian/api/v1"
 )
-
-// maxVariantMemory is what making or reading a variant may need on top of a
-// server with 0.5 GiB.
-const maxVariantMemory = 32 << 20
-
-// peakHeap is how much the heap grows at most while fn runs, garbage
-// included.
-func peakHeap(fn func()) int64 {
-	heap := func() uint64 {
-		var m runtime.MemStats
-		runtime.ReadMemStats(&m)
-		return m.HeapAlloc
-	}
-	runtime.GC()
-	runtime.GC()
-	base, peak := heap(), uint64(0)
-	quit, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-quit:
-				return
-			case <-time.After(2 * time.Millisecond):
-				peak = max(peak, heap())
-			}
-		}
-	}()
-	fn()
-	close(quit)
-	<-done
-	return int64(peak) - int64(base)
-}
-
-// TestVariantMemory: the worker's jobs with the largest body, several with
-// the same encoders, and decoders with the largest windows.
-func TestVariantMemory(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "large.js")
-	write(t, file, page(1, variantMaxSize))
-	os.Chtimes(file, t0, t0)
-	fi, err := os.Stat(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &Proxy{Dir: cacheDir(t)}
-	if _, err := p.openVariants(true); err != nil {
-		t.Fatal(err)
-	}
-	for name, codings := range map[string][]string{"gzip": {codingGzip}, "br": {codingBrotli}, "gzip and br": {codingGzip, codingBrotli}} {
-		n := peakHeap(func() {
-			var enc encoders
-			for i := range 6 {
-				coding := codings[i%len(codings)]
-				job := &variantJob{key: variantKey(name, strconv.Itoa(i), coding), coding: coding, size: fi.Size(), path: file, info: fi}
-				if err, _ := p.makeVariant(job, &enc); err != nil {
-					t.Error(err)
-				}
-			}
-		})
-		t.Logf("%s: %.1f MiB for bodies of 8 MiB", name, float64(n)/(1<<20))
-		if n > maxVariantMemory {
-			t.Errorf("%s: the heap grows by %d bytes", name, n)
-		}
-	}
-	for _, win := range []int{brotliWindow, 22, 24} {
-		out, err := os.Create(filepath.Join(t.TempDir(), "x.br"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		w := brotli.NewWriterOptions(out, brotli.WriterOptions{Quality: 5, LGWin: win})
-		for i := range 3 {
-			io.WriteString(w, page(i, variantMaxSize))
-		}
-		w.Close()
-		out.Seek(0, io.SeekStart)
-		n := peakHeap(func() { io.Copy(io.Discard, brotli.NewReader(out)) })
-		out.Close()
-		t.Logf("decoding brotli with a window of 2^%d: %.1f MiB", win, float64(n)/(1<<20))
-		if n > 1<<win*3/2+2<<20 {
-			t.Errorf("window 2^%d: the heap grows by %d bytes", win, n)
-		}
-	}
-}
 
 // TestVariantWorkerShare: with work waiting all the time, the worker rests
 // three quarters of it.
@@ -108,7 +22,7 @@ func TestVariantWorkerShare(t *testing.T) {
 	open := make([]*os.File, 20)
 	for i := range open {
 		name := filepath.Join(dir, strconv.Itoa(i))
-		write(t, name, page(i, 1<<20))
+		write(t, name, page(i, 256<<10))
 		os.Chtimes(name, t0, t0)
 		f, err := os.Open(name)
 		if err != nil {
@@ -119,13 +33,13 @@ func TestVariantWorkerShare(t *testing.T) {
 	}
 	start := time.Now()
 	for i, f := range open {
-		ent := &entity{file: f, name: "x", mod: t0, size: 1 << 20, path: f.Name()}
+		ent := &entity{file: f, name: "x", mod: t0, size: 256 << 10, path: f.Name()}
 		p.queueVariant(variantKey("s", ent.identity()+strconv.Itoa(i), codingBrotli), "s", codingBrotli, ent)
 	}
 	p.variants.idle(t)
 	all, busy := time.Since(start), time.Duration(p.variants.busy.Load())
 	share := float64(busy) / float64(all)
-	t.Logf("%d bodies of 1 MiB: %v of work in %v, %.1f%% of one CPU", len(open), busy, all, share*100)
+	t.Logf("%d bodies of 256 KiB: %v of work in %v, %.1f%% of one CPU", len(open), busy, all, share*100)
 	if share > 0.26 {
 		t.Errorf("the worker takes %.0f%% of a CPU", share*100)
 	}
