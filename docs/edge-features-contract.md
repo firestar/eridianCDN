@@ -96,7 +96,7 @@ Steps run in this order. A step answers and stops, or passes on.
 | 15 | signature check; signature parameters removed | 403 | `signedurl.go` (D) |
 | 16 | path rule match; redirect rule | 30x | `rules.go` (F) |
 | 17 | content: share file, or proxy with negative cache | | `edge.go`, `proxy.go`, `negcache.go` (C) |
-| 18 | variant or decoded body | 406, 502 | `compress.go` (A) |
+| 18 | variant or decoded body | 503 (6.4) | `compress.go` (A) |
 | 19 | response headers, when the status is written | | `headers.go` (B) |
 | 20 | finish the access-log record | | `accesslog.go` (G) |
 
@@ -516,20 +516,50 @@ no request waits for compression.
 - `If-None-Match` works on the variant's own tag. Revalidation with the origin
   uses the base tag, which is what is stored.
 
-### 6.4 Origins that always compress (bug fix, always on)
+### 6.4 Origins that always compress (always on)
 
-Today a stored `Content-Encoding: br` body goes to clients that cannot read it
-(section 2). This is a bug, so the fix applies to every proxy service, whether
-compression is on or off:
+An origin may send `Content-Encoding: br` whatever the client accepts, and the
+edge stores it. The edge decodes such a body when it can and must. **An
+upgrade must never make a file fail that loads today**, so in every other case
+the body goes out unchanged, with the label the origin gave it. The edge never
+answers 406.
 
-- Client accepts the encoding: unchanged.
-- Client does not, encoding is `gzip` or `br`: decode while sending. Full
-  answer without `Content-Length`; ETag gets `-identity`; no ranges. If the
-  first block cannot be decoded: 502.
-- Any other encoding the client does not accept: 406.
-- A request **without** `Accept-Encoding` counts as "plain only". The RFC
-  allows any encoding there, but such clients (curl, scripts) cannot decode.
-- Decoding streams with fixed memory and stops at `max_object_bytes`.
+It decodes when all of this holds, for every proxy service:
+
+- the encoding is `gzip` (`x-gzip`) or `br`, alone;
+- the answer is a complete 200;
+- the file is not itself an archive or a compressed file: the path does not end
+  in `.gz`, `.tgz`, `.br` or `.zst` (`.svgz` is an image that browsers need
+  decoded), and the type is not `application/gzip`, `x-gzip`, `x-tar`,
+  `x-gtar` or `x-brotli`;
+- the client's `Accept-Encoding` excludes the encoding but not the plain body,
+  and, with compression off, names another coding, such as `gzip, deflate`
+  for a `br` body.
+
+| Case | Answer |
+|---|---|
+| Client accepts the encoding | unchanged |
+| Archive or compressed file | unchanged for every client, compression on or off: decoding would change the file and its checksum |
+| No coding named (no or empty `Accept-Encoding`, `identity` as wget sends it, `identity;q=1, *;q=0`), compression off | unchanged: these clients load the stored bytes today |
+| The same, compression on | counts as "plain only": decoded |
+| `zstd`, `deflate`, `aws-chunked`, `utf-8`, unknown or combined encodings | unchanged |
+| 206 of an encoded body, 404 and other statuses | unchanged. Chrome asks for media with `identity;q=1, *;q=0` and `Range`; a refusal would break mislabelled videos |
+| `Range` with an `If-Range` that does not match | a complete 200, so decoded |
+| The first block cannot be decoded (wrong label, broken) | unchanged; at most 1 MiB is kept until then |
+| No memory for the decoder within 2 s (6.5) | compression off: unchanged; on: 503 |
+| The encoded body is larger than the limit below | unchanged |
+
+- A decoded answer has no `Content-Length`, `Accept-Ranges: none`, and the
+  ETag with `-identity`.
+- When a later block is broken, the connection is broken off, so the body
+  never looks complete.
+- Decoding streams with fixed memory and stops at 1 GiB, or at
+  `max_object_bytes` if that is larger.
+- `Vary: Accept-Encoding` is on every 200 and 206 with a `gzip` or `br` body
+  that some clients get decoded, also with compression off, and on the 304s
+  the edge makes for them. Other caches would store the wrong form otherwise.
+- HEAD gives the same headers as GET. One exception: for an uncached answer
+  HEAD has no body, so it cannot see that a label is wrong.
 
 ### 6.5 CPU, memory and safety
 
@@ -538,6 +568,8 @@ compression is on or off:
   just served uncompressed.
 - Edges run on servers with 0.5 GiB of memory (t3a.nano). A benchmark in package A must show peak
   extra memory below 32 MiB; reduce the brotli window if not.
+- Brotli decoders share 64 MiB: a stream names its window, up to 16 MiB, and
+  a slow client keeps it.
 - Double compression cannot happen: encoded bodies are never queued.
 - BREACH needs a secret and attacker input in one compressed answer. The edge
   only compresses cached bodies, which are the same for everyone, and never
@@ -1015,8 +1047,9 @@ the first protecting feature.
 - Contract **v47**. All changes are additive within `v1`.
 - Migration **14** `control_node_edge` (`node_id` primary key, `features` JSON,
   `geoip_sha256`, `log_dropped`, `reported_at`). Services need no migration.
-- Upgrades change no output, with one exception: section 6.4, an encoding the
-  client cannot read.
+- Upgrades change no output, with one exception (6.4): a client that names
+  other codings but not `gzip` or `br` gets such a body decoded, and answers with such a body have
+  `Vary: Accept-Encoding`. No file that loads today stops loading.
 - Snapshot hashes of services without new fields must not change (`omitempty`;
   P0 has a golden test), or every edge would reload at upgrade.
 - New services in the console preselect `compression: gzip_br` and
@@ -1082,7 +1115,7 @@ Every package has unit tests with `-race`. In addition:
 | Area | Must be shown |
 |---|---|
 | P0 | the **v46 decoder** (types copied into testdata) reads a v47 snapshot and sees no protected service and no parent of one; a stored v47 snapshot read by it, too; unchanged hash without new fields; field-copy test by reflection; unknown-field paths; guarded prefix on HTTP when the child is only on HTTPS, with other letter case, and for a held child |
-| A | q-value table; variant ETag, 304, HEAD, If-Range; range after a variant; purge between base and variant; origin `br` and `gzip` for plain clients, broken data, unknown encoding; worker share of CPU; memory benchmark |
+| A | q-value table; variant ETag, 304, HEAD, If-Range; range after a variant; purge between base and variant; origin `br` and `gzip` for clients that exclude them; every "unchanged" case of 6.4 byte for byte, a `.tar.gz` without `Accept-Encoding` and with wget's, and a Chrome media request included; HEAD like GET; worker share of CPU; memory benchmark |
 | B | forbidden names; header order; HSTS never on HTTP; preflight never reaches the origin; `Vary: Origin` stored once and right for two origins |
 | C | purge, host and scheme in the key, junk flood keeps disk and good entries unchanged, `no-store` |
 | D | both vectors; each reason; two keys and rotation; the lookup redirect keeps the signature; signature absent from origin request, cache key, share metadata, logs and events; fuzz test of the parser |

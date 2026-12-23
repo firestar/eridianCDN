@@ -88,6 +88,8 @@ type Proxy struct {
 	peerHits atomic.Uint64
 	// share writes fills to and loads misses from cache shares (v43).
 	share shareCache
+	// variants are the compressed bodies (v47, variants.go).
+	variants variantStore
 }
 
 type flight struct {
@@ -625,6 +627,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel 
 		}
 	case res.resp != nil:
 		if whole := res.resp.StatusCode == http.StatusOK; whole && notModified(r, res.resp.Header) {
+			varyDecoded(r, res.resp.Header) // while the encoding is known
 			res.resp.Body.Close()
 			res.resp.StatusCode, res.resp.Body = http.StatusNotModified, http.NoBody
 			for _, k := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
@@ -1129,6 +1132,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			p.variants.stop()
 			p.bg.Wait()
 			return nil
 		case <-t.C:
