@@ -192,6 +192,11 @@ type Service struct {
 	// fops are pending share file operations (contract v45; memory only,
 	// own lock).
 	fops fileOpTable
+	// lops are pending access log operations, alerts the inbox for dropped
+	// log lines and drops what was seen of them (contract v47, edgelogs.go).
+	lops   logOpTable
+	alerts Alerts
+	drops  map[string]*dropWatch
 }
 
 // nodeState is the controller's in-memory view of one node; the
@@ -423,6 +428,7 @@ func (s *Service) step(ctx context.Context) {
 	if err := s.CheckLiveness(ctx); err != nil && ctx.Err() == nil {
 		s.log.Warn("liveness check failed; retrying", "err", err)
 	}
+	s.checkLogDrops(ctx)
 }
 
 // Start loads persisted per-node state and builds every snapshot. Run calls

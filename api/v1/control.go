@@ -304,6 +304,9 @@ type ControlResponse struct {
 	// member executes; only to agents advertising CapabilityShareFiles.
 	// Each stays until the agent claims it (content fetch or result).
 	ShareFileOps []ShareFileOp `json:"share_file_ops,omitempty"`
+	// EdgeLogOps read this edge's access logs (contract v47); only to edges
+	// reporting FeatureAccessLog. Each stays until the edge answers it.
+	EdgeLogOps []EdgeLogOp `json:"edge_log_ops,omitempty"`
 }
 
 // Validate checks ControlResponse invariants.
@@ -339,6 +342,9 @@ func (c *ControlResponse) Validate() error {
 		}
 	}
 	if err := validateShareFileOps(c.ShareFileOps); err != nil {
+		return err
+	}
+	if err := validateEdgeLogOps(c.EdgeLogOps); err != nil {
 		return err
 	}
 	return nil

@@ -110,6 +110,9 @@ type Agent struct {
 	// apiv1.CapabilityShareFileRead and ShareFileOps must run list and
 	// stat operations. nil: none.
 	ShareFileRead ShareFileOpener
+	// EdgeLogs reads the edge's access logs (contract v47,
+	// publish.AccessLogs); nil: operations are ignored.
+	EdgeLogs EdgeLogHandler
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
@@ -163,6 +166,8 @@ type Agent struct {
 	// fileOpsSeen are the share file operations started (by ID), so a
 	// repeated delivery never runs one twice.
 	fileOpsSeen map[string]time.Time
+	// logOpsSeen is the same for access log operations.
+	logOpsSeen map[string]time.Time
 	// runCtx is Run's context (operations started by one exchange keep
 	// running after it ends).
 	runCtx context.Context
@@ -622,6 +627,7 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 	}
 	// Share file operations (contract v45) run in the background.
 	a.runShareFileOps(ctx, resp.ShareFileOps)
+	a.runEdgeLogOps(ctx, resp.EdgeLogOps)
 	if applied || peerView {
 		a.mu.Lock()
 		old := a.view

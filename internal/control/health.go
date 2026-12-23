@@ -282,12 +282,19 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		}
 		return s.fops.pending(n.ID, func(k apiv1.ShareFileOpKind) bool { return k.Reads() && reads || !k.Reads() && files })
 	}
-	fops := fileOps()
+	// Access log operations (contract v47), only to edges that have them.
+	logOps := func() []apiv1.EdgeLogOp {
+		if hb.Edge == nil || !hb.Edge.Has(apiv1.FeatureAccessLog) {
+			return nil
+		}
+		return s.lops.pending(n.ID)
+	}
+	fops, lops := fileOps(), logOps()
 	// Hold the poll only while the agent is current (snapshot and peer
-	// sets), has no probe or file operation to run and knows this boot (an
-	// agent that has not seen this controller learns of the restart at
+	// sets), has no probe, file or log operation to run and knows this boot
+	// (an agent that has not seen this controller learns of the restart at
 	// once).
-	if snap.Revision == hb.AppliedRevision && len(peers) == 0 && len(lprobes) == 0 && len(fops) == 0 && hb.ControllerBoot == s.boot && wait > 0 {
+	if snap.Revision == hb.AppliedRevision && len(peers) == 0 && len(lprobes) == 0 && len(fops) == 0 && len(lops) == 0 && hb.ControllerBoot == s.boot && wait > 0 {
 		t := time.NewTimer(wait)
 		select {
 		case <-wake:
@@ -303,12 +310,13 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 		snap = s.nodes[n.ID].snap
 		peers = s.peerUpdatesLocked(snap, hb.PeerSets)
 		s.mu.Unlock()
-		lprobes, fops = probes(), fileOps()
+		lprobes, fops, lops = probes(), fileOps(), logOps()
 	}
 	resp := apiv1.ControlResponse{
 		Schema: apiv1.SchemaControl, NodeID: n.ID, ControllerBoot: s.boot, Time: s.now(),
 		Revision: snap.Revision, HeartbeatSeconds: int(s.opts.Heartbeat / time.Second),
 		StaleAfterSeconds: int(s.opts.StaleAfter / time.Second), PeerSets: peers, ListenProbes: lprobes, ShareFileOps: fops,
+		EdgeLogOps: lops,
 	}
 	if resp.HeartbeatSeconds < 1 {
 		resp.HeartbeatSeconds = 1
