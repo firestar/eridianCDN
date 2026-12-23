@@ -363,3 +363,7 @@ export function nameServiceInMessage(message: string, serviceId: string | undefi
   if (!s || !s.name || !message.includes(s.id)) return message;
   return message.split(s.id).join(`“${s.name}”`);
 }
+/** A proxy service that caches nothing on its edges (the default for a new one): the review step says so plainly. */
+export function proxyCacheOff(req: Pick<ServiceRequest, "origin" | "cache">): boolean {
+  return req.origin.kind === "proxy" && !req.cache;
+}

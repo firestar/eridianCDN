@@ -30,6 +30,7 @@ import {
   missing,
   nameServiceInMessage,
   originSummary,
+  proxyCacheOff,
   readyEdges,
   rolloutsHref,
   serviceHref,
@@ -420,11 +421,14 @@ function PublishDialog({
       ? [
           {
             label: "Edge cache",
-            after: req.cache
-              ? `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}${
-                  req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""
-                }`
-              : "Not cached",
+            after: req.cache ? (
+              `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}${
+                req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""
+              }`
+            ) : (
+              // Off is the default for a new proxy service: say so where it is confirmed, not in passing.
+              <b className="tone-warn">Off: nothing is cached, every request goes to the origin</b>
+            ),
           },
         ]
       : []),
@@ -487,7 +491,20 @@ function PublishDialog({
         open={open && review}
         title={`Publish ${f.name.trim() || "service"}`}
         changes={changes}
-        impact="Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup traffic to it."
+        impact={
+          <>
+            <p>
+              Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup
+              traffic to it.
+            </p>
+            {proxyCacheOff(req) ? (
+              <p className="tone-warn">
+                Edge caching is off, the default for a new proxy service: each edge forwards every request to the origin and keeps no copy. To cache responses, cancel,
+                go back to Origin &amp; cache and turn on “Cache responses on edges”. You can also turn it on later through a draft.
+              </p>
+            ) : null}
+          </>
+        }
         confirmLabel="Publish"
         busy={busy}
         error={error?.message}

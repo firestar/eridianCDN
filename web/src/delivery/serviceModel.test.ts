@@ -13,6 +13,7 @@ import {
   nameServiceInMessage,
   originSummary,
   parseTestUrl,
+  proxyCacheOff,
   readyEdges,
   serviceHref,
   servicesOfShare,
@@ -161,6 +162,18 @@ describe("route test helpers", () => {
     expect(nameServiceInMessage(msg, undefined, visible)).toBe(msg);
     expect(nameServiceInMessage("domains: at least one is required", "svc_01aaa", visible)).toBe("domains: at least one is required");
   });
+
+  it("knows a proxy service without an edge cache, the default of a new one", () => {
+    // The form's default is unchanged: caching starts off.
+    const fresh = toRequest({ ...emptyForm(), originKind: "proxy", endpoints: [newEndpoint()] });
+    expect(fresh.cache).toBeUndefined();
+    expect(proxyCacheOff(fresh)).toBe(true);
+    expect(proxyCacheOff(toRequest({ ...emptyForm(), originKind: "proxy", endpoints: [newEndpoint()], cacheOn: true }))).toBe(false);
+    expect(proxyCacheOff(proxy)).toBe(false);
+    // A share service has no edge cache to speak of.
+    expect(proxyCacheOff(toRequest(emptyForm()))).toBe(false);
+  });
+
   it("deep-links services and finds the services publishing a share", () => {
     expect(serviceHref("svc 1")).toBe("/delivery?service=svc%201#services");
     expect(serviceHref("svc_1", "zones")).toBe("/zones?service=svc_1#zones");
