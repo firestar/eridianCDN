@@ -387,3 +387,32 @@ describe("log file sizes", () => {
     expect([0, 812, 1024, 14 * 1024, 3.2 * 2 ** 20, 256 * 2 ** 20, 2 ** 31].map(sizeText)).toEqual(["0 B", "812 B", "1 KiB", "14 KiB", "3.2 MiB", "256 MiB", "2 GiB"]);
   });
 });
+
+import { orderSteps } from "./model";
+
+describe("edge check steps on screen", () => {
+  it("puts a stop and unchecked steps first and keeps unused ones aside", () => {
+    const s = (step: string, result: string) => ({ step, result });
+    const steps = [s("route", "pass"), s("protected_path", "not_used"), s("method", "pass"), s("access", "not_checked"), s("rate_limit", "not_used"), s("signature", "stop")];
+    const o = orderSteps(steps);
+    expect(o.shown.map((x) => x.step)).toEqual(["access", "signature", "route", "method"]);
+    expect(o.unused.map((x) => x.step)).toEqual(["protected_path", "rate_limit"]);
+    expect(orderSteps([s("route", "pass")])).toEqual({ shown: [s("route", "pass")], unused: [] });
+  });
+});
+
+import { logTime, reasonText } from "./model";
+
+describe("reasons and log times in words", () => {
+  it("says a refusal in plain words and keeps an unknown code readable", () => {
+    expect(reasonText("address_denied")).toBe("the visitor's address is blocked");
+    expect(reasonText("signature_missing")).toBe("the link is not signed");
+    expect(reasonText("rate_limited")).toBe("too many requests from this visitor");
+    expect(reasonText("some_new_reason")).toBe("some new reason");
+  });
+  it("shortens a log time and leaves anything else alone", () => {
+    expect(logTime("2026-12-23T22:01:13.482Z")).toBe("12-23 22:01:13");
+    expect(logTime("2026-12-23T22:01:13Z")).toBe("12-23 22:01:13");
+    expect(logTime("yesterday")).toBe("yesterday");
+  });
+});

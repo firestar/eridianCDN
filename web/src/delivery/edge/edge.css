@@ -205,15 +205,16 @@ fieldset.eg-group > legend {
 .eg-nodes th[scope="row"] {
   white-space: nowrap;
 }
+/* Fits the large dialog without sideways scrolling; the request and the note wrap. On a phone the table scrolls. */
 .eg-log table {
-  min-width: 52rem;
+  min-width: 44rem;
 }
 .eg-log td {
   white-space: nowrap;
 }
 .eg-log td.eg-wrap {
   white-space: normal;
-  min-width: 16rem;
+  min-width: 11rem;
 }
 .eg-log {
   max-height: 22rem;
