@@ -201,11 +201,50 @@ func foldPath(p string) string {
 }
 
 // guards reports whether one of the folded prefixes covers request path p,
-// also when p names the folder without its slash.
+// also when p names the folder without its slash, or in a way that some
+// origin servers read as the folder (plainSegments).
 func guards(folded []string, p string) bool {
 	if len(folded) == 0 {
 		return false
 	}
-	f := foldPath(p)
-	return slices.ContainsFunc(folded, func(g string) bool { return strings.HasPrefix(f, g) || f+"/" == g })
+	covered := func(f string) bool {
+		return slices.ContainsFunc(folded, func(g string) bool { return strings.HasPrefix(f, g) || f+"/" == g })
+	}
+	if covered(foldPath(p)) {
+		return true
+	}
+	q := plainSegments(p)
+	return q != p && covered(foldPath(q))
+}
+
+// plainSegments reads p like the most lenient origin server: a segment ends
+// at a ";parameter" (Java servers) or a ":stream" name, and dots and spaces
+// at its end do not count (Windows). A segment that is then "." or empty is
+// left out, and ".." goes back one, as in "/x/..;/private/".
+func plainSegments(p string) string {
+	if !strings.ContainsAny(p, ";:. ") {
+		return p
+	}
+	segs := strings.Split(p, "/")
+	out := segs[:0:0]
+	for i, s := range segs {
+		if i == 0 || s == "" && i == len(segs)-1 {
+			out = append(out, s)
+			continue
+		}
+		if at := strings.IndexAny(s, ";:"); at >= 0 {
+			s = s[:at]
+		}
+		switch s = strings.TrimRight(s, " "); s {
+		case "..":
+			if len(out) > 1 {
+				out = out[:len(out)-1]
+			}
+		default:
+			if s = strings.TrimRight(s, ". "); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return strings.Join(out, "/")
 }
