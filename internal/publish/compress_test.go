@@ -117,7 +117,7 @@ func fetch(t testing.TB, srv *httptest.Server, host, method, path, accept string
 	tr := &http.Transport{DisableCompression: true, DisableKeepAlives: true}
 	res, err := tr.RoundTrip(r)
 	if err != nil {
-		t.Fatal(err)
+		return resp{-1, err.Error(), http.Header{}} // broken off early
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(res.Body)
@@ -765,6 +765,27 @@ func TestVariantStoreBroken(t *testing.T) {
 
 // ---- origins that always compress ----
 
+// Clients of an origin that always compresses. "" is no Accept-Encoding.
+const chromeMedia = "identity;q=1, *;q=0"
+
+// same asks with GET and HEAD and wants the same headers of both.
+func same(t *testing.T, srv *httptest.Server, host, path, accept string, hdr ...string) resp {
+	t.Helper()
+	g, h := fetch(t, srv, host, "GET", path, accept, hdr...), fetch(t, srv, host, "HEAD", path, accept, hdr...)
+	if g.code != h.code {
+		t.Errorf("%s%s, accept %q: GET %d, HEAD %d", host, path, accept, g.code, h.code)
+	}
+	for _, k := range []string{"Content-Encoding", "Content-Length", "Content-Range", "Content-Type", "ETag", "Accept-Ranges", "Vary", "Cache-Control"} {
+		if k == "Content-Length" && h.h.Get(k) == "" && len(g.body) < 2048 {
+			continue // net/http adds it to a short answer by itself
+		}
+		if g.h.Get(k) != h.h.Get(k) {
+			t.Errorf("%s%s, accept %q, %v: %s is %q for GET, %q for HEAD", host, path, accept, hdr, k, g.h.Get(k), h.h.Get(k))
+		}
+	}
+	return g
+}
+
 func TestDecodeForPlainClients(t *testing.T) {
 	body := page(7, 300000)
 	encoded := map[string]string{"br": encode(t, "br", body), "gzip": encode(t, "gzip", body), "x-gzip": encode(t, "gzip", body)}
@@ -776,55 +797,60 @@ func TestDecodeForPlainClients(t *testing.T) {
 		http.ServeContent(w, r, "", t0, strings.NewReader(encoded[c]))
 	})
 	cached, direct := proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(2, "d.example.test", "/", nil, upstream("o", o.URL))
-	on := proxyService(3, "on.example.test", "/", policy(60), upstream("o", o.URL))
-	on.EdgeFeatures = gzipBr
-	f := newCompressFixture(t, "", cached, direct, on)
+	on, onDirect := proxyService(3, "on.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(4, "ond.example.test", "/", nil, upstream("o", o.URL))
+	on.EdgeFeatures, onDirect.EdgeFeatures = gzipBr, gzipBr
+	f := newCompressFixture(t, "", cached, direct, on, onDirect)
 	const tag = `W/"e-identity"`
-	for _, host := range []string{"p.example.test", "d.example.test", "on.example.test"} {
-		for c, raw := range encoded {
-			do := func(method, accept string, hdr ...string) resp {
-				return fetch(t, f.srv, host, method, "/"+c, accept, hdr...)
+	for _, host := range []string{"p.example.test", "d.example.test", "on.example.test", "ond.example.test"} {
+		compress, stored := strings.HasPrefix(host, "on"), !strings.Contains(host, "d.")
+		if stored {
+			for c := range encoded {
+				fetch(t, f.srv, host, "GET", "/"+c, "") // HEAD does not fill
 			}
-			for _, accept := range []string{"", "identity", "deflate", c + ";q=0", "*;q=0, identity"} {
-				r := do("GET", accept)
+		}
+		for c, raw := range encoded {
+			isDecoded := func(what string, r resp) {
+				t.Helper()
 				if r.code != 200 || r.body != body || r.coding() != "" || r.h.Get("ETag") != tag || r.h.Get("Accept-Ranges") != "none" ||
 					r.h.Get("Content-Length") != "" || r.h.Get("Vary") != "Accept-Encoding" || r.h.Get("Content-Type") != "text/html" {
-					t.Errorf("%s/%s, accept %q: %d, %d bytes %v", host, c, accept, r.code, len(r.body), r.h)
+					t.Errorf("%s/%s, %s, want it decoded: %d, %d bytes %v", host, c, what, r.code, len(r.body), r.h)
 				}
 			}
-			h := do("HEAD", "")
-			if h.code != 200 || h.coding() != "" || h.h.Get("ETag") != tag || h.h.Get("Content-Length") != "" || h.h.Get("Accept-Ranges") != "none" {
-				t.Errorf("%s/%s HEAD: %d %v", host, c, h.code, h.h)
-			}
-			// A client that can read it: unchanged, ranges included.
-			r := do("GET", "gzip, br")
-			if r.code != 200 || r.body != raw || r.coding() != c || r.h.Get("ETag") != `W/"e"` {
-				t.Errorf("%s/%s accepted: %d %v", host, c, r.code, r.h)
-			}
-			if host == "p.example.test" && r.h.Get("Vary") != "" {
-				t.Errorf("Vary added without the setting: %v", r.h)
-			}
-			if r := do("GET", "gzip, br", "Range", "bytes=0-9"); r.code != 206 || r.body != raw[:10] || r.coding() != c {
-				t.Errorf("%s/%s range of the encoded body: %d %v", host, c, r.code, r.h)
-			}
-			// No coding is left.
-			if r := do("GET", "identity;q=0"); r.code != 406 || r.coding() != "" || r.h.Get("ETag") != "" || r.h.Get("Cache-Control") != "no-store" || r.h.Get("Vary") == "" {
-				t.Errorf("%s/%s nothing accepted: %d %v", host, c, r.code, r.h)
-			}
-			if host == "d.example.test" {
-				if r := do("GET", "", "Range", "bytes=0-9"); r.code != 406 {
-					t.Errorf("part of an encoded body: %d %v", r.code, r.h)
+			isRaw := func(what string, r resp) {
+				t.Helper()
+				if r.code != 200 || r.body != raw || r.coding() != c || r.h.Get("ETag") != `W/"e"` || r.h.Get("Vary") != "Accept-Encoding" || r.h.Get("Accept-Ranges") != "bytes" {
+					t.Errorf("%s/%s, %s, want it unchanged: %d, %d bytes %v", host, c, what, r.code, len(r.body), r.h)
 				}
-				continue
 			}
-			if r := do("GET", "", "If-None-Match", tag); r.code != 304 || r.h.Get("ETag") != tag || r.h.Get("Vary") == "" {
-				t.Errorf("%s/%s 304: %d %v", host, c, r.code, r.h)
+			for _, accept := range []string{"identity", "deflate", c + ";q=0", "*;q=0, identity", chromeMedia} {
+				isDecoded(accept, same(t, f.srv, host, "/"+c, accept))
 			}
-			if r := do("GET", "", "If-None-Match", `W/"e"`); r.code != 200 {
-				t.Errorf("%s/%s the encoded body's tag: %d", host, c, r.code)
+			for _, accept := range []string{"gzip, br", "*", "identity;q=0", "*;q=0"} { // the last two refuse the plain body as well
+				isRaw(accept, same(t, f.srv, host, "/"+c, accept))
 			}
-			if r := do("GET", "", "Range", "bytes=0-9", "If-Range", tag); r.code != 200 || r.body != body {
-				t.Errorf("%s/%s range: %d %v", host, c, r.code, r.h)
+			if r := same(t, f.srv, host, "/"+c, ""); compress {
+				isDecoded("no header", r)
+			} else {
+				isRaw("no header", r)
+			}
+			for _, accept := range []string{"", "gzip, br", "identity", chromeMedia} {
+				if r := same(t, f.srv, host, "/"+c, accept, "Range", "bytes=0-9"); r.code != 206 || r.body != raw[:10] || r.coding() != c || r.h.Get("Vary") != "Accept-Encoding" {
+					t.Errorf("%s/%s range, accept %q: %d %v", host, c, accept, r.code, r.h)
+				}
+			}
+			if r := same(t, f.srv, host, "/"+c, chromeMedia, "Range", "bytes=0-"); r.code != 206 || r.body != raw {
+				t.Errorf("%s/%s media request: %d %v", host, c, r.code, r.h)
+			}
+			// A part of another form than the client has is never sent.
+			isDecoded("If-Range", same(t, f.srv, host, "/"+c, "identity", "Range", "bytes=5-9", "If-Range", tag))
+			if stored {
+				if r := same(t, f.srv, host, "/"+c, "identity", "If-None-Match", tag); r.code != 304 || r.h.Get("ETag") != tag || r.h.Get("Vary") == "" {
+					t.Errorf("%s/%s 304: %d %v", host, c, r.code, r.h)
+				}
+				isDecoded("the encoded body's tag", same(t, f.srv, host, "/"+c, "identity", "If-None-Match", `W/"e"`))
+				if r := fetch(t, f.srv, host, "GET", "/"+c, "identity", "Range", "bytes=9999999-"); r.code != 416 {
+					t.Errorf("%s/%s beyond the end: %d", host, c, r.code)
+				}
 			}
 		}
 	}
@@ -834,49 +860,122 @@ func TestDecodeForPlainClients(t *testing.T) {
 	}
 }
 
-func TestDecodeFailures(t *testing.T) {
-	body := page(7, 300000)
+// TestDownloadsStayAsStored: a .tar.gz that its origin labels as gzip keeps
+// its bytes, and with them its checksum, for clients that send no
+// Accept-Encoding.
+func TestDownloadsStayAsStored(t *testing.T) {
+	archive := encode(t, "gzip", page(3, 200000))
+	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-tar")
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("ETag", `"tar"`)
+		http.ServeContent(w, r, "", t0, strings.NewReader(archive))
+	})
+	f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(2, "d.example.test", "/", nil, upstream("o", o.URL)))
+	for _, host := range []string{"p.example.test", "d.example.test"} {
+		for range 2 {
+			fetch(t, f.srv, host, "GET", "/x.tar.gz", "")
+			if r := same(t, f.srv, host, "/x.tar.gz", ""); r.code != 200 || r.body != archive || r.coding() != "gzip" || r.h.Get("ETag") != `"tar"` || r.h.Get("Vary") != "Accept-Encoding" {
+				t.Errorf("%s: %d, same bytes %v, %v", host, r.code, r.body == archive, r.h)
+			}
+			if r := same(t, f.srv, host, "/x.tar.gz", "", "Range", "bytes=1000-"); r.code != 206 || r.body != archive[1000:] {
+				t.Errorf("%s: resumed download: %d", host, r.code)
+			}
+		}
+	}
+}
+
+// TestUndecodableStaysAsItIs: a body the edge cannot decode reaches every
+// client as the origin sent and labelled it.
+func TestUndecodableStaysAsItIs(t *testing.T) {
+	body, video := page(7, 300000), "\x00\x00\x00\x18ftypmp42"+strings.Repeat("video", 10000)
 	br, gz := encode(t, "br", body), encode(t, "gzip", body)
-	late := []byte(gz)
-	copy(late[len(late)/2:], bytes.Repeat([]byte{0xff}, 2000))
 	answers := map[string][2]string{
-		"/garbage-br": {"br", "\xff\xff\xff not brotli at all"}, "/garbage-gzip": {"gzip", "plain text"}, "/window": {"br", "\x11\x1e and more"},
-		"/short": {"gzip", gz[:5]}, "/one": {"br", br[:1]}, "/late": {"gzip", string(late)}, "/cut-br": {"br", br[:len(br)-20]}, "/cut-gzip": {"gzip", gz[:len(gz)-20]},
-		"/empty": {"br", ""}, "/zstd": {"zstd", "?"}, "/two": {"gzip, br", "?"}, "/identity": {"identity", "plain"},
+		"/zstd": {"zstd", video}, "/deflate": {"deflate", video}, "/aws": {"aws-chunked", video}, "/utf8": {"utf-8", video}, "/unknown": {"x-own", video}, "/two": {"gzip, br", video},
+		"/video-gzip": {"gzip", video}, "/video-br": {"br", video}, "/window": {"br", "\x11\x1e" + video}, "/short": {"gzip", gz[:5]}, "/one": {"br", br[:1]}, "/cut-early": {"gzip", gz[:200]},
+		"/empty-br": {"br", ""}, "/empty-gzip": {"gzip", ""},
 	}
 	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
 		a := answers[r.URL.Path]
 		w.Header().Set("Content-Encoding", a[0])
-		w.Header().Set("Content-Type", "text/html")
-		w.Header().Set("Content-Length", strconv.Itoa(len(a[1])))
+		w.Header().Set("Content-Type", "video/mp4")
+		w.Header().Set("ETag", `"o"`)
 		if r.URL.Query().Has("404") {
+			w.Header().Set("Content-Length", strconv.Itoa(len(a[1])))
 			w.WriteHeader(404)
+			io.WriteString(w, a[1])
+			return
 		}
+		http.ServeContent(w, r, "", t0, strings.NewReader(a[1]))
+	})
+	on := proxyService(3, "on.example.test", "/", policy(60), upstream("o", o.URL))
+	on.EdgeFeatures = gzipBr
+	f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(2, "d.example.test", "/", nil, upstream("o", o.URL)), on)
+	for path, a := range answers {
+		for _, host := range []string{"p.example.test", "d.example.test", "on.example.test"} {
+			fetch(t, f.srv, host, "GET", path, "")
+			for _, accept := range []string{"", "gzip, br", "identity", chromeMedia, "identity;q=0"} {
+				get := func(hdr ...string) resp { return same(t, f.srv, host, path, accept, hdr...) }
+				if host == "d.example.test" && decodable(a[0]) {
+					// Uncached, only a GET sees that the label is wrong.
+					get = func(hdr ...string) resp { return fetch(t, f.srv, host, "GET", path, accept, hdr...) }
+				}
+				if r := get(); r.code != 200 || r.body != a[1] || r.coding() != a[0] || r.h.Get("ETag") != `"o"` {
+					t.Errorf("%s%s, accept %q: %d, %d bytes %v", host, path, accept, r.code, len(r.body), r.h)
+				}
+				if len(a[1]) > 1000 {
+					if r := get("Range", "bytes=0-"); r.code != 206 || r.body != a[1] || r.coding() != a[0] {
+						t.Errorf("%s%s, accept %q, range: %d %v", host, path, accept, r.code, r.h)
+					}
+				}
+			}
+			if !decodable(a[0]) {
+				if r := fetch(t, f.srv, host, "GET", path, "identity"); r.h.Get("Vary") != "" {
+					t.Errorf("%s%s does not depend on the client: %v", host, path, r.h)
+				}
+			}
+		}
+	}
+	// Only complete 200 answers are decoded.
+	answers["/page"] = [2]string{"br", br}
+	for _, host := range []string{"p.example.test", "d.example.test", "on.example.test"} {
+		if r := same(t, f.srv, host, "/page?404", "identity"); r.code != 404 || r.body != br || r.coding() != "br" {
+			t.Errorf("%s: encoded error page: %d %v", host, r.code, r.h)
+		}
+	}
+}
+
+// TestDecodeBrokenLater: once decoded data was sent, a broken body must not
+// look complete; an origin that breaks off never does.
+func TestDecodeBrokenLater(t *testing.T) {
+	body := page(7, 300000)
+	br, gz := encode(t, "br", body), encode(t, "gzip", body)
+	late := []byte(gz)
+	copy(late[len(late)/2:], bytes.Repeat([]byte{0xff}, 2000))
+	answers := map[string][2]string{"/late": {"gzip", string(late)}, "/cut-br": {"br", br[:len(br)-20]}, "/cut-gzip": {"gzip", gz[:len(gz)-20]}, "/off": {"gzip", gz[:5]}}
+	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		a, extra := answers[r.URL.Path], 0
+		if r.URL.Path == "/off" {
+			extra = 10
+		}
+		w.Header().Set("Content-Encoding", a[0])
+		w.Header().Set("Content-Length", strconv.Itoa(len(a[1])+extra))
 		io.WriteString(w, a[1])
 	})
 	f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(2, "d.example.test", "/", nil, upstream("o", o.URL)))
-	for path, want := range map[string]int{"/garbage-br": 502, "/garbage-gzip": 502, "/window": 502, "/short": 502, "/one": 502, "/late": -1, "/cut-br": -1, "/cut-gzip": -1,
-		"/empty": 200, "/zstd": 406, "/two": 406, "/identity": 200} {
+	for path := range answers {
 		for _, host := range []string{"p.example.test", "d.example.test"} {
-			r := fetch(t, f.srv, host, "GET", path, "")
+			want := -1
+			if path == "/off" && host == "p.example.test" {
+				want = 502 // as every fill that breaks off
+			}
+			r := fetch(t, f.srv, host, "GET", path, "identity")
 			if r.code != want {
 				t.Errorf("%s%s: %d %v", host, path, r.code, r.h)
 			}
-			if want >= 400 && (r.h.Get("Cache-Control") != "no-store" || r.coding() != "" || !strings.Contains(r.body, `"error"`)) {
-				t.Errorf("%s%s: %v %s", host, path, r.h, r.body)
-			}
-			if want == -1 && path != "/late" && !strings.HasPrefix(body, r.body) {
+			if strings.HasPrefix(path, "/cut") && !strings.HasPrefix(body, r.body) {
 				t.Errorf("%s%s: wrong bytes were sent", host, path)
 			}
-		}
-	}
-	if r := fetch(t, f.srv, "d.example.test", "GET", "/zstd", "gzip, zstd"); r.code != 200 || r.body != "?" {
-		t.Errorf("zstd accepted: %d", r.code)
-	}
-	answers["/page"] = [2]string{"br", br}
-	for _, host := range []string{"p.example.test", "d.example.test"} {
-		if r := fetch(t, f.srv, host, "GET", "/page?404", ""); r.code != 404 || r.body != body {
-			t.Errorf("%s: encoded error page: %d", host, r.code)
 		}
 	}
 	if decodeInUse.Load() != 0 {
@@ -884,25 +983,51 @@ func TestDecodeFailures(t *testing.T) {
 	}
 }
 
-// TestDecodeLimits: a small body that decodes to a huge one ends at
-// max_object_bytes.
+func TestReplayReader(t *testing.T) {
+	const text = "0123456789"
+	in := &replayReader{r: strings.NewReader(text)}
+	io.ReadFull(in, make([]byte, 4))
+	if b, err := io.ReadAll(in.replay(io.NopCloser(in.r))); string(b) != text || err != nil {
+		t.Errorf("%q %v", b, err)
+	}
+	big := strings.Repeat("x", replayMax+100)
+	in = &replayReader{r: strings.NewReader(big)}
+	if n, err := io.Copy(io.Discard, in); n != replayMax || err == nil {
+		t.Errorf("%d bytes kept, %v", n, err)
+	}
+	if b, err := io.ReadAll(in.replay(io.NopCloser(in.r))); string(b) != big || err != nil {
+		t.Errorf("%d bytes %v", len(b), err)
+	}
+}
+
+// TestDecodeLimits: a small body that decodes to a huge one ends at the
+// limit, which a small max_object_bytes does not lower.
 func TestDecodeLimits(t *testing.T) {
-	const limit = 1 << 20
-	bomb := map[string]string{"br": encode(t, "br", strings.Repeat("0", 64<<20)), "gzip": encode(t, "gzip", strings.Repeat("0", 64<<20))}
+	defer func(n int64) { maxDecoded = n }(maxDecoded)
+	maxDecoded = 4 << 20
+	zeros := strings.Repeat("0", 64<<20)
+	bomb := map[string]string{"br": encode(t, "br", zeros), "gzip": encode(t, "gzip", zeros), "fits": encode(t, "gzip", zeros[:3<<20])}
 	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
 		c := r.URL.Path[1:]
-		w.Header().Set("Content-Encoding", c)
+		w.Header().Set("Content-Encoding", strings.Replace(c, "fits", "gzip", 1))
 		io.WriteString(w, bomb[c])
 	})
 	sv := proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL))
-	sv.Cache.MaxObjectBytes = limit
-	f := newCompressFixture(t, "", sv)
+	sv.Cache.MaxObjectBytes = 1 << 20
+	on := proxyService(2, "on.example.test", "/", policy(60), upstream("o", o.URL))
+	on.EdgeFeatures = gzipBr
+	f := newCompressFixture(t, "", sv, on)
 	for c, b := range bomb {
-		if len(b) > limit {
+		if len(b) > 1<<20 {
 			t.Fatalf("%s: %d bytes", c, len(b))
 		}
 		for range 2 {
-			if r := f.get("GET", "/"+c, ""); r.code != -1 || len(r.body) > limit {
+			r := f.get("GET", "/"+c, "identity")
+			if c == "fits" {
+				if r.code != 200 || len(r.body) != 3<<20 {
+					t.Errorf("%s: %d, %d bytes", c, r.code, len(r.body))
+				}
+			} else if r.code != -1 || int64(len(r.body)) > maxDecoded {
 				t.Errorf("%s: %d, %d bytes", c, r.code, len(r.body))
 			}
 		}
@@ -924,10 +1049,13 @@ func TestDecodeLimits(t *testing.T) {
 		}
 	}
 	decodeInUse.Add(decodeMemory)
-	r := f.get("GET", "/br", "")
+	r, unchanged := fetch(t, f.srv, "on.example.test", "GET", "/br", "identity"), f.get("GET", "/br", "identity")
 	decodeInUse.Add(-decodeMemory)
-	if r.code != 503 || r.h.Get("Retry-After") == "" {
-		t.Errorf("without decode memory: %d", r.code)
+	if r.code != 503 || r.h.Get("Retry-After") == "" || r.coding() != "" || r.h.Get("ETag") != "" {
+		t.Errorf("without decode memory, compression on: %d %v", r.code, r.h)
+	}
+	if unchanged.code != 200 || unchanged.body != bomb["br"] || unchanged.coding() != "br" || unchanged.h.Get("Vary") == "" {
+		t.Errorf("without decode memory, compression off: %d %v", unchanged.code, unchanged.h)
 	}
 	if decodeInUse.Load() != 0 {
 		t.Error("decode memory not given back")
