@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,12 +17,31 @@ import (
 )
 
 type fakeSnaps struct {
+	mu   sync.Mutex
 	snap apiv1.ClusterSnapshot
 	ch   chan struct{}
 }
 
-func (f *fakeSnaps) Snapshot() (apiv1.ClusterSnapshot, bool) { return f.snap, true }
-func (f *fakeSnaps) Changed() <-chan struct{}                { return f.ch }
+func (f *fakeSnaps) Snapshot() (apiv1.ClusterSnapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snap, true
+}
+
+func (f *fakeSnaps) Changed() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ch
+}
+
+// change replaces the snapshot and announces it, while Run reads both.
+func (f *fakeSnaps) change(s apiv1.ClusterSnapshot) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.snap = s
+	close(f.ch)
+	f.ch = make(chan struct{})
+}
 
 type fakeProxy struct {
 	cacheMax  int64
@@ -154,11 +174,8 @@ func TestRunAppliesOnChange(t *testing.T) {
 	done := make(chan struct{})
 	go func() { a.Run(ctx); close(done) }()
 	defer func() { cancel(); <-done }()
-	snaps.snap = apiv1.ClusterSnapshot{Node: apiv1.NodeIdentity{Membership: apiv1.MembershipApproved},
-		NodeSettings: &apiv1.NodeSettingsDelivery{Values: map[string]json.RawMessage{apiv1.NodeKeyLogLevel: json.RawMessage(`"warn"`)}}}
-	old := snaps.ch
-	snaps.ch = make(chan struct{})
-	close(old)
+	snaps.change(apiv1.ClusterSnapshot{Node: apiv1.NodeIdentity{Membership: apiv1.MembershipApproved},
+		NodeSettings: &apiv1.NodeSettingsDelivery{Values: map[string]json.RawMessage{apiv1.NodeKeyLogLevel: json.RawMessage(`"warn"`)}}})
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if lv, _ := sw.Current(); lv == "WARN" {
 			return
