@@ -318,6 +318,13 @@ function ShareRow({
   const rate = transferText(stat?.transfer_bps);
   const to = sharePath(s.id);
   const toConflicts = sharePath(s.id, "conflicts");
+  const badges = (
+    <span className="badges">
+      {s.paused ? <StatusBadge tone="warn">Paused</StatusBadge> : members === 0 ? <StatusBadge>Unassigned</StatusBadge> : <StatusBadge tone="good">Active</StatusBadge>}
+      {conflicts ? <StatusBadge tone="bad">Conflict</StatusBadge> : null}
+      {st?.under_replicated ? <StatusBadge tone="bad">Under-replicated</StatusBadge> : null}
+    </span>
+  );
   return (
     <tr aria-selected={select ? select.on : undefined}>
       {select ? (
@@ -330,13 +337,11 @@ function ShareRow({
           {s.name}
         </a>
         {s.description ? <span className="sh-sub">{s.description}</span> : null}
+        {/* Phones: the pinned actions cover the Status column, so the state also sits under the name. */}
+        <span className="sh-phone-status">{badges}</span>
       </th>
-      <td>
-        <span className="badges">
-          {s.paused ? <StatusBadge tone="warn">Paused</StatusBadge> : members === 0 ? <StatusBadge>Unassigned</StatusBadge> : <StatusBadge tone="good">Active</StatusBadge>}
-          {conflicts ? <StatusBadge tone="bad">Conflict</StatusBadge> : null}
-          {st?.under_replicated ? <StatusBadge tone="bad">Under-replicated</StatusBadge> : null}
-        </span>
+      <td className="sh-status-col">
+        {badges}
         {h?.error ? <span className="sh-sub bad-text">{h.error.message}</span> : r?.pending ? <span className="sh-sub">{formatCount(r.pending)} paths in repair</span> : null}
       </td>
       <td className="num">{members === undefined ? "…" : formatCount(members)}</td>

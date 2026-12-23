@@ -22,6 +22,17 @@
   font-size: var(--fs-small);
   font-weight: var(--fw-normal);
 }
+/* The status under the service name: only where the Status column is
+   dropped (optional columns hide at 760px, styles.css). */
+.dl-svc-status {
+  display: none;
+}
+@media (max-width: 760px) {
+  .dl-svc-status {
+    display: block;
+    margin-top: 2px;
+  }
+}
 .dl-transport,
 .dl-lookups {
   display: inline-flex;
@@ -266,9 +277,22 @@
   .dl-facts dd {
     text-align: left;
   }
+  /* Phones: a table scrolls sideways, so its actions column stays pinned to
+     the right edge with the buttons stacked. A row's actions are on screen
+     without scrolling. */
+  .table td:has(> .dl-row-actions) {
+    position: sticky;
+    right: 0;
+    background: var(--panel);
+  }
   .actions.dl-row-actions {
-    flex-wrap: wrap;
-    justify-content: flex-start;
+    display: grid;
+    grid-template-columns: max-content;
+    justify-content: end;
+  }
+  .actions.dl-row-actions > * {
+    justify-content: center;
+    text-align: center;
   }
   .dl-bar .field {
     flex: 1 1 100%;
@@ -562,8 +586,9 @@
 /* Long server and host names still pushed Edit out of the card, so below
    wide screens the four actions stack two by two (rows are that tall),
    and the actions column stays pinned to the right edge while the rest
-   of the table scrolls under it. */
-@media (min-width: 641px) and (max-width: 1720px) {
+   of the table scrolls under it. Phones included: there the table always
+   scrolls sideways. */
+@media (max-width: 1720px) {
   .table:has(.dl-lookup-cell) .actions.dl-row-actions {
     display: grid;
     grid-template-columns: repeat(2, max-content);

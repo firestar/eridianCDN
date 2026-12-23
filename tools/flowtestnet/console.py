@@ -1,0 +1,361 @@
+"""Console walk (flow 12) against tools/routefixture, in headless Chrome.
+
+    go run ./tools/routefixture -dir .fixture/console -proxy -port 7770
+    python3 tools/flowtestnet/console.py [width ...]        (default 1280 375)
+
+A fixture on another port: set ROUTEFIXTURE_PORT to its -port (the console,
+first edge and origin follow from it).
+At each width: publish a share and a proxy service from scratch, create a
+zone, run a URL test, purge with a dry run, roll out a draft, roll it back
+and drain a server. Every step saves a screenshot under .fixture/shots and
+checks horizontal overflow and browser console errors. Needs the Python
+playwright package and google-chrome. Exit code 1 when a check fails.
+"""
+import json, os, re, sys, time, urllib.request, urllib.error
+from playwright.sync_api import sync_playwright
+
+PORT = int(os.environ.get("ROUTEFIXTURE_PORT", "7770"))  # routefixture -port: console, +3 first edge, +10 origin
+BASE, ORIGIN = f"http://127.0.0.1:{PORT}", f"http://127.0.0.1:{PORT + 10}"
+EDGE1 = f"http://127.0.0.1:{PORT + 3}"
+OUT = ".fixture/shots"
+results, console = [], []
+
+OVERFLOW = """() => {
+  const w = document.documentElement.clientWidth, out = [];
+  if (document.documentElement.scrollWidth > w) out.push('page scrolls sideways: ' + document.documentElement.scrollWidth + ' > ' + w);
+  const scrolls = e => { for (let p = e.parentElement; p; p = p.parentElement) { const s = getComputedStyle(p); if (/(auto|scroll|hidden|clip)/.test(s.overflowX)) return true; } return false; };
+  const root = document.querySelector('dialog[open]') || document.querySelector('main') || document.body;
+  for (const e of root.querySelectorAll('*')) {
+    const r = e.getBoundingClientRect();
+    if (r.width && r.height && (r.right > w + 1 || r.left < -1) && !scrolls(e)) out.push(e.tagName + '.' + e.className + ' ' + Math.round(r.left) + '..' + Math.round(r.right));
+    if (/^(BUTTON|A|LABEL|TH|TD|H1|H2|H3)$/.test(e.tagName) && e.scrollWidth > e.clientWidth + 2 && e.clientWidth > 2 /* not screen-reader only */ && getComputedStyle(e).overflowX === 'hidden' && getComputedStyle(e).textOverflow !== 'ellipsis') out.push('clipped text: ' + e.textContent.slice(0, 40));
+  }
+  return out.slice(0, 6);
+}"""
+
+
+def check(name, ok, evidence=""):
+    results.append({"name": name, "status": "PASS" if ok else "FAIL", "evidence": str(evidence)[:600]})
+    print(f"{'PASS' if ok else 'FAIL'} 12 {name} | {str(evidence)[:600]}", flush=True)
+
+
+def edge(host, path, addr=EDGE1):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(addr + path, headers={"Host": host}), timeout=5) as r:
+            return r.status, r.read(200).decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(200).decode()
+
+
+class Walk:
+    def __init__(self, page, width):
+        self.p, self.w, self.n = page, width, 0
+        self.overflow = []
+
+    def shot(self, name):
+        self.p.wait_for_timeout(400)
+        self.n += 1
+        self.p.screenshot(path=f"{OUT}/{self.w}-{self.n:02d}-{name}.png", full_page=True)
+        for o in self.p.evaluate(OVERFLOW):
+            self.overflow.append(f"{name}: {o}")
+
+    def top(self):
+        d = self.p.locator("dialog[open], [role=dialog]")
+        return d.last if d.count() else self.p.locator("main")
+
+    def fill(self, label, value):
+        self.top().get_by_label(label, exact=True).first.fill(value)
+
+    def pick(self, label, *options):
+        for o in options:
+            box = self.top().get_by_label(label, exact=True).first
+            box.click()
+            box.fill(o)
+            self.p.get_by_role("option", name=re.compile(re.escape(o))).first.click()
+
+    def press(self, name, exact=True):
+        self.top().get_by_role("button", name=name, exact=exact).first.click()
+        self.p.wait_for_timeout(300)
+
+    def text(self):
+        return self.top().inner_text()
+
+    def go(self, path):
+        self.p.goto(BASE + path)
+        self.p.wait_for_timeout(1200)
+
+    def publish(self, name, domain, origin):
+        self.go("/delivery")
+        self.p.get_by_role("button", name="+ Create service").click()
+        self.shot(f"{name.split(chr(45))[0]}-step1-empty")
+        self.fill("Service name", name)
+        self.fill("Domains", domain)
+        self.press("Continue")
+        origin()
+        self.shot(f"{name.split(chr(45))[0]}-step2")
+        self.press("Continue")
+        self.pick("Target sites", "SFO", "LAX")
+        self.shot(f"{name.split(chr(45))[0]}-step3")
+        self.press("Review and publish")
+        self.shot(f"{name.split(chr(45))[0]}-review")
+        self.press("Publish")
+        self.p.wait_for_timeout(1200)
+
+    def share_origin(self):
+        self.pick("Share", "web-assets")
+        self.fill("Index document", "index.html")
+
+    def proxy_origin(self, url=ORIGIN):
+        self.top().get_by_label("Origin type", exact=True).select_option("proxy")
+        self.fill("Name", "origin")
+        self.fill("Base URL", url)
+        self.top().get_by_label("Cache responses on edges").check()
+
+    def run(self):
+        w, p = self.w, self.p
+        tag = f"{w}-{int(time.time()) % 100000}"  # unique, so the walk can run again on one fixture
+        share, proxy = f"share-{tag}", f"proxy-{tag}"
+        sd, pd = f"{share}.route.test", f"{proxy}.route.test"
+
+        # Publish a share service.
+        self.publish(share, sd, self.share_origin)
+        self.shot("share-published")
+        t = p.locator("main").inner_text()
+        ok = p.url.find("svc_") > 0 and sd in t
+        for _ in range(20):
+            got = edge(sd, "/index.html")
+            if got[0] == 200:
+                break
+            time.sleep(0.5)
+        check(f"{w}: publish a share service; the edge serves it", ok and got[0] == 200, f"{p.url} edge {got}")
+        p.wait_for_timeout(1500)
+        kpi = p.locator("main").inner_text()
+        m = re.search(r"READY EDGES\s*\n\s*(\d+ / \d+)", kpi, re.I)
+        # Three edges are in SFO and LAX; two servers there are lookups.
+        check(f"{w}: 'Ready edges' counts edges only", bool(m) and m.group(1).endswith("/ 3"), f"shows {m and m.group(1)}; SFO and LAX have 3 edges and 2 lookups")
+
+        # Server refusals must land on the field and leave the form usable.
+        self.publish(proxy, "media.route.test", self.proxy_origin)
+        self.shot("proxy-domain-taken")
+        t = self.text()
+        check(f"{w}: a domain in use is refused with a message in the dialog", re.search(r"media\.route\.test.*(already|used|in use)|already.*media", t, re.I | re.S) is not None, re.sub(r"\s+", " ", t)[:400])
+        seen = p.evaluate("""() => {
+          const d = [...document.querySelectorAll('dialog[open], [role=dialog]')].pop();
+          const m = [...d.querySelectorAll('*')].filter(e => !e.children.length || e.tagName === 'P').find(e => /already bound/.test(e.textContent));
+          if (!m) return 'no message';
+          const r = m.getBoundingClientRect(), top = document.elementFromPoint(r.left + 5, r.top + 5);
+          return top && (m.contains(top) || top.contains(m)) && r.bottom <= innerHeight ? 'visible' : 'not visible without scrolling (y ' + Math.round(r.top) + ' of ' + innerHeight + ')';
+        }""")
+        marked = self.top().get_by_label("Domains", exact=True).first.get_attribute("aria-invalid") if self.top().get_by_label("Domains", exact=True).count() else None
+        check(f"{w}: the refusal is visible and marks the Domains field", seen == "visible" and marked == "true", f"message {seen}; Domains aria-invalid={marked}")
+        self.publish_retry(proxy, pd)
+        for _ in range(20):
+            got = edge(pd, "/hello.txt")
+            if got[0] == 200:
+                break
+            time.sleep(0.5)
+        self.shot("proxy-published")
+        svc = re.search(r"svc_[0-9a-z]{26}", p.url)
+        check(f"{w}: publish a proxy service; the edge serves it", bool(svc) and got[0] == 200, f"{p.url} edge {got}")
+        svc = svc.group(0) if svc else ""
+
+        # Zone.
+        self.go("/zones#zones")
+        self.shot("zones")
+        p.get_by_role("button", name="+ Add zone route").click()
+        host = f"sfo.z{tag}.route.test"
+        self.pick("Service", proxy)
+        self.pick("Site", "SFO")
+        self.fill("Zone hostname", host)
+        self.fill("Edge domain", f"z{tag}.route.test")
+        self.pick("Lookup servers", "sfo-lookup-01", "sfo-lookup-02")
+        self.pick("Fallback zone", "LAX")
+        self.shot("zone-form")
+        self.top().get_by_role("button", name=re.compile("Review")).last.click()
+        self.shot("zone-review")
+        self.press("Create zone")
+        p.wait_for_timeout(1500)
+        self.shot("zone-created")
+        check(f"{w}: create a zone", host in p.locator("main").inner_text(), host)
+        box = p.get_by_role("link", name=re.compile("^Test a URL on")).first.bounding_box()
+        check(f"{w}: the zone row's Test and Edit actions are on screen", bool(box) and box["x"] + box["width"] <= w, f"Test button at x {box and round(box['x'])} of {w}")
+
+        # URL test.
+        self.go("/zones#test")
+        self.fill("Request URL", f"http://{host}/hello.txt?a=1")
+        for _ in range(12):
+            self.press("Run test")
+            p.wait_for_timeout(1500)
+            t = p.locator("main").inner_text()
+            if "Served" in t:
+                break
+            p.wait_for_timeout(1500)
+        self.shot("url-test")
+        check(f"{w}: URL test shows lookup, candidates and the served answer", all(x in t for x in ("Served", "Zone lookup", "Candidates", "Final response")) and "origin copy of /hello.txt" in t,
+              re.sub(r"\s+", " ", t)[-300:])
+        check(f"{w}: the page shows no error for a proxy zone that works", "lists no files yet" not in t, re.findall(r"[^\n]*lists no files yet[^\n]*", t))
+        self.fill("Request URL", "http://nobody.route.test/x")
+        self.press("Run test")
+        self.shot("url-test-unknown-host")
+        t = p.locator("main").inner_text()
+        check(f"{w}: URL test of an unknown host explains itself", re.search(r"no zone|not a zone|unknown|zone hostname", t, re.I) is not None, re.findall(r"[^\n]*(?:zone hostname|no zone)[^\n]*", t, re.I)[:3])
+
+        # Purge with dry run.
+        before = edge(pd, "/hello.txt")
+        self.go(f"/delivery?service={svc}")
+        self.go(f"/delivery")
+        p.get_by_role("button", name=f"Purge cache of {proxy}").click()
+        p.wait_for_timeout(800)
+        self.shot("purge-dialog")
+        d = self.top()
+        self.fill("Paths", "/hello.txt")
+        self.press("Preview purge")
+        p.wait_for_timeout(1200)
+        self.shot("purge-preview")
+        t = self.text()
+        dry = edge(pd, "/hello.txt")
+        btn = d.get_by_role("button", name=re.compile(r"^(Purge|Confirm)")).last
+        label = btn.inner_text() if btn.count() else ""
+        check(f"{w}: purge dry run says what is affected and changes nothing", dry == before and label != "", f"edge before {before} after dry run {dry}; {re.sub(chr(92) + 's+', ' ', t)[:300]}")
+        btn.click()
+        p.wait_for_timeout(1500)
+        self.shot("purge-done")
+        for _ in range(20):
+            after = edge(pd, "/hello.txt")
+            if after != before:
+                break
+            time.sleep(0.5)
+        check(f"{w}: purge removes the object from the edge", after[0] == 200 and after != before, f"before {before} after {after}")
+        p.keyboard.press("Escape")
+
+        # Roll out a draft, then roll back.
+        self.go(f"/delivery?service={svc}")
+        p.wait_for_timeout(800)
+        if not p.get_by_role("button", name=re.compile("Edit .* through a rollout")).count():
+            p.goto(BASE + "/delivery")
+            p.wait_for_timeout(1000)
+            p.get_by_role("link", name=re.compile(re.escape(pd))).first.click()
+            p.wait_for_timeout(1000)
+        p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
+        p.wait_for_timeout(1500)
+        self.shot("draft-new")
+        p.locator("main").get_by_label("Path prefix", exact=True).first.fill("/v2/")
+        p.locator("main").get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(1500)
+        self.shot("draft-saved")
+        # The plan orders servers by node ID, which differs in every fixture, and the default
+        # plan releases one server first. Name the edge the checks ask (sfo-edge-01) as the
+        # stage 1 canary, as an operator would, so the walk does not depend on the IDs.
+        self.pick("Stage 1 canary servers", "sfo-edge-01")
+        p.wait_for_timeout(800)
+        self.shot("rollout-plan")
+        p.locator("main").get_by_role("button", name="Start rollout").click()
+        p.wait_for_timeout(3000)
+        self.shot("rollout-running")
+        for _ in range(30):
+            v2 = edge(pd, "/v2/hello.txt")
+            if v2[0] == 200:
+                break
+            time.sleep(1)
+        check(f"{w}: roll out a draft; the edge serves the new revision", v2[0] == 200 and edge(pd, "/hello.txt")[0] == 404, f"/v2/hello.txt {v2}")
+        p.wait_for_timeout(1000)
+        t = p.locator("main").inner_text()
+        back = p.locator("main").get_by_role("button", name=re.compile("^Roll back"))
+        check(f"{w}: the rollout page offers a roll back", back.count() > 0, re.findall(r"[^\n]*(?:tage|omplete|roll)[^\n]*", t, re.I)[:6])
+        if back.count():
+            back.first.click()
+            p.wait_for_timeout(400)
+            self.shot("rollback-confirm")
+            p.get_by_role("button", name=re.compile(r"^(Confirm|Yes|Roll back)")).last.click()
+            for _ in range(20):
+                v1 = edge(pd, "/hello.txt")
+                if v1[0] == 200:
+                    break
+                time.sleep(1)
+            p.wait_for_timeout(1000)
+            self.shot("rolled-back")
+            check(f"{w}: roll back restores the previous revision on the edge", v1[0] == 200 and edge(pd, "/v2/hello.txt")[1].find("copy of /v2/") >= 0, f"/hello.txt {v1}")
+            t = p.locator("main").inner_text()
+            line = re.search(r"Current stage[^\n]*", t)
+            check(f"{w}: after a roll back at stage 1 the page does not claim every stage was released", "all released" not in t, line and line.group(0))
+
+        # Drain a server and release it.
+        self.go("/servers")
+        self.shot("servers")
+        p.get_by_role("link", name="sfo-edge-01").first.click()
+        p.wait_for_timeout(1200)
+        self.shot("server")
+        p.locator("main").get_by_role("button", name="Drain", exact=True).click()
+        self.shot("drain-review")
+        self.press("Drain server")
+        p.wait_for_timeout(2000)
+        self.shot("draining")
+        t = p.locator("main").inner_text()
+        # A draining edge keeps serving clients already sent to it for 10 seconds, then refuses.
+        early = edge(pd, "/hello.txt")
+        for _ in range(20):
+            got = edge(pd, "/hello.txt")
+            if got[0] == 503:
+                break
+            time.sleep(1)
+        p.wait_for_timeout(500)
+        self.shot("drained")
+        check(f"{w}: drain a server; the console and the edge agree", early[0] == 200 and got[0] == 503 and re.search("drain", t, re.I) is not None,
+              f"edge right after the drain {early}, after the 10 s window {got}")
+        p.locator("main").get_by_role("button", name="Release for delivery").click()
+        self.shot("release-review")
+        self.press("Release for delivery")
+        p.wait_for_timeout(2000)
+        self.shot("released")
+        got = edge(pd, "/hello.txt")
+        check(f"{w}: release the server; the edge serves again", got[0] == 200, f"edge {got}")
+        check(f"{w}: no layout overflow in {self.n} screens", not self.overflow, self.overflow[:8])
+
+    def publish_retry(self, name, domain):
+        """Fix the refused domain in the open dialog, as an operator would."""
+        d = self.top()
+        if not d.get_by_label("Domains", exact=True).count():
+            d.get_by_role("button", name=re.compile("Route & transport|Cancel|Back")).first.click()
+            self.p.wait_for_timeout(400)
+        self.fill("Domains", domain)
+        self.press("Continue")
+        self.press("Continue")
+        self.press("Review and publish")
+        self.press("Publish")
+        self.p.wait_for_timeout(1500)
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    widths = [int(a) for a in sys.argv[1:]] or [1280, 375]
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(channel="chrome", headless=True)
+        for w in widths:
+            page = b.new_context(viewport={"width": w, "height": 900 if w > 600 else 812}).new_page()
+            page.set_default_timeout(8000)
+            errs = []
+            page.on("console", lambda m: errs.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None)
+            page.on("pageerror", lambda e: errs.append(f"exception: {e}"))
+            bad = []
+            page.on("response", lambda r: bad.append(f"{r.status} {r.request.method} {r.url.replace(BASE, '')} on {page.url.replace(BASE, '')}") if r.status >= 400 else None)
+            page.goto(BASE + "/delivery")
+            page.get_by_label("Email").fill("owner@route.test")
+            page.get_by_label("Password").fill("route-fixture-password")
+            page.get_by_role("button", name="Sign in").click()
+            page.wait_for_timeout(1500)
+            k = Walk(page, w)
+            try:
+                k.run()
+            except Exception as e:
+                page.screenshot(path=f"{OUT}/{w}-stopped.png", full_page=True)
+                check(f"{w}: walk completed", False, f"after screen {k.n}: {str(e)[:400]}")
+            # A refused publish answers 409 on purpose; Chrome logs it.
+            real = [e for e in errs if not re.search(r"status of (401|409)", e)]
+            check(f"{w}: no browser console errors", not real, f"{real[:3]}; refused requests: {sorted(set(bad))}")
+        b.close()
+    with open(".fixture/console.json", "w") as f:
+        json.dump(results, f, indent=2)
+    sys.exit(any(r["status"] == "FAIL" for r in results))
+
+
+main()

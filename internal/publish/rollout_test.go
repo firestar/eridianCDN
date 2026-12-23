@@ -637,3 +637,39 @@ func TestPreviewRolloutIsThePlan(t *testing.T) {
 		t.Fatalf("missing draft: %v", err)
 	}
 }
+
+// The service list says which services have a rollout, so a client need
+// not ask for one (404) per service that was published directly.
+func TestRolloutIDs(t *testing.T) {
+	f := newRolloutFixture(t, 2)
+	direct, err := f.pub.CreateService(f.ctx, f.owner, proxyRequest("direct", []string{"a.example.test"}, f.nodes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolled, err := f.pub.CreateService(f.ctx, f.owner, proxyRequest("rolled", []string{"b.example.test"}, f.nodes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcs := []apiv1.Service{direct, rolled}
+	ids, err := f.pub.RolloutIDs(f.ctx, svcs)
+	if err != nil || ids == nil || len(ids) != 0 {
+		t.Fatalf("no rollout yet: %v %v", err, ids)
+	}
+	// Never null on the wire: an empty object means "none of them", an
+	// absent field an older controller.
+	if b, _ := json.Marshal(apiv1.ServicePage{Rollouts: ids}); !strings.Contains(string(b), `"rollouts":{}`) {
+		t.Fatalf("page: %s", b)
+	}
+	if _, err := f.pub.GetRollout(f.ctx, direct.ID); apiv1.CodeOf(err) != apiv1.CodeNotFound {
+		t.Fatalf("rollout of a directly published service: %v", err)
+	}
+	d := f.draft(rolled.ID, proxyRequest("rolled", []string{"b.example.test", "c.example.test"}, f.nodes))
+	ro, err := f.pub.StartRollout(f.ctx, f.owner, d.ID, d.Revision, apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err = f.pub.RolloutIDs(f.ctx, svcs)
+	if err != nil || len(ids) != 1 || ids[rolled.ID] != ro.ID {
+		t.Fatalf("after a rollout: %v %v, want %s", err, ids, ro.ID)
+	}
+}

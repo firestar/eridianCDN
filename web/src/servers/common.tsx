@@ -337,3 +337,28 @@ export const actionInfo: Record<
 export function normFingerprint(s: string): string {
   return s.trim().toLowerCase().replace(/^sha256:/, "");
 }
+
+// ---- delivery state wording ----
+
+/** Seconds a draining (or maintenance) edge keeps accepting clients that a lookup already sent to it. Hold is immediate. */
+export const DRAIN_GRACE_SECONDS = 10;
+
+/** What each delivery action does, as the confirmation dialogs say it. */
+export const deliveryActionText = {
+  drain: `Lookups stop choosing this server at once. It keeps serving clients already sent to it for ${DRAIN_GRACE_SECONDS} seconds, then refuses new requests. Downloads in progress finish. Shares keep syncing.`,
+  hold: "The server refuses new requests at once and stays out of delivery until released. Clients that were just sent to it can get an error; drain first to avoid that. Downloads in progress finish. Shares keep syncing.",
+  maintenance: `Lookups stop choosing this server at once. It keeps serving clients already sent to it for ${DRAIN_GRACE_SECONDS} seconds, then refuses new requests until maintenance ends. Downloads in progress finish. Its alerts are muted.`,
+  bulkDrain: `Lookups stop choosing these servers at once. They keep serving clients already sent to them for ${DRAIN_GRACE_SECONDS} seconds, then refuse new requests. Downloads in progress finish. Shares keep syncing.`,
+} as const;
+
+/**
+ * The line under a draining server's delivery card. While the server still
+ * accepts clients already sent to it, it reports at least one request in
+ * flight even when idle (the open window itself counts), so a small count
+ * is not presented as a download that will not finish.
+ */
+export function drainNote(drained: boolean, inFlight: number): string {
+  if (drained) return "Drained: no requests in flight. Safe to hold.";
+  const n = `${inFlight.toLocaleString()} request${inFlight === 1 ? "" : "s"} in flight`;
+  return `Draining: ${n}. For the first ${DRAIN_GRACE_SECONDS} seconds the server still accepts clients already sent to it and reports at least 1 in flight even when idle; after that the count is downloads still finishing.`;
+}

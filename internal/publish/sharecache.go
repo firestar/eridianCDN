@@ -56,8 +56,8 @@ const (
 // folder; a path ending in "/" gets the service's index document (or
 // "index.html"); a non-empty key query adds "@q-<12 hex of its SHA-256>"
 // before the extension, key header values "@h-<12 hex>" likewise. Paths
-// that are not portable share paths (see apiv1.ValidatePath) or that use
-// ".eridian" names are not written.
+// that are not portable share paths (see apiv1.ValidatePath), use ".eridian"
+// names or contain an encoded slash are not written.
 type shareCache struct {
 	p *Proxy
 	// queueLimit bounds pending jobs (0: DefaultShareQueue).
@@ -136,7 +136,7 @@ func short(s string) string {
 // the body's share-relative path (see shareCache); false when the request
 // cannot be stored as a portable share file.
 func shareFile(svc *apiv1.NodeService, reqPath, query string, keyHdr http.Header) (string, bool) {
-	if !strings.HasPrefix(reqPath, "/") {
+	if !strings.HasPrefix(reqPath, "/") || strings.Contains(reqPath, slashMark) {
 		return "", false
 	}
 	rel := reqPath[1:]
@@ -350,6 +350,9 @@ func (s *shareCache) lookup(svc *apiv1.NodeService, key, objPath, q string, keyH
 	if rel, ok := shareFile(svc, m.Path, q, keyHdr); !ok || rel != m.File {
 		return nil, false
 	}
+	if s.p.uncached.outdates(key, m.StoredAt, now) {
+		return nil, false // written or replicated late
+	}
 	if ignore, del := sharePurge(svc, &m); ignore {
 		if del {
 			removeShared(cs.Path, m)
@@ -358,7 +361,7 @@ func (s *shareCache) lookup(svc *apiv1.NodeService, key, objPath, q string, keyH
 		return nil, false
 	}
 	p, fi, err := shareFilePath(cs.Path, m.File)
-	if err != nil || fi.Size() != m.Size || m.Size > min(svc.Cache.MaxObjectBytes, s.p.cache.limit()/2) {
+	if err != nil || fi.Size() != m.Size || m.Size > s.p.objectLimit(svc) {
 		return nil, false
 	}
 	return &shareCopy{meta: m, file: p}, now.Before(m.ExpiresAt)

@@ -45,11 +45,11 @@ func uriEncode(s string, keepSlash bool) string {
 	return b.String()
 }
 
-// setEncodedPath sets u's path to p, encoded strictly (so the canonical
-// URI and the wire path agree).
+// setEncodedPath sets u's path to p (encoded slashes marked), encoded
+// strictly (so the canonical URI and the wire path agree).
 func setEncodedPath(u *url.URL, p string) {
-	u.Path = p
-	u.RawPath = uriEncode(p, true)
+	u.Path = unmarked(p)
+	u.RawPath = encodePath(p)
 }
 
 func canonicalQuery(q url.Values) string {

@@ -149,7 +149,7 @@ func (f *fixture) node(name string) (*enroll.Client, apiv1.NodeIdentity) {
 
 func (f *fixture) agent(c *enroll.Client, name string) *Agent {
 	a := NewAgent(c, filepath.Join(f.dir, "nodes", name, Dir), "0.0.0-test", []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}, nil)
-	a.MaxBackoff, a.IdlePoll = 200*time.Millisecond, 20*time.Millisecond
+	a.MaxBackoff, a.IdlePoll, a.DrainGrace = 200*time.Millisecond, 20*time.Millisecond, 100*time.Millisecond
 	return a
 }
 

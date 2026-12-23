@@ -273,8 +273,11 @@ func TestEdgeGates(t *testing.T) {
 	ok(503)
 	f.edge.LastContact = func() time.Time { return f.now.Add(-time.Second) }
 	ok(200)
-	// Before any contact the snapshot's generation time counts.
+	// Without a known contact the snapshot's generation time counts, unless
+	// it is in the future (the clock was set back).
 	f.edge.LastContact = func() time.Time { return time.Time{} }
+	ok(503)
+	f.now = t0.Add(-time.Minute)
 	ok(503)
 	f.now = t0.Add(time.Minute)
 	ok(200)

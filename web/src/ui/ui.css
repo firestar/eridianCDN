@@ -162,6 +162,10 @@ html:not([data-input="keyboard"]) [tabindex="-1"]:focus-visible {
 .ui-review-impact ul {
   margin: 0;
 }
+/* A second statement (e.g. a caution) stands apart from the first. */
+.ui-review-impact p:not(.eyebrow) + p {
+  margin-top: 8px;
+}
 .ui-review-impact ul {
   padding-left: 18px;
 }

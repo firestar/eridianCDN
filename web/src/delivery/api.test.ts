@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLIENT_NETWORKS, rejectText, splitList, STRATEGIES } from "./api";
+import { CLIENT_NETWORKS, neverRolledOut, rejectText, splitList, STRATEGIES } from "./api";
 
 describe("delivery helpers", () => {
   it("splits domain lists on commas and whitespace", () => {
@@ -31,5 +31,14 @@ describe("delivery helpers", () => {
 
   it("offers both client networks of api/v1 plus the controller default", () => {
     expect(CLIENT_NETWORKS.map((c) => c.value)).toEqual(["", "internal", "public"]);
+  });
+  it("skips the rollout request only when the service list says there is none", () => {
+    expect(neverRolledOut({}, "svc_a")).toBe(true);
+    expect(neverRolledOut({ svc_b: "rol_1" }, "svc_a")).toBe(true);
+    expect(neverRolledOut({ svc_a: "rol_1" }, "svc_a")).toBe(false);
+    // An older controller does not send the map: unknown, so the request is made.
+    expect(neverRolledOut(undefined, "svc_a")).toBe(false);
+    // Not fooled by inherited keys.
+    expect(neverRolledOut({}, "toString")).toBe(true);
   });
 });

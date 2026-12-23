@@ -46,6 +46,15 @@ folder accepted. Files are served with Range and conditional requests;
 directories serve the index document or `404` (never listings); symlinks,
 hidden `.eridian*` names and share exclusions are `404`.
 
+## Taking an edge out of service
+
+- **Drain** or **maintenance**: lookups stop choosing the edge at once. The edge
+  still serves new requests for 10 s, for clients that were already sent to it,
+  then answers `503`. Downloads in progress finish.
+- **Hold**: an immediate stop. New requests get `503` at once, so clients that
+  were just redirected to the edge can fail. Drain first to avoid that.
+- Suspending a service (`403`) and revoking a server are immediate too.
+
 ## Changing a published service
 
 Edits go draft → preview → staged rollout (canary stages, bake time, max

@@ -79,6 +79,24 @@ export function toleranceUsed(ro: Pick<ServiceRollout, "progress" | "strategy">)
   return { failed, max, exceeded, text: exceeded ? `${text} (exceeded, pauses)` : text };
 }
 
+/**
+ * The stage fact of the live card. Only a completed rollout released every
+ * stage; one that was rolled back or superseded says how far it got.
+ */
+export function stageFact(ro: Pick<ServiceRollout, "state" | "stage" | "strategy">): { label: string; value: string; reached: number } {
+  const total = ro.strategy.stages?.length ?? 1;
+  const reached = Math.min(Math.max(ro.stage, 0), total - 1);
+  const at = `${reached + 1} of ${total}`;
+  switch (ro.state) {
+    case "completed":
+      return { label: "Current stage", value: `${total} of ${total} (all released)`, reached: total - 1 };
+    case "rolled_back":
+      return { label: "Stage reached", value: `${at}, then rolled back on every server`, reached };
+    case "superseded":
+      return { label: "Stage reached", value: `${at}, then superseded`, reached };
+  }
+  return { label: "Current stage", value: at, reached };
+}
 /** What the rollout does or needs next, in words. now in ms (tests). */
 export function nextAction(ro: ServiceRollout, now: number = Date.now()): string {
   const total = ro.strategy.stages?.length ?? 1;
@@ -108,4 +126,22 @@ export function nextAction(ro: ServiceRollout, now: number = Date.now()): string
   const at = Date.parse(ro.stage_complete_at) + (ro.strategy.bake_seconds ?? 0) * 1000;
   const left = Math.max(0, Math.ceil((at - now) / 1000));
   return `Stage ${stage} of ${total} complete; baking. Stage ${stage + 1} (${servers(nextCount)}) releases by itself ${left ? `in about ${left}s` : "now"}.`;
+}
+
+/**
+ * A caution for a plan whose first stage tests nothing with traffic. A
+ * held, draining or maintenance edge still receives the service and
+ * reports it "applied" (it accepted the settings), but serves no client,
+ * so a first stage made only of such servers bakes without a request.
+ * after: each server's state after the change, by node ID (the draft
+ * preview). "" when the first stage has a serving edge, when the plan has
+ * one stage, or when the states are unknown.
+ */
+export function firstStageNote(plan: Pick<RolloutPlan, "stages" | "nodes">, after: Record<string, string>): string {
+  if (plan.stages.length < 2) return "";
+  const first = plan.nodes.filter((n) => n.stage === 0);
+  if (!first.length || first.some((n) => !after[n.node_id] || after[n.node_id] === "serving")) return "";
+  const names = first.slice(0, 3).map((n) => n.name || n.node_id);
+  const who = `${names.join(", ")}${first.length > names.length ? ` and ${first.length - names.length} more` : ""}`;
+  return `Stage 1 releases only ${first.length === 1 ? "a server that serves" : "servers that serve"} no clients now (${who}: held, draining or otherwise out of delivery). It will show as applied because it accepts the settings, but no request tests them. Name a serving edge as the stage 1 canary to try the change on traffic first.`;
 }

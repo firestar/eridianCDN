@@ -129,6 +129,18 @@ export function isApiError(e: unknown): e is ApiError {
   return e instanceof ApiError;
 }
 
+/**
+ * Whether the field path of a server error belongs to a form field. The
+ * server reports an element of a list by index ("domains[0]",
+ * "targets.site_ids[2]") while a form edits the list in one control, so a
+ * trailing index matches its list. An index in the middle
+ * ("origin.endpoints[0].url") names a row's own field and matches exactly.
+ */
+export function fieldMatches(got: string | undefined, field: string): boolean {
+  if (!got || !field) return false;
+  return got === field || (got.startsWith(field) && /^(\[\d+\])+$/.test(got.slice(field.length)));
+}
+
 /** Sign-in needs a second factor (api/v1 Login detail mfa_required). */
 export function mfaRequired(e: unknown): boolean {
   return isApiError(e) && e.code === "unauthenticated" && e.details?.["mfa_required"] === "true";

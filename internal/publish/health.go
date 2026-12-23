@@ -8,9 +8,13 @@ import (
 )
 
 // Endpoint health (card 26). Every proxied request is a passive check:
-// connection errors, timeouts and 5xx answers count as failures, anything
-// else as success. unhealthy_threshold consecutive failures mark an
+// connection errors, timeouts, 5xx answers and bodies the origin breaks off
+// count as failures, an answer whose body arrived whole as success. Clients
+// that leave count as neither. unhealthy_threshold consecutive failures mark an
 // endpoint down; healthy_threshold consecutive successes bring it back.
+// Cut bodies are counted apart: only a whole body resets them, not a HEAD,
+// 304 or probe answer (see endpointHealth.cutting for how those bring back
+// an endpoint that cut bodies).
 // With an active check path, Proxy.Run probes every endpoint each
 // interval; without one, a down endpoint is retried by one request per
 // interval (half-open), so it recovers once its origin does.
@@ -25,10 +29,33 @@ type EndpointStatus struct {
 	CheckedAt time.Time `json:"checked_at,omitempty"`
 }
 
+// checkResult is what one request says about an endpoint.
+type checkResult int
+
+const (
+	checkFailed     checkResult = iota // no answer, timeout or 5xx
+	checkBodyFailed                    // answered, then broke off the body
+	checkOK                            // the whole body arrived
+	checkNoBody                        // a good answer without a body (HEAD, 304, empty)
+	checkProbeOK                       // a passed active probe
+)
+
+// maxRelapses bounds how far recovery is slowed (8 times).
+const maxRelapses = 3
+
 type endpointHealth struct {
-	down      bool
-	fails     int
-	oks       int
+	down bool
+	// fails and bodyFails count failures without an answer and cut bodies
+	// apart: a good answer without a body disproves only the former.
+	fails, bodyFails int
+	oks              int
+	// cutting: down because of cut bodies, or brought back since without
+	// a whole body to show for it. The next cut body then takes it down at
+	// once, and each such relapse doubles the good answers needed to come
+	// back (up to 1<<maxRelapses times), until a whole body arrives.
+	cutting  bool
+	relapses int
+
 	lastErr   string
 	checkedAt time.Time
 	retryAt   time.Time // half-open retry (passive only)
@@ -91,26 +118,51 @@ func (b *healthBook) order(svc *apiv1.NodeService, now time.Time) []apiv1.Origin
 }
 
 // record notes one check result for endpoint e of svc.
-func (b *healthBook) record(svc *apiv1.NodeService, e apiv1.OriginEndpoint, ok bool, errMsg string, now time.Time) {
+func (b *healthBook) record(svc *apiv1.NodeService, e apiv1.OriginEndpoint, res checkResult, errMsg string, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	unhealthy, healthy, interval := thresholds(svc.HealthCheck)
 	h := b.get(endpointKey(svc.ServiceID, e))
 	h.checkedAt = now
-	if ok {
-		h.fails, h.lastErr = 0, ""
-		h.oks++
-		if h.down && h.oks >= healthy {
-			h.down = false
+	active := svc.HealthCheck != nil && svc.HealthCheck.Path != ""
+	switch res {
+	case checkOK:
+		h.bodyFails, h.cutting, h.relapses = 0, false, 0
+	case checkNoBody, checkProbeOK:
+		if h.down && h.cutting && active && res == checkNoBody {
+			return // probes decide
+		}
+	case checkFailed:
+		h.fails++
+	case checkBodyFailed:
+		h.bodyFails++
+	}
+	if res == checkFailed || res == checkBodyFailed {
+		h.oks, h.lastErr = 0, errMsg
+		cut := h.bodyFails >= unhealthy || (h.cutting && h.bodyFails > 0)
+		if !h.down && (cut || h.fails >= unhealthy) {
+			h.down = true
+			h.retryAt = now.Add(interval)
+			if cut && h.cutting {
+				h.relapses = min(h.relapses+1, maxRelapses)
+			}
+			h.cutting = h.cutting || cut
 		}
 		return
 	}
-	h.oks = 0
-	h.fails++
-	h.lastErr = errMsg
-	if !h.down && h.fails >= unhealthy {
-		h.down = true
-		h.retryAt = now.Add(interval)
+	h.fails = 0
+	if h.bodyFails == 0 {
+		h.lastErr = ""
+	}
+	if !h.down {
+		return
+	}
+	h.oks++
+	if h.oks >= healthy<<h.relapses {
+		h.down, h.oks = false, 0
+		if h.cutting {
+			h.bodyFails, h.lastErr = 0, ""
+		}
 	}
 }
 
@@ -148,7 +200,7 @@ func (b *healthBook) status(svc *apiv1.NodeService) []EndpointStatus {
 	out := make([]EndpointStatus, 0, len(svc.Endpoints))
 	for _, e := range svc.Endpoints {
 		h := b.get(endpointKey(svc.ServiceID, e))
-		out = append(out, EndpointStatus{ServiceID: svc.ServiceID, Endpoint: e.Name, Healthy: !h.down, Failures: h.fails,
+		out = append(out, EndpointStatus{ServiceID: svc.ServiceID, Endpoint: e.Name, Healthy: !h.down, Failures: max(h.fails, h.bodyFails),
 			LastError: h.lastErr, CheckedAt: h.checkedAt})
 	}
 	return out

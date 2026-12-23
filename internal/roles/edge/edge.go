@@ -37,7 +37,7 @@ import (
 // these listeners.
 func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
-		LastContact: func() time.Time { return ctl.Status().LastContact }}
+		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace}
 	ctl.InFlight = e.InFlight
 	// Per-service usage counters go out in heartbeats (customer metering).
 	ctl.Usage = e.Usage
@@ -144,10 +144,15 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 			}
 			e.AltSvc = fmt.Sprintf(`h3=":%d"; ma=86400`, port)
 			h3mux := mux(httpapi.NewHealth(apiv1.RoleEdge), apiv1.ListenerHTTPS)
-			slot := &listenslot.Slot{Label: "edge.http3", Log: log, New: func(addr string, bound func(net.Addr), seen func()) func(ctx context.Context) error {
+			slot := &listenslot.Slot{Label: "edge.http3", Log: log, New: func(addr string, bound func(net.Addr), seen, closed func()) func(ctx context.Context) error {
 				h3 := &publish.H3{Addr: addr, TLS: et, Log: log, Bound: bound,
 					Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen(); h3mux.ServeHTTP(w, r) })}
-				return h3.Run
+				return func(ctx context.Context) error {
+					// The UDP socket also carries the open connections, so it
+					// closes only after their drain: do not make Remove wait.
+					defer context.AfterFunc(ctx, closed)()
+					return h3.Run(ctx)
+				}
 			}}
 			svcs = append(svcs, &listenslot.Service{Slot: slot, Key: apiv1.NodeKeyListenEdgeQUIC, File: cfg.Edge.QUICListen, UDP: true,
 				Before: func(context.Context) error { return load() }})

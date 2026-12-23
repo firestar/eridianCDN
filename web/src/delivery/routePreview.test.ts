@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  burstFor,
+  burstHint,
   candidateText,
   makeBurst,
   metricBar,
@@ -51,6 +53,15 @@ function run(strategy: RoutePreviewRun["strategy"], picks: (string | null)[]): R
 }
 
 describe("route preview bursts", () => {
+  it("gives a proxy zone custom paths and a neutral hint instead of a missing-files error", () => {
+    expect(burstFor(false, "hot")).toBe("hot");
+    expect(burstFor(false, "custom")).toBe("custom");
+    expect(burstFor(true, "hot")).toBe("custom");
+    expect(burstFor(true, "mixed")).toBe("custom");
+    expect(burstHint(true, "hot")).toContain("A proxy zone has no file list");
+    expect(burstHint(true, "hot")).not.toMatch(/no files yet|unavailable/);
+    expect(burstHint(false, "mixed")).toBe("Requests cycle through the zone's files in a shuffled order.");
+  });
   it("makes deterministic hot and mixed bursts within the limit", () => {
     const files = ["/a", "/b", "/c", "/d"];
     const hot = makeBurst("hot", files, 50, 7);

@@ -299,14 +299,35 @@ export function ttlText(seconds: number): string {
 }
 
 export type StatusTone = "good" | "warn" | "bad" | "muted";
+/**
+ * A target that was never meant to serve: a server without the edge role
+ * (the lookups of a targeted site, "not_edge") or one the placement
+ * excludes on purpose ("excluded"). No count or status includes them.
+ * Held, draining, offline and other blocked edges are meant to serve and
+ * do count.
+ */
+export function neverServes(state: string | undefined): boolean {
+  return state === "not_edge" || state === "excluded";
+}
+
+/** The targets that are meant to serve (see neverServes). */
+export function edgeTargets<T extends { state: string }>(targets: readonly T[]): T[] {
+  return targets.filter((t) => !neverServes(t.state));
+}
+
+/** "Ready edges" of a resolution: how many serve, out of the edge-role servers the placement selects. */
+export function readyEdges(res: { serving: number; targets: readonly { state: string }[] }): { serving: number; total: number } {
+  return { serving: res.serving, total: edgeTargets(res.targets).length };
+}
 
 /** Service state from where it is served (undefined: not resolved yet). */
-export function serviceStatus(res: { serving: number; targets: unknown[]; suspended?: string } | undefined): { text: string; tone: StatusTone } {
+export function serviceStatus(res: { serving: number; targets: readonly { state: string }[]; suspended?: string } | undefined): { text: string; tone: StatusTone } {
   if (!res) return { text: "Checking", tone: "muted" };
   if (res.suspended) return { text: "Suspended", tone: "bad" };
-  if (res.targets.length === 0) return { text: "No targets", tone: "warn" };
-  if (res.serving === 0) return { text: "Not serving", tone: "bad" };
-  if (res.serving < res.targets.length) return { text: "Partly serving", tone: "warn" };
+  const { serving, total } = readyEdges(res);
+  if (total === 0) return { text: "No targets", tone: "warn" };
+  if (serving === 0) return { text: "Not serving", tone: "bad" };
+  if (serving < total) return { text: "Partly serving", tone: "warn" };
   return { text: "Serving", tone: "good" };
 }
 
@@ -335,4 +356,21 @@ export function parseTestUrl<Z extends { id: string; hostname: string }>(text: s
 /** Services that publish a share (share origin), by name. Replication alone never appears here. */
 export function servicesOfShare<T extends Pick<ServiceRequest, "origin" | "name">>(list: T[], shareId: string): T[] {
   return list.filter((s) => s.origin.kind !== "proxy" && s.origin.share_id === shareId).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * A refusal that names another service by ID ("… is already bound by
+ * service svc_…", detail service_id), with the ID replaced by the service's
+ * name. Only a service in `visible` (the list this user may read) is named;
+ * any other ID stays as it is, so the name of another customer's service is
+ * never shown and never asked for.
+ */
+export function nameServiceInMessage(message: string, serviceId: string | undefined, visible: readonly { id: string; name: string }[]): string {
+  const s = serviceId ? visible.find((x) => x.id === serviceId) : undefined;
+  if (!s || !s.name || !message.includes(s.id)) return message;
+  return message.split(s.id).join(`“${s.name}”`);
+}
+/** A proxy service that caches nothing on its edges (the default for a new one): the review step says so plainly. */
+export function proxyCacheOff(req: Pick<ServiceRequest, "origin" | "cache">): boolean {
+  return req.origin.kind === "proxy" && !req.cache;
 }

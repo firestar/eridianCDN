@@ -31,6 +31,15 @@ const DefaultCacheMaxBytes = 10 << 30
 // when the requesting client goes away, for the clients waiting on it).
 const fillTimeout = 10 * time.Minute
 
+// defaultBodyIdle is the least time a fill waits for the next byte of a
+// body before it gives the endpoint up (longer with a longer endpoint
+// timeout_seconds).
+const defaultBodyIdle = 10 * time.Second
+
+// defaultRelayIdle is how long an uncached stream waits for the next byte
+// from the origin. Time spent waiting for a slow client does not count.
+const defaultRelayIdle = 10 * time.Minute
+
 // Proxy serves proxy-origin services for an Edge (card 26): it fetches
 // from the service's endpoints in health order, caches GET answers on
 // local disk per the service's cache policy, revalidates expired entries,
@@ -62,9 +71,14 @@ type Proxy struct {
 	health healthBook
 	creds  *credStore
 
+	minBodyIdle time.Duration // set by init unless a test did (defaultBodyIdle)
+	relayIdle   time.Duration // likewise (defaultRelayIdle)
+
 	fmu     sync.Mutex
 	flights map[string]*flight
 	bg      sync.WaitGroup
+	// uncached are objects recently found too large or not cacheable.
+	uncached uncachedBook
 
 	// answers by X-Cache state (card 35)
 	hits, misses, stale, revalidated, bypass atomic.Uint64
@@ -75,7 +89,10 @@ type Proxy struct {
 }
 
 type flight struct {
-	done   chan struct{}
+	done chan struct{}
+	// mark and path decide which purges the fill began before.
+	mark   uint64
+	path   string
 	stored bool
 	status string
 	err    error
@@ -99,6 +116,12 @@ func (p *Proxy) init() error {
 	p.once.Do(func() {
 		if p.MaxBytes <= 0 {
 			p.MaxBytes = DefaultCacheMaxBytes
+		}
+		if p.minBodyIdle <= 0 {
+			p.minBodyIdle = defaultBodyIdle
+		}
+		if p.relayIdle <= 0 {
+			p.relayIdle = defaultRelayIdle
 		}
 		p.cache, p.initErr = openCache(p.Dir, p.MaxBytes, p.now())
 		p.client.Store(newOriginClient(p.Allow))
@@ -170,8 +193,15 @@ func purged(svc *apiv1.NodeService, m *cacheMeta) bool {
 	if m.Mark < svc.PurgeFloor || m.Mark > svc.PurgeSeq {
 		return true
 	}
+	var forms []string
 	for i := range svc.Purges {
-		if svc.Purges[i].Seq > m.Mark && svc.Purges[i].Matches(m.Path) {
+		if svc.Purges[i].Seq <= m.Mark {
+			continue
+		}
+		if forms == nil {
+			forms = purgeForms(svc, m.Path)
+		}
+		if purgeMatches(&svc.Purges[i], forms) {
 			return true
 		}
 	}
@@ -322,6 +352,7 @@ func (p *Proxy) originRequest(ctx context.Context, ep apiv1.OriginEndpoint, meth
 	case apiv1.EndpointObject:
 		// Never a bucket-level request (listing) and never a query
 		// (subresources such as ?acl stay unreachable).
+		objPath = unmarked(objPath)
 		if objPath == "" || strings.HasSuffix(objPath, "/") {
 			return nil, errNoObject
 		}
@@ -374,7 +405,10 @@ func (b *cancelBody) Close() error {
 	return err
 }
 
-var errTimeout = errors.New("origin timed out")
+var (
+	errTimeout = errors.New("origin timed out")
+	errStalled = fmt.Errorf("%w: no data", errTimeout)
+)
 
 // try sends one request to ep; timeout covers connect to response headers.
 func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.Duration, method, objPath, query string, hdr http.Header) (*http.Response, error) {
@@ -408,41 +442,112 @@ type originError struct{ last error }
 func (e *originError) Error() string { return "no origin endpoint answered: " + e.last.Error() }
 func (e *originError) Unwrap() error { return e.last }
 
-// fetch tries svc's endpoints in health order. Connection errors,
-// timeouts and 5xx answers fail over to the next endpoint.
-func (p *Proxy) fetch(ctx context.Context, svc *apiv1.NodeService, method, objPath, query string, hdr http.Header) (*http.Response, apiv1.OriginEndpoint, error) {
+// fetch tries eps (svc's endpoints in health order) in turn. Connection
+// errors, timeouts and 5xx answers fail over to the next one. It returns
+// the answer and the endpoints from the answering one on; reading the body
+// to its end, or failing to, settles that endpoint's health (originBody).
+func (p *Proxy) fetch(ctx context.Context, svc *apiv1.NodeService, eps []apiv1.OriginEndpoint, method, objPath, query string, hdr http.Header) (*http.Response, []apiv1.OriginEndpoint, error) {
 	var last error = errors.New("no endpoints")
-	var lastEp apiv1.OriginEndpoint
-	for _, ep := range p.health.order(svc, p.now()) {
-		lastEp = ep
+	for i, ep := range eps {
 		resp, err := p.try(ctx, ep, time.Duration(ep.TimeoutSeconds)*time.Second, method, objPath, query, hdr)
 		if errors.Is(err, errNoObject) {
-			return nil, ep, err
+			return nil, nil, err
 		}
 		if err == nil && resp.StatusCode < 500 {
-			p.health.record(svc, ep, true, "", p.now())
-			return resp, ep, nil
+			if method == http.MethodHead || resp.StatusCode == http.StatusNotModified || resp.ContentLength == 0 {
+				p.health.record(svc, ep, checkNoBody, "", p.now())
+			} else {
+				cancel := resp.Body.(*cancelBody).cancel
+				resp.Body = &originBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, idle: p.relayIdle, settle: func(err error) { p.bodyDone(svc, ep, err) }}
+			}
+			return resp, eps[i:], nil
 		}
 		if ctx.Err() != nil {
 			if resp != nil {
 				resp.Body.Close()
 			}
-			return nil, ep, ctx.Err()
+			return nil, nil, ctx.Err()
 		}
 		if err == nil {
 			err = fmt.Errorf("status %d", resp.StatusCode)
 			resp.Body.Close()
 		}
-		p.health.record(svc, ep, false, err.Error(), p.now())
+		p.health.record(svc, ep, checkFailed, err.Error(), p.now())
 		p.log().Warn("origin endpoint failed", "service", svc.ServiceID, "endpoint", ep.Name, "err", err)
 		last = err
 	}
-	return nil, lastEp, &originError{last: last}
+	return nil, nil, &originError{last: last}
+}
+
+// bodyDone records how the body of an answer of ep ended.
+func (p *Proxy) bodyDone(svc *apiv1.NodeService, ep apiv1.OriginEndpoint, err error) {
+	if err == nil {
+		p.health.record(svc, ep, checkOK, "", p.now())
+		return
+	}
+	p.health.record(svc, ep, checkBodyFailed, "body: "+err.Error(), p.now())
+	p.log().Warn("origin endpoint broke off a body", "service", svc.ServiceID, "endpoint", ep.Name, "err", err)
+}
+
+// originBody reports once how reading an answer ended: nil at the end of
+// the body, the error when the origin broke off. It reports nothing when
+// the request itself was given up (ctx, the client left) or the body is
+// closed before its end.
+type originBody struct {
+	io.ReadCloser
+	ctx     context.Context
+	settle  func(error)
+	settled bool
+	// idle gives the origin up when one read waits that long for a byte
+	// (errStalled).
+	idle    time.Duration
+	cancel  context.CancelFunc
+	stalled atomic.Bool
+}
+
+func (b *originBody) Read(buf []byte) (int, error) {
+	defer time.AfterFunc(b.idle, func() { b.stalled.Store(true); b.cancel() }).Stop()
+	n, err := b.ReadCloser.Read(buf)
+	if err == nil || b.settled {
+		return n, err
+	}
+	if err != io.EOF && b.stalled.Load() {
+		err = errStalled
+	}
+	b.settled = true
+	if err == io.EOF {
+		b.settle(nil)
+	} else if b.ctx.Err() == nil {
+		b.settle(err)
+	}
+	return n, err
+}
+
+// drainMax bounds what is read of a body nobody wants: its end settles the
+// endpoint's health and lets the connection be reused.
+const drainMax = 64 << 10
+
+func drain(body io.ReadCloser) error {
+	_, err := io.Copy(io.Discard, io.LimitReader(body, drainMax))
+	body.Close()
+	return err
 }
 
 // ---- serving ----
 
 func secs(n int) time.Duration { return time.Duration(n) * time.Second }
+
+// originContext bounds origin requests made for r. HTTP/1.1 servers end
+// r.Context() when the client closes its sending side, which a client may
+// do and keep reading, so there it says nothing: a client that is gone
+// shows when writing to it fails. An HTTP/2 or HTTP/3 request's context
+// ends only when its stream was reset or the connection lost.
+func originContext(r *http.Request) context.Context {
+	if r.ProtoMajor < 2 {
+		return context.WithoutCancel(r.Context())
+	}
+	return r.Context()
+}
 
 // serve answers r for proxy service svc; rel is the request path below the
 // service prefix.
@@ -456,12 +561,16 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		notFound(w)
 		return
 	}
+	if slices.ContainsFunc(svc.Endpoints, func(e apiv1.OriginEndpoint) bool { return e.Kind == apiv1.EndpointUpstream }) {
+		rel = objectPath(r.URL, rel) // object keys have no encoded slash
+	}
+	reqPath := svc.PathPrefix + rel
 	objPath := rel
 	if (rel == "" || strings.HasSuffix(rel, "/")) && svc.IndexDocument != "" {
 		objPath = rel + svc.IndexDocument
 	}
 	if svc.Cache == nil {
-		p.passthrough(w, r, &svc, objPath, r.URL.RawQuery)
+		p.passthrough(w, r, &svc, objPath, r.URL.RawQuery, "")
 		return
 	}
 	q := keyQuery(svc.Cache, r.URL.RawQuery)
@@ -480,36 +589,49 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 	}
 	if have {
 		if now.Before(m.FreshTill) {
-			if p.serveCached(w, r, key, "HIT") {
+			if p.serveCached(w, r, &svc, key, "HIT") {
 				return
 			}
 			have = false
 		} else if swr := secs(svc.Cache.StaleWhileRevalidateSeconds); swr > 0 && now.Before(m.FreshTill.Add(swr)) {
-			p.revalidateAsync(svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
-			if p.serveCached(w, r, key, "STALE") {
+			p.revalidateAsync(svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
+			if p.serveCached(w, r, &svc, key, "STALE") {
 				return
 			}
 			have = false
 		}
 	}
-	if r.Method == http.MethodHead && !have {
-		p.passthrough(w, r, &svc, objPath, q)
+	if !have && (r.Method == http.MethodHead || p.skipFill(&svc, key, r)) {
+		p.passthrough(w, r, &svc, objPath, q, key)
 		return
 	}
-	res := p.fill(r.Context(), &svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
+	res := p.fill(originContext(r), &svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
 	switch {
 	case res.stored:
-		if !p.serveCached(w, r, key, res.status) {
-			p.passthrough(w, r, &svc, objPath, q)
+		if !p.serveCached(w, r, &svc, key, res.status) {
+			p.passthrough(w, r, &svc, objPath, q, key)
 		}
 	case res.resp != nil:
+		if whole := res.resp.StatusCode == http.StatusOK; whole && notModified(r, res.resp.Header) {
+			res.resp.Body.Close()
+			res.resp.StatusCode, res.resp.Body = http.StatusNotModified, http.NoBody
+			for _, k := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
+				res.resp.Header.Del(k)
+			}
+		} else if whole && r.Method == http.MethodGet && r.Header.Get("Range") != "" {
+			// The whole object was asked for to cache it, which is not
+			// possible: let the origin answer the range (and If-Range).
+			res.resp.Body.Close()
+			p.passthrough(w, r, &svc, objPath, q, key)
+			return
+		}
 		p.relay(w, r, res.resp, res.ep)
 	case res.follow:
-		p.passthrough(w, r, &svc, objPath, q)
+		p.passthrough(w, r, &svc, objPath, q, key)
 	case errors.Is(res.err, errNoObject):
 		notFound(w)
 	default:
-		if have && p.now().Before(m.FreshTill.Add(secs(svc.Cache.StaleIfErrorSeconds))) && p.serveCached(w, r, key, "STALE") {
+		if have && p.now().Before(m.FreshTill.Add(secs(svc.Cache.StaleIfErrorSeconds))) && p.serveCached(w, r, &svc, key, "STALE") {
 			return
 		}
 		p.originFailed(w, res.err)
@@ -531,13 +653,17 @@ func (p *Proxy) originFailed(w http.ResponseWriter, err error) {
 }
 
 // serveCached serves entry key (ranges and conditional requests via
-// http.ServeContent); false when the entry vanished meanwhile.
-func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, key, status string) bool {
+// http.ServeContent); false when the entry vanished meanwhile or a fill
+// that began before a purge svc knows of replaced it.
+func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, key, status string) bool {
 	f, m, err := p.cache.open(key)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	if m.Mark <= svc.PurgeSeq && purged(svc, &m) {
+		return false
+	}
 	h := w.Header()
 	for k, vs := range pick(m.Header, storedHeaders) {
 		h[k] = vs
@@ -570,13 +696,16 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, key, status 
 
 // relay copies an uncached origin answer to the client. Object-storage
 // errors are not relayed verbatim: missing or forbidden keys are 404,
-// other non-success answers 502.
+// other non-success answers 502. When the origin breaks off mid-body, the
+// client's response is aborted (connection closed or stream reset) so it
+// never looks complete.
 func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Response, ep apiv1.OriginEndpoint) {
 	defer resp.Body.Close()
 	if ep.Kind == apiv1.EndpointObject {
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
 		case http.StatusNotFound, http.StatusForbidden:
+			drain(resp.Body)
 			notFound(w)
 			return
 		default:
@@ -597,28 +726,55 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Respons
 	p.bypass.Add(1)
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.StatusCode)
-	if r.Method != http.MethodHead {
-		io.Copy(w, resp.Body)
+	if r.Method == http.MethodHead {
+		return
+	}
+	body := &readErrors{Reader: resp.Body}
+	io.Copy(w, body)
+	if body.err != nil {
+		if originContext(r).Err() == nil {
+			p.log().Warn("origin broke off an uncached answer", "endpoint", ep.Name, "err", body.err)
+		}
+		panic(http.ErrAbortHandler) // deferred accounting runs; servers do not log it
 	}
 }
 
+// readErrors remembers a read error other than io.EOF, which tells an
+// origin that broke off from a client (or disk) that stopped taking data.
+type readErrors struct {
+	io.Reader
+	err error
+}
+
+func (e *readErrors) Read(b []byte) (int, error) {
+	n, err := e.Reader.Read(b)
+	if err != nil && err != io.EOF {
+		e.err = err
+	}
+	return n, err
+}
+
 // passthrough fetches and relays without the cache (range and conditional
-// headers forwarded).
-func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query string) {
-	method := r.Method
-	resp, ep, err := p.fetch(r.Context(), svc, method, objPath, query, outHeaders(r, svc, true))
+// headers forwarded). key is the cache key the request would have, ""
+// without a cache policy.
+func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query, key string) {
+	method, ctx := r.Method, originContext(r)
+	resp, eps, err := p.fetch(ctx, svc, p.health.order(svc, p.now()), method, objPath, query, outHeaders(r, svc, true))
 	if err != nil {
 		if errors.Is(err, errNoObject) {
 			notFound(w)
 			return
 		}
-		if r.Context().Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		p.originFailed(w, err)
 		return
 	}
-	p.relay(w, r, resp, ep)
+	if key != "" {
+		p.noteSize(svc, key, svc.PathPrefix+objPath, r, resp)
+	}
+	p.relay(w, r, resp, eps[0])
 }
 
 type fillResult struct {
@@ -631,10 +787,12 @@ type fillResult struct {
 }
 
 // fill fetches key into the cache, once per key at a time: concurrent
-// requests for the same key wait for the first.
+// requests for the same key wait for the first. A request that knows of a
+// purge covering the fill in progress starts a new one, which later
+// requests join; the old fill ends for the clients already waiting.
 func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
 	p.fmu.Lock()
-	if f, ok := p.flights[key]; ok {
+	if f, ok := p.flights[key]; ok && !purged(svc, &cacheMeta{Mark: f.mark, Path: f.path}) {
 		p.fmu.Unlock()
 		select {
 		case <-f.done:
@@ -652,21 +810,29 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 		}
 		return fillResult{follow: true}
 	}
-	f := &flight{done: make(chan struct{})}
+	f := &flight{done: make(chan struct{}), mark: svc.PurgeSeq, path: reqPath}
 	p.flights[key] = f
 	p.fmu.Unlock()
 	defer func() {
 		p.fmu.Lock()
-		delete(p.flights, key)
+		if p.flights[key] == f {
+			delete(p.flights, key)
+		}
 		p.fmu.Unlock()
 		close(f.done)
 	}()
-	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fillTimeout)
+	fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	timeout := time.AfterFunc(fillTimeout, cancel)
 	res := p.fetchAndStore(fctx, svc, key, reqPath, objPath, q, hdr, shared)
 	if res.resp != nil {
-		// The caller relays and closes the body; the timeout ends with it.
+		// The caller relays and closes the body. It is this client's stream
+		// now: it ends with the client (ctx, or a write that fails), not
+		// with the fill timeout.
+		timeout.Stop()
+		context.AfterFunc(ctx, cancel)
 		res.resp.Body = &cancelBody{ReadCloser: res.resp.Body, cancel: cancel}
 	} else {
+		timeout.Stop()
 		cancel()
 	}
 	f.stored, f.err, f.status = res.stored, res.err, res.status
@@ -711,11 +877,32 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 			hdr.Set("If-Modified-Since", lm)
 		}
 	}
-	resp, ep, err := p.fetch(ctx, svc, http.MethodGet, objPath, q, hdr)
+	return p.download(ctx, originFill{svc: svc, key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: hdr, keyHdr: keyHdr, shared: shared,
+		mark: mark, m: m, have: have, sc: sc}, p.health.order(svc, now))
+}
+
+// originFill is one fill's origin request and what is known before it.
+type originFill struct {
+	svc                      *apiv1.NodeService
+	key, reqPath, objPath, q string
+	hdr, keyHdr              http.Header
+	shared                   bool
+	mark                     uint64
+	m                        cacheMeta // the expired entry, when have
+	have                     bool
+	sc                       *shareCopy // the expired share copy, or nil
+}
+
+// download asks eps for f and stores the answer. The body is complete
+// before a client gets any of it, so when an endpoint breaks off the next
+// one is asked.
+func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEndpoint) fillResult {
+	svc, key, m, have, sc, mark := f.svc, f.key, f.m, f.have, f.sc, f.mark
+	resp, eps, err := p.fetch(ctx, svc, eps, http.MethodGet, f.objPath, f.q, f.hdr)
 	if err != nil {
-		return fillResult{err: err, ep: ep}
+		return fillResult{err: err}
 	}
-	now = p.now()
+	ep, now := eps[0], p.now()
 	if have && resp.StatusCode == http.StatusNotModified {
 		resp.Body.Close()
 		merged := m.Header.Clone()
@@ -727,11 +914,11 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		}
 		ttl, ok := freshness(svc.Cache, merged, now)
 		if !ok {
-			p.cache.remove(key)
+			p.notCacheable(&f, now)
 			return fillResult{follow: true}
 		}
 		merged.Del("Date")
-		if !p.cache.update(key, func(cm *cacheMeta) {
+		if !p.cache.update(key, m.Body, func(cm *cacheMeta) {
 			cm.Header, cm.StoredAt, cm.FreshTill, cm.Mark = merged, now, now.Add(ttl), mark
 			cm.Synced = false // the origin vouched for it now
 			cm.FromShare = false
@@ -752,6 +939,7 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		}
 		ttl, ok := freshness(svc.Cache, merged, now)
 		if !ok {
+			p.notCacheable(&f, now)
 			return fillResult{follow: true}
 		}
 		merged.Del("Date")
@@ -769,9 +957,18 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		}
 		return fillResult{resp: resp, ep: ep}
 	}
-	limit := min(svc.Cache.MaxObjectBytes, p.cache.limit()/2)
+	limit := p.objectLimit(svc)
 	ttl, ok := freshness(svc.Cache, resp.Header, now)
-	if !ok || resp.ContentLength > limit {
+	tooLarge := func() {
+		p.cache.remove(key) // an older, smaller version
+		p.uncached.add(key, uncachedMark{large: true, limit: limit, mark: mark, path: f.reqPath}, now)
+	}
+	if resp.ContentLength > limit {
+		tooLarge()
+		return fillResult{resp: resp, ep: ep}
+	}
+	if !ok {
+		p.notCacheable(&f, now)
 		return fillResult{resp: resp, ep: ep}
 	}
 	cw, err := p.cache.begin()
@@ -787,17 +984,30 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		sum = sha256.New()
 		dst = io.MultiWriter(cw, sum)
 	}
-	n, err := io.Copy(dst, io.LimitReader(resp.Body, limit+1))
-	if err == nil && resp.ContentLength >= 0 && n != resp.ContentLength {
-		err = io.ErrUnexpectedEOF
+	src := &readErrors{Reader: resp.Body}
+	ob, _ := resp.Body.(*originBody)
+	if ob != nil {
+		ob.idle = max(secs(ep.TimeoutSeconds), p.minBodyIdle)
 	}
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
 	if err != nil {
 		cw.abort()
 		resp.Body.Close()
-		p.health.record(svc, ep, false, "body: "+err.Error(), p.now())
-		return fillResult{err: &originError{last: err}, ep: ep}
+		if src.err == nil {
+			// Not the origin's fault: serve without the cache.
+			p.log().Warn("cannot write cache", "err", err)
+			return fillResult{follow: true}
+		}
+		if ctx.Err() != nil {
+			p.bodyDone(svc, ep, fmt.Errorf("not complete after %s", fillTimeout))
+		} else if len(eps) > 1 {
+			return p.download(ctx, f, eps[1:])
+		}
+		return fillResult{err: &originError{last: err}}
 	}
 	if n > limit {
+		tooLarge()
+		ob.idle = p.relayIdle // streamed to one client from here on
 		// Too large after all (no Content-Length): send what was read and
 		// the rest, uncached.
 		part, err := cw.spill()
@@ -813,14 +1023,14 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 		return fillResult{resp: resp, ep: ep}
 	}
 	resp.Body.Close()
-	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: reqPath, Header: pick(resp.Header, storedHeaders),
+	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: pick(resp.Header, storedHeaders),
 		StoredAt: now, FreshTill: now.Add(ttl), Mark: mark}
 	if err := cw.commit(meta); err != nil {
 		p.log().Warn("cannot commit cache entry", "err", err)
 		return fillResult{follow: true}
 	}
 	meta.Size = n
-	info := fillInfo{objPath: objPath, query: q, keyHeaders: keyHdr, shared: shared, header: resp.Header}
+	info := fillInfo{objPath: f.objPath, query: f.q, keyHeaders: f.keyHdr, shared: f.shared, header: resp.Header}
 	if sum != nil {
 		// Cache sync (v42): offer the fresh fill to the service's peers.
 		si := info
@@ -855,10 +1065,11 @@ func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q 
 	p.bg.Add(1)
 	go func() {
 		defer p.bg.Done()
-		res := p.fill(context.Background(), &svc, key, reqPath, objPath, q, hdr, shared)
+		ctx, cancel := context.WithTimeout(context.Background(), fillTimeout)
+		defer cancel()
+		res := p.fill(ctx, &svc, key, reqPath, objPath, q, hdr, shared)
 		if res.resp != nil {
-			io.Copy(io.Discard, io.LimitReader(res.resp.Body, 64<<10))
-			res.resp.Body.Close()
+			drain(res.resp.Body)
 		}
 	}()
 }
@@ -957,18 +1168,26 @@ func (p *Proxy) probe(ctx context.Context, svc *apiv1.NodeService, e apiv1.Origi
 		}
 		return
 	}
-	ok := err == nil && resp.StatusCode < 400
-	msg := ""
+	res, msg := checkProbeOK, ""
 	if err != nil {
-		msg = err.Error()
-	} else {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-		resp.Body.Close()
-		if !ok {
-			msg = fmt.Sprintf("health check status %d", resp.StatusCode)
+		res, msg = checkFailed, err.Error()
+	} else if err := p.drainProbe(resp, secs(svc.HealthCheck.TimeoutSeconds)); resp.StatusCode >= 400 {
+		res, msg = checkFailed, fmt.Sprintf("health check status %d", resp.StatusCode)
+	} else if err != nil {
+		if ctx.Err() != nil {
+			return
 		}
+		res, msg = checkFailed, "health check body: "+err.Error()
 	}
-	p.health.record(svc, e, ok, msg, p.now())
+	p.health.record(svc, e, res, msg, p.now())
+}
+
+// drainProbe reads a probe's body, for at most timeout.
+func (p *Proxy) drainProbe(resp *http.Response, timeout time.Duration) error {
+	if b, ok := resp.Body.(*cancelBody); ok {
+		defer time.AfterFunc(timeout, b.cancel).Stop()
+	}
+	return drain(resp.Body)
 }
 
 // Status reports endpoint health for the proxy services in snap.
