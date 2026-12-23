@@ -634,7 +634,7 @@ func (c *CacheSync) fetch(ctx context.Context, j syncJob) error {
 		cw.abort()
 		return nil // a local fill won meanwhile
 	}
-	meta := cacheMeta{Key: ann.Key, ServiceID: ann.ServiceID, Path: ann.Path, Header: pick(ann.Header, storedHeaders),
+	meta := cacheMeta{Key: ann.Key, ServiceID: ann.ServiceID, Path: ann.Path, Header: keptHeaders(ann.Header),
 		StoredAt: ann.StoredAt, FreshTill: ann.ExpiresAt, Mark: ann.PurgeMark, Synced: true}
 	if meta.StoredAt.After(now) {
 		meta.StoredAt = now

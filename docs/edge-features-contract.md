@@ -608,7 +608,8 @@ origin's. Without it nothing changes (the origin's allow-origin passes).
 
 **Zones and origin lists do not work together.** A lookup answers with a
 redirect to another host. After such a cross-origin redirect browsers send
-`Origin: null`, which no list can match. So:
+`Origin: null`, which no list can match (checked with Chrome 151, for the
+preflight, too). Only a page on the zone's own host keeps its origin. So:
 
 - `NodeRoute.cors` makes the lookup answer preflights and add CORS headers to
   its redirects; without that the browser stops at the redirect.
