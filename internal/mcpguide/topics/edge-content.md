@@ -4,8 +4,8 @@ title: "Change answers at the edge: compression, headers, CORS, path rules"
 category: feature
 summary: Compress answers, set security and custom headers, allow scripts of other sites, keep not-found answers for a short time, and redirect or cache by path.
 keywords: compression, gzip, brotli, headers, security headers, csp, hsts, cors, access-control-allow-origin, preflight, negative cache, 404 cache, path rules, redirect, rewrite, bypass cache, ttl, cache-control
-related: publishing, proxy-origins, edge-access, troubleshoot-delivery, global-zones
-sources: docs/edge-features-contract.md, api/v1/edge_features.go, internal/publish/compress.go, internal/publish/headers.go, internal/publish/cors.go, internal/publish/negcache.go, internal/publish/rules.go, internal/mcpdelivery/edge_features.go
+related: publishing, proxy-origins, edge-access, troubleshoot-delivery, global-zones, edge.cache_max_bytes
+sources: docs/edge-features-contract.md, api/v1/edge_features.go, internal/publish/compress.go, internal/publish/variants.go, internal/publish/headers.go, internal/publish/cors.go, internal/publish/negcache.go, internal/publish/rules.go, internal/mcpdelivery/edge_features.go
 ---
 All settings are optional fields of `eridian_delivery_draft_save`. Only the fields
 you give change; `clear` removes a setting. Servers that are not upgraded serve the
@@ -17,9 +17,21 @@ for a URL, also for a draft (`draft_id`). `eridian_zone_test` makes a real reque
 ## Compression
 
 `compression.mode`: `gzip_br`, `gzip` or `off`. Edges compress text-like files (HTML,
-CSS, JavaScript, JSON, SVG) from a share or the cache in the background, so the first
-answers are still uncompressed. Archives and other compressed files are sent
-unchanged.
+CSS, JavaScript, JSON, SVG; 1 KiB to 8 MiB) from a share or the cache.
+
+- The first request of an object gets it plain; the edge compresses it in the
+  background for later requests. To test, ask twice, a few seconds apart.
+- Range requests always get the plain file.
+- Archives and compressed files (`.gz`, `.tgz`, `application/gzip` and similar) are
+  never changed.
+- A body that the origin already compressed is decoded only for clients whose
+  `Accept-Encoding` names other codings. With compression on, also for clients that
+  name none, such as curl. Everyone else gets it as the origin sent it.
+- The compressed copies need disk space on top of the cache limit: at most 10% of
+  `edge.cache_max_bytes`, but 64 MiB per edge if that is more.
+- **Do not compress at the origin** pages that mix secrets with text from the
+  request (such as a search term). An attacker could guess the secret from the size
+  of the answers.
 
 ## Headers
 

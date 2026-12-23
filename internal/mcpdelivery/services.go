@@ -94,7 +94,7 @@ type DraftSaveIn struct {
 	Cache       *CacheEdit       `json:"cache,omitempty" jsonschema:"proxy origin: edge cache policy; only the fields given change (a new policy starts from the defaults)"`
 	TLS         *TLSEdit         `json:"tls,omitempty" jsonschema:"HTTPS options; only the fields given change"`
 	// Edge features (contract v47), see edge_features.go.
-	Compression      *CompressionEdit `json:"compression,omitempty" jsonschema:"compressed variants of cached text-like objects"`
+	Compression      *CompressionEdit `json:"compression,omitempty" jsonschema:"send text-like files compressed; the first request of a file and ranges stay plain"`
 	Headers          *HeadersEdit     `json:"headers,omitempty" jsonschema:"response headers; only the fields given change"`
 	CORS             *CORSEdit        `json:"cors,omitempty" jsonschema:"which sites' scripts may read answers; not access control"`
 	SignedURLs       *SignedURLsEdit  `json:"signed_urls,omitempty" jsonschema:"protection: serve only requests with a valid signature, for the whole service"`
