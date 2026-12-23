@@ -31,7 +31,8 @@ export function ProtectedBadge({ s }: { s: DeliveryService }) {
 type Tool = "" | "check" | "link" | "log";
 
 export function EdgeCard({ s, session, zones }: { s: DeliveryService; session: Session; zones: readonly { service_id: string; hostname: string }[] }) {
-  const [tool, setTool] = useState<Tool>("");
+  // An alert about dropped log lines links here with tool=log: the access log opens at once (for those who may read it).
+  const [tool, setTool] = useState<Tool>(() => (new URLSearchParams(globalThis.location?.search ?? "").get("tool") === "log" && can(session, "service_log.read") ? "log" : ""));
   const e = useMemo(() => fromEdge(s, s.cache?.negative), [s]);
   const proxy = s.origin.kind === "proxy";
   const edit = !!can(session, "service.edit");

@@ -7,7 +7,7 @@
 
 import { useEffect, useState, type FormEvent, type MouseEvent, type Ref } from "react";
 import { can } from "../access";
-import type { ApiError } from "../api/client";
+import { api, type ApiError } from "../api/client";
 import type { Session } from "../api/types";
 import { Combobox } from "../components/Combobox";
 import { Empty, ErrorState, Loading } from "../components/States";
@@ -48,6 +48,7 @@ import {
   zoneDnsAlertHref,
 } from "./model";
 import { Clip, Link, MoreButton, Notice, SubjectLink, Tabs, usePaged } from "./ui";
+import { serviceLogHref } from "./model";
 
 const tabs = [
   { id: "inbox", title: "Notifications" },
@@ -279,6 +280,7 @@ function AlertsView({ session, names, search }: { session: Session; names: NodeN
                 <option value="">Any source</option>
                 <option value="heartbeat">Heartbeat overdue (built-in)</option>
                 <option value="zone_dns">Zone DNS records (built-in)</option>
+                <option value="access_log">Access logs (built-in)</option>
                 <option value="rule">Automation rule</option>
               </select>
             )}
@@ -458,6 +460,11 @@ function AlertDetail({
                   <Link to={`${AUTOMATION}?rule=${encodeURIComponent(a.rule_id)}#rules`}>{ruleName(a.rule_id)}</Link>
                 ) : a.source === "zone_dns" ? (
                   "Built-in zone DNS records alert"
+                ) : a.source === "access_log" ? (
+                  <>
+                    Built-in access log alert: this server could not write every line (full queue, write error or full disk).
+                    {nodeId ? <AccessLogLinks nodeId={nodeId} /> : null}
+                  </>
                 ) : (
                   "Built-in heartbeat alert"
                 )}
@@ -799,5 +806,28 @@ function PreferencesCard({ session }: { session: Session }) {
         </div>
       </form>
     </Card>
+  );
+}
+
+/** The access logs an access_log alert is about: the alert names the server, so each of its services is offered. */
+function AccessLogLinks({ nodeId }: { nodeId: string }) {
+  const [list, setList] = useState<{ service_id: string; service_name: string }[] | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    api.nodeServices(nodeId, ctl.signal).then(
+      (l) => !ctl.signal.aborted && setList(l),
+      () => !ctl.signal.aborted && setList([]),
+    );
+    return () => ctl.abort();
+  }, [nodeId]);
+  if (!list?.length) return null;
+  return (
+    <ul className="eg-files" aria-label="Access logs of the services on this server">
+      {list.slice(0, 20).map((s) => (
+        <li key={s.service_id}>
+          <Link to={serviceLogHref(s.service_id)}>Access log of {s.service_name}</Link>
+        </li>
+      ))}
+    </ul>
   );
 }

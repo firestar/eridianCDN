@@ -80,6 +80,10 @@ function errAt(e: ApiError | null, ...fields: string[]): string | undefined {
   return fields.some((f) => fieldMatches(got, f)) ? e.message : undefined;
 }
 /** The error when it is at or anywhere below one of the paths. */
+/** A preview error of the saved draft for exactly this field (e.g. a redirect loop): shown on the field, like a refusal. */
+function probAt(problems: readonly ValidationProblem[] | undefined, field: string): string | undefined {
+  return (problems ?? []).find((p) => p.severity === "error" && p.field?.replace(/^spec\./, "") === field)?.message;
+}
 function errBelow(e: ApiError | null, ...paths: string[]): string | undefined {
   return e && fieldAt(e.field, ...paths) ? e.message : undefined;
 }
@@ -657,7 +661,7 @@ function Rules({ e, set, error, problems, prefix, proxy, cacheOn }: PartProps & 
                 </Field>
                 {r.action === "redirect" ? (
                   <>
-                    <Field label="Send visitors to" hint="A path such as /docs/v2/, or a full https:// address." error={errAt(error, `${pre}.redirect.to`)}>
+                    <Field label="Send visitors to" hint="A path such as /docs/v2/, or a full https:// address." error={errAt(error, `${pre}.redirect.to`) ?? probAt(problems, `${pre}.redirect.to`)}>
                       {(p) => <input {...p} value={r.to} spellCheck={false} onChange={(ev) => patch(r.key, { to: ev.target.value })} />}
                     </Field>
                     <Field label="Kind of redirect" hint="Browsers keep a redirect for 5 minutes, so a wrong one can be corrected." error={errAt(error, `${pre}.redirect.status`)}>
@@ -690,7 +694,7 @@ function Rules({ e, set, error, problems, prefix, proxy, cacheOn }: PartProps & 
                 ) : null}
               </div>
               {hasHeaders ? <HeaderRows rows={r.headers} onChange={(headers) => patch(r.key, { headers })} error={error} errorPath={`${pre}.headers`} label={`Headers of ${n}`} /> : null}
-              <Notes problems={problems} at={[pre]} />
+              <Notes problems={(problems ?? []).filter((x) => !(x.severity === "error" && x.field?.replace(/^spec\./, "") === `${pre}.redirect.to`))} at={[pre]} />
             </li>
           );
         })}

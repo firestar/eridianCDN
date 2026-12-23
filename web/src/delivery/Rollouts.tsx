@@ -3,7 +3,7 @@
 // it in stages with per-node apply acknowledgments, pause, advance or roll
 // back, and reconcile drift.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { can } from "../access";
 import type { ApiError } from "../api/client";
 import type { Session } from "../api/types";
@@ -153,6 +153,8 @@ function DraftPanel({
 }) {
   const edges = useEdges();
   const [d, setD] = useState(draft);
+  // The spec as it was loaded into the form: fields in it that this controller does not know pass through on every save (delivery.updateDraft).
+  const loaded = useRef(draft.spec);
   const [pv, setPv] = useState<ServicePreview | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -217,7 +219,7 @@ function DraftPanel({
           busyLabel="Saving…"
           problems={pv?.problems ?? []}
           onSubmit={async (f) => {
-            const nd = await delivery.updateDraft(d, toRequest(f));
+            const nd = await delivery.updateDraft(d, toRequest(f), loaded.current);
             setD(nd);
             onChanged(nd);
           }}

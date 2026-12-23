@@ -403,14 +403,44 @@ class Walk:
         check(f"{w}: Check a request passes the signed link and stops a blocked address", "would answer 200" in ok and "would answer 403" in no and "Stopped here" in no, f"allowed: {ok[:260]} || blocked: {no[:260]}")
         p.keyboard.press("Escape")
 
-        # Country rule and logs through a draft: the preview waits for the country database.
+        # The draft comes back with a field this controller does not know, as one written by a newer controller
+        # would (the list answer is changed on its way to the browser; the saves below are the real server's).
+        def newer(route):
+            r = route.fetch()
+            try:
+                body = r.json()
+                for x in body.get("items", []):
+                    x["spec"]["zz_from_newer"] = {"on": True}
+                route.fulfill(response=r, json=body)
+            except Exception:
+                route.fulfill(response=r)
+
+        puts = []
+        on_put = lambda r: puts.append((r.status, "strict=1" in r.url)) if r.request.method == "PUT" and "/api/v1/drafts/" in r.url else None
+        p.on("response", on_put)
+        p.route(re.compile(r"/api/v1/drafts\?"), newer)
         p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
         p.wait_for_timeout(1500)
+        p.unroute(re.compile(r"/api/v1/drafts\?"))
         m = p.locator("main")
-        sec(m, "Access")
+        self.shot("editor-sections-closed")
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2500)
+        t = m.inner_text()
+        check(f"{w}: a field the controller itself sent does not block saving: refused with strict, then saved without", puts == [(400, True), (200, False)] and m.locator(".form-error").count() == 0,
+              f"PUT (status, strict): {puts}; preview: {re.findall(r'[^\n]*zz_from_newer[^\n]*', t)[:2]}")
+
+        # Each section open, for review; then a country rule and logs: the preview waits for the country database.
+        for title in ("Delivery", "Access", "Path rules", "Logs"):
+            s = m.locator("details.eg-section > summary", has_text=re.compile("^" + title)).first
+            s.click()
+            p.wait_for_timeout(250)
+            s.scroll_into_view_if_needed()
+            p.evaluate("window.scrollBy(0, -70)")
+            p.wait_for_timeout(150)
+            p.screenshot(path=f"{OUT}/{w}-editor-{title.lower().replace(' ', '-')}-open.png")
         m.get_by_label("Visitors by country", exact=True).select_option("deny")
         self.pick("Countries", "Japan")
-        sec(m, "Logs")
         m.get_by_label("Write an access log on each server").check()
         m.get_by_role("button", name=re.compile("^Save")).first.click()
         p.wait_for_timeout(2500)
@@ -469,6 +499,20 @@ class Walk:
         p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
         p.wait_for_timeout(1500)
         m = p.locator("main")
+        # A redirect that leads back into its own rule: the server's preview error shows on the field.
+        sec(m, "Path rules")
+        m.get_by_role("button", name="Add a rule").click()
+        m.get_by_label("Path", exact=True).first.fill("/loop/")
+        to = m.get_by_label("Send visitors to", exact=True).first
+        to.fill("/loop/again/")
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2500)
+        self.shot("redirect-loop")
+        msg = flat(to.locator("xpath=ancestor::div[contains(@class,'field')][1]").inner_text())
+        check(f"{w}: a redirect loop is refused by the server and shown on 'Send visitors to'",
+              to.get_attribute("aria-invalid") == "true" and re.search("leads back|never end|loop", msg.replace("/loop/again/", ""), re.I) is not None and not m.get_by_role("button", name="Start rollout").is_enabled(),
+              f"aria-invalid {to.get_attribute('aria-invalid')}; {msg[:300]}")
+        m.get_by_role("button", name="Remove rule-1", exact=True).click()
         sec(m, "Access")
         m.get_by_label("Serve only links signed with a key").uncheck()
         m.get_by_role("button", name=re.compile("^Save")).first.click()
@@ -607,7 +651,8 @@ def main():
                 page.screenshot(path=f"{OUT}/{w}-stopped.png", full_page=True)
                 check(f"{w}: walk completed", False, f"after screen {k.n}: {str(e)[:400]}")
             # A refused publish answers 409 on purpose; Chrome logs it.
-            real = [e for e in errs if not re.search(r"status of (401|409)", e)]
+            # The strict refusal of the real walk (400) is on purpose too.
+            real = [e for e in errs if not re.search(r"status of (400|401|409)" if os.environ.get("EDGE_WALK") == "real" else r"status of (401|409)", e)]
             check(f"{w}: no browser console errors", not real, f"{real[:3]}; refused requests: {sorted(set(bad))}")
         b.close()
     with open(".fixture/console.json", "w") as f:

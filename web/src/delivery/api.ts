@@ -816,7 +816,8 @@ export const delivery = {
    * Strict, with one exception (edge/model onlyServerSentUnknown): when the only fields refused are ones the
    * controller itself returned in d.spec and the form passed through, the write is repeated without strict.
    */
-  async updateDraft(d: ServiceDraft, spec: ServiceRequest): Promise<ServiceDraft> {
+  /** from: the spec as the controller first sent it to this editor (default d.spec); what it holds may pass without strict. */
+  async updateDraft(d: ServiceDraft, spec: ServiceRequest, from: unknown = d.spec): Promise<ServiceDraft> {
     const put = (strict: boolean) =>
       api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
         ...(strict ? { query: STRICT } : {}),
@@ -827,7 +828,7 @@ export const delivery = {
     try {
       return (await put(true)).data;
     } catch (e) {
-      if (!onlyServerSentUnknown(e as { code?: string }, d.spec, spec)) throw e;
+      if (!onlyServerSentUnknown(e as { code?: string }, from, spec)) throw e;
       return (await put(false)).data;
     }
   },
