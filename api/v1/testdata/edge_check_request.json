@@ -1,0 +1,9 @@
+{
+  "schema": "eridian.edge_check_request/v1",
+  "draft_id": "sdr_0w00000000000000000000000w",
+  "url": "https://cdn.example.com/docs/a.js?v=1",
+  "method": "GET",
+  "client_ip": "192.0.2.1",
+  "origin": "https://app.example.com",
+  "accept_encoding": "br, gzip"
+}
