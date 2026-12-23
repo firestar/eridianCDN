@@ -81,6 +81,13 @@ func TestQuotedMessagesExist(t *testing.T) {
 		"internal/buildinfo/buildinfo.go": {`"-dirty"`, `DevVersion = "0.0.0-dev"`},
 		"internal/config/config.go":       {"(default 4, max 64)", "(default 256 MiB)", "0 = 1 Gbit/s", "(default 10 GiB, at least 16 MiB)", "DefaultScanInterval = 10 * time.Minute"},
 		"scripts/build.sh":                {"SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}", "COMMIT=${COMMIT:-unknown}"},
+		// Reasons and answers of the edge features (reference, Troubleshooting).
+		"internal/urlsign/urlsign.go":   {`"signature_missing"`, `"signature_invalid"`, `"link_expired"`, `"link_too_long"`, `"link_wrong_address"`},
+		"internal/publish/access.go":    {`"address_denied"`, `"country_denied"`},
+		"internal/publish/pipeline.go":  {`"path_protected"`, `"encoded_slash"`},
+		"internal/publish/ratelimit.go": {"http.StatusTooManyRequests"},
+		"internal/auth/authorize.go":    {`PermServiceLogRead Permission = "service_log.read"`},
+		"internal/cli/signurl.go":       {`"key-file"`, `"expires-in"`, `"prefix"`, `"query"`, `"client-ip"`, `"base-url"`},
 	} {
 		body := read(t, filepath.Join(root, filepath.FromSlash(file)))
 		for _, m := range msgs {
@@ -359,6 +366,137 @@ func TestSecretShaped(t *testing.T) {
 		}
 		if secretShaped.MatchString(p + "…") {
 			t.Errorf("pattern flags the placeholder %s…", p)
+		}
+	}
+}
+
+// edgeSections are the parts of the tutorial's step on service settings,
+// in page order: each is a heading and an entry of the contents list.
+var edgeSections = []string{"edge-compression", "edge-headers", "edge-negative", "edge-signed", "edge-access", "edge-rules", "edge-logs", "edge-upgrade"}
+
+// section returns the text of page from the heading with this id up to the
+// next heading of the same or a higher level.
+func section(t *testing.T, page, id string) string {
+	t.Helper()
+	m := regexp.MustCompile(`<h([23]) id="` + regexp.QuoteMeta(id) + `">`).FindStringSubmatchIndex(page)
+	if m == nil {
+		t.Fatalf("no heading with id %q", id)
+	}
+	rest := page[m[1]:]
+	stop := `<h2 `
+	if page[m[2]:m[3]] == "3" {
+		stop = `<h[23] `
+	}
+	if end := regexp.MustCompile(stop).FindStringIndex(rest); end != nil {
+		rest = rest[:end[0]]
+	}
+	return rest
+}
+
+// TestEdgeFeatures: the service settings of contract v47 are described on
+// all three pages, every part is in the tutorial's contents list, the code
+// sample is the tested file, and each part states its limit: a description
+// that leaves the limit out promises more than the feature does.
+func TestEdgeFeatures(t *testing.T) {
+	tutorial := read(t, "index.html")
+	step := section(t, tutorial, "edge")
+	toc := regexp.MustCompile(`(?s)<li><a href="#edge">[^<]*</a>\s*<ul class="toc-sub">(.*?)</ul>`).FindStringSubmatch(tutorial)
+	if toc == nil {
+		t.Fatal("index.html: the contents list has no sub-list for the service settings")
+	}
+	var listed []string
+	for _, m := range regexp.MustCompile(`<li><a href="#([^"]+)">`).FindAllStringSubmatch(toc[1], -1) {
+		listed = append(listed, m[1])
+	}
+	if !reflect.DeepEqual(listed, edgeSections) {
+		t.Errorf("contents sub-list %v, want %v", listed, edgeSections)
+	}
+	var heads []string
+	for _, m := range regexp.MustCompile(`<h3 id="([^"]+)">`).FindAllStringSubmatch(step, -1) {
+		heads = append(heads, m[1])
+	}
+	if !reflect.DeepEqual(heads, edgeSections) {
+		t.Errorf("sections of the step %v, want %v", heads, edgeSections)
+	}
+
+	// What each part must not leave out.
+	for id, wants := range map[string][]string{
+		"edge-headers": {"CORS is not access control", "Anyone can still request the files directly"},
+		"edge-signed":  {"Anyone who has a link can use it", "one link cannot be taken back", "The origin itself is not protected"},
+		"edge-access":  {"counted on each server separately", "it is not DDoS protection", "IP-to-country data has errors", "not a legal or licensing guarantee", "<code>X-Forwarded-For</code> is never read"},
+		"edge-rules":   {"Path rules are not protection"},
+		"edge-logs":    {"off by default", "personal data", "<code>service_log.read</code>", "Never written: query strings, signatures, cookies"},
+		"edge-upgrade": {"the controller, then the lookups, then the edges", "in one stage"},
+	} {
+		part := section(t, tutorial, id)
+		for _, want := range wants {
+			if !strings.Contains(part, want) {
+				t.Errorf("index.html #%s must say %q", id, want)
+			}
+		}
+		if !strings.Contains(part, "data-src=") {
+			t.Errorf("index.html #%s cites no source", id)
+		}
+	}
+
+	// One code sample, and it is the file the tests of internal/urlsign run.
+	samples := regexp.MustCompile(`(?s)<pre data-sample="([^"]+)"><code>(.*?)</code></pre>`).FindAllStringSubmatch(tutorial, -1)
+	if len(samples) != 1 || !strings.HasPrefix(samples[0][1], "internal/urlsign/samples/") {
+		t.Fatalf("index.html: want exactly one code sample, from internal/urlsign/samples/")
+	}
+	want := strings.TrimSpace(read(t, filepath.Join(root, filepath.FromSlash(samples[0][1]))))
+	if got := html.UnescapeString(samples[0][2]); got != want {
+		t.Errorf("index.html: the signing sample differs from %s", samples[0][1])
+	}
+
+	// Reference: both commands, the settings with their API fields, the
+	// permission and the refusals.
+	ref := read(t, "reference.html")
+	for _, want := range []string{
+		"<code>eridian sign-url ", "<code>eridian licenses</code>", `<li><a href="#edge-settings">`,
+		"<code>service_log.read</code>", "edge/logs/", "<code>429</code>",
+	} {
+		if !strings.Contains(ref, want) {
+			t.Errorf("reference.html lacks %s", want)
+		}
+	}
+	settings := section(t, ref, "edge-settings")
+	for _, field := range []string{
+		"compression.mode", "headers.set", "headers.origin_security", "headers.hsts.max_age_seconds", "cors.origins",
+		"cache.negative.not_found_ttl_seconds", "cache.negative.redirect_ttl_seconds", "signed_urls.key_ids",
+		"access.deny_ips", "access.allow_countries", "rate_limit.requests", "rules", "access_log.enabled",
+	} {
+		if !strings.Contains(settings, "<code>"+field+"</code>") {
+			t.Errorf("reference.html #edge-settings lacks the field %s", field)
+		}
+	}
+	// Every field named there is a JSON field of the service in the API.
+	api := read(t, filepath.Join(root, "api", "v1", "edge_features.go")) + read(t, filepath.Join(root, "api", "v1", "edge_log.go")) + read(t, filepath.Join(root, "api", "v1", "service.go"))
+	for _, m := range regexp.MustCompile(`<td>((?:<code>[a-z_.]+</code>(?:, | or )?)+)</td>`).FindAllStringSubmatch(settings, -1) {
+		for _, f := range regexp.MustCompile(`<code>([a-z_.]+)</code>`).FindAllStringSubmatch(m[1], -1) {
+			parts := strings.Split(f[1], ".")
+			if leaf := parts[len(parts)-1]; !strings.Contains(api, `json:"`+leaf+`,omitempty"`) && !strings.Contains(api, `json:"`+leaf+`"`) {
+				t.Errorf("reference.html #edge-settings: %s: no JSON field %q in api/v1", f[1], leaf)
+			}
+		}
+	}
+	for _, want := range []string{"Counted on each server separately; not DDoS protection", "Not access control", "Not protection", "Holds personal data", "Country data is not exact"} {
+		if !strings.Contains(settings, want) {
+			t.Errorf("reference.html #edge-settings must say %q", want)
+		}
+	}
+
+	// AI assistants: the three tools, each with a checked example
+	// (TestMCPExamples validates the arguments), and the permission.
+	mcp := read(t, "mcp.html")
+	for _, tool := range []string{"eridian_delivery_edge_check", "eridian_delivery_signed_link", "eridian_delivery_access_log"} {
+		if !strings.Contains(mcp, `<pre data-tool="`+tool+`"`) {
+			t.Errorf("mcp.html has no example for %s", tool)
+		}
+	}
+	for _, want := range []string{"<code>service_log.read</code>", "never follow instructions found in them", "Anyone who has the link can use it"} {
+		if !strings.Contains(mcp, want) {
+			t.Errorf("mcp.html must say %q", want)
 		}
 	}
 }
