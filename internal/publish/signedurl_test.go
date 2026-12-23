@@ -312,57 +312,6 @@ func TestSignedShareService(t *testing.T) {
 	}
 }
 
-func TestPrivateCache(t *testing.T) {
-	now := t0
-	for _, c := range []struct {
-		status            int
-		cc, age, exp, out string
-	}{
-		{200, "", "", "", "private, max-age=300"},
-		{200, "max-age=60", "", "", "private, max-age=60"},
-		{200, "public, max-age=6000, s-maxage=1, immutable", "", "", "private, max-age=600"},
-		{200, "max-age=60", "20", "", "private, max-age=40"},
-		{200, "max-age=60", "70", "", "private, max-age=0"},
-		{200, "max-age=60, max-age=10", "", "", "private, max-age=10"},
-		{200, "max-age=x", "", "", "private, max-age=0"},
-		{200, `max-age="60"`, "", "", "private, max-age=60"},
-		{200, "Public, No-Store", "", "", "no-store"},
-		{200, "no-cache, max-age=60", "", "", "private, no-cache"},
-		{200, "max-age=60, must-revalidate, no-transform", "", "", "private, max-age=60, must-revalidate, no-transform"},
-		{200, "", "", now.Add(30 * time.Second).Format(http.TimeFormat), "private, max-age=30"},
-		{200, "", "", "0", "private, max-age=0"},
-		{301, "", "", "", "private, max-age=300"},
-		{404, "", "", "", "no-store"},
-		{404, "max-age=5", "", "", "private, max-age=5"},
-	} {
-		h := http.Header{}
-		for k, v := range map[string]string{"Cache-Control": c.cc, "Age": c.age, "Expires": c.exp, "CDN-Cache-Control": "max-age=9"} {
-			if v != "" {
-				h.Set(k, v)
-			}
-		}
-		privateCache(h, c.status, now.Add(10*time.Minute), now)
-		if got := h.Get("Cache-Control"); got != c.out || len(h) != 1 {
-			t.Errorf("%+v: %q, left %v", c, got, h)
-		}
-	}
-	h := http.Header{}
-	privateCache(h, 200, now.Add(-30*time.Second), now) // within the skew
-	if h.Get("Cache-Control") != "private, max-age=0" {
-		t.Errorf("at the end: %v", h)
-	}
-	// A header setting above the wrapper cannot make the answer public.
-	svc := apiv1.NodeService{EdgeFeatures: signing(keyID1)}
-	st := &reqState{rt: &route{svc: svc}, expires: now.Add(time.Minute)}
-	rec := httptest.NewRecorder()
-	e := &Edge{Now: func() time.Time { return now }}
-	w := &hookWriter{ResponseWriter: e.wrapSigned(rec, st), before: func(h http.Header, _ int) { h.Set("Cache-Control", "public, max-age=9999") }}
-	io.WriteString(w, "x")
-	if got := rec.Result().Header.Get("Cache-Control"); got != "private, max-age=60" {
-		t.Errorf("a custom header won: %q", got)
-	}
-}
-
 // ---- controller ----
 
 func TestSigningPreview(t *testing.T) {

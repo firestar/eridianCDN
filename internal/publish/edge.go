@@ -363,7 +363,6 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 	if logged != nil {
 		defer logged()
 	}
-	w = e.wrapSigned(w, st) // below the header settings, which must not undo it
 	w = e.wrapHeaders(w, r, st)
 	if checkMethod(w, r, st) {
 		return

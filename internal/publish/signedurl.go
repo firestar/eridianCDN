@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	apiv1 "eridian/api/v1"
@@ -85,6 +83,7 @@ func (e *Edge) checkSignature(w http.ResponseWriter, r *http.Request, st *reqSta
 	}
 	unready := func() bool {
 		st.reason = "not_serving"
+		w.Header().Set("Cache-Control", "no-store")
 		unavailable(w, noSigningKeys)
 		return true
 	}
@@ -104,83 +103,6 @@ func (e *Edge) checkSignature(w http.ResponseWriter, r *http.Request, st *reqSta
 	}
 	e.refuse(w, st, string(why), signatureTexts[why])
 	return true
-}
-
-// wrapSigned keeps answers of a service with signed URLs out of shared
-// caches, which would serve them after the link expired, and to anyone. It
-// sits below every other writer that changes headers, so a header setting
-// cannot undo it.
-func (e *Edge) wrapSigned(w http.ResponseWriter, st *reqState) http.ResponseWriter {
-	if st.rt.svc.SignedURLs == nil {
-		return w
-	}
-	return &hookWriter{ResponseWriter: w, before: func(h http.Header, status int) {
-		switch {
-		case !st.expires.IsZero():
-			privateCache(h, status, st.expires, e.now())
-		case status >= 400:
-			h.Set("Cache-Control", "no-store")
-		}
-	}}
-}
-
-// defaultSignedMaxAge is the max-age of answers that have none (seconds).
-const defaultSignedMaxAge = 300
-
-// privateCache limits h's caching to the client itself and to the link's
-// life. An answer that was not to be stored or reused stays so.
-func privateCache(h http.Header, status int, expires, now time.Time) {
-	maxAge := int64(-1)
-	var store, reuse, keep = true, true, []string{}
-	for d := range strings.SplitSeq(strings.ToLower(strings.Join(h.Values("Cache-Control"), ",")), ",") {
-		name, value, _ := strings.Cut(strings.TrimSpace(d), "=")
-		switch strings.TrimSpace(name) {
-		case "no-store":
-			store = false
-		case "no-cache":
-			reuse = false
-		case "must-revalidate", "no-transform":
-			keep = append(keep, name)
-		case "max-age":
-			n, err := strconv.ParseInt(strings.Trim(strings.TrimSpace(value), `"`), 10, 64)
-			if err != nil || n < 0 {
-				n = 0
-			}
-			if maxAge < 0 || n < maxAge {
-				maxAge = n
-			}
-		}
-	}
-	switch exp := h.Get("Expires"); {
-	case maxAge >= 0:
-		// Age goes away below, so the time already passed counts here.
-		if age, err := strconv.ParseInt(h.Get("Age"), 10, 64); err == nil && age > 0 {
-			maxAge = max(maxAge-age, 0)
-		}
-	case exp != "":
-		maxAge = 0
-		if t, err := http.ParseTime(exp); err == nil {
-			maxAge = max(int64(t.Sub(now)/time.Second), 0)
-		}
-	case status >= 400:
-		store = false
-	default:
-		maxAge = defaultSignedMaxAge
-	}
-	for _, k := range []string{"Age", "Expires", "Cdn-Cache-Control", "Surrogate-Control"} {
-		h.Del(k)
-	}
-	switch {
-	case !store:
-		h.Set("Cache-Control", "no-store")
-		return
-	case !reuse:
-		keep = append([]string{"private", "no-cache"}, keep...)
-	default:
-		left := max(int64(expires.Sub(now)/time.Second), 0)
-		keep = append([]string{"private", "max-age=" + strconv.FormatInt(min(maxAge, left), 10)}, keep...)
-	}
-	h.Set("Cache-Control", strings.Join(keep, ", "))
 }
 
 // ---- controller ----
