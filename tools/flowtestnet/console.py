@@ -407,7 +407,8 @@ class Walk:
         aside = self.top().locator("details:not([open]) .eg-steps li").count()
         check(f"{w}: the step that stops the request is visible without scrolling; unused steps wait behind a disclosure", seen and aside > 0 and "Show steps that are not used" in self.text(),
               f"stop visible {seen}; {aside} unused steps closed")
-        check(f"{w}: Check a request passes the signed link and stops a blocked address", "would answer 200" in ok and "would answer 403" in no and "Stopped here" in no, f"allowed: {ok[:260]} || blocked: {no[:260]}")
+        check(f"{w}: Check a request passes the signed link and stops a blocked address, in plain words",
+              "would answer 200" in ok and "would answer 403" in no and "Stopped here" in no and "the visitor's address is blocked" in no, f"allowed: {ok[:260]} || blocked: {no[:260]}")
         p.keyboard.press("Escape")
 
         # The draft comes back with a field this controller does not know, as one written by a newer controller
@@ -511,6 +512,9 @@ class Walk:
         self.shot("access-log")
         rows = [flat(r.inner_text()) for r in self.top().locator(".eg-log tbody tr").all()[-3:]]
         check(f"{w}: Access log lists the servers and shows the edge's lines", "/hello.txt" in t and "eri_sig" not in t, f"servers: {states[:300]} || last lines: {rows}")
+        box = self.top().locator(".eg-log")
+        fits = box.evaluate("e => e.scrollWidth <= e.clientWidth + 1") if box.count() else False
+        check(f"{w}: a refusal in the log reads in plain words" + (" without sideways scrolling" if w >= 1000 else ""), "Refused: the link is not signed" in t and (fits or w < 1000), f"fits {fits}; {rows[-2:]}")
         p.keyboard.press("Escape")
 
         # Removing signed links asks first and names what becomes public.

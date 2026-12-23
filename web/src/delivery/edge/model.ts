@@ -597,6 +597,30 @@ const STEP_NAMES: Record<string, string> = {
 /** A step of the edge's request pipeline in words; an unknown one as the server names it. */
 export const stepName = (step: string) => STEP_NAMES[step] ?? step;
 
+const REASONS: Record<string, string> = {
+  address_denied: "the visitor's address is blocked",
+  country_denied: "the visitor's country is not let in",
+  signature_missing: "the link is not signed",
+  signature_invalid: "the signature does not fit the link",
+  link_expired: "the link has run out",
+  link_too_long: "the link lives longer than the service allows",
+  link_wrong_address: "the link was made for another visitor address",
+  encoded_slash: "the path has an encoded slash, which a signed service refuses",
+  path_protected: "the path belongs to a protected service",
+  rate_limited: "too many requests from this visitor",
+  not_serving: "the server is not serving right now",
+  method: "the method is not GET or HEAD",
+  redirect: "redirected",
+};
+/** A refusal or step reason of the edge in plain words; an unknown code with its underscores as spaces. */
+export const reasonText = (code: string) => REASONS[code] ?? code.replace(/_/g, " ");
+
+/** "12-23 22:01:13": a log line's time (UTC) without year and fractions, so the note beside it has room. */
+export function logTime(iso: string): string {
+  const m = /^\d{4}-(\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(iso);
+  return m ? `${m[1]} ${m[2]}` : iso;
+}
+
 /**
  * The steps to show at once, and the unused ones kept behind a disclosure. A stop and every unchecked step come
  * first, so they are seen without scrolling; passed steps follow in the order the edge runs them.

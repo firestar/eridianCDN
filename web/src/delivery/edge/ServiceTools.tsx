@@ -13,7 +13,7 @@ import { Card, Dialog, StatusBadge } from "../../ui";
 import { delivery, type DeliveryService, type ServiceDraft } from "../api";
 import { Facts } from "../parts";
 import { edgeApi } from "./api";
-import { accessSummary, checkGaps, deliverySummary, fromEdge, linkHosts, logsSummary, orderSteps, protections, rulesSummary, secondsText, sizeText, stepName } from "./model";
+import { accessSummary, checkGaps, deliverySummary, fromEdge, linkHosts, logsSummary, logTime, orderSteps, protections, reasonText, rulesSummary, secondsText, sizeText, stepName } from "./model";
 import type { AccessLogLine, AccessLogList, EdgeCheck, EdgeCheckRequest, EdgeCheckStep, SignedLink, SignedLinkRequest } from "./types";
 import "./edge.css";
 
@@ -240,8 +240,9 @@ function StepList({ steps, label }: { steps: readonly EdgeCheckStep[]; label: st
           <StatusBadge tone={resultTone[st.result] ?? "muted"}>{resultText[st.result] ?? st.result}</StatusBadge>
           <span>
             <strong>{stepName(st.step)}</strong>
-            {st.message || st.reason ? <span className="muted"> · {st.message ?? st.reason}</span> : null}
-            {st.message && st.reason ? <span className="mono small muted"> ({st.reason})</span> : null}
+            {/* Plain words first; the code stays, small, for those who look it up. */}
+            {st.message || st.reason ? <span className="muted"> · {st.message ?? reasonText(st.reason ?? "")}</span> : null}
+            {st.reason ? <span className="mono small muted"> ({st.reason})</span> : null}
           </span>
         </li>
       ))}
@@ -592,7 +593,7 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
                 <tbody>
                   {lines.map((l, i) => (
                     <tr key={i}>
-                      <td className="mono small">{String(l.time ?? "").replace("T", " ").replace(/\.\d+Z$|Z$/, "")}</td>
+                      <td className="mono small">{logTime(String(l.time ?? ""))}</td>
                       <td className={Number(l.status) >= 400 ? "tone-bad" : undefined}>{l.status ?? "—"}</td>
                       <td className="mono small eg-wrap">
                         {l.method ?? ""} {l.path ?? ""}
@@ -603,7 +604,15 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
                         {l.client_ip ?? "—"}
                         {l.country ? ` · ${l.country}` : ""}
                       </td>
-                      <td className="small">{[l.refused ? `refused: ${l.refused}` : "", l.rule ? `rule ${l.rule}` : ""].filter(Boolean).join(" · ")}</td>
+                      <td className="small eg-wrap">
+                        {l.refused ? (
+                          <>
+                            Refused: {reasonText(l.refused)} <span className="mono muted">({l.refused})</span>
+                          </>
+                        ) : null}
+                        {l.refused && l.rule ? " · " : ""}
+                        {l.rule ? `rule ${l.rule}` : ""}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
