@@ -1,8 +1,11 @@
 package v1
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -17,6 +20,11 @@ const (
 	// MaxNodeURLKeys bounds the signing key references of a snapshot.
 	MaxNodeURLKeys = 2000
 )
+
+// FeatureUnreadable is not a feature: NodeService's JSON reader adds it to
+// Requires when a setting has a type this build does not expect. No edge has
+// it, so the service is refused, also after it was stored and read again.
+const FeatureUnreadable EdgeFeature = "unreadable_settings"
 
 var featureNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
@@ -118,6 +126,63 @@ func validateEdgeDelivery(s *NodeService) error {
 		}
 	}
 	return nil
+}
+
+// nodeServiceJSON is NodeService without its JSON method.
+type nodeServiceJSON NodeService
+
+// UnmarshalJSON reads a service. A setting of a type this build does not
+// expect, such as one a newer controller changed, must not make the node
+// reject the whole snapshot: the service is read without its edge settings
+// and Requires gets FeatureUnreadable, so that the edge refuses it.
+func (s *NodeService) UnmarshalJSON(b []byte) error {
+	v := nodeServiceJSON(*s)
+	err := json.Unmarshal(b, &v)
+	if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) {
+		var base nodeServiceJSON
+		if rest, cut := withoutEdgeSettings(b); cut && json.Unmarshal(rest, &base) == nil {
+			base.Requires = []EdgeFeature{FeatureUnreadable}
+			v, err = base, nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	*s = NodeService(v)
+	return nil
+}
+
+// withoutEdgeSettings drops the members of contract v47 from the JSON of a
+// service, and reports whether there were any.
+func withoutEdgeSettings(b []byte) ([]byte, bool) {
+	settings := jsonFields(reflect.TypeFor[EdgeFeatures]())
+	keep := func(ms []jsonMember, drop func(key string) bool) ([]byte, bool) {
+		out, cut := []byte{'{'}, false
+		for _, m := range ms {
+			if drop(strings.ToLower(m.key)) {
+				cut = true
+				continue
+			}
+			if len(out) > 1 {
+				out = append(out, ',')
+			}
+			k, _ := json.Marshal(m.key)
+			out = append(append(append(out, k...), ':'), m.value...)
+		}
+		return append(out, '}'), cut
+	}
+	ms, cutCache := jsonMembers(b), false
+	for i, m := range ms {
+		if strings.EqualFold(m.key, "cache") && bytes.HasPrefix(m.value, []byte("{")) {
+			v, cut := keep(jsonMembers(m.value), func(k string) bool { return k == "negative" })
+			ms[i].value, cutCache = v, cutCache || cut
+		}
+	}
+	out, cut := keep(ms, func(k string) bool {
+		_, setting := settings[k]
+		return setting || k == "requires" || k == "guarded_prefixes"
+	})
+	return out, cut || cutCache
 }
 
 // snapshotJSON is ClusterSnapshot without its JSON methods.

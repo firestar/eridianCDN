@@ -73,6 +73,13 @@ func compileEdge(sv *apiv1.NodeService, warn func(error)) (*edgeRules, error) {
 	for _, p := range sv.GuardedPrefixes {
 		er.guards = append(er.guards, foldPath(p))
 	}
+	// A protection that is named but not there was lost on the way.
+	for _, f := range sv.Requires {
+		if f == apiv1.FeatureSignedURLs && sv.SignedURLs == nil || f == apiv1.FeatureAccessRules && !sv.Access.IPs() ||
+			f == apiv1.FeatureCountryRules && !sv.Access.Countries() || f == apiv1.FeatureGuardedPrefixes && len(sv.GuardedPrefixes) == 0 {
+			return nil, errors.New("requires " + string(f) + " without its settings")
+		}
+	}
 	var err error
 	if er.signing, err = compileSigning(sv); err != nil {
 		return nil, err
