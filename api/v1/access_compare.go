@@ -22,8 +22,9 @@ type AccessChange struct {
 }
 
 // LostAccess lists the fields of cur whose protection next no longer gives:
-// "access" when the rules are gone, a list that was emptied, or an allow
-// list that lets everybody in.
+// "access" when the rules are gone, a list that was emptied, an allow list
+// that lets everybody in, or one that new country rules turn into a list of
+// exceptions.
 func LostAccess(cur, next *AccessRules) []string {
 	if cur == nil {
 		return nil
@@ -40,11 +41,19 @@ func LostAccess(cur, next *AccessRules) []string {
 		switch {
 		case len(l.was) > 0 && len(l.now) == 0,
 			// Without an allow list and country rules everybody was let in before.
-			l.field == "access.allow_ips" && next.AllowsEveryone() && !cur.AllowsEveryone() && (len(l.was) > 0 || cur.Countries()):
+			l.field == "access.allow_ips" && next.AllowsEveryone() && !cur.AllowsEveryone() && (len(l.was) > 0 || cur.Countries()),
+			l.field == "access.allow_ips" && OpensAllowList(cur, next):
 			out = append(out, l.field)
 		}
 	}
 	return out
+}
+
+// OpensAllowList reports whether next adds country rules to an allow list
+// that stood alone. Alone it refuses everybody else; with country rules it
+// only lists exceptions to them, so whole countries come in.
+func OpensAllowList(cur, next *AccessRules) bool {
+	return cur != nil && next != nil && len(cur.AllowIPs) > 0 && !cur.Countries() && len(next.AllowIPs) > 0 && next.Countries()
 }
 
 // notPublic are the IPv4 blocks no visitor comes from over the internet: an

@@ -34,7 +34,8 @@ serve without it until the rollout is complete.
 ## IP and country rules (`access`)
 
 - `deny_ips` is checked first. `allow_ips` alone means "only these". Together with
-  countries, `allow_ips` lists exceptions to the country rules.
+  countries, `allow_ips` lists exceptions to the country rules: adding countries to a
+  service that had only an allow list opens it and needs `allow_unprotect`.
 - `allow_countries` or `deny_countries`, not both. `unknown_country` decides about
   addresses without a country.
 - **Not behind a load balancer or proxy that hides client addresses.** Eridian sees

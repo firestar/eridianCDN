@@ -626,6 +626,8 @@ func publicTexts(fields []string, cur *apiv1.Service, next *apiv1.EdgeFeatures) 
 			t = "opens from addresses outside access.allow_ips"
 			if next.Access.AllowsEveryone() {
 				t = "opens from every address: access.allow_ips now covers all of them"
+			} else if apiv1.OpensAllowList(cur.Access, next.Access) {
+				t = "opens from whole countries: with country rules, access.allow_ips only lists exceptions"
 			} else if cur.Access.Countries() {
 				t = "no longer has the exceptions in access.allow_ips to its country rules"
 			}

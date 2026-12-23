@@ -212,6 +212,9 @@ describe("protection", () => {
     expect(lostProtection(full, { ...full, access: undefined })).toEqual(["access"]);
     expect(lostProtection(full, { ...full, access: { allow_countries: ["DE"] } })).toEqual(["access.deny_ips"]);
     expect(lostProtection(full, full)).toEqual([]);
+    const alone = { access: { allow_ips: ["192.0.2.1"] } };
+    expect(lostProtection(alone, { access: { ...alone.access, allow_countries: ["DE"] } })).toEqual(["access.allow_ips"]);
+    expect(lostProtection({ access: { ...alone.access, allow_countries: ["DE"] } }, alone)).toEqual(["access.allow_countries"]);
     expect(lostProtection(undefined, full)).toEqual([]);
     expect(lostProtection(full, undefined)).toEqual(["signed_urls", "access"]);
   });

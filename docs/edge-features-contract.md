@@ -1058,7 +1058,8 @@ a service would drop `access` without knowing it. So these need
 `?allow_unprotect=1`, else `failed_precondition` with the field name:
 
 - a `PUT` that removes `signed_urls` or `access`, or empties one of the lists
-  inside `access`, or makes `allow_ips` cover all addresses;
+  inside `access`, or makes `allow_ips` cover all addresses, or adds country
+  rules to an allow list that stood alone (it then only lists exceptions);
 - deleting a protected service while another service covers its path (4.5), or
   moving it to another prefix or domain so that the other service answers the
   old path;
@@ -1071,8 +1072,7 @@ not as text (`api/v1/access_compare.go`).
 
 A change that keeps the settings but lets more in needs no flag. The preview
 warns (reason `protection_weakened`) and names what is opened: addresses added
-to `allow_ips` or taken off `deny_ips`, countries, `unknown_country`, and
-country rules beside a list that was the only way in. The MCP confirmation
+to `allow_ips` or taken off `deny_ips`, countries and `unknown_country`. The MCP confirmation
 repeats these warnings, also for a rollback.
 
 Drafts show it as a warning, since a person reviews them. The rollout start

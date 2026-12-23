@@ -35,7 +35,7 @@ func TestAccessChanges(t *testing.T) {
 			l("access.allow_countries now also lets in FR", "access.unknown_country now lets in addresses whose country is not known")},
 		"countries fewer":       {&AccessRules{DenyCountries: l("DE", "FR"), UnknownCountry: allow}, &AccessRules{DenyCountries: l("FR"), UnknownCountry: allow}, nil, l("access.deny_countries no longer refuses DE")},
 		"country rules tighter": {&AccessRules{AllowCountries: l("DE", "FR"), UnknownCountry: allow}, &AccessRules{AllowCountries: l("FR"), UnknownCountry: deny}, nil, nil},
-		"list to exceptions": {&AccessRules{AllowIPs: l("10.0.0.0/8")}, &AccessRules{AllowIPs: l("10.0.0.0/8"), DenyCountries: l("FR"), UnknownCountry: allow}, nil,
+		"list to exceptions": {&AccessRules{AllowIPs: l("10.0.0.0/8")}, &AccessRules{AllowIPs: l("10.0.0.0/8"), DenyCountries: l("FR"), UnknownCountry: allow}, l("access.allow_ips"),
 			l("access.deny_countries now also lets in addresses outside access.allow_ips, from every country except FR", "access.unknown_country now lets in addresses whose country is not known")},
 	} {
 		if got := LostAccess(c.cur, c.next); !slices.Equal(got, c.lost) {

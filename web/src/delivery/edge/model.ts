@@ -499,7 +499,10 @@ export function lostProtection(cur: EdgeFeatures | undefined, next: EdgeFeatures
   if (cur.signed_urls && !n.signed_urls) out.push("signed_urls");
   if (!cur.access) return out;
   if (!n.access) return [...out, "access"];
-  for (const k of ["deny_ips", "allow_ips", "allow_countries", "deny_countries"] as const) if (cur.access[k]?.length && !n.access[k]?.length) out.push(`access.${k}`);
+  const countries = (a: NonNullable<EdgeFeatures["access"]>) => !!(a.allow_countries?.length || a.deny_countries?.length);
+  // New country rules turn an allow list that stood alone into a list of exceptions.
+  const opens = !countries(cur.access) && countries(n.access);
+  for (const k of ["deny_ips", "allow_ips", "allow_countries", "deny_countries"] as const) if (cur.access[k]?.length && (!n.access[k]?.length || (k === "allow_ips" && opens))) out.push(`access.${k}`);
   return out;
 }
 
@@ -514,7 +517,7 @@ const publicText: Record<string, string> = {
   signed_urls: "Signed links are no longer needed. Anyone who knows or guesses an address can open the files.",
   access: "Every address and country rule goes. Visitors from any address and any country are let in.",
   "access.deny_ips": "The blocked addresses can reach the service again.",
-  "access.allow_ips": "The list of allowed addresses goes. Visitors from other addresses are no longer refused by it.",
+  "access.allow_ips": "The list of allowed addresses no longer keeps others out. Visitors from other addresses can be let in.",
   "access.allow_countries": "Visitors from every country are let in, not only from the listed ones.",
   "access.deny_countries": "Visitors from the blocked countries can reach the service again.",
   path_prefix: "Another service on the same domain will answer the paths this service protected, without the protection.",

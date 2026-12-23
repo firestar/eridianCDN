@@ -456,6 +456,8 @@ func lostProtection(cur, next *apiv1.Service) []lostSetting {
 			text = "the access rules"
 		} else if f == "access.allow_ips" && next.Access.AllowsEveryone() {
 			text = "the protection of access.allow_ips, which now covers all addresses,"
+		} else if f == "access.allow_ips" && apiv1.OpensAllowList(cur.Access, next.Access) {
+			text = "the limit to the addresses in access.allow_ips, which country rules turn into a list of exceptions,"
 		}
 		out = append(out, lostSetting{f, text})
 	}

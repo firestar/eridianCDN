@@ -516,6 +516,8 @@ func TestUnprotectNeedsTheFlag(t *testing.T) {
 	// An allow list for everybody protects nothing; a wider one is said.
 	all := func(r *apiv1.ServiceRequest) { r.Access.AllowIPs = []string{"0.0.0.0/1", "128.0.0.0/1"} }
 	wantRefusal(t, put(all), "access.allow_ips", "unprotect")
+	// With country rules the allow list would only list exceptions.
+	wantRefusal(t, put(func(r *apiv1.ServiceRequest) { r.Access.DenyCountries = []string{"FR"} }), "access.allow_ips", "unprotect")
 	wider := specOf(sv)
 	wider.EdgeFeatures = wider.CloneFeatures()
 	wider.Access.AllowIPs = []string{"198.51.100.0/31"}

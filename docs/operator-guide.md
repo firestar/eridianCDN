@@ -333,7 +333,9 @@ above a protected folder on the same domain, because it could give the folder aw
 preview names both.
 
 - **IP rules** (`access.deny_ips`, `access.allow_ips`): blocked addresses win. An allow
-  list alone means only these. Together with countries it lists exceptions.
+  list alone means only these. Together with countries it lists exceptions,
+  so adding countries to a list that stood alone opens the service; the console asks
+  you to confirm that.
 - **Country rules** (`allow_countries` or `deny_countries`): **save them as a draft
   first.** That makes the servers load the country database (about 130 MB each, usually
   once a month). Publish when the preview shows no error. A server without the database

@@ -47,4 +47,11 @@ func TestWeakerProtectionIsSaid(t *testing.T) {
 	if !strings.Contains(e.Message, "opens from every address: access.allow_ips now covers all of them") {
 		t.Errorf("message %q", e.Message)
 	}
+	var dv mcpdelivery.DraftView
+	ed.call("eridian_delivery_draft_save", map[string]any{"service_id": sv.ID, "access": map[string]any{"allow_ips": ids("10.0.0.0/8"), "deny_countries": ids("FR")}}, &dv)
+	e = ed.fail("eridian_delivery_publish", map[string]any{"draft_id": dv.Draft.ID})
+	reason(t, e, apiv1.CodeFailedPrecondition, "unprotect")
+	if !strings.Contains(e.Message, "only lists exceptions") {
+		t.Errorf("message %q", e.Message)
+	}
 }
