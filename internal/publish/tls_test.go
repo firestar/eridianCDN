@@ -242,4 +242,17 @@ func TestEdgeManagedCertificatesAndProtocols(t *testing.T) {
 	if _, err := get3("a.example.test"); err == nil {
 		t.Fatal("http3 handshake for a service without http3 succeeded")
 	}
+	// Access rules see the address of the QUIC connection.
+	f.snap.update(func(s *apiv1.ClusterSnapshot) {
+		s.Services[1].Access = &apiv1.AccessRules{AllowIPs: []string{"127.0.0.1"}}
+	})
+	if res, err = get3("b.example.test"); err != nil || res.StatusCode != 200 {
+		t.Errorf("http3 from an allowed address: %v %+v", err, res)
+	}
+	f.snap.update(func(s *apiv1.ClusterSnapshot) {
+		s.Services[1].Access = &apiv1.AccessRules{DenyIPs: []string{"127.0.0.1"}}
+	})
+	if res, err = get3("b.example.test"); err != nil || res.StatusCode != 403 {
+		t.Errorf("http3 from a denied address: %v %+v", err, res)
+	}
 }
