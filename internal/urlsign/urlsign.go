@@ -144,6 +144,25 @@ func CanonicalIP(a netip.Addr) string {
 	return netip.PrefixFrom(a, 64).Masked().String()
 }
 
+// BoundTo is an address that a link with this raw query is bound to; not
+// valid when it is bound to none, or to a text no client can match. It does
+// not check the signature.
+func BoundTo(rawQuery string) netip.Addr {
+	p, _, ok := split(rawQuery)
+	if !ok || p.ip == "" {
+		return netip.Addr{}
+	}
+	text, err := url.QueryUnescape(p.ip)
+	if err != nil {
+		return netip.Addr{}
+	}
+	a, err := netip.ParseAddr(strings.TrimSuffix(text, "/64"))
+	if err != nil || CanonicalIP(a) != text {
+		return netip.Addr{}
+	}
+	return a
+}
+
 // pathProblem says why no signature covers path p (decoded). Control
 // characters could shift values between the lines of the message; dot
 // segments could leave a signed folder.

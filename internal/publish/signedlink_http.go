@@ -61,6 +61,11 @@ func (s *Service) URLSigningKey(ctx context.Context, id string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
+	return openURLKey(b)
+}
+
+// openURLKey is the key in what prepareURLKey stored.
+func openURLKey(b []byte) ([]byte, error) {
 	var d urlKeyData
 	if json.Unmarshal(b, &d) != nil {
 		return nil, apiv1.NewError(apiv1.CodeInternal, "stored signing key is unreadable")
