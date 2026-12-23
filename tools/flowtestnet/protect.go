@@ -134,6 +134,8 @@ func startOrigin(addr, logFile string) (stop func()) {
 		originMu.Unlock()
 		name := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
 		switch {
+		case !strings.HasPrefix(r.URL.Path, "/p18/"):
+			fmt.Fprintf(w, "origin %s\n", r.URL.RequestURI())
 		case strings.HasPrefix(name, "missing"):
 			h.Del("Cache-Control")
 			w.WriteHeader(http.StatusNotFound)
@@ -334,6 +336,26 @@ func (c *cluster) until(d time.Duration, what string, f func() bool) time.Durati
 		must(fmt.Errorf("timed out after %s waiting for %s", d, what))
 	}
 	return time.Since(t0).Round(100 * time.Millisecond)
+}
+
+// staged and completed wait for a rollout of service id. A server that was
+// just stopped counts as online for up to a minute and holds it that long.
+func (c *cluster) staged(id string) {
+	c.rolled(id, "stage", func(r apiv1.ServiceRollout) bool { return r.StageCompleteAt != nil })
+}
+func (c *cluster) completed(id string) {
+	c.rolled(id, "rollout", func(r apiv1.ServiceRollout) bool { return r.State == apiv1.RolloutCompleted })
+}
+
+func (c *cluster) rolled(id, what string, done func(apiv1.ServiceRollout) bool) {
+	var ro apiv1.ServiceRollout
+	t0 := time.Now()
+	if !waitFor(90*time.Second, func() bool { ro = c.rollout(id); return done(ro) }) {
+		must(fmt.Errorf("the %s did not complete in 90 s: state %s, stage %d, %+v %s", what, ro.State, ro.Stage, ro.Progress, ro.Message))
+	}
+	if d := time.Since(t0); d > 10*time.Second {
+		logf("the %s took %s, progress at the end %+v", what, d.Round(time.Second), ro.Progress)
+	}
 }
 
 // canary releases first, then the rest, each on request.

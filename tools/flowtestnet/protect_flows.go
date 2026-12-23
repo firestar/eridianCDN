@@ -462,7 +462,7 @@ func (c *cluster) countries(from func(e *node, proto, host, path, ip string, hdr
 
 	t := &tally{}
 	c.mustRelease(d, apiv1.RolloutStrategy{})
-	c.until(40*time.Second, "the rollout to complete", func() bool { return c.rollout(open.ID).State == apiv1.RolloutCompleted })
+	c.completed(open.ID)
 	c.applied(open.ID, sfo)
 	table := func(t *tally, nodes []*node, want map[string]string) {
 		for _, e := range nodes {
@@ -482,7 +482,7 @@ func (c *cluster) countries(from func(e *node, proto, host, path, ip string, hdr
 	changed.Access = &apiv1.AccessRules{AllowCountries: []string{"FR"}, AllowIPs: []string{"127.0.1.77"}, DenyIPs: []string{"127.0.2.66"}}
 	d2, _ := c.draft(open.ID, changed)
 	c.mustRelease(d2, canary(s1))
-	c.until(40*time.Second, "stage 1", func() bool { return c.rollout(open.ID).StageCompleteAt != nil })
+	c.staged(open.ID)
 	table(t, []*node{s1}, map[string]string{"127.0.1.5": "country_denied", "127.0.1.77": "", "127.0.2.5": "", "127.0.2.66": "address_denied", "127.0.0.1": "country_denied"})
 	table(t, []*node{s2}, want)
 	code, body = c.act(open.ID, "rollback", "")
@@ -587,7 +587,7 @@ func (c *cluster) flowGuards() {
 	})
 	c.mustRelease(d, canary(s1))
 	id := d.ServiceID
-	c.until(40*time.Second, "stage 1", func() bool { return c.rollout(id).StageCompleteAt != nil })
+	c.staged(id)
 	c.applied(parent.ID, c.edges())
 	time.Sleep(2 * time.Second)
 	staged := open(c.edges())
@@ -599,7 +599,7 @@ func (c *cluster) flowGuards() {
 	if code, body := c.act(id, "advance", ""); code != 200 {
 		must(fmt.Errorf("advance: %d %s", code, body))
 	}
-	c.until(40*time.Second, "the rollout to complete", func() bool { return c.rollout(id).State == apiv1.RolloutCompleted })
+	c.completed(id)
 	c.applied(id, c.edges())
 	time.Sleep(time.Second)
 	n, errs := l.stop()
@@ -641,7 +641,7 @@ func (c *cluster) flowGuards() {
 	c.owner.must("POST", "/api/v1/drafts/"+ds.ID+"/rollout/preview", apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: canary(s1)}, &plan)
 	pv = c.preview(ds)
 	c.mustRelease(ds, canary(s1))
-	c.until(40*time.Second, "stage 1", func() bool { return c.rollout(parent.ID).StageCompleteAt != nil })
+	c.staged(parent.ID)
 	on, off := ask(s1, "h2", host, "/public.txt"), ask(c.byName["fra-edge-01"], "h2", host, "/public.txt")
 	noFlag, body := c.act(parent.ID, "rollback", "")
 	flag, fbody := c.act(parent.ID, "rollback", "?allow_unprotect=1")
@@ -1027,10 +1027,10 @@ func (c *cluster) combinedRollouts(sv *apiv1.Service, v1 apiv1.ServiceRequest, k
 		for range 3 {
 			d, _ := c.draft(sv.ID, v2)
 			c.mustRelease(d, canary(s1))
-			c.until(40*time.Second, "stage 1", func() bool { return c.rollout(sv.ID).StageCompleteAt != nil })
+			c.staged(sv.ID)
 			time.Sleep(time.Second)
 			c.act(sv.ID, "advance", "")
-			c.until(40*time.Second, "completion", func() bool { return c.rollout(sv.ID).State == apiv1.RolloutCompleted })
+			c.completed(sv.ID)
 			time.Sleep(time.Second)
 			if code, body := c.act(sv.ID, "rollback", ""); code != 200 {
 				must(fmt.Errorf("rollback: %d %s", code, body))
