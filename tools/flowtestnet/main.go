@@ -1,8 +1,8 @@
 //go:build linux
 
 // Command flowtestnet tests the network-side flows of the CDN end to end:
-// HTTPS (7), routing (8), controller outage (9) and tenants (10). It
-// builds the eridian binary, runs a real controller, four edges (two SFO,
+// HTTPS (7), routing (8), controller outage (9), tenants (10) and
+// protection (18). It builds the eridian binary, runs a real controller, four edges (two SFO,
 // LAX, FRA) and two lookups as separate processes on 127.0.0.1, kills and
 // restarts them, and sends real client requests over HTTP/1.1, HTTP/2 and
 // HTTP/3. ACME, the origin and the geolocation database are local test
@@ -10,12 +10,22 @@
 //
 //	go run ./tools/flowtestnet -dir .fixture/flowtestnet
 //	go run ./tools/flowtestnet -only 8,9
+//	go run ./tools/flowtestnet -only 18 -old-edge /path/to/eridian-1.1.14
+//	go run ./tools/flowtestnet -port 7760 -avoid 7781,7782   # a small port range
 //	go run ./tools/flowtestnet -serve      # set up, then wait (browser tests)
 //
 // Each check prints one PASS or FAIL line with evidence. Results go to
 // <dir>.json. The exit code is 1 when a check fails, 2 when setup breaks.
-// A full run takes minutes: policy lifetimes are at least 60 s.
-// The gap checks (G) pass while a known missing feature is missing.
+// A full run takes minutes: policy lifetimes are at least 60 s. The work
+// directory is deleted at the end, also after a failure; -keep leaves it.
+//
+// Flow 18 has parts that can run alone: 18s signed links, 18i IP and
+// country rules and rate limits, 18g guarded paths, 18c customer scope, 18x
+// all features on one service, 18o servers of the previous release, 18u the
+// upgrade of a cluster of that release (its own cluster, after the others).
+// 18o and 18u need -old-edge, the eridian binary of the release before
+// contract v47 (1.1.14); without it they are reported as SKIP. After any of
+// them every file of the cluster is searched for signatures and keys.
 //
 // console.py in this directory walks the console (flow 12) in Chrome.
 package main
@@ -29,6 +39,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -38,7 +50,7 @@ import (
 type result struct {
 	ID       string  `json:"id"`
 	Name     string  `json:"name"`
-	Status   string  `json:"status"` // PASS, FAIL
+	Status   string  `json:"status"` // PASS, FAIL, SKIP
 	Evidence string  `json:"evidence"`
 	At       float64 `json:"at_seconds"`
 }
@@ -61,10 +73,33 @@ func check(id, name string, ok bool, format string, args ...any) bool {
 	return ok
 }
 
+// skip records a part that could not run. It is not a pass.
+func skip(id, name, why string) {
+	results = append(results, result{ID: id, Name: name, Status: "SKIP", Evidence: why, At: time.Since(began).Seconds()})
+	fmt.Printf("SKIP %-5s %s | %s\n", id, name, why)
+}
+
+// portRange lists 60 ports from first on, without those in avoid.
+func portRange(first int, avoid string) (out []int) {
+	not := map[string]bool{}
+	for _, p := range strings.Split(avoid, ",") {
+		not[strings.TrimSpace(p)] = true
+	}
+	for p := first; len(out) < 60; p++ {
+		if !not[strconv.Itoa(p)] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func main() {
 	dir := flag.String("dir", ".fixture/flowtestnet", "work directory (wiped first)")
-	port := flag.Int("port", 7700, "first port; 100 consecutive ports are used")
-	only := flag.String("only", "7,8,9,10,gaps", "flows to run")
+	port := flag.Int("port", 7700, "first port; up to 37 ports from there on are used")
+	avoid := flag.String("avoid", "", "comma-separated ports to leave out")
+	oldEdge := flag.String("old-edge", "", "eridian binary of the previous release (1.1.14), for 18o and 18u")
+	keep := flag.Bool("keep", false, "keep the work directory")
+	only := flag.String("only", "7,8,9,10,18,gaps", "flows to run; 18 is 18s,18i,18g,18c,18x,18o,18u")
 	serve := flag.Bool("serve", false, "set up the cluster, print addresses and wait for a signal")
 	flag.Parse()
 	log.SetFlags(log.Ltime)
@@ -76,6 +111,11 @@ func main() {
 		stopMu.Do(func() {
 			if cur != nil {
 				cur.stopAll()
+			}
+			if !*keep {
+				os.RemoveAll(abs)
+				os.RemoveAll(abs + "-upgrade")
+				os.Remove(abs + "-eridian")
 			}
 		})
 	}
@@ -102,46 +142,112 @@ func main() {
 		if out, err := exec.Command("go", "build", "-o", bin, "./cmd/eridian").CombinedOutput(); err != nil {
 			must(fmt.Errorf("build eridian: %v %s", err, out))
 		}
-		c := setup(abs, bin, *port)
-		c.ready()
-		if *serve {
-			fmt.Printf("READY %s %s %s\n", c.api, ownerEmail, password)
-			for _, n := range c.nodes {
-				fmt.Printf("  %-14s http %s https %s %s\n", n.name, n.http, n.https, n.id)
+		flows := strings.Split(strings.Replace(","+*only+",", ",18,", ",18s,18i,18g,18c,18x,18o,18u,", 1), ",")
+		flows = slices.DeleteFunc(flows, func(f string) bool { return f == "" })
+		if *serve || slices.ContainsFunc(flows, func(f string) bool { return f != "18u" }) {
+			c := setup(abs, bin, portRange(*port, *avoid))
+			c.ready()
+			if *serve {
+				fmt.Printf("READY %s %s %s\n", c.api, ownerEmail, password)
+				for _, n := range c.nodes {
+					fmt.Printf("  %-14s http %s https %s %s\n", n.name, n.http, n.https, n.id)
+				}
+				<-sig
+				return 0
 			}
-			<-sig
-			return 0
+			c.run(flows, *oldEdge)
+			c.stopAll()
 		}
-		for _, f := range strings.Split(*only, ",") {
-			switch f {
-			case "7":
-				c.flowHTTPS()
-			case "8":
-				c.flowRouting()
-			case "9":
-				c.flowOutage()
-			case "10":
-				c.flowTenants()
-			case "gaps":
-				c.flowGaps()
-			default:
-				must(fmt.Errorf("unknown flow %q", f))
+		if slices.Contains(flows, "18u") {
+			if *oldEdge == "" {
+				skip("18.8x", "upgrade of a cluster of the previous release", "needs -old-edge")
+				return 0
 			}
+			if !*keep {
+				os.RemoveAll(abs) // room for the second cluster
+			}
+			part("18u", func() {
+				c := setup(abs+"-upgrade", *oldEdge, portRange(*port, *avoid))
+				c.flowUpgrade(bin)
+			})
 		}
 		return 0
 	}()
 	failed := 0
+	skipped := 0
 	for _, r := range results {
-		if r.Status != "PASS" {
+		switch r.Status {
+		case "FAIL":
 			failed++
+		case "SKIP":
+			skipped++
 		}
 	}
 	b, _ := json.MarshalIndent(map[string]any{"started": began.UTC(), "seconds": time.Since(began).Seconds(), "completed": code == 0,
-		"passed": len(results) - failed, "failed": failed, "checks": results}, "", "  ")
+		"passed": len(results) - failed - skipped, "failed": failed, "skipped": skipped, "checks": results}, "", "  ")
 	os.WriteFile(abs+".json", append(b, '\n'), 0o644)
-	fmt.Printf("%d passed, %d failed, %.0f s, results %s.json\n", len(results)-failed, failed, time.Since(began).Seconds(), abs)
+	fmt.Printf("%d passed, %d failed, %d skipped, %.0f s, results %s.json\n", len(results)-failed-skipped, failed, skipped, time.Since(began).Seconds(), abs)
 	if code == 0 && failed > 0 {
 		code = 1
 	}
 	os.Exit(code)
+}
+
+// part runs one part of flow 18. A timeout in it is a FAIL and ends only
+// that part.
+func part(id string, f func()) {
+	defer func() {
+		if p := recover(); p != nil {
+			x, ok := p.(fatal)
+			if !ok {
+				panic(p)
+			}
+			check(id, "the rest of "+id, false, "aborted: %s", x.msg)
+		}
+	}()
+	f()
+}
+
+// run runs the flows that share the cluster.
+func (c *cluster) run(flows []string, oldEdge string) {
+	protected := false
+	for _, f := range flows {
+		if strings.HasPrefix(f, "18") && f != "18u" {
+			protected = true
+		}
+		switch f {
+		case "7":
+			c.flowHTTPS()
+		case "8":
+			c.flowRouting()
+		case "9":
+			c.flowOutage()
+		case "10":
+			c.flowTenants()
+		case "18s":
+			part(f, c.flowSigned)
+		case "18i":
+			part(f, c.flowAccess)
+		case "18g":
+			part(f, c.flowGuards)
+		case "18c":
+			part(f, c.flowCustomers)
+		case "18x":
+			part(f, c.flowCombined)
+		case "18o":
+			if oldEdge == "" {
+				skip("18.7x", "servers of the previous release", "needs -old-edge")
+			} else {
+				part(f, func() { c.flowOldServers(oldEdge) })
+			}
+		case "18u":
+		case "gaps":
+			c.flowGaps()
+		default:
+			must(fmt.Errorf("unknown flow %q", f))
+		}
+	}
+	if protected {
+		part("18", c.flowSecrets)
+	}
 }

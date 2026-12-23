@@ -13,6 +13,12 @@ Where each workflow lives in the console (`web/`, embedded from
 | Zone routing for a service | "Zone routing" on the service page → `/zones?service=…#zones` (one row per site) |
 | Cache purge | Service row "Purge" / service page "Purge cache" (dialog), also `/delivery#origins` (proxy services; share services are not cached) |
 | Cache sync between edges, cached files saved to a share | Service editor (proxy services): cache settings, "Save cached files to a share"; service page "Cache sync" and share-cache figures; `/delivery#origins`; MCP `eridian_delivery_draft_save` (`cache.sync`, `cache.share`) |
+| Edge features of a service (v47): compression, headers, CORS, signed links, IP and country rules, rate limit, path rules, access logs | Service editor, sections Delivery, Access, Path rules and Logs; kept "not found" answers under Edge cache; badge for protected services in the list; API fields of `service_request`; MCP `eridian_delivery_draft_save` |
+| Signing keys | Service editor > Access > Signed links > Create a signing key (shown once); `POST /api/v1/credentials` kind `edge.url_signing`. Not through MCP |
+| Create a signed link | Service page "Delivery & access" > Create link; `POST /api/v1/services/{id}/signed-links`; MCP `eridian_delivery_signed_link`; offline `eridian sign-url` |
+| Check a request | Service page > Check a request, also for a draft; `POST /api/v1/services/{id}/edge-check`; MCP `eridian_delivery_edge_check` |
+| Access logs | Service page > Access log (files per server, latest lines, download); `GET /api/v1/services/{id}/access-log[/content]`; MCP `eridian_delivery_access_log` (latest lines, at most 200) |
+| Take protection away | Confirmation dialog on save, publish, rollback and unpublish; `?allow_unprotect=1`; MCP `allow_unprotect` |
 | Jump to a service from servers, shares or audit | `/delivery?service=…#services` opens the service page |
 | Test a URL | `/zones#test` (`/delivery#test` redirects) |
 | Zone routing (lookups, strategy, fallback) | `/zones#zones`, searchable service filter, Edit dialog with review (`/delivery#zones` redirects) |
