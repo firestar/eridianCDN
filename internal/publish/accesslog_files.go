@@ -569,6 +569,7 @@ func (l *AccessLogs) sweep() {
 			for _, n := range []string{apiv1.AccessLogCurrent, logMetaDoc} {
 				os.Remove(filepath.Join(d.path, n))
 			}
+			d.meta = logMeta{} // written again should the service come back
 			if err := os.Remove(d.path); err == nil || errors.Is(err, os.ErrNotExist) {
 				delete(l.dirs, id)
 			}
