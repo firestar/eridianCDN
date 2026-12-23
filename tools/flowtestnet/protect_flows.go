@@ -422,6 +422,17 @@ func (c *cluster) flowAccess() {
 	c.applied(lv.ID, c.edges())
 	kept, _ := burst(s1, "127.0.5.1", 20)
 	check("18.26", "after Retry-After a request passes; a new version of the service does not reset the count", one.status == 200 && kept[429] >= 10, "after %d s %d; 20 more after an edit %v", wait, one.status, kept)
+
+	// A client far below the old limit is not refused by a new one.
+	set := func(n, window int) {
+		c.mustEdit(lv.ID, "", func(r *apiv1.ServiceRequest) { r.RateLimit = &apiv1.RateLimit{Requests: n, WindowSeconds: window} })
+		c.applied(lv.ID, c.edges())
+	}
+	set(60, 60)
+	old, _ := burst(s1, "127.0.5.3", 10)
+	set(100, 1)
+	fresh, last := burst(s1, "127.0.5.3", 5)
+	check("18.27", "limit changed from 60 a minute to 100 a second: a client that had used 10 of 60 is not refused", old[200] == 10 && fresh[200] == 5, "before %v, right after the change %v, Retry-After %q", old, fresh, last.h.Get("Retry-After"))
 }
 
 func (c *cluster) countries(from func(e *node, proto, host, path, ip string, hdr ...string) response) {
@@ -973,6 +984,7 @@ func (c *cluster) combinedRollouts(sv *apiv1.Service, v1 apiv1.ServiceRequest, k
 	v1.RateLimit = &apiv1.RateLimit{Requests: 1000000, WindowSeconds: 1}
 	c.mustEdit(sv.ID, "", func(r *apiv1.ServiceRequest) { r.RateLimit = v1.RateLimit })
 	c.applied(sv.ID, c.edges())
+	time.Sleep(2 * time.Second) // what a new limit does to clients of the old one is check 18.27
 	v2 := v1
 	v2.Cache = &apiv1.CachePolicy{DefaultTTLSeconds: 2}
 	v2.EdgeFeatures = v1.EdgeFeatures.CloneFeatures()

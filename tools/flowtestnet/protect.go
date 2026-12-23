@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"net"
@@ -76,7 +77,12 @@ func guardSecrets(r *response) {
 		return
 	}
 	if len(r.body) < 1<<20 {
-		if what := secretIn(r.body); what != "" {
+		body := r.body
+		if loc := r.h.Get("Location"); loc != "" {
+			// net/http repeats the target as an HTML link, for the same client.
+			body = strings.ReplaceAll(body, html.EscapeString(loc), "")
+		}
+		if what := secretIn(body); what != "" {
 			leak("answer %d has a %s in its body", r.status, what)
 		}
 	}
