@@ -216,6 +216,9 @@ func previewAccess(in *previewInput) ([]apiv1.ValidationProblem, error) {
 		servers(len(in.edges)), sizeText(size), sizeText(total), apiv1.GeoIPAttribution)
 	p.Details["servers"], p.Details["database_bytes"] = strconv.Itoa(len(in.edges)), strconv.FormatInt(size, 10)
 	p.Details["total_bytes"], p.Details["attribution"] = strconv.FormatInt(total, 10), apiv1.GeoIPAttribution
+	if rec.SHA256 == "" {
+		p.Message += ". The controller itself has not downloaded it yet; see the IP geolocation status and the setting geoip.enabled"
+	}
 	return append(out, p), nil
 }
 
@@ -227,51 +230,4 @@ func sizeText(n int64) string {
 		return strconv.FormatInt((n+5e5)/1e6, 10) + " MB"
 	}
 	return "under 1 MB"
-}
-
-// countryProblems are the servers next is placed on that would refuse all
-// its requests because they have no country database (section 10.3). For a
-// server that has country rules of this service already the change makes
-// nothing worse: a warning, or the service could not be edited until every
-// server is back.
-func countryProblems(r *store.ReadTx, pol *EdgePolicy, cur, next *apiv1.Service, edges []apiv1.NodeIdentity) ([]apiv1.ValidationProblem, error) {
-	if pol.Reports == nil || !next.Access.Countries() {
-		return nil, nil
-	}
-	var loading, lost []string
-	var had map[string]apiv1.ShareMember
-	if cur != nil && cur.Access.Countries() {
-		var err error
-		if had, err = selectedMembers(r, *cur, edges); err != nil {
-			return nil, err
-		}
-	}
-	for _, n := range edges {
-		rep, known := pol.Reports(n.ID)
-		if !known || !rep.Has(apiv1.FeatureCountryRules) || rep.GeoIPSHA256 != "" {
-			continue
-		}
-		if _, m := had[n.ID]; had != nil && Delivers(*cur, n, m) {
-			lost = append(lost, n.Name)
-		} else {
-			loading = append(loading, n.Name)
-		}
-	}
-	field := next.EdgeFeatureField(apiv1.FeatureCountryRules)
-	var out []apiv1.ValidationProblem
-	if len(loading) > 0 {
-		tail := ""
-		if rec, err := countryRecord(r); err != nil {
-			return nil, err
-		} else if rec.SHA256 == "" {
-			tail = " (the controller itself has not downloaded it yet; see the IP geolocation status and the setting geoip.enabled)"
-		}
-		out = append(out, problemf(apiv1.SeverityError, field, "country_database_loading",
-			"%s still loading the country database: %s%s", serversAre(len(loading)), names(loading), tail))
-	}
-	if len(lost) > 0 {
-		out = append(out, problemf(apiv1.SeverityWarning, field, "country_database_missing",
-			"%s without the country database and do not serve this service until it is loaded: %s", serversAre(len(lost)), names(lost)))
-	}
-	return out, nil
 }

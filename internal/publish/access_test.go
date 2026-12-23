@@ -286,8 +286,11 @@ func TestPreviewAccess(t *testing.T) {
 	spec.Access.AllowCountries = []string{"DE"}
 	d := f.draft("", spec)
 	pv := f.preview(d)
-	if p := find(pv, "country_database_loading"); p == nil || pv.Valid || !strings.Contains(p.Message, "controller itself has not") {
+	if p := find(pv, "country_database_loading"); p == nil || pv.Valid {
 		t.Errorf("no database anywhere: %+v", p)
+	}
+	if p := find(pv, "country_database_traffic"); p == nil || !strings.Contains(p.Message, "controller itself has not") {
+		t.Errorf("the controller has none: %+v", p)
 	}
 	f.put(apiv1.ResourceGeoIP, apiv1.GeoIPRecordID, apiv1.GeoIPRecord{SHA256: strings.Repeat("a", 64), Size: 125_000_000})
 	load(0, "x")
@@ -317,23 +320,9 @@ func TestPreviewAccess(t *testing.T) {
 	ruled.Access = &apiv1.AccessRules{AllowCountries: []string{"DE"}}
 	_, err = f.pub.UpdateService(f.ctx, f.owner, sv.ID, sv.Revision, ruled)
 	wantRefusal(t, err, "access.allow_countries", "country_database_loading")
-	if err == nil || !strings.Contains(err.Error(), "as a draft") {
-		t.Errorf("the refusal does not say what to do: %v", err)
-	}
 	load(1, "x")
-	if sv, err = f.pub.UpdateService(f.ctx, f.owner, sv.ID, sv.Revision, ruled); err != nil {
-		t.Fatal(err)
-	}
-	// A server that has the rules and lost its database refuses requests
-	// already. That must not stop other changes, such as one more address.
-	load(1, "")
-	ruled.Access = &apiv1.AccessRules{AllowCountries: []string{"DE"}, DenyIPs: []string{addrDE}}
-	pv = f.preview(f.draft(sv.ID, ruled))
-	if p := find(pv, "country_database_missing"); p == nil || p.Severity != apiv1.SeverityWarning || !pv.Valid {
-		t.Errorf("lost database: %+v", pv.Problems)
-	}
 	if _, err = f.pub.UpdateService(f.ctx, f.owner, sv.ID, sv.Revision, ruled); err != nil {
-		t.Errorf("edit while a server has no database: %v", err)
+		t.Fatal(err)
 	}
 }
 

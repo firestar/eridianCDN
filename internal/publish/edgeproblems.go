@@ -153,6 +153,19 @@ func supportProblems(pol *EdgePolicy, next *apiv1.Service, edges []apiv1.NodeIde
 				"%s run a version without %s and will serve this service without it: %s", servers(len(l)), f.Text(), names(l)))
 		}
 	}
+	// Country rules answer only with a loaded database (section 10.3).
+	if next.Access.Countries() {
+		var loading []string
+		for _, n := range edges {
+			if rep, known := pol.Reports(n.ID); known && rep.Has(apiv1.FeatureCountryRules) && rep.GeoIPSHA256 == "" {
+				loading = append(loading, n.Name)
+			}
+		}
+		if len(loading) > 0 {
+			out = append(out, problemf(apiv1.SeverityError, next.EdgeFeatureField(apiv1.FeatureCountryRules), "country_database_loading",
+				"%s still loading the country database: %s", serversAre(len(loading)), names(loading)))
+		}
+	}
 	return out
 }
 
@@ -181,20 +194,7 @@ func (s *Service) checkEdge(r *store.ReadTx, sv *apiv1.Service) error {
 			if err != nil {
 				return err
 			}
-			edges := placedEdges(sv, Live(nodes), members)
-			probs = supportProblems(pol, sv, edges)
-			cur, err := loadServiceOpt(r, sv.ID)
-			if err != nil {
-				return err
-			}
-			country, err := countryProblems(r, pol, cur, sv, edges)
-			if err != nil {
-				return err
-			}
-			for _, p := range country {
-				p.Message += "; save the change as a draft: servers load the database while a draft with country rules selects them"
-				probs = append(probs, p)
-			}
+			probs = supportProblems(pol, sv, placedEdges(sv, Live(nodes), members))
 		}
 	}
 	for _, p := range probs {
@@ -226,15 +226,6 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 	edges := placedEdges(next, live, members)
 	out := s.unbuiltProblems(next)
 	out = append(out, supportProblems(after, next, edges)...)
-	country, err := countryProblems(r, after, cur, next, edges)
-	if err != nil {
-		return nil, err
-	}
-	old, err := s.lookupProblems(r, next, live)
-	if err != nil {
-		return nil, err
-	}
-	out = append(append(out, country...), old...)
 	may := mayReadService(ctx)
 	protectedNow := len(next.Protections()) > 0
 	for i := range svcs {
@@ -280,6 +271,11 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 				"the paths below %s that this service protected will be answered by %s; publishing it needs allow_unprotect", cur.PathPrefix, describe(may, o)))
 		}
 	}
+	old, err := s.lookupProblems(r, next, live)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, old...)
 	in := &previewInput{r: r, cur: cur, next: next, edges: edges}
 	for _, hook := range previewHooks {
 		ps, err := hook(in)
