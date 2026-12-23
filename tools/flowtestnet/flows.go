@@ -1075,7 +1075,7 @@ func (c *cluster) flowGaps() {
 		{"allow_countries", "misnamed_field", []string{"DE"}}, {"deny_ips", "misnamed_field", []string{"127.0.0.1/32"}}, {"redirects", "misnamed_field", []obj{}},
 		{"access", "feature_not_built", obj{"deny_ips": []string{"127.0.0.1/32"}}}, {"rate_limit", "feature_not_built", obj{"requests": 1, "window_seconds": 60}},
 		{"rules", "feature_not_built", []obj{{"name": "r", "match": obj{"kind": "exact", "path": "/x"}, "redirect": obj{"to": "/y"}}}},
-		{"signed_urls", "feature_not_built", obj{"key_ids": []string{apiv1.NewID(apiv1.PrefixStoredCredential)}}}, {"access_log", "feature_not_built", obj{"enabled": true}},
+		{"signed_urls", "feature_not_built", obj{"key_ids": []string{apiv1.NewID(apiv1.PrefixStoredCredential)}}},
 	}
 	for i, f := range fields {
 		host := fmt.Sprintf("gap%d.flow.test", i)
