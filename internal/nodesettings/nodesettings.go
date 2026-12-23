@@ -58,10 +58,14 @@ type Applier struct {
 	PeerAddress     func(string)
 	FilePeerAddress string
 	// Edge targets.
-	Proxy       Proxy
-	HTTPSPort   func(int)   // publish.Edge.SetPublicHTTPSPort
-	Capacity    func(int64) // routing.EdgeServer.SetCapacity
-	Credentials Credentials
+	Proxy     Proxy
+	HTTPSPort func(int)   // publish.Edge.SetPublicHTTPSPort
+	Capacity  func(int64) // routing.EdgeServer.SetCapacity
+	// URLKeys receives the signing keys of signed URLs (contract v47),
+	// fetched from URLKeySource; nil: none are fetched.
+	URLKeys      *URLKeys
+	URLKeySource URLKeySource
+	Credentials  Credentials
 	// RetryEvery bounds credential fetch retries (default 15s).
 	RetryEvery time.Duration
 	// Listeners move node listeners (card ST5); nil: none.
@@ -135,9 +139,11 @@ func (a *Applier) Sync(ctx context.Context) bool {
 	}
 	if !approved {
 		a.syncCredentials(ctx, nil)
+		a.syncURLKeys(ctx, nil)
 		return false
 	}
-	pending := a.syncCredentials(ctx, snap.OriginCredentials)
+	pending := a.syncURLKeys(ctx, snap.URLKeys)
+	pending = a.syncCredentials(ctx, snap.OriginCredentials) || pending
 	pending = a.uploads(ctx, snap.CredentialUploads) || pending
 	return pending
 }

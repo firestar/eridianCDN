@@ -87,6 +87,8 @@ type Controller struct {
 	// whether it was evaluated since start (guarded by mu).
 	alerted    string
 	alertKnown bool
+
+	countries countries // see controller_country.go
 }
 
 // NewController returns the service over src.

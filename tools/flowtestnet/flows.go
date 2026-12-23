@@ -1073,7 +1073,6 @@ func (c *cluster) flowGaps() {
 		value        any
 	}{
 		{"allow_countries", "misnamed_field", []string{"DE"}}, {"deny_ips", "misnamed_field", []string{"127.0.0.1/32"}}, {"redirects", "misnamed_field", []obj{}},
-		{"signed_urls", "feature_not_built", obj{"key_ids": []string{apiv1.NewID(apiv1.PrefixStoredCredential)}}},
 	}
 	for i, f := range fields {
 		host := fmt.Sprintf("gap%d.flow.test", i)
@@ -1091,7 +1090,7 @@ func (c *cluster) flowGaps() {
 			open = append(open, fmt.Sprintf("%s: served, %s", fields[i].name, r))
 		}
 	}
-	check("G.3", "GAP redirects by the wrong name, signed URLs: not built; the API refuses them with a reason and publishes nothing",
+	check("G.3", "GAP settings by a wrong name: the API refuses them with a reason and publishes nothing",
 		len(open) == 0, "%d fields: %s%s", len(fields), strings.Join(got, " "), first(open))
 	marker := fmt.Sprintf("/log-marker-%d.txt", time.Now().UnixNano())
 	r = do(request{addr: e.http, host: "media.flow.test", path: marker})

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"eridian/internal/auth"
 	"eridian/internal/httpapi"
 	"eridian/internal/store"
+	"eridian/internal/urlsign"
 )
 
 // The edge check (contract v47, section 11.4) explains what an edge would do
@@ -27,8 +29,33 @@ import (
 // checkKeys and checkCountries give the check what edges hold in memory:
 // signing keys and the country database. nil: the step is reported as not
 // checked.
-func (s *Service) checkKeys() URLKeys        { return nil }
-func (s *Service) checkCountries() CountryDB { return nil }
+func (s *Service) checkCountries() CountryDB {
+	if db := s.opts.Countries; db != nil && db.SHA256() != "" {
+		return db
+	}
+	return nil // not loaded: not checked, never passed
+}
+
+// heldKeys are signing keys read for one check.
+type heldKeys map[string][]byte
+
+func (k heldKeys) URLKey(id string) ([]byte, bool) { b, ok := k[id]; return b, ok }
+
+func (s *Service) checkKeys(r *store.ReadTx, svc *apiv1.NodeService) URLKeys {
+	if svc.SignedURLs == nil || s.urlKeys == nil {
+		return nil
+	}
+	out := heldKeys{}
+	for _, id := range svc.SignedURLs.KeyIDs {
+		// A key that cannot be read is missing here as it is on an edge.
+		if b, err := s.urlKeys.ReadTx(r, id, apiv1.CredentialKindURLSigning); err == nil {
+			if key, err := openURLKey(b); err == nil {
+				out[id] = key
+			}
+		}
+	}
+	return out
+}
 
 const edgeCheckNote = "worked out by the controller from the stored settings; no server was asked. " +
 	"Not checked: whether the file exists, rate limits, and whether servers are up and have these settings."
@@ -92,7 +119,7 @@ func (s *Service) EdgeCheck(ctx context.Context, id string, req apiv1.EdgeCheckR
 				return err
 			}
 		}
-		out, err = s.edgeCheck(ctx, &ns, svcs, req)
+		out, err = s.edgeCheck(ctx, &ns, svcs, s.checkKeys(r, &ns), req)
 		if err != nil {
 			return err
 		}
@@ -112,8 +139,8 @@ func (s *Service) EdgeCheck(ctx context.Context, id string, req apiv1.EdgeCheckR
 }
 
 // edgeCheck runs the steps in the order of Edge.serve. others are the
-// stored services, for the route.
-func (s *Service) edgeCheck(ctx context.Context, svc *apiv1.NodeService, others []apiv1.Service, req apiv1.EdgeCheckRequest) (apiv1.EdgeCheck, error) {
+// stored services, for the route; keys the signing keys, nil: none.
+func (s *Service) edgeCheck(ctx context.Context, svc *apiv1.NodeService, others []apiv1.Service, keys URLKeys, req apiv1.EdgeCheckRequest) (apiv1.EdgeCheck, error) {
 	u, err := url.Parse(req.URL)
 	if err != nil { // Validate has parsed it; the error would repeat the URL
 		return apiv1.EdgeCheck{}, apiv1.NewError(apiv1.CodeInvalidArgument, "invalid url").WithField("url")
@@ -159,7 +186,7 @@ func (s *Service) edgeCheck(ctx context.Context, svc *apiv1.NodeService, others 
 		}
 	}
 
-	e := &Edge{Keys: s.checkKeys(), Countries: s.checkCountries(), Now: s.opts.Now, Features: s.opts.BuiltFeatures, Log: slog.New(slog.DiscardHandler)}
+	e := &Edge{Keys: keys, Countries: s.checkCountries(), Now: s.opts.Now, Features: s.opts.BuiltFeatures, Log: slog.New(slog.DiscardHandler)}
 	rt := &route{svc: *svc, needs: svc.Needs()}
 	if rt.rules, err = compileEdge(&rt.svc, func(error) {}); err != nil {
 		return out, err
@@ -272,9 +299,30 @@ func (s *Service) edgeCheck(ctx context.Context, svc *apiv1.NodeService, others 
 	case svc.SignedURLs != nil && e.Keys == nil:
 		step(apiv1.EdgeStepSignature, apiv1.EdgeCheckNotChecked, "signing_keys_missing", "the signing keys are not available for this check")
 	default:
-		if run(apiv1.EdgeStepSignature, svc.SignedURLs != nil, func() bool { return e.checkSignature(w, r, st) }) {
-			return finish()
+		if !run(apiv1.EdgeStepSignature, svc.SignedURLs != nil, func() bool { return e.checkSignature(w, r, st) }) {
+			break
 		}
+		unchecked := func(reason, msg string) {
+			out.Steps = out.Steps[:len(out.Steps)-1]
+			step(apiv1.EdgeStepSignature, apiv1.EdgeCheckNotChecked, reason, msg)
+			fresh()
+		}
+		if rec.status == http.StatusServiceUnavailable {
+			unchecked("signing_keys_missing", "the signing keys are not available for this check")
+			break
+		}
+		// The address is looked at last: the link is good otherwise. Go on as
+		// the client it was made for, if there can be one.
+		if bound := urlsign.BoundTo(st.rawQuery); req.ClientIP == "" && st.reason == string(urlsign.WrongAddress) && bound.IsValid() {
+			unchecked("client_ip_missing", "this link is bound to an address; give client_ip to check it")
+			st.client = bound
+			if e.checkSignature(w, r, st) {
+				return finish()
+			}
+			st.client = netip.Addr{}
+			break
+		}
+		return finish()
 	}
 
 	stopped := run(apiv1.EdgeStepRule, len(rt.rules.rules) > 0, func() bool { return e.applyRule(w, r, st) })
