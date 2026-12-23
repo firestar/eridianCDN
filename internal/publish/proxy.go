@@ -82,7 +82,10 @@ type Proxy struct {
 }
 
 type flight struct {
-	done   chan struct{}
+	done chan struct{}
+	// mark and path decide which purges the fill began before.
+	mark   uint64
+	path   string
 	stored bool
 	status string
 	err    error
@@ -577,13 +580,13 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 	}
 	if have {
 		if now.Before(m.FreshTill) {
-			if p.serveCached(w, r, key, "HIT") {
+			if p.serveCached(w, r, &svc, key, "HIT") {
 				return
 			}
 			have = false
 		} else if swr := secs(svc.Cache.StaleWhileRevalidateSeconds); swr > 0 && now.Before(m.FreshTill.Add(swr)) {
 			p.revalidateAsync(svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
-			if p.serveCached(w, r, key, "STALE") {
+			if p.serveCached(w, r, &svc, key, "STALE") {
 				return
 			}
 			have = false
@@ -596,7 +599,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 	res := p.fill(r.Context(), &svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
 	switch {
 	case res.stored:
-		if !p.serveCached(w, r, key, res.status) {
+		if !p.serveCached(w, r, &svc, key, res.status) {
 			p.passthrough(w, r, &svc, objPath, q)
 		}
 	case res.resp != nil:
@@ -606,7 +609,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 	case errors.Is(res.err, errNoObject):
 		notFound(w)
 	default:
-		if have && p.now().Before(m.FreshTill.Add(secs(svc.Cache.StaleIfErrorSeconds))) && p.serveCached(w, r, key, "STALE") {
+		if have && p.now().Before(m.FreshTill.Add(secs(svc.Cache.StaleIfErrorSeconds))) && p.serveCached(w, r, &svc, key, "STALE") {
 			return
 		}
 		p.originFailed(w, res.err)
@@ -628,13 +631,17 @@ func (p *Proxy) originFailed(w http.ResponseWriter, err error) {
 }
 
 // serveCached serves entry key (ranges and conditional requests via
-// http.ServeContent); false when the entry vanished meanwhile.
-func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, key, status string) bool {
+// http.ServeContent); false when the entry vanished meanwhile or a fill
+// that began before a purge svc knows of replaced it.
+func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, key, status string) bool {
 	f, m, err := p.cache.open(key)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	if m.Mark <= svc.PurgeSeq && purged(svc, &m) {
+		return false
+	}
 	h := w.Header()
 	for k, vs := range pick(m.Header, storedHeaders) {
 		h[k] = vs
@@ -752,10 +759,12 @@ type fillResult struct {
 }
 
 // fill fetches key into the cache, once per key at a time: concurrent
-// requests for the same key wait for the first.
+// requests for the same key wait for the first. A request that knows of a
+// purge covering the fill in progress starts a new one, which later
+// requests join; the old fill ends for the clients already waiting.
 func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
 	p.fmu.Lock()
-	if f, ok := p.flights[key]; ok {
+	if f, ok := p.flights[key]; ok && !purged(svc, &cacheMeta{Mark: f.mark, Path: f.path}) {
 		p.fmu.Unlock()
 		select {
 		case <-f.done:
@@ -773,12 +782,14 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 		}
 		return fillResult{follow: true}
 	}
-	f := &flight{done: make(chan struct{})}
+	f := &flight{done: make(chan struct{}), mark: svc.PurgeSeq, path: reqPath}
 	p.flights[key] = f
 	p.fmu.Unlock()
 	defer func() {
 		p.fmu.Lock()
-		delete(p.flights, key)
+		if p.flights[key] == f {
+			delete(p.flights, key)
+		}
 		p.fmu.Unlock()
 		close(f.done)
 	}()
@@ -878,7 +889,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 			return fillResult{follow: true}
 		}
 		merged.Del("Date")
-		if !p.cache.update(key, func(cm *cacheMeta) {
+		if !p.cache.update(key, m.Body, func(cm *cacheMeta) {
 			cm.Header, cm.StoredAt, cm.FreshTill, cm.Mark = merged, now, now.Add(ttl), mark
 			cm.Synced = false // the origin vouched for it now
 			cm.FromShare = false
