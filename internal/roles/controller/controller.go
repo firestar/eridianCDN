@@ -257,6 +257,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			(&ConfigImporter{Agent: ags, Shares: sh, Log: log.With("component", "node_settings")}).Reported(ctx, node, rep)
 		},
 		OriginCredentialKeys: func(ctx context.Context, id string) (apiv1.OriginKeys, error) { return oc.Keys(ctx, id) },
+		URLKey:               func(ctx context.Context, id string) ([]byte, error) { return pub.URLSigningKey(ctx, id) },
 		OriginCredentialImported: func(ctx context.Context, actor apiv1.Actor, factor string, up apiv1.OriginCredentialUpload) (string, error) {
 			return oc.Imported(ctx, actor, factor, up)
 		},
@@ -342,6 +343,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// with key validation and service usage; keys reach edges over mTLS.
 	oc = origincreds.New(st, sec, ctl, log.With("component", "origin_credentials"))
 	oc.Register()
+	// Signing keys of signed URLs (contract v47): kind edge.url_signing.
+	pub.RegisterURLKeys(sec)
 	// ACME DNS-01 (card PD5): DNS providers whose API secrets are stored
 	// credentials (kinds dns.<kind>); managed certificates pick dns-01 per
 	// domain. Only outbound calls: provider APIs and the zone's nameservers.

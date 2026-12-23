@@ -13,6 +13,7 @@ import (
 	"eridian/internal/auth"
 	"eridian/internal/httpapi"
 	"eridian/internal/publish"
+	"eridian/internal/store"
 )
 
 // TestEdgeFeatureRoutes drives contract v47's rules for service and draft
@@ -106,6 +107,14 @@ func TestEdgeFeatureRoutes(t *testing.T) {
 	// ---- built features only ----
 	signed := req
 	signed.SignedURLs = &apiv1.SignedURLs{KeyIDs: []string{apiv1.NewID(apiv1.PrefixStoredCredential)}}
+	key := signed.SignedURLs.KeyIDs[0]
+	if err := st.Update(context.Background(), func(tx *store.Tx) error {
+		b, _ := json.Marshal(apiv1.StoredCredential{Schema: apiv1.SchemaStoredCredential, ID: key, Kind: apiv1.CredentialKindURLSigning, Name: "key"})
+		_, err := tx.Create(apiv1.ResourceStoredCredential, key, b, store.Change{Actor: apiv1.Actor{Kind: apiv1.ActorSystem, ID: "test"}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	signed.Access = &apiv1.AccessRules{DenyIPs: []string{"192.0.2.7/24"}}
 	owner.do("PUT", "/api/v1/services/"+sv.ID, signed, rev(3)).expectReason(t, 422, apiv1.CodeFailedPrecondition, "feature_not_built")
 	owner.do("PUT", "/api/v1/services/"+sv.ID, with(req, map[string]any{"signed_urls": map[string]any{}}), rev(3)).expectErr(t, 400, apiv1.CodeInvalidArgument)
