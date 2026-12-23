@@ -14,6 +14,7 @@ import { ConfirmButton, nodePath, usePoll, when, type Labels } from "../servers/
 import { Field, InlineError, toApiError } from "../setup";
 import {
   delivery,
+  neverRolledOut,
   rolloutActive,
   targetStateText,
   type DisconnectedPolicy,
@@ -541,16 +542,18 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
   const [drift, setDrift] = useState<ServiceDrift | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  // The service list says which services have a rollout: one that has none is not asked for (the 404 lands in the browser's log).
+  const none = neverRolledOut(data.rollouts, serviceId);
   const load = useCallback(async () => {
     try {
-      const [r, d] = await Promise.all([delivery.rollout(serviceId), delivery.drift(serviceId)]);
+      const [r, d] = await Promise.all([none ? null : delivery.rollout(serviceId), delivery.drift(serviceId)]);
       setRo(r);
       setDrift(d);
       setError(null);
     } catch (e) {
       setError(toApiError(e));
     }
-  }, [serviceId]);
+  }, [serviceId, none]);
   useEffect(() => void load(), [load]);
   usePoll(() => void load(), 3000, rolloutActive(ro));
   const act = async (fn: () => Promise<unknown>) => {

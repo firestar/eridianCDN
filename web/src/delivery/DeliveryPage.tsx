@@ -40,6 +40,8 @@ export interface DeliveryData {
   services: DeliveryService[];
   /** Request rate and egress per service ID; absent for services with no reported usage. */
   rates: Record<string, ServiceRate>;
+  /** Latest rollout ID per service ID; a listed service missing here was never rolled out. undefined: the controller does not say. */
+  rollouts: Record<string, string> | undefined;
   zones: ZoneRoute[];
   certificates: Certificate[];
   error: ApiError | null;
@@ -51,12 +53,13 @@ export interface DeliveryData {
 interface Loaded {
   services: DeliveryService[];
   rates: Record<string, ServiceRate>;
+  rollouts: Record<string, string> | undefined;
   zones: ZoneRoute[];
   certificates: Certificate[];
 }
 
 export function useDelivery(readsZones: boolean): DeliveryData {
-  const [data, setData] = useState<Loaded>({ services: [], rates: {}, zones: [], certificates: [] });
+  const [data, setData] = useState<Loaded>({ services: [], rates: {}, rollouts: undefined, zones: [], certificates: [] });
   const [error, setError] = useState<ApiError | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [nonce, setNonce] = useState(0);
@@ -68,11 +71,12 @@ export function useDelivery(readsZones: boolean): DeliveryData {
       readsZones ? delivery.zones(ctl.signal) : Promise.resolve([]),
       delivery.certificates(ctl.signal),
     ]).then(
-      ([{ services, rates }, zones, certificates]) => {
+      ([{ services, rates, rollouts }, zones, certificates]) => {
         if (ctl.signal.aborted) return;
         setData({
           services: services.sort((a, b) => a.name.localeCompare(b.name)),
           rates,
+          rollouts,
           zones: zones.sort((a, b) => a.hostname.localeCompare(b.hostname)),
           certificates: certificates.sort((a, b) => a.name.localeCompare(b.name)),
         });

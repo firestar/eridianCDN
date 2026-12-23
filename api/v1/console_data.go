@@ -75,10 +75,17 @@ type CacheSyncNode struct {
 }
 
 // ServicePage is GET /api/v1/services: the page plus live rates of the
-// listed services that reported usage.
+// listed services that reported usage, and the latest rollout of those
+// that have one.
 type ServicePage struct {
 	Page[Service]
 	Rates map[string]ServiceRate `json:"rates,omitempty"`
+	// Rollouts maps a listed service's ID to the ID of its latest rollout.
+	// Always an object: a listed service missing from it was never rolled
+	// out, so GET /api/v1/services/{id}/rollout would answer 404 and a
+	// client can skip the request. Controllers before this field send
+	// none (unknown: ask per service).
+	Rollouts map[string]string `json:"rollouts"`
 }
 
 // ShareRate is one share's receive rate over WindowSeconds.

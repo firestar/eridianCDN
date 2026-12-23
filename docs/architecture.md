@@ -1810,6 +1810,13 @@ Contract `api/v1/rollout.go` (goldens `service_draft.json`,
   with p < ceil(percent·N/100). Strategy: stages (≤10, cumulative, last
   100), `manual`, `bake_seconds`, `stage_timeout_seconds` (default 900),
   `max_failed_nodes`, `disconnected` skip|wait.
+- Which services have a rollout: `GET /api/v1/services` carries
+  `rollouts` (service ID → ID of its latest rollout, `Service.RolloutIDs`;
+  always an object, additive). A listed service missing from it was never
+  rolled out, so `GET /api/v1/services/{id}/rollout` would be 404; the
+  console then skips that request (`neverRolledOut` in
+  `web/src/delivery/api.ts`) and asks only when the field is absent
+  (older controller).
 - Rollout dry run (card PG5, `POST /api/v1/drafts/{id}/rollout/preview`,
   `eridian.rollout_request/v1` → `eridian.rollout_plan/v1`, service.read,
   `Cache-Control: no-store`): `PreviewRollout` runs `s.plan` + the same
