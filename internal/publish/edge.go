@@ -77,6 +77,7 @@ type Edge struct {
 	Now       func() time.Time
 	Log       *slog.Logger
 
+	limits   rateLimiter // ratelimit.go
 	inFlight atomic.Int64
 	// livePort overrides HTTPSPort/AltSvc's port when set (card ST3
 	// edge.public_https_port, applied live).

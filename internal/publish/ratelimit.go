@@ -21,3 +21,6 @@ func compileRate(sv *apiv1.NodeService) (*rateRule, error) { return nil, sv.Rate
 func (e *Edge) checkRate(w http.ResponseWriter, r *http.Request, st *reqState) bool { return false }
 
 func previewRateLimit(in *previewInput) ([]apiv1.ValidationProblem, error) { return nil, nil }
+
+// rateLimiter holds the buckets.
+type rateLimiter struct{}
