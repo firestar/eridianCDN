@@ -35,6 +35,9 @@ type reqState struct {
 	rule            *compiledRule // nil: none matched
 	reason          string        // why the request was refused, for the log
 	rec             *logRecord    // nil: logging off
+	// relayed: the answer comes from the origin, also when it is an error,
+	// and not from the edge. Set before its status is written.
+	relayed bool
 
 	client netip.Addr // see clientAddr
 }
