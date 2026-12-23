@@ -511,6 +511,9 @@ func (c *CacheSync) decide(p *Proxy, svc *apiv1.NodeService, ann *apiv1.CacheAnn
 	if reason := c.storable(svc, ann, now); reason != "" {
 		return apiv1.CacheAnnounceSkip, reason
 	}
+	if p.uncached.outdates(ann.Key, ann.StoredAt, now) {
+		return apiv1.CacheAnnounceSkip, "the origin no longer lets it be cached"
+	}
 	if m, have := p.cache.get(ann.Key, now); have && !purged(svc, &m) {
 		if m.Header.Get("Etag") == ann.ETag && !m.FreshTill.Before(ann.ExpiresAt) {
 			return apiv1.CacheAnnounceSkip, "already cached"
@@ -621,6 +624,10 @@ func (c *CacheSync) fetch(ctx context.Context, j syncJob) error {
 	if reason := c.storable(&svc, &ann, now); reason != "" {
 		cw.abort()
 		c.log().Debug("cache sync entry not stored", "service", ann.ServiceID, "reason", reason)
+		return nil
+	}
+	if p.uncached.outdates(ann.Key, ann.StoredAt, now) {
+		cw.abort()
 		return nil
 	}
 	if m, have := p.cache.get(ann.Key, now); have && now.Before(m.FreshTill) && !m.StoredAt.Before(ann.StoredAt) {

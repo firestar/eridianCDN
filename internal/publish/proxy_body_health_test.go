@@ -195,3 +195,54 @@ func TestProxyStalledFill(t *testing.T) {
 		t.Fatalf("stalled without a backup: %d", r.code)
 	}
 }
+
+// TestProxyStalledStream: an uncached stream the origin stops sending is
+// aborted after relayIdle; a client reading slowly is not.
+func TestProxyStalledStream(t *testing.T) {
+	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/big" {
+			io.WriteString(w, strings.Repeat("x", 16<<20))
+			return
+		}
+		if r.URL.Path == "/over" {
+			w.Header().Set("Cache-Control", "max-age=60")
+		}
+		io.WriteString(w, strings.Repeat("x", 3000))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	pol := policy(60)
+	pol.MaxObjectBytes = 2000
+	f := newProxyFixture(t, "", proxyService(1, "a.example.test", "/", pol, upstream("o", o.URL)),
+		proxyService(2, "b.example.test", "/", nil, upstream("o", o.URL)))
+	f.proxy.relayIdle = 300 * time.Millisecond
+	for _, u := range [][2]string{{"a.example.test", "/x"}, {"a.example.test", "/over"}, {"b.example.test", "/x"}} {
+		done := make(chan bool, 1)
+		go func() { done <- f.cut(u[0], u[1]) }()
+		select {
+		case cut := <-done:
+			if !cut {
+				t.Errorf("%v: stalled stream looked complete", u)
+			}
+		case <-time.After(5 * time.Second):
+			o.CloseClientConnections()
+			t.Fatalf("%v: held open by a stalled origin", u)
+		}
+	}
+	waitFor(t, "requests to end", func() bool { return f.edge.InFlight() == 0 })
+	for _, host := range []string{"a.example.test", "b.example.test"} {
+		req, _ := http.NewRequest("GET", f.srv.URL+"/big", nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second) // buffers are full: the edge waits for this client
+		n, err := io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if n != 16<<20 || err != nil {
+			t.Errorf("%s: slow client got %d bytes, %v", host, n, err)
+		}
+	}
+}

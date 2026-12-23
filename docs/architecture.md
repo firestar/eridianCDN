@@ -1508,11 +1508,18 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   timeout (`timeout_seconds`, connect → headers) or 5xx fails over and
   counts a failure. Success counts when the body ended, not at the headers:
   a body the origin breaks off is a failure, a client that leaves neither.
-  HEAD, 304, empty answers and probes do not reset body failures of an
-  endpoint that is up. A cache fill also fails over on a broken body and
+  Cut bodies are counted apart, and only a whole body resets them: HEAD,
+  304, empty answers and probes reset the other failures. They do bring a
+  down endpoint back (with an active check only probes do, if it cut
+  bodies), but one down for cut bodies is then on trial: its next cut body
+  takes it down at once, and each relapse doubles the good answers needed,
+  up to 8 times `healthy_threshold`, until a whole body arrives. A cache fill also fails over on a broken body and
   when no byte arrives for `timeout_seconds` (at least 10 s); once an
-  uncached answer is being streamed, a broken body aborts the client's
-  response (connection closed or stream reset). `unhealthy_threshold` consecutive failures mark down,
+  uncached answer is being streamed, a broken body, or 10 minutes without a
+  byte from the origin (slow clients do not count), aborts the client's
+  response (connection closed or stream reset). An HTTP/1.1 client may
+  close its sending side and still gets the whole body; one that is gone is
+  noticed when a write to it fails. `unhealthy_threshold` consecutive failures mark down,
   `healthy_threshold` successes mark up. With `health_check.path`,
   `Proxy.Run` (service `edge.origins`) probes each endpoint every
   `interval_seconds` (2xx/3xx with a whole body healthy); without it a down endpoint gets one
@@ -1538,6 +1545,9 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   If-Modified-Since answers 304. Too large objects are remembered for 10
   minutes and skip the fill, until purged, seen within the limit or the
   limit changes; not cacheable ones do so for range requests only.
+  An answer that may not be stored (200, or a 304 that says so) also removes
+  the expired entry and the share's copy, and older copies from peers are
+  refused, so stale-if-error never serves it.
   Expired: conditional GET (ETag/Last-Modified) → 304 refresh
   (`X-Cache: REVALIDATED`); within `stale_while_revalidate_seconds` serve
   STALE + one background refresh; on origin failure within

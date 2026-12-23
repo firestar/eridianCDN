@@ -31,6 +31,7 @@ type uncachedMark struct {
 	limit int64
 	mark  uint64 // purge sequence and path: a purge forgets the object
 	path  string
+	at    time.Time // of the origin's answer
 	until time.Time
 }
 
@@ -55,8 +56,32 @@ func (b *uncachedBook) add(key string, m uncachedMark, now time.Time) {
 			clear(b.m)
 		}
 	}
-	m.until = now.Add(uncachedFor)
+	m.at, m.until = now, now.Add(uncachedFor)
 	b.m[key] = m
+}
+
+// outdates reports whether the origin has said that key is not cached since
+// a copy stored at stored was fetched.
+func (b *uncachedBook) outdates(key string, stored, now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	m, ok := b.m[key]
+	return ok && now.Before(m.until) && !stored.After(m.at)
+}
+
+// notCacheable drops what is stored for f after the origin answered at now
+// that it may not be: the entry, which stale-if-error must not serve any
+// more, and the share's copy, which would come back on the next miss.
+// Copies peers fetched before are refused (outdates).
+func (p *Proxy) notCacheable(f *originFill, now time.Time) {
+	p.cache.remove(f.key)
+	p.uncached.add(f.key, uncachedMark{mark: f.mark, path: f.reqPath}, now)
+	if cs := f.svc.CacheShare; cs != nil && f.svc.Cache.ShareOn() {
+		if m, err := readShareMeta(cs.Path, f.key); err == nil && m.ServiceID == f.svc.ServiceID && !m.StoredAt.After(now) {
+			removeShared(cs.Path, m)
+			p.share.forget(f.svc.ServiceID, f.key)
+		}
+	}
 }
 
 // objectLimit is the largest body svc may have in the cache.

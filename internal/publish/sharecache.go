@@ -350,6 +350,9 @@ func (s *shareCache) lookup(svc *apiv1.NodeService, key, objPath, q string, keyH
 	if rel, ok := shareFile(svc, m.Path, q, keyHdr); !ok || rel != m.File {
 		return nil, false
 	}
+	if s.p.uncached.outdates(key, m.StoredAt, now) {
+		return nil, false // written or replicated late
+	}
 	if ignore, del := sharePurge(svc, &m); ignore {
 		if del {
 			removeShared(cs.Path, m)
