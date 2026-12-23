@@ -1386,12 +1386,9 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
 
 ## Edge features (v47, `internal/publish/pipeline.go`)
 
-Design, limits and reasons: `docs/edge-features-contract.md`. Built so far is
-the foundation (package P0): settings, delivery, guarded prefixes and the
-request pipeline. The features themselves (compression, headers and CORS,
-negative cache, signed URLs, access rules, rate limits, path rules, access
-logs) are not built; the controller refuses their settings
-(`feature_not_built`) and edges do not report them.
+Design, limits and reasons: `docs/edge-features-contract.md`; for operators:
+`docs/operator-guide.md` sections 4g to 4i and `docs/signed-links.md`. End-to-end
+tests: flows 13 to 17 of `tools/flowtest`, flow 18 of `tools/flowtestnet`.
 
 - Settings: `apiv1.EdgeFeatures`, embedded in `ServiceRequest`, `Service` and
   `NodeService`; plus `cache.negative`. Absent = as before v47, with the same
@@ -1428,6 +1425,37 @@ logs) are not built; the controller refuses their settings
   are always refused with the right name.
 - Permission `service_log.read` (for access logs): owners and operators, a
   customer's operator for its own services, never a default grant.
+
+The features, one file each in `internal/publish`:
+
+- Compression (`compress.go`, `variants.go`): variants of share files and cache
+  entries in `<data_dir>/edge/variants`, made by one worker after the first
+  request and found by the identity of the body, so a purged or changed body never
+  meets an old variant. Cache sync and cache shares carry the plain body. Fills ask
+  the origin for the plain body, so `no-store` answers of a service with a cache
+  policy stay uncompressed; requests that pass the cache by offer `br, gzip`.
+  Bodies the origin encoded are decoded for some clients, for every proxy service
+  (contract 6.4).
+- Headers and CORS (`headers.go`, `cors.go`, `internal/routing/cors.go`): applied
+  when the status is written, in the order of contract 7.1. The origin's security
+  headers are stored with new entries and sent with `origin_security: pass`.
+  Lookups add CORS headers to their redirects and answer preflights.
+- Negative cache (`negcache.go`): 404, 410, 301 and 308 in memory, keyed by cache key,
+  host and scheme; purged like entries, not synced, not shared.
+- Signed links (`signedurl.go`, `signedlink_http.go`, `internal/urlsign`): keys are
+  stored credentials, referenced by `url_keys` in snapshots and fetched with
+  `POST /node/v1/url-keys` (`control/urlkeys.go`, `nodesettings/urlkeys.go`), in memory
+  only. The signature is taken out before cache key, origin request and logs.
+- Access rules and rate limits (`access.go`, `ratelimit.go`): the connection's
+  address only. One `geoip.Node` per process serves lookup and edge; drafts with
+  country rules make edges load the database. Buckets are per edge and survive
+  snapshots, not restarts.
+- Path rules and request check (`rules.go`, `edgecheck.go`): the check runs the
+  edge's own steps on the controller. The HTTP server cleans `//` and `..` in a path
+  with a 307 before the pipeline; the check does not show that.
+- Access logs (`accesslog*.go`, `control/edgelogs.go`): a queue and one writer; files
+  carry the owner in their name, and a change of customer starts a new file. Read
+  live through `edge_log_ops`.
 
 ## Proxy and object-storage origins, edge cache (`internal/publish`)
 
@@ -1546,8 +1574,10 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   however encoded) and re-encoded strictly, so equivalent encodings are one
   path; only an encoded slash (`%2F`) is kept for upstream endpoints, as
   its own path and cache entry. Object keys have plain slashes. Never Authorization/Cookie. Responses:
-  header allowlist (no Set-Cookie, no x-amz-*); object 403/404 → 404,
-  other object errors → 502.
+  header allowlist (no Set-Cookie, no x-amz-*; security headers only with
+  `headers.origin_security: pass`); object 403/404 → 404, other object
+  errors → 502. `Accept-Encoding` is sent only for requests that pass the
+  cache by, on services with compression.
 - Fallback/health (`health.go`): request order = healthy endpoints in
   configured order, then down ones as last resort. Connection error,
   timeout (`timeout_seconds`, connect → headers) or 5xx fails over and
@@ -1576,8 +1606,9 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   and orphan bodies, so restarts keep the cache. Key = SHA-256(service ID,
   digest(endpoints, index, key policy), path, normalized query per
   `cache.query` all/ignore/allowlist — empty for object-only services, key
-  header values). Only GET 200s stored; never no-store/private/Set-Cookie/
-  Vary outside key headers/over `max_object_bytes` (or half the cache).
+  header values). Only GET 200s stored (404, 410, 301, 308 in memory
+  with `cache.negative`); never no-store/private/Set-Cookie/
+  Vary outside key headers (`Accept-Encoding` and `Origin` aside)/over `max_object_bytes` (or half the cache).
   TTL: s-maxage > max-age > Expires−Date > `default_ttl_seconds`
   (`override_origin` forces default), capped by `max_ttl_seconds`;
   no-cache = revalidate always. Misses download the full object once
@@ -1646,7 +1677,7 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   replica file picker for proxy zones. Fixture: `go run ./tools/routefixture
   -publish -proxy` adds a local origin, proxy service `media` and zone
   `media.sfo.route.test` (edge domain `media-cdn.route.test`).
-- Not done here: HTTP/2-specific tuning, negative caching, per-edge origin
+- Not done here: HTTP/2-specific tuning, per-edge origin
   health in heartbeats/console.
 
 ## Cache sync (v42, `internal/publish/cachesync.go`)
@@ -1679,7 +1710,7 @@ object, so their first visitor is a HIT.
   stores a 200 answer of a syncing service and, after commit, calls
   `CacheSync.filled`. Never synced: requests with `Authorization`,
   `Set-Cookie`, `Cache-Control` private/no-store, `Vary` beyond key headers
-  (Accept-Encoding aside), size over `sync.max_object_bytes`, less than
+  (Accept-Encoding and Origin aside), size over `sync.max_object_bytes`, less than
   `min_ttl_seconds` freshness left, entries received by sync (no echo).
   Dedupe by key + ETag while the announced copy is fresh (8192 remembered).
   One queue per peer (256, drop-oldest, counted as dropped), one worker per
