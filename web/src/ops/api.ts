@@ -74,7 +74,7 @@ export interface JobQuery {
 
 export type Condition = "link_failing" | "link_degraded" | "link_high_latency" | "link_unknown" | "node_heartbeat_overdue" | "node_failing";
 /** Alert conditions no automation rule can use: raised by the controller itself (api/v1/zone_dns.go, edge_log.go). */
-export type AlertKind = "zone_dns_conflict" | "zone_dns_error" | "access_log_dropped";
+export type AlertKind = "zone_dns_conflict" | "zone_dns_error" | "access_log_dropped" | "geoip_missing" | "geoip_stale";
 /** Controller-side (alert, maintenance, drain) and agent-side (card 37b) actions. */
 export type Action = "alert" | "maintenance" | "drain" | "redial" | "alternate_path" | "throttle" | "rescan";
 export type Mode = "enforce" | "dry_run";
@@ -228,7 +228,8 @@ export interface OpsSettings {
 export type Severity = "warning" | "critical";
 export type AlertState = "open" | "resolved";
 /** zone_dns: raised by the managed zone DNS reconciler (v41); subject is the zone. access_log: an edge dropped access log lines (v47); subject is the edge. */
-export type AlertSource = "heartbeat" | "rule" | "zone_dns" | "access_log";
+/** geoip: the IP geolocation database is missing or stale (v44, api/v1/geo.go). */
+export type AlertSource = "heartbeat" | "rule" | "zone_dns" | "access_log" | "geoip";
 
 export interface Alert {
   schema: string;

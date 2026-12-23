@@ -281,6 +281,7 @@ function AlertsView({ session, names, search }: { session: Session; names: NodeN
                 <option value="heartbeat">Heartbeat overdue (built-in)</option>
                 <option value="zone_dns">Zone DNS records (built-in)</option>
                 <option value="access_log">Access logs (built-in)</option>
+                <option value="geoip">IP geolocation database (built-in)</option>
                 <option value="rule">Automation rule</option>
               </select>
             )}
@@ -460,6 +461,10 @@ function AlertDetail({
                   <Link to={`${AUTOMATION}?rule=${encodeURIComponent(a.rule_id)}#rules`}>{ruleName(a.rule_id)}</Link>
                 ) : a.source === "zone_dns" ? (
                   "Built-in zone DNS records alert"
+                ) : a.source === "geoip" ? (
+                  <>
+                    Built-in IP geolocation database alert. <Link to="/zones#zones">Open Zones</Link> to see the database and refresh it.
+                  </>
                 ) : a.source === "access_log" ? (
                   <>
                     Built-in access log alert: this server could not write every line (full queue, write error or full disk).

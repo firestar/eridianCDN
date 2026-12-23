@@ -227,3 +227,11 @@ describe("access log alerts", () => {
     expect(serviceLogHref("svc_1")).toBe("/delivery?service=svc_1&tool=log#services");
   });
 });
+
+describe("geolocation database alerts", () => {
+  it("have a plain title and source", () => {
+    expect(kindText("geoip_missing")).toBe("Country and location database missing");
+    expect(kindText("geoip_stale")).toBe("Country and location database out of date");
+    expect(sourceText("geoip")).toBe("IP geolocation database");
+  });
+});
