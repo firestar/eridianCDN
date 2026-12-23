@@ -330,6 +330,18 @@ class Walk:
         t = self.text()
         check(f"{w}: Check a request shows the answer and what it does not cover", "A server would answer" in t and "It does not cover rate limits" in t, re.sub(r"\s+", " ", t)[-300:])
         p.keyboard.press("Escape")
+        p.wait_for_timeout(300)
+        p.get_by_role("button", name="Access log").click()
+        p.wait_for_timeout(1500)
+        before = self.text()
+        self.press("Show latest lines")
+        p.wait_for_timeout(1200)
+        self.shot("edge-access-log")
+        t = self.text()
+        # Every read is audited: lines appear only when asked for, and the list has a refresh button.
+        check(f"{w}: Access log shows each server's state and reads lines only on request", "Refresh the list" in t and "Latest " not in before.replace("Latest lines", "") and "newest last" in t,
+              re.sub(r"\s+", " ", t)[:300])
+        p.keyboard.press("Escape")
         p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
         p.wait_for_timeout(1500)
         m = p.locator("main")

@@ -8,6 +8,7 @@ import type { FleetNode, FleetPage, Page } from "../api/types";
 import type { CertificateChallenge } from "./acmeDns";
 import type { ZoneDns } from "./zoneDns";
 import type { EdgeFeature, EdgeFeatures, NegativeCache, ProtectionChange } from "./edge/types";
+import { onlyServerSentUnknown } from "./edge/model";
 
 export const DeliverySchemas = {
   service: "eridian.service/v1",
@@ -811,15 +812,24 @@ export const delivery = {
       })
     ).data;
   },
+  /**
+   * Strict, with one exception (edge/model onlyServerSentUnknown): when the only fields refused are ones the
+   * controller itself returned in d.spec and the form passed through, the write is repeated without strict.
+   */
   async updateDraft(d: ServiceDraft, spec: ServiceRequest): Promise<ServiceDraft> {
-    return (
-      await api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
-        query: STRICT,
+    const put = (strict: boolean) =>
+      api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
+        ...(strict ? { query: STRICT } : {}),
         body: { schema: DeliverySchemas.draftRequest, spec: { schema: DeliverySchemas.serviceRequest, ...spec } },
         ifMatch: d.revision,
         schema: DeliverySchemas.draft,
-      })
-    ).data;
+      });
+    try {
+      return (await put(true)).data;
+    } catch (e) {
+      if (!onlyServerSentUnknown(e as { code?: string }, d.spec, spec)) throw e;
+      return (await put(false)).data;
+    }
   },
   async rebaseDraft(d: ServiceDraft, currentRevision: number): Promise<ServiceDraft> {
     return (

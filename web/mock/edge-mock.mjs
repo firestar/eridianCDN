@@ -147,19 +147,22 @@ function edgeCheck(svc, e, req) {
     }
   };
   const preflight = req.method === "OPTIONS" && !!req.origin;
-  step("Method", true, req.method === "OPTIONS" && !(e.cors && preflight) ? 405 : 0, req.method === "OPTIONS" ? (e.cors ? "a CORS preflight" : "OPTIONS is answered only as a CORS preflight") : "GET and HEAD are served");
+  step("method", true, req.method === "OPTIONS" && !(e.cors && preflight) ? 405 : 0, req.method === "OPTIONS" ? (e.cors ? "a CORS preflight" : "OPTIONS is answered only as a CORS preflight") : "GET and HEAD are served");
   const a = e.access;
   const denied = !!req.client_ip && (a?.deny_ips ?? []).some((x) => x.split("/")[0].split(".").slice(0, 3).join(".") === req.client_ip.split(".").slice(0, 3).join("."));
-  step("Address rules", !!(a?.deny_ips?.length || a?.allow_ips?.length), denied ? 403 : 0, !req.client_ip ? "no visitor address given: nothing to compare" : denied ? "address_denied: the address is in the blocked list" : "the address is not blocked");
-  step("Country rules", !!(a?.allow_countries?.length || a?.deny_countries?.length), 0, "the controller does not look up countries in this check");
-  step("CORS preflight", !!e.cors && preflight, e.cors && preflight ? 204 : 0, "answered at the edge with GET, HEAD");
+  step("access", !!(a?.deny_ips?.length || a?.allow_ips?.length), denied ? 403 : 0, !req.client_ip ? "no visitor address given: nothing to compare" : denied ? "address_denied: the address is in the blocked list" : "the address is not blocked");
+  // The controller cannot run these: shown as not checked, never as passed (api/v1 EdgeCheckNotChecked).
+  const usesAccess = !!(a?.deny_ips?.length || a?.allow_ips?.length || a?.allow_countries?.length || a?.deny_countries?.length);
+  if (usesAccess && !req.client_ip && !stopped) Object.assign(steps[steps.length - 1], { result: "not_checked", reason: "no visitor address given, so the address and country rules were not run" });
+  if (e.rate_limit && !stopped) steps.push({ step: "rate_limit", result: "not_checked", reason: "counted on each server; the controller does not know the count" });
+  step("cors", !!e.cors && preflight, e.cors && preflight ? 204 : 0, "answered at the edge with GET, HEAD");
   const signed = !!e.signed_urls;
   const sig = u.searchParams.get("eri_sig");
   const exp = Number(u.searchParams.get("eri_exp") ?? 0);
-  step("Signature", signed, signed && !sig ? 403 : signed && exp * 1000 < Date.now() ? 403 : 0, !sig ? "signature_missing: the address has no eri_sig" : exp * 1000 < Date.now() ? "link_expired" : "the signature is valid");
+  step("signature", signed, signed && !sig ? 403 : signed && exp * 1000 < Date.now() ? 403 : 0, !sig ? "signature_missing: the address has no eri_sig" : exp * 1000 < Date.now() ? "link_expired" : "the signature is valid");
   const m = (e.rules ?? []).find((r) => (r.match.kind === "prefix" ? path.startsWith(r.match.path) : r.match.kind === "suffix" ? path.endsWith(r.match.path) : path === r.match.path));
   if (m && !stopped) rule = m.name;
-  step("Path rules", !!e.rules?.length, m?.redirect ? (m.redirect.status ?? 308) : 0, m ? `rule ${m.name} matched` : "no rule matched");
+  step("rule", !!e.rules?.length, m?.redirect ? (m.redirect.status ?? 308) : 0, m ? `rule ${m.name} matched` : "no rule matched");
   const headers = [];
   if (m?.redirect && rule) headers.push({ name: "Location", value: m.redirect.to + (m.redirect.keep_rest ? path.slice(m.match.path.length) : "") }, { name: "Cache-Control", value: signed ? "no-store" : "max-age=300" });
   if (e.cors && req.origin && (e.cors.origins[0] === "*" || e.cors.origins.includes(req.origin))) headers.push({ name: "Access-Control-Allow-Origin", value: e.cors.origins[0] === "*" ? "*" : req.origin });
@@ -167,8 +170,31 @@ function edgeCheck(svc, e, req) {
   if (e.headers?.hsts && u.protocol === "https:") headers.push({ name: "Strict-Transport-Security", value: `max-age=${e.headers.hsts.max_age_seconds}${e.headers.hsts.include_subdomains ? "; includeSubDomains" : ""}` });
   for (const h of [...(e.headers?.set ?? []), ...(m?.headers?.set ?? [])]) if (status < 300) headers.push(h);
   if (status === 200 && e.compression && e.compression.mode !== "off" && req.accept_encoding) headers.push({ name: "Content-Encoding", value: e.compression.mode === "gzip_br" && /br/.test(req.accept_encoding) ? "br" : "gzip" });
-  const cache = status !== 200 ? undefined : svc.origin?.kind !== "proxy" ? "share file, not cached" : m?.cache?.mode === "bypass" ? "bypass (path rule)" : svc.cache ? `stored for ${m?.cache?.ttl_seconds ?? svc.cache.default_ttl_seconds} s` : "not cached";
-  return { status, steps, ...(rule ? { rule } : {}), ...(cache ? { cache } : {}), headers, not_covered: ["rate limits", "whether the file exists"] };
+  const ttl = m?.cache?.ttl_seconds ?? svc.cache?.default_ttl_seconds;
+  const cache =
+    status !== 200
+      ? undefined
+      : svc.origin?.kind !== "proxy"
+        ? { mode: "share" }
+        : m?.cache?.mode === "bypass"
+          ? { mode: "bypass" }
+          : svc.cache
+            ? { mode: "cache", ttl_seconds: ttl, ttl_from: m?.cache?.ttl_seconds ? "rule" : "origin", ...(e.negative ?? {}) }
+            : { mode: "uncached" };
+  const ri = rule ? e.rules.findIndex((r) => r.name === rule) : -1;
+  return {
+    schema: "eridian.edge_check/v1",
+    service_id: svc.id,
+    revision: svc.revision,
+    status,
+    complete: !steps.some((s) => s.result === "not_checked"),
+    ...(m?.redirect && rule ? { location: headers[0].value } : {}),
+    steps: steps.map((s) => ({ step: s.step, result: s.result, ...(s.reason ? { message: s.reason } : {}) })),
+    ...(rule ? { rule: { index: ri, name: rule } } : {}),
+    ...(cache ? { cache } : {}),
+    headers,
+    notes: ["Rate limits are counted on each server and are not part of this check.", "Whether the file exists is not checked: 200 stands for the content."],
+  };
 }
 
 // ---- access log (contract section 12) ----
@@ -312,12 +338,21 @@ async function handle(req, res) {
     const edges = t.filter((x) => x.state !== "not_edge" && x.state !== "excluded");
     if (m[2] === "access-log") {
       const day = 86400000;
+      const files = [
+        { name: "current.jsonl", size: 3 << 20, started_at: new Date(Date.now() - 3600000).toISOString(), ended_at: new Date().toISOString(), current: true },
+        { name: "2026-12-22T00-00-00Z.jsonl.gz", size: 11 << 20, started_at: new Date(Date.now() - day).toISOString(), ended_at: new Date(Date.now() - 3600000).toISOString() },
+      ];
       return send(res, 200, {
+        schema: "eridian.access_log_list/v1",
+        service_id: svc.id,
+        enabled: !!e.access_log?.enabled,
         nodes: edges.map((x, i) => ({
           node_id: x.node_id,
           name: x.name,
-          online: i !== 1,
-          ...(i === 1 ? {} : { dropped: i === 0 ? 0 : 42, files: [{ name: "current.jsonl", size: 3 << 20, started_at: new Date(Date.now() - 3600000).toISOString() }, { name: "2026-12-22T00-00-00Z.jsonl.gz", size: 11 << 20, started_at: new Date(Date.now() - day).toISOString() }] }),
+          state: i === 1 ? "offline" : "ok",
+          ...(i === 1
+            ? { message: "its logs stay on it until it is back" }
+            : { log: { files, total: 2, total_bytes: 14 << 20, oldest_at: new Date(Date.now() - day).toISOString(), ...(i === 0 ? {} : { dropped: 42, paused: "less than 512 MiB of the disk is free" }) } }),
         })),
       });
     }

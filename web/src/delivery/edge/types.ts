@@ -140,7 +140,7 @@ export interface SignedLink {
   expires_at: string;
 }
 
-/** POST /api/v1/services/{id}/edge-check (section 11.4): nothing is contacted or written. */
+/** POST /api/v1/services/{id}/edge-check (api/v1/edge_check.go): nothing is contacted or written. */
 export interface EdgeCheckRequest {
   draft_id?: string;
   url: string;
@@ -149,41 +149,69 @@ export interface EdgeCheckRequest {
   origin?: string;
   accept_encoding?: string;
 }
-export type EdgeCheckResult = "pass" | "stop" | "not_used";
+/** not_checked: an edge runs the step but the controller could not; the edge may refuse the request there. */
+export type EdgeCheckResult = "pass" | "stop" | "not_used" | "not_checked";
 export interface EdgeCheckStep {
+  /** route, protected_path, method, suspended, access, rate_limit, https_redirect, cors, prefix_redirect, encoded_slash, signature, rule, content. */
   step: string;
   result: EdgeCheckResult;
+  /** A stable code; for refusals the one the edge answers with. */
   reason?: string;
+  message?: string;
+}
+export interface EdgeCheckCache {
+  mode: "share" | "uncached" | "bypass" | "cache";
+  ttl_seconds?: number;
+  /** "rule", "service" or "origin" (then ttl_seconds applies when the origin names no time). */
+  ttl_from?: string;
+  not_found_ttl_seconds?: number;
+  redirect_ttl_seconds?: number;
 }
 export interface EdgeCheck {
+  schema?: string;
+  /** The expected status; 200 stands for the content, if it exists. 0: this service does not answer the URL. */
   status: number;
+  /** false: a step was not checked, so the edge may still refuse the request. */
+  complete: boolean;
+  location?: string;
   steps: EdgeCheckStep[];
-  /** Name of the path rule that matched. */
-  rule?: string;
-  cache?: string;
-  headers?: HeaderValue[];
-  /** What the check does not cover (rate limits, whether the file exists). */
-  not_covered?: string[];
+  rule?: { index: number; name: string };
+  cache?: EdgeCheckCache;
+  headers: HeaderValue[] | null;
+  notes: string[] | null;
 }
 
-/** GET /api/v1/services/{id}/access-log: files per edge. Logs stay on the edges. */
+/** GET /api/v1/services/{id}/access-log (api/v1/edge_log.go, eridian.access_log_list/v1). Logs stay on the edges. */
 export interface AccessLogFile {
   name: string;
   size: number;
-  /** First line's time (the file's start). */
   started_at?: string;
+  ended_at?: string;
+  current?: boolean;
 }
+export interface AccessLogState {
+  files: AccessLogFile[] | null;
+  total: number;
+  total_bytes: number;
+  /** Time of the oldest line the edge still has. */
+  oldest_at?: string;
+  /** Why the edge is not writing right now (e.g. the disk is nearly full); empty: it writes. */
+  paused?: string;
+  /** Lines the edge dropped (full queue, write error or full disk). */
+  dropped?: number;
+}
+export type AccessLogNodeState = "ok" | "offline" | "unsupported" | "error";
 export interface AccessLogNode {
   node_id: string;
   name: string;
-  /** false: the edge is offline and its logs cannot be read. */
-  online: boolean;
-  files?: AccessLogFile[];
-  /** Lines the edge dropped (full queue, write error or full disk). */
-  dropped?: number;
-  error?: string;
+  state: AccessLogNodeState;
+  message?: string;
+  log?: AccessLogState;
 }
 export interface AccessLogList {
+  schema?: string;
+  /** Logging is on for the service. */
+  enabled: boolean;
   nodes: AccessLogNode[];
 }
 

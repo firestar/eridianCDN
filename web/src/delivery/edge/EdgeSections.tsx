@@ -383,8 +383,8 @@ function Delivery({ e, set, error, problems, proxy, https }: PartProps & { proxy
             />
             {errAt(error, "cors.origins") && !/\]$/.test(error?.field ?? "") ? <p className="field-error">{errAt(error, "cors.origins")}</p> : null}
             <p className="muted small">
-              Lowercase, with scheme, without a path. Browsers that arrive through a zone address send <code>Origin: null</code>, which no list matches: use “Any website”, or point the
-              domain at the servers.
+              Lowercase, with scheme, without a path. Through a zone address a list works only for pages on the zone's own host. Pages of any other website are blocked there:
+              use “Any website”, or point the domain at the servers.
             </p>
           </>
         ) : null}

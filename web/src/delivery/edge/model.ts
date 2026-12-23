@@ -544,6 +544,78 @@ export function unprotectFields(e: { code?: string; field?: string; details?: Re
   return l.length ? l : ["access"];
 }
 
+// ---- strict writes (section 13.1) ----
+
+function at(o: unknown, path: string): unknown {
+  let v = o;
+  for (const k of path.replace(/\[(\d+)\]/g, ".$1").split(".").filter(Boolean)) {
+    if (v === null || typeof v !== "object") return undefined;
+    v = (v as Record<string, unknown>)[k];
+  }
+  return v;
+}
+
+/**
+ * The console always writes with strict=1, so a setting under a wrong name is
+ * refused instead of ignored. One case must not block saving: a field the
+ * console only passes through, because the server itself sent it (a newer
+ * controller wrote it, this one answers after a downgrade or restore). Then,
+ * and only then, the write is repeated without strict; the answer lists the
+ * field under unknown_fields and the preview warns about it.
+ *
+ * True when e is the strict refusal and every field it names is in sent
+ * exactly as the server gave it in from.
+ */
+export function onlyServerSentUnknown(e: { code?: string; field?: string; details?: Record<string, string> } | null | undefined, from: unknown, sent: unknown): boolean {
+  if (!e || e.code !== "invalid_argument" || e.details?.["reason"] !== "unknown_field") return false;
+  const fields = (e.details["fields"] ?? e.field ?? "").split(",").filter((f) => f && f !== "...");
+  if (!fields.length || (e.details["fields"] ?? "").includes("...")) return false;
+  return fields.every((f) => {
+    const p = f.replace(/^spec\./, "");
+    const was = at(from, p);
+    return was !== undefined && JSON.stringify(was) === JSON.stringify(at(sent, p));
+  });
+}
+
+// ---- edge check (section 11.4) ----
+
+const STEP_NAMES: Record<string, string> = {
+  route: "Service for this address",
+  protected_path: "Protected path of another service",
+  method: "Method",
+  suspended: "Customer suspended",
+  access: "Address and country rules",
+  rate_limit: "Rate limit",
+  https_redirect: "Redirect to HTTPS",
+  cors: "CORS preflight",
+  prefix_redirect: "Redirect to the service's path",
+  encoded_slash: "Encoded slash in a signed path",
+  signature: "Signature",
+  rule: "Path rules",
+  content: "Content",
+};
+/** A step of the edge's request pipeline in words; an unknown one as the server names it. */
+export const stepName = (step: string) => STEP_NAMES[step] ?? step;
+
+/** "Not checked: Rate limit, Address and country rules." for the steps the controller could not run; "" when it ran all. */
+export function checkGaps(steps: readonly { step: string; result: string }[]): string {
+  const l = steps.filter((s) => s.result === "not_checked").map((s) => stepName(s.step));
+  return l.length ? `Not checked: ${l.join(", ")}.` : "";
+}
+
+/** "812 B", "14 KiB", "3.2 MiB": the size of a log file. */
+export function sizeText(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  const units = ["KiB", "MiB", "GiB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v >= 100 || Number.isInteger(v) ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
 // ---- signing keys (section 9.4) ----
 
 /** base64url without padding. */

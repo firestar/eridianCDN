@@ -311,3 +311,79 @@ describe("countries", () => {
     expect(o.map((x) => x.label)).toEqual([...o.map((x) => x.label)].sort((a, b) => a.localeCompare(b)));
   });
 });
+
+// ---- review notes of P0 and packages B, C/F, G ----
+
+import { checkGaps, onlyServerSentUnknown, sizeText, stepName } from "./model";
+
+describe("pass-through of a whole service (P0 review)", () => {
+  it("round-trips every v47 field plus an unknown one, unchanged and in place", () => {
+    const req = { ...proxyReq(), ...full, cache: { ...proxyReq().cache!, negative: { not_found_ttl_seconds: 30, redirect_ttl_seconds: 300 } }, zz_future: { deep: [1, { x: true }] } } as ServiceRequest;
+    const out = toRequest(fromRequest(req));
+    expect(out).toEqual(req);
+  });
+
+  it("changing one setting leaves all the others as they came", () => {
+    const req = { ...proxyReq(), ...full, zz_future: 1 } as ServiceRequest;
+    const f = fromRequest(req);
+    const out = toRequest({ ...f, description: "edited", edge: { ...f.edge, compression: "gzip" } });
+    expect(out).toEqual({ ...req, description: "edited", compression: { mode: "gzip" } });
+  });
+
+  it("sends an emptied protecting list as absent, never as an empty list, and reports the lost protection", () => {
+    const f = fromEdge(full);
+    const out = toEdge({ ...f, denyIps: [], countries: [] }, true).features;
+    expect(out).not.toHaveProperty("access");
+    expect(lostProtection(full, out)).toEqual(["access"]);
+    const one = toEdge({ ...f, denyIps: [{ key: 1, value: "  " }] }, true).features;
+    expect(one.access).toEqual({ allow_countries: ["DE", "AT"], unknown_country: "deny" });
+    expect(one.access).not.toHaveProperty("deny_ips");
+    expect(lostProtection(full, one)).toEqual(["access.deny_ips"]);
+  });
+});
+
+describe("strict writes", () => {
+  const refusal = (fields: string) => ({ code: "invalid_argument", field: fields.split(",")[0]!, details: { reason: "unknown_field", fields } });
+  const server = { name: "a", zz_future: { on: true }, cors: { origins: ["*"], zz: 1 } };
+
+  it("lets a field through that the server itself sent and the form did not change", () => {
+    expect(onlyServerSentUnknown(refusal("spec.zz_future"), server, { ...server, name: "b" })).toBe(true);
+    expect(onlyServerSentUnknown(refusal("spec.zz_future,spec.cors.zz"), server, server)).toBe(true);
+  });
+
+  it("keeps the refusal for a field the console added or changed", () => {
+    expect(onlyServerSentUnknown(refusal("spec.deny_ipz"), server, { ...server, deny_ipz: ["192.0.2.1"] })).toBe(false);
+    expect(onlyServerSentUnknown(refusal("spec.zz_future"), server, { ...server, zz_future: { on: false } })).toBe(false);
+    expect(onlyServerSentUnknown(refusal("spec.zz_future,spec.other"), server, { ...server, other: 1 })).toBe(false);
+  });
+
+  it("keeps the refusal when the list of fields was cut short, and for other errors", () => {
+    expect(onlyServerSentUnknown(refusal("spec.zz_future,..."), server, server)).toBe(false);
+    expect(onlyServerSentUnknown({ code: "invalid_argument", field: "spec.zz_future", details: { reason: "other" } }, server, server)).toBe(false);
+    expect(onlyServerSentUnknown({ code: "failed_precondition", details: { reason: "unknown_field", fields: "spec.zz_future" } }, server, server)).toBe(false);
+    expect(onlyServerSentUnknown(null, server, server)).toBe(false);
+  });
+});
+
+describe("edge check answers", () => {
+  it("names steps in words and keeps an unknown one", () => {
+    expect(stepName("rate_limit")).toBe("Rate limit");
+    expect(stepName("future_step")).toBe("future_step");
+  });
+  it("lists the steps that were not checked, never as passed", () => {
+    const steps = [
+      { step: "method", result: "pass" },
+      { step: "access", result: "not_checked" },
+      { step: "rate_limit", result: "not_checked" },
+      { step: "signature", result: "not_used" },
+    ];
+    expect(checkGaps(steps)).toBe("Not checked: Address and country rules, Rate limit.");
+    expect(checkGaps(steps.filter((s) => s.result !== "not_checked"))).toBe("");
+  });
+});
+
+describe("log file sizes", () => {
+  it("are readable from bytes to GiB", () => {
+    expect([0, 812, 1024, 14 * 1024, 3.2 * 2 ** 20, 256 * 2 ** 20, 2 ** 31].map(sizeText)).toEqual(["0 B", "812 B", "1 KiB", "14 KiB", "3.2 MiB", "256 MiB", "2 GiB"]);
+  });
+});

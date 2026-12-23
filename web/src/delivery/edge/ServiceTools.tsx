@@ -13,7 +13,7 @@ import { Card, Dialog, StatusBadge } from "../../ui";
 import { delivery, type DeliveryService, type ServiceDraft } from "../api";
 import { Facts } from "../parts";
 import { edgeApi } from "./api";
-import { accessSummary, bytesText, deliverySummary, fromEdge, linkHosts, logsSummary, protections, rulesSummary, secondsText } from "./model";
+import { accessSummary, checkGaps, deliverySummary, fromEdge, linkHosts, logsSummary, protections, rulesSummary, secondsText, sizeText, stepName } from "./model";
 import type { AccessLogLine, AccessLogList, EdgeCheck, EdgeCheckRequest, SignedLink, SignedLinkRequest } from "./types";
 import "./edge.css";
 
@@ -228,8 +228,10 @@ function LinkDialog({ open, s, hosts, onClose }: { open: boolean; s: DeliverySer
 
 // ---- Check a request (section 11.4) ----
 
-const resultText = { pass: "Passed", stop: "Stopped here", not_used: "Not used" } as const;
-const resultTone = { pass: "good", stop: "bad", not_used: "muted" } as const;
+// "Not checked" is never shown as passed: an edge runs that step and may refuse the request there.
+const resultText = { pass: "Passed", stop: "Stopped here", not_used: "Not used", not_checked: "Not checked" } as const;
+const resultTone = { pass: "good", stop: "bad", not_used: "muted", not_checked: "warn" } as const;
+const cacheText = { share: "a file of the share folder, not cached", uncached: "not cached (no cache policy)", bypass: "kept out of the cache by a path rule", cache: "cached" } as const;
 const CHECK_LIMITS = "The check runs this service's rules on the controller. It contacts no server and changes nothing. It does not cover rate limits, and it does not know whether the file exists.";
 
 function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; onClose: () => void }) {
@@ -343,22 +345,42 @@ function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; 
         {res ? (
           <>
             <p className="eg-status">
-              A server would answer <strong className={res.status < 400 ? "tone-good" : "tone-bad"}>{res.status}</strong>
+              {res.status === 0 ? (
+                <strong className="tone-warn">This service does not answer that address.</strong>
+              ) : (
+                <>
+                  A server would answer <strong className={res.status < 400 ? "tone-good" : "tone-bad"}>{res.status}</strong>
+                  {res.status === 200 ? " if the file exists" : ""}
+                </>
+              )}
+              {res.location ? (
+                <>
+                  {" "}
+                  · to <span className="mono eg-wrap">{res.location}</span>
+                </>
+              ) : null}
               {res.rule ? (
                 <>
                   {" "}
-                  · path rule <span className="mono">{res.rule}</span>
+                  · path rule <span className="mono">{res.rule.name}</span>
                 </>
               ) : null}
-              {res.cache ? ` · cache: ${res.cache}` : ""}
+              {res.cache ? ` · ${cacheText[res.cache.mode] ?? res.cache.mode}${res.cache.ttl_seconds ? ` for ${secondsText(res.cache.ttl_seconds)}${res.cache.ttl_from ? ` (set by the ${res.cache.ttl_from})` : ""}` : ""}` : ""}
             </p>
+            {!res.complete ? (
+              <p className="eg-fixed" role="note">
+                <strong>Not everything could be checked.</strong> {checkGaps(res.steps)} A server runs {res.steps.filter((x) => x.result === "not_checked").length === 1 ? "that step" : "those steps"} and may
+                still refuse the request there.
+              </p>
+            ) : null}
             <ol className="eg-steps">
               {res.steps.map((st, i) => (
                 <li key={i}>
                   <StatusBadge tone={resultTone[st.result] ?? "muted"}>{resultText[st.result] ?? st.result}</StatusBadge>
                   <span>
-                    <strong>{st.step}</strong>
-                    {st.reason ? <span className="muted"> · {st.reason}</span> : null}
+                    <strong>{stepName(st.step)}</strong>
+                    {st.message || st.reason ? <span className="muted"> · {st.message ?? st.reason}</span> : null}
+                    {st.message && st.reason ? <span className="mono small muted"> ({st.reason})</span> : null}
                   </span>
                 </li>
               ))}
@@ -380,7 +402,13 @@ function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; 
                 </table>
               </div>
             ) : null}
-            {res.not_covered?.length ? <p className="muted small">Not checked: {res.not_covered.join("; ")}.</p> : null}
+            {res.notes?.length ? (
+              <ul className="eg-files" aria-label="Notes">
+                {res.notes.map((x, i) => (
+                  <li key={i}>{x}</li>
+                ))}
+              </ul>
+            ) : null}
           </>
         ) : null}
         <p className="eg-fixed">{CHECK_LIMITS}</p>
@@ -391,6 +419,8 @@ function CheckDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; 
 
 // ---- Access log (section 12.4) ----
 
+const logNodeText = { ok: "Reachable", offline: "Offline: cannot be read", unsupported: "Needs an upgrade: no access logs", error: "Could not be read" } as const;
+const logNodeTone = { ok: "good", offline: "warn", unsupported: "warn", error: "bad" } as const;
 const TAILS = ["50", "200", "1000"];
 
 function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; onClose: () => void }) {
@@ -400,6 +430,8 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
   const [n, setN] = useState("50");
   const [busy, setBusy] = useState(false);
   const [lines, setLines] = useState<AccessLogLine[] | null>(null);
+  // Asked for when the dialog opens and when the user refreshes; never on a timer: every read is written to the audit log.
+  const [nonce, setNonce] = useState(0);
   useEffect(() => {
     if (!open) return;
     const ctl = new AbortController();
@@ -410,12 +442,12 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
       (l) => {
         if (ctl.signal.aborted) return;
         setList(l);
-        setNode((cur) => (l.nodes.some((x) => x.node_id === cur && x.online) ? cur : (l.nodes.find((x) => x.online)?.node_id ?? "")));
+        setNode((cur) => (l.nodes.some((x) => x.node_id === cur && x.state === "ok") ? cur : (l.nodes.find((x) => x.state === "ok")?.node_id ?? "")));
       },
       (e: unknown) => !ctl.signal.aborted && setError(toApiError(e)),
     );
     return () => ctl.abort();
-  }, [open, s.id]);
+  }, [open, s.id, nonce]);
   const tail = async () => {
     setBusy(true);
     setError(null);
@@ -429,8 +461,7 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
     }
   };
   const sel = list?.nodes.find((x) => x.node_id === node);
-  // The oldest line the server still has is the start of its oldest file.
-  const oldest = (files: { started_at?: string }[] | undefined) => (files ?? []).map((f) => f.started_at ?? "").filter(Boolean).sort()[0];
+  const files = sel?.log?.files ?? [];
   return (
     <Dialog
       open={open}
@@ -445,8 +476,9 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
     >
       <div className="stack wide">
         <p className="muted small">
-          Logs stay on each server and are read from there when you ask. They hold personal data; every read is written to the audit log. There is no search across servers.
-          {!s.access_log?.enabled ? " Logging is off for this service: only files written before it was turned off are listed." : ""}
+          Logs stay on each server and are read from there when you ask. They hold personal data; every read is written to the audit log, so nothing here refreshes by itself. There is
+          no search across servers.
+          {list && !list.enabled ? " Logging is off for this service: only files written before it was turned off are listed." : ""}
         </p>
         {!list && !error ? <Loading label="Asking the servers for their log files" /> : null}
         {list && list.nodes.length === 0 ? <p className="muted">No server of this service has a log.</p> : null}
@@ -472,12 +504,13 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
                         </a>
                       </th>
                       <td>
-                        {x.online ? <StatusBadge tone="good">Reachable</StatusBadge> : <StatusBadge tone="warn">Offline: cannot be read</StatusBadge>}
-                        {x.dropped ? <span className="tone-warn small"> · {x.dropped.toLocaleString()} lines dropped</span> : null}
-                        {x.error ? <span className="tone-bad small"> · {x.error}</span> : null}
+                        <StatusBadge tone={logNodeTone[x.state] ?? "warn"}>{logNodeText[x.state] ?? x.state}</StatusBadge>
+                        {x.log?.paused ? <span className="tone-warn small"> · not writing: {x.log.paused}</span> : null}
+                        {x.log?.dropped ? <span className="tone-warn small"> · {x.log.dropped.toLocaleString()} lines dropped</span> : null}
+                        {x.message ? <span className={`small ${x.state === "error" ? "tone-bad" : "muted"}`}> · {x.message}</span> : null}
                       </td>
-                      <td>{oldest(x.files) ? when(oldest(x.files)) : "—"}</td>
-                      <td>{x.files?.length ? `${x.files.length} · ${bytesText(x.files.reduce((a, f) => a + f.size, 0))}` : "None"}</td>
+                      <td>{x.log?.oldest_at ? when(x.log.oldest_at) : "—"}</td>
+                      <td>{x.log?.total ? `${x.log.total} · ${sizeText(x.log.total_bytes)}` : "None"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -488,9 +521,9 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
                 {(p) => (
                   <select {...p} value={node} onChange={(e) => (setNode(e.target.value), setLines(null))}>
                     {list.nodes.map((x) => (
-                      <option key={x.node_id} value={x.node_id} disabled={!x.online}>
+                      <option key={x.node_id} value={x.node_id} disabled={x.state !== "ok"}>
                         {x.name}
-                        {x.online ? "" : " (offline)"}
+                        {x.state === "ok" ? "" : ` (${(logNodeText[x.state] ?? x.state).toLowerCase()})`}
                       </option>
                     ))}
                   </select>
@@ -508,8 +541,11 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
                 )}
               </Field>
               <div className="form-actions">
-                <button type="button" className="primary" disabled={busy || !sel?.online} onClick={() => void tail()}>
-                  {busy ? "Reading…" : "Show latest lines"}
+                <button type="button" className="primary" disabled={busy || sel?.state !== "ok"} onClick={() => void tail()}>
+                  {busy ? "Reading…" : lines ? "Read again" : "Show latest lines"}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setNonce((v) => v + 1)}>
+                  Refresh the list
                 </button>
               </div>
             </div>
@@ -557,17 +593,17 @@ function LogDialog({ open, s, onClose }: { open: boolean; s: DeliveryService; on
             </div>
           ) : null}
         </div>
-        {sel?.files?.length ? (
+        {sel && files.length ? (
           <details className="dl-more-options">
             <summary>Download whole files of {sel.name}</summary>
             <ul className="eg-files">
-              {sel.files.map((f) => (
+              {files.map((f) => (
                 <li key={f.name}>
                   <a href={edgeApi.accessLogFileUrl(s.id, sel.node_id, f.name)} download={f.name}>
                     {f.name}
                   </a>{" "}
                   <span className="muted small">
-                    {bytesText(f.size)}
+                    {sizeText(f.size)}
                     {f.started_at ? ` · from ${when(f.started_at)}` : ""}
                   </span>
                 </li>
