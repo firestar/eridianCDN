@@ -1,0 +1,197 @@
+package publish
+
+import (
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	apiv1 "eridian/api/v1"
+)
+
+// Which edges may have which services (contract v47, section 4). A service
+// with a protecting feature goes only to edges that have the feature, and a
+// service whose path covers a protected one gets the protected paths to
+// refuse. EdgePolicy is the one place that decides it, for snapshots, zone
+// routes, cache sync, placement and previews.
+
+// EdgeReports gives an edge's last report. known is false for a node that
+// was never heard from: it is treated as supporting everything, which is
+// safe, because an old edge does not read what it cannot protect
+// (ClusterSnapshot.MarshalJSON).
+type EdgeReports func(nodeID string) (rep apiv1.EdgeReport, known bool)
+
+// EdgePolicy decides from the protected paths and the edges' reports. nil
+// knows neither.
+type EdgePolicy struct {
+	Guards  Guards
+	Reports EdgeReports
+}
+
+// Requires lists the protecting features an edge needs to have sv, in
+// EdgeFeatureList order.
+func (p *EdgePolicy) Requires(sv *apiv1.Service) []apiv1.EdgeFeature {
+	out := sv.Protections()
+	if len(p.GuardedPrefixes(sv)) > 0 {
+		out = append(out, apiv1.FeatureGuardedPrefixes)
+	}
+	return out
+}
+
+// GuardedPrefixes lists the paths below sv's prefix that it must refuse.
+func (p *EdgePolicy) GuardedPrefixes(sv *apiv1.Service) []string {
+	if p == nil {
+		return nil
+	}
+	return p.Guards.For(sv)
+}
+
+// Missing lists the features sv requires and node nodeID is known not to
+// have.
+func (p *EdgePolicy) Missing(sv *apiv1.Service, nodeID string) []apiv1.EdgeFeature {
+	if p == nil || p.Reports == nil {
+		return nil
+	}
+	return p.lacks(p.Requires(sv), nodeID)
+}
+
+func (p *EdgePolicy) lacks(want []apiv1.EdgeFeature, nodeID string) []apiv1.EdgeFeature {
+	if len(want) == 0 || p.Reports == nil {
+		return nil
+	}
+	rep, known := p.Reports(nodeID)
+	if !known {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(want), rep.Has)
+}
+
+// Supports reports whether node nodeID may have sv.
+func (p *EdgePolicy) Supports(sv *apiv1.Service, nodeID string) bool {
+	return len(p.Missing(sv, nodeID)) == 0
+}
+
+// deliver is ToNodeService with what the edge has to protect.
+func (p *EdgePolicy) deliver(sv apiv1.Service) apiv1.NodeService {
+	ns := ToNodeService(sv)
+	ns.Requires, ns.GuardedPrefixes = p.Requires(&sv), p.GuardedPrefixes(&sv)
+	return ns
+}
+
+// Guards are the paths of protected services by the ID of each service
+// that would otherwise answer them.
+type Guards map[string][]string
+
+// ComputeGuards finds, for every service, the protected services on one of
+// its domains with a longer prefix below its own. services are all stored
+// ones, also those held from delivery or not placed anywhere, so that their
+// paths stay closed. During a staged rollout the previous and the new
+// version count, because edges have either.
+func ComputeGuards(services []apiv1.Service, ro Rollouts) Guards {
+	type protected struct{ id, prefix string }
+	byDomain := map[string][]protected{}
+	versions := func(i int, f func(sv *apiv1.Service)) {
+		f(&services[i])
+		ro.Previous(services[i], f)
+	}
+	for i := range services {
+		versions(i, func(sv *apiv1.Service) {
+			if len(sv.Protections()) == 0 || apiv1.ValidatePathPrefix(sv.PathPrefix) != nil {
+				return
+			}
+			for _, d := range sv.Domains {
+				byDomain[d] = append(byDomain[d], protected{sv.ID, sv.PathPrefix})
+			}
+		})
+	}
+	if len(byDomain) == 0 {
+		return nil
+	}
+	out := Guards{}
+	for i := range services {
+		versions(i, func(sv *apiv1.Service) {
+			for _, d := range sv.Domains {
+				for _, x := range byDomain[d] {
+					if x.id != sv.ID && belowPrefix(sv.PathPrefix, x.prefix) && !slices.Contains(out[sv.ID], x.prefix) {
+						out[sv.ID] = append(out[sv.ID], x.prefix)
+					}
+				}
+			}
+		})
+	}
+	return out
+}
+
+// Previous calls f with the version of sv that servers of later stages
+// still have, if any.
+func (ro Rollouts) Previous(sv apiv1.Service, f func(*apiv1.Service)) {
+	if a := ro[sv.ID]; a != nil && a.to == sv.Revision && a.previous != nil {
+		f(a.previous)
+	}
+}
+
+// For lists the guarded prefixes below sv's prefix, sorted, without those
+// that another one covers.
+func (g Guards) For(sv *apiv1.Service) []string {
+	all := g[sv.ID]
+	if len(all) == 0 {
+		return nil
+	}
+	var out []string
+	for i, p := range all {
+		if !belowPrefix(sv.PathPrefix, p) || slices.ContainsFunc(all, func(q string) bool { return belowPrefix(q, p) }) ||
+			slices.ContainsFunc(all[:i], func(q string) bool { return foldPath(q) == foldPath(p) }) {
+			continue
+		}
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// belowPrefix reports whether prefix p is longer than parent and below it,
+// without regard to letter case.
+func belowPrefix(parent, p string) bool {
+	a, b := foldPath(parent), foldPath(p)
+	return len(b) > len(a) && strings.HasPrefix(b, a)
+}
+
+// foldPath maps paths that differ only in letter case to one string. Some
+// file systems find a file in any letter case, so a guard must, too.
+func foldPath(p string) string {
+	plain := true
+	for i := 0; i < len(p); i++ {
+		if c := p[i]; c >= utf8.RuneSelf || 'A' <= c && c <= 'Z' {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return p
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= utf8.RuneSelf {
+			// The smallest rune of the folding orbit; for a few letters
+			// (the Kelvin sign) that is an ASCII one.
+			for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+				if f < r {
+					r = f
+				}
+			}
+		}
+		if 'A' <= r && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		return r
+	}, p)
+}
+
+// guards reports whether one of the folded prefixes covers request path p,
+// also when p names the folder without its slash.
+func guards(folded []string, p string) bool {
+	if len(folded) == 0 {
+		return false
+	}
+	f := foldPath(p)
+	return slices.ContainsFunc(folded, func(g string) bool { return strings.HasPrefix(f, g) || f+"/" == g })
+}

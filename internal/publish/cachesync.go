@@ -206,7 +206,7 @@ func fillShareable(pol *apiv1.CachePolicy, m *cacheMeta, f *fillInfo, now time.T
 	for _, v := range f.header.Values("Vary") {
 		for _, name := range strings.Split(v, ",") {
 			name = http.CanonicalHeaderKey(strings.TrimSpace(name))
-			if name == "" || name == "Accept-Encoding" {
+			if varyIgnored(name) {
 				continue
 			}
 			if name == "*" || !slices.Contains(pol.KeyHeaders, name) {
