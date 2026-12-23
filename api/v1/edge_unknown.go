@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -26,15 +27,50 @@ const (
 // of v ignores, sorted, such as "access.deny_ip" or "rules[0].path". Names
 // match without regard to letter case, as in encoding/json. Types with
 // their own JSON decoding are not looked into. data must be valid JSON.
-func UnknownFields(data []byte, v any) []string {
+func UnknownFields(data []byte, v any) []string { return LimitUnknownFields(AllUnknownFields(data, v)) }
+
+// AllUnknownFields is UnknownFields without its limit, for checks that must
+// see every name (CheckMisnamed). The size of data bounds it.
+func AllUnknownFields(data []byte, v any) []string {
 	u := unknownFields{}
 	u.walk(data, reflect.TypeOf(v), "")
 	slices.Sort(u.out)
-	u.out = slices.Compact(u.out)
-	if len(u.out) > MaxUnknownFields {
-		u.out = append(u.out[:MaxUnknownFields], "...")
+	return slices.Compact(u.out)
+}
+
+// LimitUnknownFields cuts a list of unknown fields to what is reported.
+func LimitUnknownFields(all []string) []string {
+	if len(all) > MaxUnknownFields {
+		return append(slices.Clone(all[:MaxUnknownFields]), "...")
 	}
-	return u.out
+	return all
+}
+
+type jsonMember struct {
+	key   string
+	value json.RawMessage
+}
+
+// jsonMembers lists an object's members in order, repeated names included:
+// encoding/json reads every copy, and merges objects.
+func jsonMembers(data []byte) []jsonMember {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil
+	}
+	var out []jsonMember
+	for dec.More() {
+		k, err := dec.Token()
+		if err != nil {
+			return out
+		}
+		m := jsonMember{key: k.(string)}
+		if dec.Decode(&m.value) != nil {
+			return out
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 type unknownFields struct{ out []string }
@@ -45,17 +81,14 @@ func (u *unknownFields) walk(data json.RawMessage, t reflect.Type, path string) 
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if reflect.PointerTo(t).Implements(unmarshalerType) || len(u.out) > 2*MaxUnknownFields {
+	if reflect.PointerTo(t).Implements(unmarshalerType) {
 		return
 	}
 	switch t.Kind() {
 	case reflect.Struct:
-		var m map[string]json.RawMessage
-		if json.Unmarshal(data, &m) != nil {
-			return
-		}
 		fields := jsonFields(t)
-		for k, sub := range m {
+		for _, m := range jsonMembers(data) {
+			k, sub := m.key, m.value
 			p := k
 			if path != "" {
 				p = path + "." + k
@@ -78,10 +111,9 @@ func (u *unknownFields) walk(data json.RawMessage, t reflect.Type, path string) 
 			}
 		}
 	case reflect.Map:
-		var m map[string]json.RawMessage
-		if e := t.Elem(); (e.Kind() == reflect.Struct || e.Kind() == reflect.Pointer) && json.Unmarshal(data, &m) == nil {
-			for k, sub := range m {
-				u.walk(sub, e, path+"."+k)
+		if e := t.Elem(); e.Kind() == reflect.Struct || e.Kind() == reflect.Pointer {
+			for _, m := range jsonMembers(data) {
+				u.walk(m.value, e, path+"."+m.key)
 			}
 		}
 	}
