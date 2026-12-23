@@ -243,6 +243,12 @@ class Walk:
         p.locator("main").get_by_role("button", name=re.compile("^Save")).first.click()
         p.wait_for_timeout(1500)
         self.shot("draft-saved")
+        # The plan orders servers by node ID, which differs in every fixture, and the default
+        # plan releases one server first. Name the edge the checks ask (sfo-edge-01) as the
+        # stage 1 canary, as an operator would, so the walk does not depend on the IDs.
+        self.pick("Stage 1 canary servers", "sfo-edge-01")
+        p.wait_for_timeout(800)
+        self.shot("rollout-plan")
         p.locator("main").get_by_role("button", name="Start rollout").click()
         p.wait_for_timeout(3000)
         self.shot("rollout-running")
