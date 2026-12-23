@@ -79,6 +79,8 @@ type Proxy struct {
 	bg      sync.WaitGroup
 	// uncached are objects recently found too large or not cacheable.
 	uncached uncachedBook
+	// negative keeps "not found" answers and redirects, in memory (v47).
+	negative negativeCache
 
 	// answers by X-Cache state (card 35)
 	hits, misses, stale, revalidated, bypass atomic.Uint64
@@ -735,6 +737,7 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, st *reqState, resp
 	for k, vs := range st.edge.originHeaders(st, resp.Header, names) {
 		h[k] = vs
 	}
+	st.relayed = true
 	h.Set("X-Cache", "BYPASS")
 	p.bypass.Add(1)
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -936,6 +939,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		for k, vs := range pick(resp.Header, []string{"Cache-Control", "Expires", "Etag", "Last-Modified", "Vary"}) {
 			merged[k] = vs
 		}
+		mergeSecurity(merged, resp.Header)
 		if dt := resp.Header.Get("Date"); dt != "" {
 			merged.Set("Date", dt)
 		}
@@ -961,6 +965,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		for k, vs := range pick(resp.Header, []string{"Cache-Control", "Expires", "Etag", "Last-Modified", "Vary"}) {
 			merged[k] = vs
 		}
+		mergeSecurity(merged, resp.Header)
 		if dt := resp.Header.Get("Date"); dt != "" {
 			merged.Set("Date", dt)
 		}
@@ -1053,7 +1058,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{resp: resp, ep: ep}
 	}
 	resp.Body.Close()
-	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: pick(resp.Header, storedHeaders),
+	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: keptHeaders(resp.Header),
 		StoredAt: now, FreshTill: now.Add(ttl), Mark: mark}
 	if err := cw.commit(meta); err != nil {
 		p.log().Warn("cannot commit cache entry", "err", err)
@@ -1175,6 +1180,7 @@ func (p *Proxy) tick(ctx context.Context, snap *apiv1.ClusterSnapshot, lastSweep
 		if n > 0 {
 			p.log().Info("cache entries removed", "entries", n)
 		}
+		p.sweepNegative(svcs)
 		p.sweepVariants(svcs)
 		p.health.prune(keep)
 		// Cache to share (v43): purges and caps apply to the share copies.

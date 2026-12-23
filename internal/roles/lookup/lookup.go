@@ -32,14 +32,13 @@ const nodeDir = "node"
 // (card 13b). Routes come from ctl's snapshot; edges are reached over
 // mutual TLS with the node certificate of ec, or (card PD3) over the
 // connections edges opened to this node's peer listener (rev; nil: none).
-// colo, when set, receives the lookup for the node's edge listeners.
-func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, rev *transfer.Reverse, colo *routing.Colocated, log *slog.Logger) []lifecycle.Service {
-	// Global zones (contract v44): the IP geolocation database the
-	// snapshot names, fetched from the controller and memory-mapped.
-	geo := &geoip.Node{Snapshots: ctl, Fetch: ctl.FetchGeoIP, Dir: filepath.Join(cfg.DataDir, nodeDir, "geoip"),
-		Log: log.With("component", "geoip")}
+// geo is the process's IP geolocation database, for global zones (contract
+// v44). colo, when set, receives the lookup for the node's edge listeners.
+func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, rev *transfer.Reverse, colo *routing.Colocated, geo *geoip.Node, log *slog.Logger) []lifecycle.Service {
 	lk := &routing.Lookup{Snapshots: ctl, Creds: ec, Reverse: rev, IndexPath: filepath.Join(cfg.DataDir, nodeDir, routing.IndexFile),
 		LastContact: func() time.Time { return ctl.Status().LastContact }, Log: log.With("component", "routing"), Geo: geo}
+	// Which lookup features this build has (contract v47).
+	ctl.LookupReport = lk.Report
 	// A node that is also an edge answers zone hostnames on its edge
 	// listeners too (80/443 on cloud servers).
 	colo.Set(lk)
@@ -49,7 +48,7 @@ func Services(cfg *config.Config, ctl *control.Agent, ec *enroll.Client, rev *tr
 		m.Handle("/", lk.Handler())
 		return m
 	}
-	svcs := []lifecycle.Service{lk, geo}
+	svcs := []lifecycle.Service{lk}
 	// Card ST5: listeners run in slots so their address can move as a
 	// trial (nodesettings.Listeners).
 	if cfg.Lookup.Listen != "" {

@@ -15,6 +15,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/certs"
+	"eridian/internal/secrets"
 	"eridian/internal/store"
 )
 
@@ -30,6 +31,12 @@ type Options struct {
 	// EdgeReports gives the edges' last feature reports (contract v47,
 	// control.Service.EdgeReport). nil: not checked.
 	EdgeReports EdgeReports
+	// LookupReports gives the same for lookups (control.Service.LookupReport;
+	// known false: not heard from). nil: not checked.
+	LookupReports func(nodeID string) (rep apiv1.LookupReport, known bool)
+	// Countries is the controller's country database, for the request check
+	// (geoip.Controller). nil: country rules are reported as not checked.
+	Countries CountryDB
 	// BuiltFeatures replaces the features of this build (tests); nil:
 	// BuiltFeatures().
 	BuiltFeatures []apiv1.EdgeFeature
@@ -125,6 +132,9 @@ type Service struct {
 	// 26c; NoteRefusedCredentials), by service@revision/credential_ref.
 	refusedMu sync.Mutex
 	refused   map[string]bool
+
+	// urlKeys holds the signing keys (RegisterURLKeys); nil: none.
+	urlKeys *secrets.Service
 }
 
 // New returns a Service over src.

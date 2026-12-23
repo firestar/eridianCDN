@@ -1,0 +1,48 @@
+{
+  "schema": "eridian.edge_check/v1",
+  "service_id": "svc_10000000000000000000000010",
+  "draft_id": "sdr_0w00000000000000000000000w",
+  "revision": 3,
+  "status": 200,
+  "complete": false,
+  "steps": [
+    {
+      "step": "route",
+      "result": "pass"
+    },
+    {
+      "step": "rate_limit",
+      "result": "not_checked",
+      "reason": "counted_on_servers",
+      "message": "each server counts requests itself"
+    },
+    {
+      "step": "rule",
+      "result": "pass"
+    },
+    {
+      "step": "content",
+      "result": "pass"
+    }
+  ],
+  "rule": {
+    "index": 0,
+    "name": "assets"
+  },
+  "cache": {
+    "mode": "cache",
+    "ttl_seconds": 86400,
+    "ttl_from": "rule",
+    "not_found_ttl_seconds": 30,
+    "redirect_ttl_seconds": 300
+  },
+  "headers": [
+    {
+      "name": "X-Frame-Options",
+      "value": "DENY"
+    }
+  ],
+  "notes": [
+    "a note"
+  ]
+}

@@ -173,6 +173,8 @@ type Heartbeat struct {
 	// the edge role. It is an object of its own, not more Capabilities,
 	// because older controllers refuse more than 16 of those.
 	Edge *EdgeReport `json:"edge,omitempty"`
+	// Lookup says the same of the lookup role (contract v47); only with it.
+	Lookup *LookupReport `json:"lookup,omitempty"`
 }
 
 // Validate checks Heartbeat invariants.
@@ -264,6 +266,11 @@ func (h *Heartbeat) Validate() error {
 			return err
 		}
 	}
+	if h.Lookup != nil {
+		if err := validateFeatureNames(h.Lookup.Features, "lookup.features"); err != nil {
+			return err
+		}
+	}
 	if h.ControlListen != "" {
 		if err := ValidatePeerAddress(h.ControlListen, true); err != nil {
 			return err.(*Error).WithField("control_listen")
@@ -304,6 +311,9 @@ type ControlResponse struct {
 	// member executes; only to agents advertising CapabilityShareFiles.
 	// Each stays until the agent claims it (content fetch or result).
 	ShareFileOps []ShareFileOp `json:"share_file_ops,omitempty"`
+	// EdgeLogOps read this edge's access logs (contract v47); only to edges
+	// reporting FeatureAccessLog. Each stays until the edge answers it.
+	EdgeLogOps []EdgeLogOp `json:"edge_log_ops,omitempty"`
 }
 
 // Validate checks ControlResponse invariants.
@@ -339,6 +349,9 @@ func (c *ControlResponse) Validate() error {
 		}
 	}
 	if err := validateShareFileOps(c.ShareFileOps); err != nil {
+		return err
+	}
+	if err := validateEdgeLogOps(c.EdgeLogOps); err != nil {
 		return err
 	}
 	return nil

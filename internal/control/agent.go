@@ -78,6 +78,8 @@ type Agent struct {
 	// EdgeReport returns the edge's features and state for the next
 	// heartbeat (contract v47, publish.Edge.Report); nil: no edge role.
 	EdgeReport func() *apiv1.EdgeReport
+	// LookupReport is the same for the lookup role (routing.Lookup.Report).
+	LookupReport func() *apiv1.LookupReport
 	// InlinePeers: do not advertise apiv1.CapabilityPeerSets, so the
 	// controller lists peers inline in every snapshot as before card 40's
 	// follow-up (compatibility tests and the fleet bench baseline).
@@ -110,6 +112,9 @@ type Agent struct {
 	// apiv1.CapabilityShareFileRead and ShareFileOps must run list and
 	// stat operations. nil: none.
 	ShareFileRead ShareFileOpener
+	// EdgeLogs reads the edge's access logs (contract v47,
+	// publish.AccessLogs); nil: operations are ignored.
+	EdgeLogs EdgeLogHandler
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
@@ -163,6 +168,8 @@ type Agent struct {
 	// fileOpsSeen are the share file operations started (by ID), so a
 	// repeated delivery never runs one twice.
 	fileOpsSeen map[string]time.Time
+	// logOpsSeen is the same for access log operations.
+	logOpsSeen map[string]time.Time
 	// runCtx is Run's context (operations started by one exchange keep
 	// running after it ends).
 	runCtx context.Context
@@ -495,6 +502,10 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	if a.EdgeReport != nil {
 		edge = a.EdgeReport()
 	}
+	var lookup *apiv1.LookupReport
+	if a.LookupReport != nil {
+		lookup = a.LookupReport()
+	}
 	a.mu.Lock()
 	a.initLocked()
 	a.seq++
@@ -504,7 +515,7 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 		ApplyError: a.applyErr, ControllerBoot: a.ctrlBoot, Status: status, Checks: checks,
 		InFlight: inFlight, WaitSeconds: min(max(wait, 0), apiv1.MaxControlWait), Shares: reports, PeerAddress: a.PeerAddress,
 		ControlListen: a.ControlListen,
-		Usage:         usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials, Edge: edge,
+		Usage:         usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials, Edge: edge, Lookup: lookup,
 	}
 	if a.snap != nil && a.snap.NodeID == st.NodeID {
 		hb.AppliedRevision = a.snap.Revision
@@ -622,6 +633,7 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 	}
 	// Share file operations (contract v45) run in the background.
 	a.runShareFileOps(ctx, resp.ShareFileOps)
+	a.runEdgeLogOps(ctx, resp.EdgeLogOps)
 	if applied || peerView {
 		a.mu.Lock()
 		old := a.view

@@ -124,6 +124,11 @@ func (r *ServiceRequest) checkShape() error {
 	if len(r.Domains) > 4*MaxServiceDomains {
 		return NewError(CodeInvalidArgument, "too many domains").WithField("spec.domains")
 	}
+	// Storing the draft would drop the empty list, and with it the mistake.
+	if err := r.Access.emptyAllow(); err != nil {
+		e := err.(*Error)
+		return e.WithField("spec." + e.Field)
+	}
 	t := r.Targets
 	if len(t.SiteIDs)+len(t.GroupIDs) > 4*MaxServiceSelectors || len(t.NodeIDs)+len(t.ExcludeNodeIDs) > 4*MaxServiceNodes {
 		return NewError(CodeInvalidArgument, "too many targets").WithField("spec.targets")

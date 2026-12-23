@@ -17,6 +17,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
 	"eridian/internal/control"
+	"eridian/internal/geoip"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
 	"eridian/internal/listenslot"
@@ -34,11 +35,16 @@ import (
 // load and serving state. cacheSync, when set (agent role with a peer
 // listener), is cache sync between edges (v42). colo, when set (the node
 // also runs the lookup role), sends the lookup's zone hostnames to it on
-// these listeners.
-func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
+// these listeners. geo is the process's IP geolocation database, for
+// country rules (contract v47).
+func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, geo *geoip.Node, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
-		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace}
+		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace, Countries: geo}
 	ctl.InFlight = e.InFlight
+	// Access logs (contract v47): on this disk only; the controller reads
+	// them over the control connection.
+	e.Logs = publish.NewAccessLogs(filepath.Join(cfg.DataDir, "edge", "logs"), ctl, log.With("component", "access_log"))
+	ctl.EdgeLogs = e.Logs
 	// Per-service usage counters go out in heartbeats (customer metering).
 	ctl.Usage = e.Usage
 	// Which edge features this build has (contract v47).
@@ -67,6 +73,9 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		// origin transport live; stored origin credentials arrive over the
 		// control connection and stay in memory.
 		ap.Proxy, ap.Credentials = proxy, ctl
+		// Signing keys of signed URLs, too (contract v47).
+		ap.URLKeys, ap.URLKeySource = &nodesettings.URLKeys{}, ctl
+		e.Keys = ap.URLKeys
 		if lookups != nil {
 			ap.Capacity = lookups.SetCapacity
 		}
@@ -80,7 +89,9 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		m.Handle("/", colo.Wrap(kind, e.Handler(kind)))
 		return m
 	}
-	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.origins", F: proxy.Run}}
+	// The logs come first, so they stop after the listeners and still get
+	// the last requests.
+	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.access_logs", F: e.Logs.Run}, lifecycle.Func{N: "edge.origins", F: proxy.Run}}
 	if cacheSync != nil {
 		// Cache sync (v42): announce fresh fills to the services' peer
 		// edges and store theirs; its endpoints are on the peer listener.

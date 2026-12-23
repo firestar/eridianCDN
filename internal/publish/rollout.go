@@ -604,7 +604,7 @@ func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor,
 	if err := restored.Validate(); err != nil {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "previous spec no longer valid: %s", err.(*apiv1.Error).Message)
 	}
-	for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner(ctx), s.checkEdge} {
+	for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner(ctx), s.checkEdgeRollback} {
 		if err := check(&tx.ReadTx, &restored); err != nil {
 			e, _ := err.(*apiv1.Error)
 			if e == nil || e.Code == apiv1.CodeInternal || e.Code == apiv1.CodeUnavailable {

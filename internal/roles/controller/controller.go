@@ -79,7 +79,7 @@ func LocalNodeInfo(cfg *config.Config) enroll.EnrollInfo {
 // rebuild snapshots at once, resolutions show live folder states and
 // staged rollouts follow per-node apply acknowledgments (card 28).
 func PublishOptions(ctl *control.Service, log *slog.Logger) publish.Options {
-	return publish.Options{Logger: log.With("component", "publish"), Changed: ctl.Notify, Acks: ctl, EdgeReports: ctl.EdgeReport,
+	return publish.Options{Logger: log.With("component", "publish"), Changed: ctl.Notify, Acks: ctl, EdgeReports: ctl.EdgeReport, LookupReports: ctl.LookupReport,
 		Folder: func(nodeID, shareID string) (apiv1.MemberState, bool) {
 			reps, _ := ctl.ShareReports(nodeID)
 			r, ok := reps[shareID]
@@ -214,13 +214,13 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			if zdns != nil {
 				zdns.Kick()
 			}
-			// A new global zone starts the geolocation download.
+			// A new global zone or country rule starts the geolocation download.
 			if geo != nil {
 				geo.Kick()
 			}
 		},
-		// Lookups of global zones fetch the geolocation database from the
-		// node listener (contract v44).
+		// Lookups of global zones and edges with country rules fetch the
+		// geolocation database from the node listener (contracts v44, v47).
 		GeoIPFile: func(sum string) string {
 			if geo == nil {
 				return ""
@@ -257,6 +257,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			(&ConfigImporter{Agent: ags, Shares: sh, Log: log.With("component", "node_settings")}).Reported(ctx, node, rep)
 		},
 		OriginCredentialKeys: func(ctx context.Context, id string) (apiv1.OriginKeys, error) { return oc.Keys(ctx, id) },
+		URLKey:               func(ctx context.Context, id string) ([]byte, error) { return pub.URLSigningKey(ctx, id) },
 		OriginCredentialImported: func(ctx context.Context, actor apiv1.Actor, factor string, up apiv1.OriginCredentialUpload) (string, error) {
 			return oc.Imported(ctx, actor, factor, up)
 		},
@@ -282,8 +283,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			p, _ := auth.PrincipalFrom(r.Context())
 			return a.Reauthenticate(r.Context(), p, password, code, auth.Client(r))
 		}})
-	// Global zones (contract v44): DB-IP City Lite, downloaded while a
-	// global zone exists (settings geoip.*), handed to their lookups.
+	// Global zones (contract v44) and country rules (v47): DB-IP City Lite,
+	// downloaded while one of them exists (settings geoip.*).
 	geoOpts := geoip.ControllerOptions{Dir: filepath.Join(backup.ControllerDir(cfg.DataDir), "geoip"),
 		Logger: log.With("component", "geoip")}
 	geoOpts.FromSettings(cset.Value)
@@ -312,6 +313,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	pubOpts.CredentialRegistry = cset.CredentialRegistry
 	// Live service rates (v25 console) come from telemetry.
 	pubOpts.Rate = tel.ServiceRate
+	pubOpts.Countries = geo
 	pub = publish.New(st, pubOpts)
 	// Zone routes for lookup nodes (card 13).
 	// Route tests (card 17) sign lookup trace tokens with the cluster CA.
@@ -342,6 +344,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// with key validation and service usage; keys reach edges over mTLS.
 	oc = origincreds.New(st, sec, ctl, log.With("component", "origin_credentials"))
 	oc.Register()
+	// Signing keys of signed URLs (contract v47): kind edge.url_signing.
+	pub.RegisterURLKeys(sec)
 	// ACME DNS-01 (card PD5): DNS providers whose API secrets are stored
 	// credentials (kinds dns.<kind>); managed certificates pick dns-01 per
 	// domain. Only outbound calls: provider APIs and the zone's nameservers.
@@ -401,6 +405,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	opsSvc = ops.New(st, opsOpts)
 	// Missing or stale geolocation database alerts (contract v44).
 	geo.SetAlerts(opsSvc)
+	// Edges that drop access log lines (contract v47).
+	ctl.SetAlerts(opsSvc)
 	// Managed zone DNS records (v41): zones with dns set get their address
 	// records written through the DNS provider (outbound only); conflicts
 	// and provider errors are ops alerts.
@@ -476,6 +482,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		rem.Routes(mux, a)
 		pub.NodeRoutes(mux, a)
 		pub.CacheRoutes(mux, a)
+		pub.LogRoutes(mux, a, ctl)
 		fl.Routes(mux, a)
 		ten.Routes(mux, a)
 		zr.Routes(mux, a)

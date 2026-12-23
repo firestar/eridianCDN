@@ -125,6 +125,7 @@ func TestGuardedProxyParent(t *testing.T) {
 // serve, not even in the drain grace; ordinary services are not affected.
 func TestUnknownProtectionIsRefused(t *testing.T) {
 	f := newFixture(t)
+	f.edge.Features = []apiv1.EdgeFeature{apiv1.FeatureGuardedPrefixes} // a build with none of the others
 	const host = "a.example.test"
 	for name, c := range map[string]struct {
 		edit func(sv *apiv1.NodeService)
@@ -185,6 +186,16 @@ func TestUnreadableProtection(t *testing.T) {
 	if r := f.do("GET", host, "/in/data.bin"); r.code != 200 {
 		t.Errorf("unreadable compression stops the service: %d %s", r.code, r.body)
 	}
+	// A protection the service names but does not have.
+	for _, name := range []apiv1.EdgeFeature{apiv1.FeatureSignedURLs, apiv1.FeatureAccessRules, apiv1.FeatureCountryRules, apiv1.FeatureGuardedPrefixes, apiv1.FeatureUnreadable} {
+		f.snap.update(func(s *apiv1.ClusterSnapshot) {
+			s.Services[2].EdgeFeatures, s.Services[2].Requires = apiv1.EdgeFeatures{}, []apiv1.EdgeFeature{name}
+		})
+		if r := f.do("GET", host, "/in/data.bin"); r.code != 503 {
+			t.Errorf("requires %s without settings: %d", name, r.code)
+		}
+	}
+	f.snap.update(func(s *apiv1.ClusterSnapshot) { s.Services[2].Requires = nil })
 	// Features on, but the steps are not built: still nothing is served.
 	f.snap.update(func(s *apiv1.ClusterSnapshot) {
 		s.Services[2].EdgeFeatures = apiv1.EdgeFeatures{SignedURLs: &apiv1.SignedURLs{KeyIDs: []string{vid(apiv1.PrefixStoredCredential, 1)}, MaxLifetimeSeconds: 60}}

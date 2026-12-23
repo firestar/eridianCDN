@@ -180,7 +180,7 @@ func SettingSections() []SettingSection {
 		{ID: "cloud", Title: "Cloud provisioning", Description: "How servers created in cloud accounts find this controller and which Eridian packages they install."},
 		{ID: "remote", Title: "Remote enrollment", Description: "Hosts Eridian may install and enroll over SSH or WinRM, or push an invitation to; package trust. The controller dials them; nothing connects back."},
 		{ID: "acme", Title: "Managed certificates (ACME)", Description: "The ACME CA the controller orders managed certificates from. Off while no directory URL is set."},
-		{ID: "geoip", Title: "IP geolocation", Description: "The IP geolocation database global zones use to send clients to the nearest site. " + GeoIPAttribution + "."},
+		{ID: "geoip", Title: "IP geolocation", Description: "The IP geolocation database: global zones use it to send clients to the nearest site, services with country rules to find the country of a client. " + GeoIPAttribution + "."},
 		{ID: "smtp", Title: "Email (SMTP)", Description: "Outgoing mail for alert and automation notifications. Off while no host is set."},
 		{ID: "shares", Title: "Shares", Description: "File uploads into shares through the controller."},
 		{ID: "mcp", Title: "Remote MCP", Description: "The /mcp endpoint for AI agents on your network (or over stdio) and its OAuth authorization server. Changes apply without a restart."},

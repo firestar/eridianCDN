@@ -39,8 +39,12 @@ func (s *Service) observeEdgeLocked(ns *nodeState, hb *apiv1.Heartbeat) {
 			s.edgeDirty.Store(true)
 		}
 	}
+	// Counters and another version of a loaded database change nothing that
+	// a rebuild reads.
+	if ns.edge == nil || !slices.Equal(ns.edge.Features, rep.Features) || (ns.edge.GeoIPSHA256 == "") != (rep.GeoIPSHA256 == "") {
+		s.edgeGen++
+	}
 	ns.edge, ns.edgeUnsaved = &rep, true
-	s.edgeGen++
 }
 
 // EdgeReport returns node id's last edge report (known false: never heard
@@ -52,6 +56,17 @@ func (s *Service) EdgeReport(id string) (rep apiv1.EdgeReport, known bool) {
 		return *ns.edge, true
 	}
 	return apiv1.EdgeReport{}, false
+}
+
+// LookupReport returns node id's last lookup report (known false: not heard
+// from since this controller started, or not a lookup).
+func (s *Service) LookupReport(id string) (rep apiv1.LookupReport, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ns := s.nodes[id]; ns != nil && ns.lookup != nil {
+		return *ns.lookup, true
+	}
+	return apiv1.LookupReport{}, false
 }
 
 // edgeReports copies the reports for one rebuild, with their generation.

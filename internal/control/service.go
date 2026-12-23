@@ -116,6 +116,9 @@ type Options struct {
 	// (card ST3) for an edge whose snapshot references it. nil: edges
 	// cannot fetch stored origin credentials.
 	OriginCredentialKeys func(ctx context.Context, id string) (apiv1.OriginKeys, error)
+	// URLKey reads a stored signing key (contract v47) for an edge whose
+	// snapshot references it. nil: edges cannot fetch signing keys.
+	URLKey func(ctx context.Context, id string) ([]byte, error)
 	// OriginCredentialImported stores keys an edge uploaded for an import
 	// request as an origin.s3 credential, as the requesting user; it
 	// returns the stored credential ID.
@@ -182,7 +185,7 @@ type Service struct {
 	modeDirty atomic.Bool
 	// edgeDirty: an edge gained or lost a feature that a service needs
 	// (contract v47, edgereport.go). neededFeatures are those features and
-	// edgeGen counts report changes (both guarded by mu).
+	// edgeGen counts the report changes that matter (both guarded by mu).
 	edgeDirty      atomic.Bool
 	neededFeatures map[apiv1.EdgeFeature]bool
 	edgeGen        uint64
@@ -192,11 +195,17 @@ type Service struct {
 	// fops are pending share file operations (contract v45; memory only,
 	// own lock).
 	fops fileOpTable
+	// lops are pending access log operations, alerts the inbox for dropped
+	// log lines and drops what was seen of them (contract v47, edgelogs.go).
+	lops   logOpTable
+	alerts Alerts
+	drops  map[string]*dropWatch
 }
 
 // nodeState is the controller's in-memory view of one node; the
 // persisted subset lives in control_nodes.
 type nodeState struct {
+	keysOver  bool // too many signing keys, logged (urlkeys.go)
 	id        string
 	desired   uint64
 	hash      string
@@ -264,6 +273,9 @@ type nodeState struct {
 	// edgeUnsaved that control_node_edge does not have it yet.
 	edge        *apiv1.EdgeReport
 	edgeUnsaved bool
+	// lookup is the same for the lookup role; nil: not heard from since
+	// this controller started (in memory only: it serves a warning).
+	lookup *apiv1.LookupReport
 }
 
 // snapHistory bounds nodeState.hist.
@@ -423,6 +435,7 @@ func (s *Service) step(ctx context.Context) {
 	if err := s.CheckLiveness(ctx); err != nil && ctx.Err() == nil {
 		s.log.Warn("liveness check failed; retrying", "err", err)
 	}
+	s.checkLogDrops(ctx)
 }
 
 // Start loads persisted per-node state and builds every snapshot. Run calls
@@ -705,6 +718,10 @@ type clusterState struct {
 	// delivered to lookups of global zones and edges with country rules;
 	// nil: none yet.
 	geoip *apiv1.NodeGeoIP
+	// countries are the versions of services and drafts with country rules:
+	// the edges they select need the database, also those that have another
+	// version (needsGeoIP).
+	countries []apiv1.Service
 	// edge decides which edges may have which services (contract v47);
 	// urlKeys are the stored signing keys by ID, without the keys.
 	edge    *publish.EdgePolicy
@@ -833,6 +850,9 @@ func readState(r *store.ReadTx, creds map[string][]string, reports publish.EdgeR
 	if cs.geoip, err = readGeoIP(r); err != nil {
 		return cs, err
 	}
+	if cs.countries, err = readCountryRules(r, stored, cs.rollouts); err != nil {
+		return cs, err
+	}
 	cs.planRouting()
 	// Cache sync (v42): the agent-role edges of each syncing service.
 	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes, cs.edge)
@@ -957,8 +977,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		}
 		// Reversed, impossible or re-addressed peer links (card PD3).
 		snap.PeerLinks = peerLinks(cs, n, snap.Shares, snap.Services, snap.Routes)
-		// IP geolocation database (contract v44).
-		if needsGeoIP(&snap) {
+		// IP geolocation database (contracts v44 and v47).
+		if needsGeoIP(&cs, n, &snap) {
 			snap.GeoIP = cs.geoip
 		}
 	}
@@ -1271,6 +1291,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 			ns = &nodeState{id: n.ID, conn: apiv1.ConnUnknown, wake: make(chan struct{})}
 			s.nodes[n.ID] = ns
 		}
+		ns.noteURLKeysLocked(s, &snap, cs.urlKeys)
 		if mode, ok := inferred[n.ID]; ok && !ns.modeKnown {
 			ns.peerMode, ns.modeKnown = mode, true
 		}
@@ -1296,6 +1317,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 		extra = append(extra, plan.persist(now))
 	}
 	if err := s.write(ctx, rows, nil, extra...); err != nil {
+		s.edgeDirty.Store(true) // no edge gets this rebuild; the next step retries
 		return err
 	}
 	s.mu.Lock()
