@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 
 	apiv1 "eridian/api/v1"
@@ -38,8 +39,11 @@ import (
 type tb struct{}
 
 func (tb) Helper()           {}
-func (tb) Cleanup(func())    {}
+func (tb) Cleanup(f func())  { testServers = append(testServers, f) }
 func (tb) Fatal(args ...any) { panic(fatal{fmt.Sprint(args...)}) }
+
+// testServers closes what the test packages started.
+var testServers []func()
 
 // fatal aborts the run (setup failure); main still stops every process.
 type fatal struct{ msg string }
@@ -53,6 +57,7 @@ func must(err error) {
 // proc is one `eridian run` process.
 type proc struct {
 	name, cfg string
+	bin       string // "": the cluster's binary
 	cmd       *exec.Cmd
 	done      chan struct{}
 }
@@ -62,26 +67,33 @@ type node struct {
 	site                    string
 	peer, http, https, quic string
 	edge                    bool
+	extra                   bool // added by flow 18: not in edges() and lookups()
 	id                      string
 }
 
 type cluster struct {
-	dir, bin string
-	api      string
-	ctl      proc
-	nodes    []*node
-	byName   map[string]*node
-	owner    *client
-	sites    map[string]apiv1.Site
-	ca       *acmetest.CA // signs imported certificates
-	acme     *acmetest.Server
-	roots    *x509.CertPool
-	origin   string
+	dir, bin   string
+	ports      []int // free ones
+	api        string
+	nodeListen string
+	geoURL     string
+	share      string // web-assets
+	ctl        proc
+	nodes      []*node
+	byName     map[string]*node
+	owner      *client
+	sites      map[string]apiv1.Site
+	ca         *acmetest.CA // signs imported certificates
+	acme       *acmetest.Server
+	roots      *x509.CertPool
+	closers    []func()
+	origin     string
 
 	web, short, secure, media apiv1.Service
 	webZone, shortZone        apiv1.ZoneRoute
 	mediaZone, globalZone     apiv1.ZoneRoute
 	webCert, secureCert       apiv1.Certificate
+	cert18                    apiv1.Certificate // flow 18
 	// lastChange is when the runner last changed cluster configuration.
 	lastChange time.Time
 }
@@ -89,7 +101,11 @@ type cluster struct {
 func (c *cluster) start(p *proc) {
 	f, err := os.OpenFile(filepath.Join(c.dir, p.name+".log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	must(err)
-	p.cmd = exec.Command(c.bin, "run", "--config", p.cfg)
+	bin := p.bin
+	if bin == "" {
+		bin = c.bin
+	}
+	p.cmd = exec.Command(bin, "run", "--config", p.cfg)
 	p.cmd.Stdout, p.cmd.Stderr = f, f
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	must(p.cmd.Start())
@@ -129,12 +145,16 @@ func (c *cluster) stopAll() {
 		n.stop()
 	}
 	c.ctl.stop()
+	for _, f := range append(c.closers, testServers...) {
+		f()
+	}
+	c.closers, testServers = nil, nil
 }
 
 func (c *cluster) edges() []*node {
 	var out []*node
 	for _, n := range c.nodes {
-		if n.edge {
+		if n.edge && !n.extra {
 			out = append(out, n)
 		}
 	}
@@ -144,7 +164,7 @@ func (c *cluster) edges() []*node {
 func (c *cluster) lookups() []*node {
 	var out []*node
 	for _, n := range c.nodes {
-		if !n.edge {
+		if !n.edge && !n.extra {
 			out = append(out, n)
 		}
 	}
@@ -164,15 +184,21 @@ const (
 
 // setup starts the controller, four edges and two lookups and publishes
 // the services and zones every flow uses.
-func setup(dir, bin string, base int) *cluster {
-	c := &cluster{dir: dir, bin: bin, byName: map[string]*node{}, sites: map[string]apiv1.Site{}}
+func setup(dir, bin string, ports []int) *cluster {
+	c := &cluster{dir: dir, bin: bin, ports: ports, byName: map[string]*node{}, sites: map[string]apiv1.Site{}}
 	cur = c
 	must(os.RemoveAll(dir))
 	must(os.MkdirAll(dir, 0o700))
-	addr := func(off int) string { return fmt.Sprintf("127.0.0.1:%d", base+off) }
+	var fixed [5]string
+	for i := range fixed {
+		fixed[i] = c.nextAddr()
+	}
+	addr := func(i int) string { return fixed[i] }
+	c.nodeListen = addr(1)
 	c.api, c.origin = "http://"+addr(0), "http://"+addr(4)
-	startOrigin(addr(4))
-	startGeoDB(addr(3))
+	stopOrigin := startOrigin(addr(4), filepath.Join(dir, "origin.log"))
+	stopGeo := startGeoDB(addr(3))
+	c.closers = append(c.closers, stopOrigin, stopGeo)
 	c.ca = acmetest.NewCA(tb{}, "Flow test CA")
 	c.acme = acmetest.NewOn(tb{}, addr(2))
 	c.acme.Fetch = func(domain, path string) (string, error) {
@@ -196,26 +222,12 @@ func setup(dir, bin string, base int) *cluster {
 	writeJSON(c.ctl.cfg, map[string]any{"schema": "eridian.config/v1", "roles": []string{"controller"}, "data_dir": filepath.Join(dir, "controller"),
 		"log": map[string]string{"level": "info"}, "controller": map[string]any{"listen": addr(0), "node_listen": addr(1), "public_url": c.api,
 			"allow_origin_networks": nets, "acme": map[string]any{"directory_url": c.acme.URL(), "accept_terms": true, "email": "ops@flow.test"}}})
-	for i, s := range []struct {
+	for _, s := range []struct {
 		name, site string
 		edge       bool
 	}{{"sfo-edge-01", "SFO", true}, {"sfo-edge-02", "SFO", true}, {"lax-edge-01", "LAX", true}, {"fra-edge-01", "FRA", true},
 		{"sfo-lookup-01", "SFO", false}, {"sfo-lookup-02", "SFO", false}} {
-		o := 10 + 10*i
-		n := &node{proc: proc{name: s.name, cfg: filepath.Join(dir, s.name+".json")}, site: s.site, edge: s.edge,
-			peer: addr(o), http: addr(o + 1), https: addr(o + 2), quic: addr(o + 2)}
-		cfg := map[string]any{"schema": "eridian.config/v1", "data_dir": filepath.Join(dir, s.name), "log": map[string]string{"level": "info"},
-			"controller_url": "https://" + addr(1), "shutdown_timeout": "5s"}
-		if s.edge {
-			cfg["roles"] = []string{"agent", "edge"}
-			cfg["agent"] = map[string]any{"listen": n.peer, "scan_interval": "10s"}
-			cfg["edge"] = map[string]any{"listen": n.http, "tls_listen": n.https, "quic_listen": n.quic, "allow_origin_networks": nets}
-		} else {
-			cfg["roles"] = []string{"lookup"}
-			cfg["lookup"] = map[string]any{"listen": n.http, "tls_listen": n.https}
-		}
-		writeJSON(n.cfg, cfg)
-		c.nodes, c.byName[n.name] = append(c.nodes, n), n
+		c.configure(s.name, s.site, s.edge)
 	}
 
 	src := filepath.Join(dir, "sfo-edge-01-share")
@@ -249,33 +261,22 @@ func setup(dir, bin string, base int) *cluster {
 		c.owner.must("POST", "/api/v1/sites", apiv1.SiteRequest{Schema: apiv1.SchemaSiteRequest, Name: s.name, Latitude: &s.lat, Longitude: &s.lon}, &site)
 		c.sites[s.name] = site
 	}
-	idRe, fpRe := regexp.MustCompile(`node_[0-9a-z]{26}`), regexp.MustCompile(`sha256:[0-9a-f]{64}`)
 	for _, n := range c.nodes {
-		var inv apiv1.Invitation
-		c.owner.must("POST", "/api/v1/invitations", apiv1.InvitationRequest{Schema: apiv1.SchemaInvitationRequest, Label: n.name}, &inv)
-		out, err := exec.Command(bin, "enroll", "--config", n.cfg, "--token", inv.Token, "--hostname", n.name).CombinedOutput()
-		if err != nil {
-			must(fmt.Errorf("enroll %s: %v %s", n.name, err, out))
-		}
-		n.id = idRe.FindString(string(out))
-		c.nodeOp(n, "approve", apiv1.NodeApproval{Schema: apiv1.SchemaNodeApproval, Fingerprint: fpRe.FindString(string(out))})
-		c.nodeOp(n, "assignment", apiv1.NodeAssignment{Schema: apiv1.SchemaNodeAssignment, SiteID: c.sites[n.site].ID, GroupIDs: []string{}})
-		if n.edge {
-			c.delivery(n, apiv1.DeliveryActive)
-		}
-		c.start(&n.proc)
+		c.join(n)
 	}
 
 	var sh apiv1.Share
 	c.owner.must("POST", "/api/v1/shares", apiv1.ShareRequest{Schema: apiv1.SchemaShareRequest, Name: "web-assets"}, &sh)
+	c.share = sh.ID
 	for i, n := range c.edges() {
-		role, path := apiv1.ShareReceiveOnly, filepath.Join(dir, n.name+"-share")
+		role := apiv1.ShareReceiveOnly
 		if i == 0 {
 			role = apiv1.ShareReadWrite
 		}
-		c.owner.must("PUT", "/api/v1/shares/"+sh.ID+"/members/"+n.id, apiv1.ShareMemberRequest{Schema: apiv1.SchemaShareMemberRequest, Role: role, Path: path}, nil)
+		c.member(sh.ID, n, role, "share")
 	}
-	c.geoSettings("http://" + addr(3) + "/dbip-city-lite-{year}-{month}.mmdb.gz")
+	c.geoURL = "http://" + addr(3) + "/dbip-city-lite-{year}-{month}.mmdb.gz"
+	c.geoSettings(c.geoURL)
 
 	c.webCert = c.importCert("web", webNames...)
 	c.owner.must("POST", "/api/v1/certificates", apiv1.CertificateRequest{Schema: apiv1.SchemaCertificateRequest, Name: "secure", Source: apiv1.CertificateManaged,
@@ -310,6 +311,66 @@ func setup(dir, bin string, base int) *cluster {
 		Hostname: "global.cdn.flow.test", EdgeDomain: "cdn.flow.test", LookupNodeIDs: c.lookupIDs()}, &c.globalZone)
 	c.changed()
 	return c
+}
+
+// nextAddr is a free address of the run's port range.
+func (c *cluster) nextAddr() string {
+	if len(c.ports) == 0 {
+		must(errors.New("the port range is used up"))
+	}
+	p := c.ports[0]
+	c.ports = c.ports[1:]
+	return fmt.Sprintf("127.0.0.1:%d", p)
+}
+
+// configure writes the config of a new node.
+func (c *cluster) configure(name, site string, edge bool) *node {
+	n := &node{proc: proc{name: name, cfg: filepath.Join(c.dir, name+".json")}, site: site, edge: edge, peer: c.nextAddr(), http: c.nextAddr(), https: c.nextAddr()}
+	n.quic = n.https
+	cfg := map[string]any{"schema": "eridian.config/v1", "data_dir": n.data(c), "log": map[string]string{"level": "info"},
+		"controller_url": "https://" + c.nodeListen, "shutdown_timeout": "5s"}
+	if edge {
+		cfg["roles"] = []string{"agent", "edge"}
+		cfg["agent"] = map[string]any{"listen": n.peer, "scan_interval": "10s"}
+		cfg["edge"] = map[string]any{"listen": n.http, "tls_listen": n.https, "quic_listen": n.quic, "allow_origin_networks": []string{"127.0.0.0/8"}}
+	} else {
+		cfg["roles"] = []string{"lookup"}
+		cfg["lookup"] = map[string]any{"listen": n.http, "tls_listen": n.https}
+	}
+	writeJSON(n.cfg, cfg)
+	c.nodes, c.byName[n.name] = append(c.nodes, n), n
+	return n
+}
+
+func (n *node) data(c *cluster) string { return filepath.Join(c.dir, n.name) }
+
+var idRe, fpRe = regexp.MustCompile(`node_[0-9a-z]{26}`), regexp.MustCompile(`sha256:[0-9a-f]{64}`)
+
+// join enrolls, approves and starts a configured node.
+func (c *cluster) join(n *node) {
+	bin := n.bin
+	if bin == "" {
+		bin = c.bin
+	}
+	var inv apiv1.Invitation
+	c.owner.must("POST", "/api/v1/invitations", apiv1.InvitationRequest{Schema: apiv1.SchemaInvitationRequest, Label: n.name}, &inv)
+	out, err := exec.Command(bin, "enroll", "--config", n.cfg, "--token", inv.Token, "--hostname", n.name).CombinedOutput()
+	if err != nil {
+		must(fmt.Errorf("enroll %s: %v %s", n.name, err, out))
+	}
+	n.id = idRe.FindString(string(out))
+	c.nodeOp(n, "approve", apiv1.NodeApproval{Schema: apiv1.SchemaNodeApproval, Fingerprint: fpRe.FindString(string(out))})
+	c.nodeOp(n, "assignment", apiv1.NodeAssignment{Schema: apiv1.SchemaNodeAssignment, SiteID: c.sites[n.site].ID, GroupIDs: []string{}})
+	if n.edge {
+		c.delivery(n, apiv1.DeliveryActive)
+	}
+	c.start(&n.proc)
+}
+
+// member adds n to a share, with its folder <node>-<folder>.
+func (c *cluster) member(share string, n *node, role apiv1.ShareRole, folder string) {
+	c.owner.must("PUT", "/api/v1/shares/"+share+"/members/"+n.id, apiv1.ShareMemberRequest{Schema: apiv1.SchemaShareMemberRequest, Role: role,
+		Path: filepath.Join(c.dir, n.name+"-"+folder)}, nil)
 }
 
 var webNames = []string{"www.flow.test", "*.cdn.flow.test"}
@@ -435,6 +496,9 @@ func (c *client) call(method, path string, rev uint64, body, out any) (int, stri
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
+	if what := secretIn(string(b)); what != "" && !strings.HasSuffix(path, "/signed-links") {
+		leak("API answer %d to %s %s has a %s", res.StatusCode, method, path, what)
+	}
 	if out != nil && res.StatusCode < 300 {
 		if err := json.Unmarshal(b, out); err != nil {
 			return 0, err.Error()
@@ -463,6 +527,8 @@ type request struct {
 	sni, method      string
 	tr               http.RoundTripper // reuse a connection
 	timeout          time.Duration
+	hdr              []string // name, value, ...
+	from             string   // source address, in 127.0.0.0/8
 }
 
 type response struct {
@@ -487,14 +553,40 @@ func (r response) String() string {
 
 type closer interface{ CloseIdleConnections() }
 
-func transport(proto, sni, addr string) http.RoundTripper {
+func transport(proto, sni, addr string) http.RoundTripper { return transportFrom(proto, sni, addr, "") }
+
+func transportFrom(proto, sni, addr, from string) http.RoundTripper {
 	tc := &tls.Config{ServerName: sni, RootCAs: roots}
 	if proto == "h3" {
-		return &http3.Transport{TLSClientConfig: tc}
+		t := &http3.Transport{TLSClientConfig: tc}
+		if from != "" {
+			t.Dial = func(ctx context.Context, addr string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
+				to, err := net.ResolveUDPAddr("udp4", addr)
+				if err != nil {
+					return nil, err
+				}
+				pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP(from)})
+				if err != nil {
+					return nil, err
+				}
+				conn, err := quic.DialEarly(ctx, pc, to, tc, qc)
+				if err != nil {
+					pc.Close()
+					return nil, err
+				}
+				context.AfterFunc(conn.Context(), func() { pc.Close() })
+				return conn, nil
+			}
+		}
+		return t
 	}
 	tr := &http.Transport{TLSClientConfig: tc, ForceAttemptHTTP2: proto == "h2", DisableCompression: true,
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, addr)
+			d := &net.Dialer{Timeout: 3 * time.Second}
+			if from != "" {
+				d.LocalAddr = &net.TCPAddr{IP: net.ParseIP(from)}
+			}
+			return d.DialContext(ctx, network, addr)
 		}}
 	if proto == "h1" {
 		tc.NextProtos = []string{"http/1.1"}
@@ -503,19 +595,32 @@ func transport(proto, sni, addr string) http.RoundTripper {
 }
 
 func do(q request) response {
-	scheme, method, sni := "https", q.method, q.sni
+	scheme, method := "https", q.method
 	if q.proto == "" {
 		scheme = "http"
 	}
 	if method == "" {
 		method = "GET"
 	}
+	req, err := http.NewRequest(method, scheme+"://"+q.addr+q.path, nil)
+	if err != nil {
+		return response{err: err}
+	}
+	req.Host = q.host
+	for i := 0; i+1 < len(q.hdr); i += 2 {
+		req.Header.Add(q.hdr[i], q.hdr[i+1])
+	}
+	return roundTrip(q, req)
+}
+
+// roundTrip sends req as it is.
+func roundTrip(q request, req *http.Request) response {
+	tr, sni := q.tr, q.sni
 	if sni == "" {
 		sni = q.host
 	}
-	tr := q.tr
 	if tr == nil {
-		tr = transport(q.proto, sni, q.addr)
+		tr = transportFrom(q.proto, sni, q.addr, q.from)
 		defer func() {
 			if t, ok := tr.(*http3.Transport); ok {
 				t.Close()
@@ -529,18 +634,14 @@ func do(q request) response {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), q.timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, scheme+"://"+q.addr+q.path, nil)
-	if err != nil {
-		return response{err: err}
-	}
-	req.Host = q.host
-	res, err := tr.RoundTrip(req)
+	res, err := tr.RoundTrip(req.WithContext(ctx))
 	if err != nil {
 		return response{err: err}
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(res.Body)
 	r := response{err: err, status: res.StatusCode, h: res.Header, body: string(b), proto: res.Proto}
+	guardSecrets(&r)
 	if res.TLS != nil && len(res.TLS.PeerCertificates) > 0 {
 		s := sha256.Sum256(res.TLS.PeerCertificates[0].Raw)
 		r.fp = hex.EncodeToString(s[:])
@@ -559,23 +660,13 @@ func waitFor(d time.Duration, ok func() bool) bool {
 	}
 }
 
-// startOrigin echoes the request it got, so a wrong path, query or tenant
-// is visible in the body.
-func startOrigin(addr string) {
-	ln, err := net.Listen("tcp", addr)
-	must(err)
-	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Cache-Control", "public, max-age=60")
-		fmt.Fprintf(w, "origin %s\n", r.URL.RequestURI())
-	}))
-}
-
 // startGeoDB serves a tiny generated IP geolocation database.
-func startGeoDB(addr string) {
+func startGeoDB(addr string) (stop func()) {
 	db, err := mmdbtest.Build(24, uint64(time.Now().Add(-48*time.Hour).Unix()),
 		mmdbtest.City{Prefix: "203.0.113.0/24", Country: "DE", City: "Frankfurt", Latitude: 50.11, Longitude: 8.68},
-		mmdbtest.City{Prefix: "192.0.2.0/24", Country: "US", City: "Los Angeles", Latitude: 34.05, Longitude: -118.24})
+		mmdbtest.City{Prefix: "192.0.2.0/24", Country: "US", City: "Los Angeles", Latitude: 34.05, Longitude: -118.24},
+		// Addresses the runner can send from, for country rules.
+		mmdbtest.City{Prefix: "127.0.1.0/24", Country: "DE"}, mmdbtest.City{Prefix: "127.0.2.0/24", Country: "FR"})
 	must(err)
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)
@@ -583,10 +674,12 @@ func startGeoDB(addr string) {
 	must(zw.Close())
 	ln, err := net.Listen("tcp", addr)
 	must(err)
-	go http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Write(gz.Bytes())
-	}))
+	})}
+	go srv.Serve(ln)
+	return func() { srv.Close() }
 }
 
 func logf(format string, args ...any) { log.Printf("     "+format, args...) }

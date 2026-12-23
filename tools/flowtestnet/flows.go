@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -1036,31 +1034,11 @@ func (c *cluster) scopedUser(cust [2]apiv1.Customer, svc [2]apiv1.Service, alpha
 	c.changed()
 }
 
-// flowGaps records how the CDN behaves where a feature is known to be
-// missing. The checks pass while the gap exists, so a later build that
-// adds the feature shows up here.
+// flowGaps checks how the CDN behaves where a feature is known to be
+// missing. G.1 (signed URLs), G.2 (rate limits) and G.4 (access logs) are
+// flow 18 now.
 func (c *cluster) flowGaps() {
 	e := c.byName["sfo-edge-01"]
-	r := do(request{addr: e.http, host: "media.flow.test", path: "/gap.txt?expires=1&signature=wrong"})
-	check("G.1", "GAP signed or expiring URLs: an expired, wrongly signed URL is served", r.status == 200, "%s", r)
-	codes := map[string]int{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	t0 := time.Now()
-	for range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 100 {
-				r := do(request{addr: e.http, host: "media.flow.test", path: "/gap.txt"})
-				mu.Lock()
-				codes[fmt.Sprint(r.status)]++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	check("G.2", "GAP per-IP rate limit: 2000 requests from one address are all served", codes["200"] == 2000, "%s in %s", names(codes), time.Since(t0).Round(time.Millisecond))
 	// Until 1.1.14 the API accepted these and dropped them, so the edge
 	// served everyone. Now a wrong name and a setting whose step is not
 	// built are both refused, with the reason, and nothing is published.
@@ -1092,15 +1070,4 @@ func (c *cluster) flowGaps() {
 	}
 	check("G.3", "GAP settings by a wrong name: the API refuses them with a reason and publishes nothing",
 		len(open) == 0, "%d fields: %s%s", len(fields), strings.Join(got, " "), first(open))
-	marker := fmt.Sprintf("/log-marker-%d.txt", time.Now().UnixNano())
-	r = do(request{addr: e.http, host: "media.flow.test", path: marker})
-	time.Sleep(time.Second)
-	found := []string{}
-	for _, n := range c.nodes {
-		b, _ := os.ReadFile(filepath.Join(c.dir, n.name+".log"))
-		if strings.Contains(string(b), marker[1:]) {
-			found = append(found, n.name)
-		}
-	}
-	check("G.4", "GAP access logs: a served request appears in no server log", r.status == 200 && len(found) == 0, "log level info, marker request %d, found in %v", r.status, found)
 }
