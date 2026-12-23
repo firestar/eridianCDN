@@ -100,13 +100,20 @@ func problemf(sev apiv1.ProblemSeverity, field, reason, format string, a ...any)
 		Details: map[string]string{"reason": reason}}
 }
 
+// featureProblem adds the feature p is about, which its field does not tell
+// (access.allow_ips and access.deny_ips are one feature).
+func featureProblem(f apiv1.EdgeFeature, p apiv1.ValidationProblem) apiv1.ValidationProblem {
+	p.Details["feature"] = string(f)
+	return p
+}
+
 // unbuiltProblems are errors for settings this build has no step for.
 func (s *Service) unbuiltProblems(next *apiv1.Service) []apiv1.ValidationProblem {
 	var out []apiv1.ValidationProblem
 	for _, f := range apiv1.UsedEdgeFeatures(&next.EdgeFeatures, next.Cache) {
 		if !s.built(f) {
 			field := next.EdgeFeatureField(f)
-			out = append(out, problemf(apiv1.SeverityError, field, "feature_not_built", "this version of Eridian does not support %s (%s) yet", f.Text(), field))
+			out = append(out, featureProblem(f, problemf(apiv1.SeverityError, field, "feature_not_built", "this version of Eridian does not support %s (%s) yet", f.Text(), field)))
 		}
 	}
 	return out
@@ -140,33 +147,94 @@ func supportProblems(pol *EdgePolicy, next *apiv1.Service, edges []apiv1.NodeIde
 		switch {
 		case len(l) == 0:
 		case lacking == len(edges):
-			out = append(out, problemf(apiv1.SeverityError, next.EdgeFeatureField(f), "unsupported",
-				"no server would serve this service: %s run a version without %s; upgrade them first", names(l), f.Text()))
+			out = append(out, featureProblem(f, problemf(apiv1.SeverityError, next.EdgeFeatureField(f), reasonUnsupported,
+				"no server would serve this service: %s run a version without %s; upgrade them first", names(l), f.Text())))
 		default:
-			out = append(out, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), "unsupported",
-				"%s run a version without %s and will not serve this service: %s; upgrade them first", servers(len(l)), f.Text(), names(l)))
+			out = append(out, featureProblem(f, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), reasonUnsupported,
+				"%s run a version without %s and will not serve this service: %s; upgrade them first", servers(len(l)), f.Text(), names(l))))
 		}
 	}
 	for _, f := range wants {
 		if l := without[f]; len(l) > 0 {
-			out = append(out, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), "unsupported",
-				"%s run a version without %s and will serve this service without it: %s", servers(len(l)), f.Text(), names(l)))
+			out = append(out, featureProblem(f, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), reasonUnsupported,
+				"%s run a version without %s and will serve this service without it: %s", servers(len(l)), f.Text(), names(l))))
 		}
 	}
-	// Country rules answer only with a loaded database (section 10.3).
-	if next.Access.Countries() {
-		var loading []string
-		for _, n := range edges {
-			if rep, known := pol.Reports(n.ID); known && rep.Has(apiv1.FeatureCountryRules) && rep.GeoIPSHA256 == "" {
-				loading = append(loading, n.Name)
-			}
-		}
-		if len(loading) > 0 {
-			out = append(out, problemf(apiv1.SeverityError, next.EdgeFeatureField(apiv1.FeatureCountryRules), "country_database_loading",
-				"%s still loading the country database: %s", serversAre(len(loading)), names(loading)))
-		}
+	if loading := loadingDatabase(pol, next, edges); len(loading) > 0 {
+		out = append(out, featureProblem(apiv1.FeatureCountryRules, problemf(apiv1.SeverityError, next.EdgeFeatureField(apiv1.FeatureCountryRules),
+			reasonDatabase, "%s still loading the country database: %s", serversAre(len(loading)), names(nodeNames(loading)))))
 	}
 	return out
+}
+
+// Reasons (problem detail "reason") that depend on the edges' state.
+const (
+	reasonUnsupported = "unsupported"
+	reasonDatabase    = "country_database_loading"
+)
+
+// loadingDatabase lists the edges that cannot answer sv's country rules
+// yet, because they have not loaded the database (section 10.3).
+func loadingDatabase(pol *EdgePolicy, sv *apiv1.Service, edges []apiv1.NodeIdentity) []apiv1.NodeIdentity {
+	if !sv.Access.Countries() || pol.Reports == nil {
+		return nil
+	}
+	return slices.DeleteFunc(slices.Clone(edges), func(n apiv1.NodeIdentity) bool {
+		rep, known := pol.Reports(n.ID)
+		return !known || !rep.Has(apiv1.FeatureCountryRules) || rep.GeoIPSHA256 != ""
+	})
+}
+
+// edgeChange is a change from cur (nil: new service) to next with what is
+// needed to judge it. before and after are the policies without and with it;
+// before may be nil, it is then read when needed.
+type edgeChange struct {
+	r             *store.ReadTx
+	before, after *EdgePolicy
+	svcs          []apiv1.Service // as stored
+	cur, next     *apiv1.Service
+	nodes         []apiv1.NodeIdentity
+	edges         []apiv1.NodeIdentity // next is placed on
+}
+
+// ownProblems are the problems next has by itself. Only those the change
+// adds are errors: a state that was there before must not block other
+// settings, and the edges refuse what they cannot protect in any case.
+func (s *Service) ownProblems(c *edgeChange) ([]apiv1.ValidationProblem, error) {
+	out := append(s.unbuiltProblems(c.next), supportProblems(c.after, c.next, c.edges)...)
+	failed := func(p apiv1.ValidationProblem) bool { return p.Severity == apiv1.SeverityError }
+	if c.cur == nil || !slices.ContainsFunc(out, failed) {
+		return out, nil
+	}
+	if c.before == nil {
+		var err error
+		if c.before, _, err = s.edgePolicy(c.r, nil); err != nil {
+			return nil, err
+		}
+	}
+	members, err := selectedMembers(c.r, *c.cur, c.nodes)
+	if err != nil {
+		return nil, err
+	}
+	was := placedEdges(c.cur, Live(c.nodes), members)
+	key := func(p apiv1.ValidationProblem) string { return p.Details["reason"] + " " + p.Details["feature"] }
+	had := map[string]bool{}
+	for _, p := range append(s.unbuiltProblems(c.cur), supportProblems(c.before, c.cur, was)...) {
+		had[key(p)] = had[key(p)] || failed(p)
+	}
+	// The database is a matter of each server.
+	loading := loadingDatabase(c.before, c.cur, was)
+	if slices.ContainsFunc(loadingDatabase(c.after, c.next, c.edges), func(n apiv1.NodeIdentity) bool {
+		return !slices.ContainsFunc(loading, func(o apiv1.NodeIdentity) bool { return o.ID == n.ID })
+	}) {
+		delete(had, reasonDatabase+" "+string(apiv1.FeatureCountryRules))
+	}
+	for i := range out {
+		if had[key(out[i])] {
+			out[i].Severity = apiv1.SeverityWarning
+		}
+	}
+	return out, nil
 }
 
 func serversAre(n int) string {
@@ -176,29 +244,43 @@ func serversAre(n int) string {
 	return fmt.Sprintf("%d servers are", n)
 }
 
-// checkEdge refuses, on a direct write or a rollback, what the preview shows
-// as an error.
+// checkEdge refuses, on a direct write of sv over the stored version, what
+// the preview shows as an error.
 func (s *Service) checkEdge(r *store.ReadTx, sv *apiv1.Service) error {
-	probs := s.unbuiltProblems(sv)
-	if len(probs) == 0 && s.opts.EdgeReports != nil {
-		pol, _, err := s.edgePolicy(r, sv)
+	return s.checkEdgeChange(r, sv, func(string) bool { return false })
+}
+
+// checkEdgeRollback is checkEdge for a rollback: what the edges can do at
+// the moment never keeps a service from getting its protection back.
+func (s *Service) checkEdgeRollback(r *store.ReadTx, sv *apiv1.Service) error {
+	return s.checkEdgeChange(r, sv, func(reason string) bool { return reason == reasonUnsupported || reason == reasonDatabase })
+}
+
+func (s *Service) checkEdgeChange(r *store.ReadTx, sv *apiv1.Service, ignore func(reason string) bool) error {
+	c := &edgeChange{r: r, next: sv}
+	var err error
+	if c.cur, err = loadServiceOpt(r, sv.ID); err != nil {
+		return err
+	}
+	if c.after, c.svcs, err = s.edgePolicy(r, sv); err != nil {
+		return err
+	}
+	if len(c.after.Requires(sv)) > 0 {
+		if c.nodes, err = readNodes(r); err != nil {
+			return err
+		}
+		members, err := selectedMembers(r, *sv, c.nodes)
 		if err != nil {
 			return err
 		}
-		if len(pol.Requires(sv)) > 0 {
-			nodes, err := readNodes(r)
-			if err != nil {
-				return err
-			}
-			members, err := selectedMembers(r, *sv, nodes)
-			if err != nil {
-				return err
-			}
-			probs = supportProblems(pol, sv, placedEdges(sv, Live(nodes), members))
-		}
+		c.edges = placedEdges(sv, Live(c.nodes), members)
+	}
+	probs, err := s.ownProblems(c)
+	if err != nil {
+		return err
 	}
 	for _, p := range probs {
-		if p.Severity == apiv1.SeverityError {
+		if p.Severity == apiv1.SeverityError && !ignore(p.Details["reason"]) {
 			return &apiv1.Error{Code: p.Code, Field: p.Field, Message: p.Message, Details: p.Details}
 		}
 	}
@@ -224,8 +306,11 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 	members map[string]apiv1.ShareMember) ([]apiv1.ValidationProblem, error) {
 	live := Live(nodes)
 	edges := placedEdges(next, live, members)
-	out := s.unbuiltProblems(next)
-	out = append(out, supportProblems(after, next, edges)...)
+	change := &edgeChange{r: r, before: before, after: after, svcs: svcs, cur: cur, next: next, nodes: nodes, edges: edges}
+	out, err := s.ownProblems(change)
+	if err != nil {
+		return nil, err
+	}
 	may := mayReadService(ctx)
 	protectedNow := len(next.Protections()) > 0
 	for i := range svcs {
