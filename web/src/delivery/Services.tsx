@@ -114,6 +114,7 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
       rowHeader: true,
       cell: (s) => {
         const to = serviceHref(s.id);
+        const st = serviceStatus(res[s.id]);
         return (
           <div className="dl-svc">
             <a className="dl-svc-link" href={to} onClick={linkHandler(to)}>
@@ -123,6 +124,10 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
               {s.name} · r{s.revision} · {s.origin.kind === "proxy" ? "Proxy" : "Share"}
               {s.domains.length > 1 ? ` · +${s.domains.length - 1} domain${s.domains.length === 2 ? "" : "s"}` : ""}
             </small>
+            {/* Narrow screens drop the Status column (the pinned actions would cover it): the status sits here instead. */}
+            <span className="dl-svc-status">
+              <StatusBadge tone={st.tone}>{st.text}</StatusBadge>
+            </span>
           </div>
         );
       },
@@ -171,6 +176,7 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
     {
       id: "status",
       header: "Status",
+      optional: true,
       cell: (s) => {
         const st = serviceStatus(res[s.id]);
         return <StatusBadge tone={st.tone}>{st.text}</StatusBadge>;

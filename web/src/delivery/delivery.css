@@ -22,6 +22,17 @@
   font-size: var(--fs-small);
   font-weight: var(--fw-normal);
 }
+/* The status under the service name: only where the Status column is
+   dropped (optional columns hide at 760px, styles.css). */
+.dl-svc-status {
+  display: none;
+}
+@media (max-width: 760px) {
+  .dl-svc-status {
+    display: block;
+    margin-top: 2px;
+  }
+}
 .dl-transport,
 .dl-lookups {
   display: inline-flex;
