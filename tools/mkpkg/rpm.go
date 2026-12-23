@@ -177,7 +177,10 @@ func BuildRPM(s *Spec) ([]byte, error) {
 		}
 		fl := uint32(0)
 		if f.Doc {
-			fl = 1 << 1
+			fl |= 1 << 1 // RPMFILE_DOC
+		}
+		if f.License {
+			fl |= 1 << 7 // RPMFILE_LICENSE
 		}
 		sizes = append(sizes, sz)
 		modes = append(modes, uint16(mode))

@@ -13,11 +13,12 @@ import (
 
 // Entry is one path in a package payload.
 type Entry struct {
-	Path string // absolute install path
-	Mode uint32 // permission bits only
-	Data []byte
-	Dir  bool
-	Doc  bool
+	Path    string // absolute install path
+	Mode    uint32 // permission bits only
+	Data    []byte
+	Dir     bool
+	Doc     bool
+	License bool // rpm marks it %license; deb has no such mark
 }
 
 // Spec describes a package independent of format.

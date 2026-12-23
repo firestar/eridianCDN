@@ -167,8 +167,9 @@ for arch in amd64 arm64; do
 	elif dpkg-deb --info "$f" >/dev/null 2>&1 &&
 		[ "$(dpkg-deb -f "$f" Version)" = "$debver" ] && [ "$(dpkg-deb -f "$f" Architecture)" = "$arch" ] &&
 		dpkg-deb --contents "$f" | haspath ./usr/bin/eridian 6 &&
-		dpkg-deb --contents "$f" | haspath ./usr/lib/systemd/system/eridian.service 6; then
-		record "package-static:linux-$arch-deb" pass "dpkg-deb parses; Version $debver, Architecture $arch, binary and unit present"
+		dpkg-deb --contents "$f" | haspath ./usr/lib/systemd/system/eridian.service 6 &&
+		dpkg-deb --contents "$f" | haspath ./usr/share/doc/eridian/THIRD-PARTY-NOTICES.txt 6; then
+		record "package-static:linux-$arch-deb" pass "dpkg-deb parses; Version $debver, Architecture $arch, binary, unit and licence notices present"
 	else
 		record "package-static:linux-$arch-deb" fail "dpkg-deb metadata/contents check failed for $(basename "$f")"
 	fi
@@ -199,8 +200,9 @@ for arch in x86_64 aarch64; do
 	elif rpmq -K --nosignature "$rpmf" >/dev/null 2>&1 &&
 		[ "$(rpmq -qp --nosignature --qf '%{ARCH} %{VERSION}-%{RELEASE}' "$rpmf" 2>/dev/null)" = "$arch $rpmver" ] &&
 		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/bin/eridian 1 &&
-		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/lib/systemd/system/eridian.service 1; then
-		record "package-static:linux-$goarch-rpm" pass "$where: rpm -K digests ok, $arch $rpmver, binary and unit present in $n"
+		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/lib/systemd/system/eridian.service 1 &&
+		rpmq -qpl --nosignature "$rpmf" 2>/dev/null | haspath /usr/share/doc/eridian/THIRD-PARTY-NOTICES.txt 1; then
+		record "package-static:linux-$goarch-rpm" pass "$where: rpm -K digests ok, $arch $rpmver, binary, unit and licence notices present in $n"
 	else
 		record "package-static:linux-$goarch-rpm" fail "$where could not verify $n (rpm -K / -qp / -qpl)"
 	fi

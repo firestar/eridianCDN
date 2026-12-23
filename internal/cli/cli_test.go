@@ -18,6 +18,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/buildinfo"
+	"eridian/internal/licenses"
 )
 
 // syncBuffer is a goroutine-safe bytes.Buffer.
@@ -54,6 +55,16 @@ func TestVersion(t *testing.T) {
 		t.Errorf("version json incomplete: %+v", v)
 	}
 	if code, _, _ := run(t, "version", "extra"); code != ExitUsage {
+		t.Error("extra arg accepted")
+	}
+}
+
+func TestLicenses(t *testing.T) {
+	code, out, _ := run(t, "licenses")
+	if code != ExitOK || out != licenses.Notices || !strings.Contains(out, "modernc.org/sqlite ") || !strings.Contains(out, "react-dom ") {
+		t.Fatalf("licenses: %d, %d bytes", code, len(out))
+	}
+	if code, _, _ := run(t, "licenses", "extra"); code != ExitUsage {
 		t.Error("extra arg accepted")
 	}
 }
