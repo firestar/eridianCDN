@@ -12,6 +12,7 @@ import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type EndpointKind, type ValidationProblem } from "./api";
 import { shareProblems, shareSizeOptions, shareTotalOptions } from "./cacheShare";
 import { policyMaxBytes, SYNC_MODES, syncFreshnessOptions, syncProblems, syncSizeOptions } from "./cacheSync";
+import { EdgeSections, NegativeCacheFields, ProblemNotes } from "./edge/EdgeSections";
 import { MultiPick } from "./MultiPick";
 import { missing, newEndpoint, type EndpointRow, type ServiceFormState } from "./serviceModel";
 
@@ -67,7 +68,7 @@ export interface SectionProps {
 }
 
 /** Name, domains, path prefix, policy lifetime and listeners. */
-export function ServiceBasics({ f, up, error }: SectionProps) {
+export function ServiceBasics({ f, up, error, problems }: SectionProps) {
   const fe = (k: string) => errFor(error, k);
   return (
     <div className="form-grid">
@@ -83,6 +84,10 @@ export function ServiceBasics({ f, up, error }: SectionProps) {
       <Field label="Path prefix" hint="Starts and ends with /." error={fe("path_prefix")}>
         {(p) => <input {...p} value={f.prefix} spellCheck={false} onChange={(e) => up({ prefix: e.target.value })} />}
       </Field>
+      {/* Another service on the domain that must refuse this one's protected paths, or that would answer them: said at the path (v47). */}
+      <div className="eg-wide">
+        <ProblemNotes problems={problems} at={["path_prefix"]} />
+      </div>
       <Field label="Policy lifetime (s)" hint="Edges stop serving after this long without controller contact. Empty: 3600." error={fe("policy_ttl_seconds")}>
         {(p) => <input {...p} inputMode="numeric" value={f.ttl} placeholder="3600" onChange={(e) => up({ ttl: e.target.value })} />}
       </Field>
@@ -300,6 +305,10 @@ export function ServiceForm({
       ) : null}
 
       <fieldset className="panel stack">
+        <legend>Delivery and access</legend>
+        <EdgeSections f={f} up={up} error={error} problems={problems} />
+      </fieldset>
+      <fieldset className="panel stack">
         <legend>Placement</legend>
         <ServicePlacementFields {...sp} />
       </fieldset>
@@ -482,6 +491,7 @@ function ProxyOrigin({
           <Field label="Max object bytes" hint="Larger responses stream uncached. Empty: 1 GiB." error={fe("cache.max_object_bytes")}>
             {(p) => <input {...p} inputMode="numeric" value={f.cacheMaxBytes} onChange={(e) => up({ cacheMaxBytes: e.target.value })} />}
           </Field>
+          <NegativeCacheFields f={f} up={up} error={error} problems={problems} />
           <fieldset className="field">
             <legend>Origin freshness</legend>
             <label className="check">
