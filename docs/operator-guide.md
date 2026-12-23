@@ -6,7 +6,7 @@ database or broker. Content traffic never touches the controller.
 
 Related: [backup, upgrade and recovery](backup-upgrade-recovery.md) ·
 [Windows installer](windows-installer.md) · [Linux packaging](../packaging/linux/README.md) ·
-[architecture](architecture.md) · [MCP](mcp.md).
+[architecture](architecture.md) · [MCP](mcp.md) · [signed links](signed-links.md).
 
 ## 1. Supported platforms
 
@@ -289,6 +289,99 @@ curl -sS -H "Authorization: Bearer $ERIDIAN_TOKEN" -o report.pdf \
   most 64 of them and reports `partial: true` if there are more.
 - MCP: `eridian_share_file_list` and `eridian_share_file_read` (at most 1 MiB).
 
+### 4g. What edges send: compression, headers, CORS, path rules (v47)
+
+All of these are optional settings of a service (console: service editor, sections
+Origin, Edge cache, Delivery and Path rules). Without them nothing changes. Edges
+that are not upgraded serve the service without the setting; the preview names them.
+
+- **Compression** (`compression.mode`: `gzip_br`, `gzip`, `off`). Text files from 1 KiB
+  to 8 MiB, from a share or the edge cache. The first request gets the plain file, and
+  the edge makes the compressed copy in the background with at most a quarter of one
+  CPU core. Range requests always get the plain file. Answers that a service with a
+  cache policy may not cache (`no-store`, `private`) are not compressed. The origin is
+  asked for a compressed answer only when the request passes the cache by: no cache
+  policy, a path rule with `bypass`, or an object over the size limit. Do not compress
+  at the origin pages that mix secrets with text from the request.
+- **Bodies that the origin compressed anyway** are decoded for clients that name other
+  codings only. Archives, unknown codings and broken bodies go out unchanged. This is
+  always on.
+- **Headers** (`headers`): set and remove your own; `origin_security: pass` relays the
+  origin's security headers. Objects cached before the upgrade do not have them until
+  you purge. HSTS stays in browsers after a rollback: start with one day, and publish
+  `max_age_seconds: 0` to undo it.
+- **CORS** (`cors`): which websites' scripts may read answers. It is not access control.
+  Behind a zone only `*` works, because browsers send `Origin: null` after the lookup's
+  redirect.
+- **Kept "not found"** (`cache.negative`): 404 and 410, and permanent redirects, in
+  memory for the seconds you set. A purge clears them.
+- **Path rules** (`rules`): the first match wins. Redirect, cache for another time, never
+  cache, or change headers. They are not protection.
+
+Check a request without sending it: service page > Check a request, or
+`POST /api/v1/services/{id}/edge-check`. It asks no server, so it does not know rate
+limits or whether a file exists.
+
+### 4h. Protecting a service (v47)
+
+Three settings refuse requests: signed links, IP and country rules, and rate limits.
+[signed-links.md](signed-links.md) has the first one.
+
+**Upgrade first: controller, lookups, edges. Then turn protection on.** An edge without
+the feature does not serve a protected service. It also stops serving the public service
+above a protected folder on the same domain, because it could give the folder away. The
+preview names both.
+
+- **IP rules** (`access.deny_ips`, `access.allow_ips`): blocked addresses win. An allow
+  list alone means only these. Together with countries it lists exceptions.
+- **Country rules** (`allow_countries` or `deny_countries`): **save them as a draft
+  first.** That makes the servers load the country database (about 130 MB each, usually
+  once a month). Publish when the preview shows no error. A server without the database
+  answers 503. Country data has errors and VPNs avoid it; it is no legal guarantee.
+- **Rate limit** (`rate_limit`): requests per 1, 10 or 60 seconds for one IPv4 address or
+  IPv6 /64, then 429 with `Retry-After`. Counted on each server separately. A client that
+  reaches three servers can make three times as many requests. This limits load; it is not
+  DDoS protection.
+- **Not behind a load balancer or proxy.** The address of the connection counts.
+  `X-Forwarded-For` is never read.
+- Certificates renew behind any rule: ACME challenges are answered before the rules.
+- **Release new protection in one stage.** In a staged rollout, servers of later stages
+  serve without it until the rollout is complete.
+- **One folder:** publish it as its own service with a longer path prefix. The service
+  above refuses those paths at once, in any spelling (403 `path_protected`). Use ASCII
+  names for protected folders.
+- **Taking protection away** by PUT, DELETE, publish or rollback is refused with reason
+  `unprotect`. Repeat with `?allow_unprotect=1` if you mean it. The audit log gets
+  `service.protection_removed`.
+- **Scripts:** a PUT replaces the whole service. Send `?strict=1`, which refuses unknown
+  fields, and check that the answer contains the protection you sent. A controller before
+  v47 ignores both.
+
+| Answer | Reason |
+| --- | --- |
+| 403 | `address_denied`, `country_denied`, `path_protected`, or a reason of [signed links](signed-links.md#what-a-client-gets) |
+| 429 | over the limit |
+| 503 | the edge has no keys or no country database yet, or does not know the protection |
+
+### 4i. Access logs (v47)
+
+Off by default (`access_log.enabled`; service editor > Logs). Each edge writes one JSON
+line per request to `<data_dir>/edge/logs/<service ID>/`. The logs hold personal data.
+
+- `client_ip`: `truncated` (IPv4 /24, IPv6 /48; default), `full` or `none`.
+- `retention_days` (7) and `max_total_bytes` per service and server (256 MiB); all logs
+  of a server together stop at 2 GiB. A line has about 350 bytes, so a busy service
+  keeps hours, not days.
+- Never written: query strings, signatures, cookies, the full referer. Requests refused
+  as `path_protected` and requests for unknown hosts are not logged.
+- Read them on the service page > Access log, or with
+  `GET /api/v1/services/{id}/access-log` and `.../content?node_id=&tail=100`. This needs
+  `service_log.read`. The controller stores nothing. The logs of an offline server cannot
+  be read.
+- When a service moves to another customer, the new one sees only lines from then on.
+- Logging never delays a request. If a server cannot keep up, or less than 512 MiB of its
+  disk is free, lines are dropped and an alert says so.
+
 ## 5. DNS and TLS
 
 DNS you own:
@@ -395,6 +488,9 @@ Certificates (console Delivery → certificates; contract in architecture.md
 | Node state | `<data_dir>/node` (identity, `control/` with the last snapshot and controller contact, `inventory.db`, `routing.db`) | indexes are caches; delete to rescan |
 | Share content | `agent` share roots, absolute, outside `data_dir`, non-overlapping | assigned in the console |
 | Edge proxy cache | `<data_dir>/edge/cache` | `edge.cache_max_bytes`, default 10 GiB |
+| Compressed copies | `<data_dir>/edge/variants` | on top of the cache: 10% of its limit, at least 64 MiB; may be deleted |
+| Access logs | `<data_dir>/edge/logs` | at most 2 GiB per server; see 4i |
+| Country database | `<data_dir>/node/geoip`, only on lookups with a global zone and edges with country rules | about 130 MB |
 
 systemd allows writes only to `/var/lib/eridian` and `/srv/eridian`. For share
 roots elsewhere: `sudo systemctl edit eridian` →
@@ -642,7 +738,8 @@ eridian backup verify --in <file> --passphrase-file /root/eridian-backup.pass
 eridian upgrade check
 ```
 
-Upgrade nodes after the controller. Uninstall keeps config and state.
+Upgrade in this order: controller, lookups, edges. Turn on protection only after that
+([4h](#4h-protecting-a-service-v47)). Uninstall keeps config and state.
 
 **Locked out after an address change.** A listen address change reverts by itself
 if nobody confirms it. If you still cannot reach the console, return to the

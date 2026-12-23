@@ -219,10 +219,47 @@ section `shares` under Controller and `geoip` under Delivery
 Audit events: `share.file_uploaded`, `share.file_deleted` (subject the
 share; data path, node_id, size, sha256, replaced).
 
+## 11. Edge features (v47)
+
+Types: `web/src/delivery/edge/types.ts`; design: `edge-features-contract.md`.
+
+- `service`, `service_request` and draft `spec` have the optional fields `compression`,
+  `headers`, `cors`, `signed_urls`, `access`, `rate_limit`, `rules`, `access_log` and
+  `cache.negative`. Absent means off. Do not add defaults to a service that is edited.
+- Service and draft writes: always send `?strict=1`. The answer may have
+  `unknown_fields: string[]` (also in the header `Eridian-Unknown-Fields`). Errors carry
+  the JSON path in `field`, such as `access.deny_ips[2]`.
+- `failed_precondition` (422) with `details.reason: "unprotect"` and `details.fields`:
+  the change takes protection away. Ask, then repeat with `?allow_unprotect=1`. This
+  holds for PUT and DELETE of services, rollout start and rollback.
+- `service_preview.protection?: {added?: string[], removed?: string[]}` and
+  `rollout_plan.warnings?: string[]`. With `added`, preselect one stage.
+- Preview problems have `details.reason`; new ones include `unsupported` (with
+  `details.feature`), `country_database_loading` (error until the servers have it; poll
+  the preview), `country_database_traffic` (`servers`, `database_bytes`, `total_bytes`,
+  `attribution`: show it), `client_address`, `cors_zone`, `lookup_unsupported`,
+  `signed_over_http`, `cached_with_old_ttl`.
+- `service_resolution.targets[].state` can be `unsupported`, with `missing: string[]` and
+  `message`. Rollout nodes and `progress` have `unsupported`, too; it does not hold a
+  stage.
+- Signing keys are stored credentials of kind `edge.url_signing`, data `{"key"}`. The
+  browser makes the key and shows it once. A key in use can be neither replaced nor
+  deleted (422, `credential_in_use`).
+
+| Route | Permission | Answer |
+| --- | --- | --- |
+| `POST /api/v1/services/{id}/signed-links` | `service.edit` | 201 `eridian.signed_link/v1` {`url`, `expires_at`}, `no-store`; unknown request fields are refused |
+| `POST /api/v1/services/{id}/edge-check` | `service.read` | `eridian.edge_check/v1`: `status`, `complete`, `location?`, `steps[]` {`step`, `result` pass/stop/not_used/not_checked, `reason?`, `message?`}, `rule?`, `cache?`, `headers[]`, `notes[]` |
+| `GET /api/v1/services/{id}/access-log` (`node_id`, `limit`) | `service_log.read` | `eridian.access_log_list/v1`: per server `state` (ok, offline, unsupported, error) and `log` {`files[]`, `total_bytes`, `oldest_at?`, `paused?`, `dropped?`} |
+| `GET /api/v1/services/{id}/access-log/content?node_id=` with `file=` or `tail=` (1 to 1000) | `service_log.read` | JSON lines (`eridian` type `AccessLogLine`), as a download; lines are untrusted text |
+
+`complete: false` in an edge check means that a step was `not_checked`; say which.
+Events: `service.updated` has `changed_fields` and `protection`; new are
+`service.protection_removed`, `service.link_created` and `service.access_log_read`.
+
 ## Not covered
 
-Gap items 9, 10, 13–15, 18 (storage price, files served per zone, custom
-headers, ad-hoc outgoing enrollment, setup preflight, link replay) are
+Gap items 9, 10, 14, 15, 18 (storage price, files served per zone, ad-hoc outgoing enrollment, setup preflight, link replay) are
 out of scope of this change.
 
 ## Global zones and IP geolocation (contract v44)
