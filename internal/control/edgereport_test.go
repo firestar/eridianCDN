@@ -8,6 +8,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
+	"eridian/internal/publish"
 	"eridian/internal/store"
 )
 
@@ -193,5 +194,76 @@ func TestCountryRulesNeedTheDatabase(t *testing.T) {
 	snap.Revision = 1
 	if err := snap.Validate(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestDraftBringsTheDatabase: servers get the database reference from a
+// draft, and keep it while a staged rollout has not reached them.
+func TestDraftBringsTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	_, n := f.node("sfo-edge-01")
+	_, other := f.node("sfo-edge-02")
+	sum := strings.Repeat("b", 64)
+	f.store(apiv1.ResourceGeoIP, apiv1.GeoIPRecordID, apiv1.GeoIPRecord{SHA256: sum, Size: 1000, Version: "2026-12"})
+	sv := proxied("web", "/", n.ID)
+	f.store(apiv1.ResourceService, sv.ID, sv)
+	has := func(want bool) {
+		t.Helper()
+		if err := f.svc.Reconcile(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if s, _ := f.svc.Snapshot(n.ID); (s.GeoIP != nil && s.GeoIP.SHA256 == sum) != want {
+			t.Errorf("database reference %+v, want %v", s.GeoIP, want)
+		}
+		if s, _ := f.svc.Snapshot(other.ID); s.GeoIP != nil {
+			t.Error("a server the draft does not select gets the database")
+		}
+	}
+	has(false)
+	pub := publish.New(auth.Static(f.st), publish.Options{Changed: f.svc.Notify})
+	spec := apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: sv.Name, Domains: sv.Domains, PathPrefix: sv.PathPrefix, Listeners: sv.Listeners,
+		Origin: sv.Origin, Targets: sv.Targets, EdgeFeatures: apiv1.EdgeFeatures{Access: &apiv1.AccessRules{AllowCountries: []string{"DE"}}}}
+	d, err := pub.CreateDraft(f.ctx, f.owner, apiv1.ServiceDraftRequest{Schema: apiv1.SchemaServiceDraftRequest, ServiceID: sv.ID, Spec: &spec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(true)
+	// Stage 1 has no server; this one still has the old version, but will
+	// need the database when its stage comes.
+	if _, err := pub.StartRollout(f.ctx, f.owner, d.ID, d.Revision, apiv1.RolloutRequest{Strategy: apiv1.RolloutStrategy{
+		Stages: []apiv1.RolloutStage{{NodeIDs: []string{other.ID}}, {Percent: 100}}}}); err != nil {
+		t.Fatal(err)
+	}
+	has(true)
+	if d := delivered(t, f.svc, n.ID); d["web"].Access != nil {
+		t.Fatal("the test needs a server that is not released yet")
+	}
+}
+
+// TestLookupReports: a lookup says what it can do; one before v47 says
+// nothing, which is known to mean none.
+func TestLookupReports(t *testing.T) {
+	f := newFixture(t)
+	_, n := f.node("sfo-lookup-01")
+	if _, known := f.svc.LookupReport(n.ID); known {
+		t.Error("known before any heartbeat")
+	}
+	for i, rep := range []*apiv1.LookupReport{nil, {Features: []apiv1.EdgeFeature{apiv1.LookupEdgeDecides}}, nil} {
+		hb := heartbeat(n, "boot-aaaaaaaa", uint64(i+1), 0)
+		hb.Roles, hb.Lookup = []apiv1.Role{apiv1.RoleLookup}, rep
+		if err := hb.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.Exchange(f.ctx, n, hb); err != nil {
+			t.Fatal(err)
+		}
+		if got, known := f.svc.LookupReport(n.ID); !known || got.Has(apiv1.LookupEdgeDecides) != (rep != nil) {
+			t.Errorf("heartbeat %d: %+v %v", i, got, known)
+		}
+	}
+	hb := heartbeat(n, "boot-aaaaaaaa", 9, 0)
+	hb.Lookup = &apiv1.LookupReport{Features: []apiv1.EdgeFeature{"No Such"}}
+	if err := hb.Validate(); err == nil {
+		t.Error("a malformed feature name passes")
 	}
 }

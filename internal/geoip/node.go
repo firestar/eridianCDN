@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,11 +28,12 @@ type Snapshots interface {
 // at offset; it writes at most limit-offset bytes (control.Agent.FetchGeoIP).
 type Fetcher func(ctx context.Context, sum string, offset, limit int64, dst io.Writer) (int64, error)
 
-// Node keeps a lookup's copy of the geolocation database its snapshot
-// names (service "lookup.geoip", contract v44): it fetches the file from
-// the controller once, verifies its SHA-256, stores it as
-// <Dir>/<sha256>.mmdb, maps it and implements routing.GeoLocator. Only the
-// current file is kept; a failed fetch keeps the previous database.
+// Node keeps a node's copy of the geolocation database its snapshot names
+// (service "node.geoip"): it fetches the file from the controller once,
+// verifies its SHA-256, stores it as <Dir>/<sha256>.mmdb and maps it. The
+// lookup (routing.GeoLocator, contract v44) and the edge (publish.CountryDB,
+// contract v47) of a process share one. Only the current file is kept; a
+// failed fetch keeps the previous database, also across a restart.
 type Node struct {
 	Snapshots Snapshots
 	Fetch     Fetcher
@@ -40,6 +42,9 @@ type Node struct {
 	Every time.Duration // how often the snapshot is checked (default 5s)
 	Log   *slog.Logger
 	Now   func() time.Time
+	// Changed, when set, is called after a database was loaded or dropped,
+	// so that the controller hears of it at once.
+	Changed func()
 
 	mu      sync.RWMutex
 	db      *DB
@@ -50,10 +55,11 @@ type Node struct {
 	lastErr string
 	fails   int
 	next    time.Time
+	want    string // the database fails and next are about
 }
 
 // Name implements lifecycle.Service.
-func (n *Node) Name() string { return "lookup.geoip" }
+func (n *Node) Name() string { return "node.geoip" }
 
 func (n *Node) now() time.Time {
 	if n.Now != nil {
@@ -97,6 +103,19 @@ func (n *Node) close() {
 	}
 }
 
+// Needed reports whether the node of this snapshot uses the database: a
+// lookup of a global zone, or an edge with country rules (contract v47).
+func Needed(snap *apiv1.ClusterSnapshot) bool {
+	return slices.ContainsFunc(snap.Routes, func(r apiv1.NodeRoute) bool { return r.Scope == apiv1.ZoneScopeGlobal }) ||
+		slices.ContainsFunc(snap.Services, func(sv apiv1.NodeService) bool { return sv.Access.Countries() })
+}
+
+func (n *Node) changed() {
+	if n.Changed != nil {
+		n.Changed()
+	}
+}
+
 // Step loads, fetches or drops the database the snapshot names.
 func (n *Node) Step(ctx context.Context) {
 	snap, ok := n.Snapshots.Snapshot()
@@ -108,17 +127,33 @@ func (n *Node) Step(ctx context.Context) {
 	have := n.sum
 	n.mu.RUnlock()
 	if want == nil {
-		if have != "" {
-			// No global zone left: unmap and remove the file.
+		switch {
+		case Needed(&snap):
+			// The controller lost its copy (a restored backup): an old
+			// database is better than none.
+			if have == "" {
+				n.loadStored("")
+			}
+		case have != "":
+			// Nothing uses it any more: unmap and remove the file.
 			n.close()
 			n.cleanup("")
+			n.changed()
 		}
 		return
 	}
 	if want.SHA256 == have {
 		return
 	}
+	if have == "" {
+		// After a restart: use what an earlier run had until the new one
+		// is here.
+		n.loadStored(want.SHA256)
+	}
 	n.stMu.Lock()
+	if n.want != want.SHA256 { // the retry delay was for another one
+		n.want, n.fails, n.next = want.SHA256, 0, time.Time{}
+	}
 	wait := n.now().Before(n.next)
 	n.stMu.Unlock()
 	if wait {
@@ -134,7 +169,7 @@ func (n *Node) Step(ctx context.Context) {
 		n.fails++
 		n.lastErr = err.Error()
 		n.next = n.now().Add(min(30*time.Second<<min(n.fails-1, 6), 30*time.Minute))
-		n.log().Warn("geolocation database not loaded; global zones route from this lookup's site", "sha256", want.SHA256, "err", err)
+		n.log().Warn("geolocation database not loaded; the previous one stays in use, if any", "sha256", want.SHA256, "err", err)
 		return
 	}
 	n.fails, n.lastErr, n.next = 0, "", time.Time{}
@@ -155,23 +190,59 @@ func (n *Node) load(ctx context.Context, want apiv1.NodeGeoIP) error {
 			return err
 		}
 	}
-	db, err := Open(final)
+	if err := n.use(want.SHA256, want.Version); err != nil {
+		return err
+	}
+	n.cleanup(want.SHA256)
+	n.log().Info("geolocation database loaded", "version", want.Version, "sha256", want.SHA256, "bytes", want.Size)
+	return nil
+}
+
+// loadStored maps the newest database an earlier run stored, unless the
+// wanted one is there. Files get their name only after their digest was
+// checked.
+func (n *Node) loadStored(want string) {
+	if want != "" {
+		if _, err := os.Stat(n.path(want)); err == nil {
+			return
+		}
+	}
+	entries, _ := os.ReadDir(n.Dir)
+	var best string
+	var at time.Time
+	for _, e := range entries {
+		sum, ok := strings.CutSuffix(e.Name(), ".mmdb")
+		if !ok || !apiv1.ValidSHA256Hex(sum) {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && (best == "" || fi.ModTime().After(at)) {
+			best, at = sum, fi.ModTime()
+		}
+	}
+	if best != "" && n.use(best, "") == nil {
+		n.log().Info("stored geolocation database in use until the current one is loaded", "sha256", best)
+	}
+}
+
+// use maps the stored database sum in place of the current one. A file that
+// cannot be read is removed.
+func (n *Node) use(sum, version string) error {
+	db, err := Open(n.path(sum))
 	if err != nil {
-		_ = os.Remove(final)
+		_ = os.Remove(n.path(sum))
 		return err
 	}
 	n.mu.Lock()
 	old := n.db
-	n.db, n.sum, n.version = db, want.SHA256, want.Version
+	n.db, n.sum, n.version = db, sum, version
 	if n.version == "" {
 		n.version = db.Metadata().BuiltAt().Format("2006-01-02")
 	}
 	n.mu.Unlock()
 	if old != nil {
-		_ = old.Close() // after the swap: no lookup holds it (Locate reads under the lock)
+		_ = old.Close() // after the swap: nobody holds it (Locate and Country read under the lock)
 	}
-	n.cleanup(want.SHA256)
-	n.log().Info("geolocation database loaded", "version", want.Version, "sha256", want.SHA256, "bytes", want.Size)
+	n.changed()
 	return nil
 }
 
@@ -268,6 +339,26 @@ func (n *Node) Locate(addr netip.Addr) (apiv1.GeoLocation, bool, string) {
 	}
 	return apiv1.GeoLocation{Source: apiv1.GeoSourceIP, IP: addr.String(), Country: loc.Country, City: loc.City,
 		Latitude: loc.Latitude, Longitude: loc.Longitude}, true, ""
+}
+
+// Country implements publish.CountryDB: addr's country code ("": the
+// database has none for it); loaded is false without a database. Unlike
+// Locate it needs no coordinates.
+func (n *Node) Country(addr netip.Addr) (code string, loaded bool) {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	if n.db == nil {
+		return "", false
+	}
+	loc, _ := n.db.Lookup(addr)
+	return strings.ToUpper(loc.Country), true
+}
+
+// SHA256 implements publish.CountryDB: the loaded database, "" without one.
+func (n *Node) SHA256() string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.sum
 }
 
 // Version implements routing.GeoLocator.

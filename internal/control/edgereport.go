@@ -58,6 +58,17 @@ func (s *Service) EdgeReport(id string) (rep apiv1.EdgeReport, known bool) {
 	return apiv1.EdgeReport{}, false
 }
 
+// LookupReport returns node id's last lookup report (known false: not heard
+// from since this controller started, or not a lookup).
+func (s *Service) LookupReport(id string) (rep apiv1.LookupReport, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ns := s.nodes[id]; ns != nil && ns.lookup != nil {
+		return *ns.lookup, true
+	}
+	return apiv1.LookupReport{}, false
+}
+
 // edgeReports copies the reports for one rebuild, with their generation.
 func (s *Service) edgeReports() (publish.EdgeReports, uint64) {
 	s.mu.Lock()

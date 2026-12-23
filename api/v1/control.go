@@ -173,6 +173,8 @@ type Heartbeat struct {
 	// the edge role. It is an object of its own, not more Capabilities,
 	// because older controllers refuse more than 16 of those.
 	Edge *EdgeReport `json:"edge,omitempty"`
+	// Lookup says the same of the lookup role (contract v47); only with it.
+	Lookup *LookupReport `json:"lookup,omitempty"`
 }
 
 // Validate checks Heartbeat invariants.
@@ -261,6 +263,11 @@ func (h *Heartbeat) Validate() error {
 	}
 	if h.Edge != nil {
 		if err := h.Edge.validate(); err != nil {
+			return err
+		}
+	}
+	if h.Lookup != nil {
+		if err := validateFeatureNames(h.Lookup.Features, "lookup.features"); err != nil {
 			return err
 		}
 	}

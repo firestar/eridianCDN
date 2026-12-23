@@ -237,7 +237,7 @@ type GeoIPState string
 const (
 	GeoIPOK        GeoIPState = "ok"
 	GeoIPDisabled  GeoIPState = "disabled"   // geoip.enabled is off
-	GeoIPNotNeeded GeoIPState = "not_needed" // no global zone: nothing downloaded
+	GeoIPNotNeeded GeoIPState = "not_needed" // no global zone or country rules: nothing downloaded
 	GeoIPMissing   GeoIPState = "missing"    // needed, none downloaded yet
 	GeoIPStale     GeoIPState = "stale"      // older than GeoIPStaleAfter
 )
@@ -262,7 +262,8 @@ type GeoIPRecord struct {
 type GeoIPStatus struct {
 	Schema string     `json:"schema"`
 	State  GeoIPState `json:"state"`
-	// Enabled is geoip.enabled; Needed: some global zone exists.
+	// Enabled is geoip.enabled; Needed: some global zone, or service or
+	// draft with country rules, exists.
 	Enabled bool `json:"enabled"`
 	Needed  bool `json:"needed"`
 	GeoIPRecord
@@ -281,7 +282,7 @@ type GeoIPRefresh struct {
 
 // Alert kinds raised for the geolocation database (ops inbox, contract
 // v44): the alerts' condition; their source is AlertSourceGeoIP and their
-// key the kind. Raised only while geoip.enabled is on and a global zone
+// key the kind. Raised only while geoip.enabled is on and a global zone or country rule
 // exists.
 const (
 	AlertGeoIPMissing = "geoip_missing" // no database downloaded

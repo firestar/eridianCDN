@@ -308,6 +308,9 @@ func TestPreviewUnsupportedEdges(t *testing.T) {
 	pv := f.preview(f.draft("", spec))
 	var fields []string
 	for _, p := range pv.Problems {
+		if p.Details["reason"] == "client_address" { // a note about every rate limit
+			continue
+		}
 		if p.Severity != apiv1.SeverityWarning || p.Details["reason"] != "unsupported" || !strings.Contains(p.Message, "nn") {
 			t.Errorf("problem %+v", p)
 		}

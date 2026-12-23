@@ -104,6 +104,12 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	ns.shareFiles = hb.HasCapability(apiv1.CapabilityShareFiles)
 	ns.shareReads = hb.HasCapability(apiv1.CapabilityShareFileRead)
 	s.observeEdgeLocked(ns, &hb)
+	if slices.Contains(hb.Roles, apiv1.RoleLookup) {
+		ns.lookup = &apiv1.LookupReport{} // one before v47 has no features
+		if hb.Lookup != nil {
+			ns.lookup = hb.Lookup
+		}
+	}
 	ns.shares = make(map[string]apiv1.ShareReport, len(hb.Shares))
 	for _, r := range hb.Shares {
 		ns.shares[r.ShareID] = r

@@ -370,6 +370,11 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 				"the paths below %s that this service protected will be answered by %s; publishing it needs allow_unprotect", cur.PathPrefix, describe(may, o)))
 		}
 	}
+	old, err := s.lookupProblems(r, next, live)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, old...)
 	in := &previewInput{r: r, cur: cur, next: next, edges: edges}
 	for _, hook := range previewHooks {
 		ps, err := hook(in)
