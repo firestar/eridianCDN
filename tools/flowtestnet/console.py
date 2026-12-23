@@ -4,7 +4,9 @@
     python3 tools/flowtestnet/console.py [width ...]        (default 1280 375)
 
 A fixture on another port: set ROUTEFIXTURE_PORT to its -port (the console,
-first edge and origin follow from it).
+first edge and origin follow from it). A console served from another local
+address than the fixture's controller (the edge feature mock, web/mock):
+set CONSOLE_URL to it.
 At each width: publish a share and a proxy service from scratch, create a
 zone, run a URL test, purge with a dry run, roll out a draft, roll it back
 and drain a server. Every step saves a screenshot under .fixture/shots and
@@ -15,7 +17,7 @@ import json, os, re, sys, time, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
 
 PORT = int(os.environ.get("ROUTEFIXTURE_PORT", "7770"))  # routefixture -port: console, +3 first edge, +10 origin
-BASE, ORIGIN = f"http://127.0.0.1:{PORT}", f"http://127.0.0.1:{PORT + 10}"
+BASE, ORIGIN = os.environ.get("CONSOLE_URL", f"http://127.0.0.1:{PORT}").rstrip("/"), f"http://127.0.0.1:{PORT + 10}"
 EDGE1 = f"http://127.0.0.1:{PORT + 3}"
 OUT = ".fixture/shots"
 results, console = [], []
