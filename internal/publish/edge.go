@@ -72,7 +72,10 @@ type Edge struct {
 	// Keys holds the signing keys of services with signed URLs and Countries
 	// the country database for country rules (contract v47); nil: none, and
 	// such services answer 503.
-	Keys      URLKeys
+	Keys URLKeys
+	// Logs writes the access logs of services that have them on (contract
+	// v47); nil: none are written.
+	Logs      *AccessLogs
 	Countries CountryDB
 	Now       func() time.Time
 	Log       *slog.Logger

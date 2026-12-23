@@ -327,7 +327,7 @@ func TestUnreadableHeaders(t *testing.T) {
 	}
 }
 
-func reasons(ps []apiv1.ValidationProblem) []string {
+func warningReasons(ps []apiv1.ValidationProblem) []string {
 	out := []string{}
 	for _, p := range ps {
 		if p.Severity != apiv1.SeverityWarning {
@@ -365,8 +365,8 @@ func TestPreviewHeaders(t *testing.T) {
 		"undo":              {svc(with(drop, 9999999, true), false), svc(with(drop, 0, true), false), nil},
 	} {
 		got, err := previewHeaders(&previewInput{cur: c.cur, next: c.next})
-		if err != nil || !slices.Equal(reasons(got), c.want) {
-			t.Errorf("%s: %v %v, want %v", name, reasons(got), err, c.want)
+		if err != nil || !slices.Equal(warningReasons(got), c.want) {
+			t.Errorf("%s: %v %v, want %v", name, warningReasons(got), err, c.want)
 		}
 	}
 }

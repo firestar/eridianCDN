@@ -41,6 +41,10 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
 		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace, Countries: geo}
 	ctl.InFlight = e.InFlight
+	// Access logs (contract v47): on this disk only; the controller reads
+	// them over the control connection.
+	e.Logs = publish.NewAccessLogs(filepath.Join(cfg.DataDir, "edge", "logs"), ctl, log.With("component", "access_log"))
+	ctl.EdgeLogs = e.Logs
 	// Per-service usage counters go out in heartbeats (customer metering).
 	ctl.Usage = e.Usage
 	// Which edge features this build has (contract v47).
@@ -82,7 +86,9 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		m.Handle("/", colo.Wrap(kind, e.Handler(kind)))
 		return m
 	}
-	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.origins", F: proxy.Run}}
+	// The logs come first, so they stop after the listeners and still get
+	// the last requests.
+	svcs := []lifecycle.Service{lifecycle.Func{N: "edge.access_logs", F: e.Logs.Run}, lifecycle.Func{N: "edge.origins", F: proxy.Run}}
 	if cacheSync != nil {
 		// Cache sync (v42): announce fresh fills to the services' peer
 		// edges and store theirs; its endpoints are on the peer listener.

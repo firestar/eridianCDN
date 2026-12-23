@@ -401,6 +401,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	opsSvc = ops.New(st, opsOpts)
 	// Missing or stale geolocation database alerts (contract v44).
 	geo.SetAlerts(opsSvc)
+	// Edges that drop access log lines (contract v47).
+	ctl.SetAlerts(opsSvc)
 	// Managed zone DNS records (v41): zones with dns set get their address
 	// records written through the DNS provider (outbound only); conflicts
 	// and provider errors are ops alerts.
@@ -476,6 +478,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		rem.Routes(mux, a)
 		pub.NodeRoutes(mux, a)
 		pub.CacheRoutes(mux, a)
+		pub.LogRoutes(mux, a, ctl)
 		fl.Routes(mux, a)
 		ten.Routes(mux, a)
 		zr.Routes(mux, a)
