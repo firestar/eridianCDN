@@ -6,7 +6,7 @@
 // (setupModel.ts maps the controller's steps onto the segments).
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
-import { api, ApiError, isApiError, mfaRequired } from "./api/client";
+import { api, ApiError, fieldMatches, isApiError, mfaRequired } from "./api/client";
 import {
   TOKEN_PLACEHOLDER,
   type NodeIdentity,
@@ -176,8 +176,9 @@ export function InlineError({ error }: { error: ApiError | null }) {
   );
 }
 
+/** The message of e when it is about field; a list element ("domains[0]") counts for its list ("domains"). */
 export function fieldError(e: ApiError | null, field: string): string | undefined {
-  return e && e.field === field ? e.message : undefined;
+  return e && fieldMatches(e.field, field) ? e.message : undefined;
 }
 
 // ---- first boot screens ----

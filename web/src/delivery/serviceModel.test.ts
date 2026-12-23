@@ -10,6 +10,7 @@ import {
   lookupState,
   missing,
   newEndpoint,
+  nameServiceInMessage,
   originSummary,
   parseTestUrl,
   readyEdges,
@@ -151,6 +152,15 @@ describe("route test helpers", () => {
     expect(SCENARIOS.map((s) => s.value)).toEqual(["", "edge_offline", "edge_stale", "site_unavailable", "lookup_offline"]);
   });
 
+  it("names the other service of a refusal only when the user may see it", () => {
+    const msg = "http://media.route.test/ is already bound by service svc_01aaa";
+    const visible = [{ id: "svc_01aaa", name: "media" }];
+    expect(nameServiceInMessage(msg, "svc_01aaa", visible)).toBe("http://media.route.test/ is already bound by service “media”");
+    // Another customer's service is not in the list: its ID stays, no name appears.
+    expect(nameServiceInMessage(msg, "svc_01aaa", [{ id: "svc_01bbb", name: "mine" }])).toBe(msg);
+    expect(nameServiceInMessage(msg, undefined, visible)).toBe(msg);
+    expect(nameServiceInMessage("domains: at least one is required", "svc_01aaa", visible)).toBe("domains: at least one is required");
+  });
   it("deep-links services and finds the services publishing a share", () => {
     expect(serviceHref("svc 1")).toBe("/delivery?service=svc%201#services");
     expect(serviceHref("svc_1", "zones")).toBe("/zones?service=svc_1#zones");

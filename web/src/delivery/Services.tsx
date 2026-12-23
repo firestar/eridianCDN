@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState, type Ref } from "react";
 import { can, sectionAllowed } from "../access";
-import type { ApiError } from "../api/client";
+import { ApiError } from "../api/client";
 import type { Session } from "../api/types";
 import { Empty, Loading } from "../components/States";
 import { linkHandler, navigate } from "../router";
@@ -21,13 +21,14 @@ import type { DeliveryData } from "./DeliveryPage";
 import { Purges } from "./Origins";
 import { Facts, formatRate, formatRps } from "./parts";
 import { RolloutCard } from "./Rollouts";
-import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, type SectionProps } from "./ServiceForm";
+import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, useRevealError, type SectionProps } from "./ServiceForm";
 import {
   DELIVERY,
   edgeTargets,
   emptyForm,
   listenerText,
   missing,
+  nameServiceInMessage,
   originSummary,
   readyEdges,
   rolloutsHref,
@@ -257,7 +258,9 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
           />
         )}
       </Card>
-      {edit ? <PublishDialog open={creating} onClose={() => setCreating(false)} labels={labels} certificates={data.certificates} onDone={data.reload} /> : null}
+      {edit ? (
+        <PublishDialog open={creating} onClose={() => setCreating(false)} labels={labels} certificates={data.certificates} services={data.services} onDone={data.reload} />
+      ) : null}
       <PurgeDialog service={purging} edit={edit} onClose={() => setPurging(null)} />
     </div>
   );
@@ -310,7 +313,22 @@ function stepOfField(field: string | undefined): StepId | null {
   return "route";
 }
 
-function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: boolean; onClose: () => void; labels: Labels; certificates: Certificate[]; onDone: () => void }) {
+function PublishDialog({
+  open,
+  onClose,
+  labels,
+  certificates,
+  services,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  labels: Labels;
+  certificates: Certificate[];
+  /** The services this user may see: a refusal that names one of them shows its name. */
+  services: readonly DeliveryService[];
+  onDone: () => void;
+}) {
   const toast = useToast();
   const edges = useEdges();
   const [f, setF] = useState(emptyForm);
@@ -322,6 +340,8 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
   const at = steps.findIndex((s) => s.id === step);
   const lacking = stepMissing(step, f);
   const sp: SectionProps = { f, up, error, labels, certificates, edges: edges.nodes };
+  // A refusal opens its step (fail below); then its field takes focus and scrolls into view.
+  const body = useRevealError<HTMLDivElement>(error);
 
   const reset = () => {
     setF(emptyForm());
@@ -335,7 +355,13 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
     onClose();
   };
   const fail = (e: unknown) => {
-    const err = toApiError(e);
+    const raw = toApiError(e);
+    // "… already bound by service svc_…": show the service's name when it is one of the user's.
+    const message = nameServiceInMessage(raw.message, raw.details?.service_id, services);
+    const err =
+      message === raw.message
+        ? raw
+        : new ApiError(raw.code, message, raw.status, { ...(raw.field !== undefined ? { field: raw.field } : {}), ...(raw.details !== undefined ? { details: raw.details } : {}), cause: raw });
     setError(err);
     const s = stepOfField(err.field);
     if (s) {
@@ -440,7 +466,7 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
           </>
         }
       >
-        <div className="stack wide dl-publish">
+        <div className="stack wide dl-publish" ref={body}>
           <Stepper steps={steps} current={step} onStep={(id) => setStep(id as StepId)} label="Publish steps" />
           <p className="muted small">
             Step {at + 1} of {steps.length} · Unpublished until you confirm

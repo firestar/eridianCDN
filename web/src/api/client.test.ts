@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiClient, ApiError, checkSchema, codeForStatus, etagFor, mfaRequired, revisionFromETag } from "./client";
+import { ApiClient, ApiError, checkSchema, codeForStatus, etagFor, fieldMatches, mfaRequired, revisionFromETag } from "./client";
 
 type Call = { url: string; init: RequestInit };
 
@@ -258,5 +258,23 @@ describe("member API credentials (card MCP3)", () => {
     expect(calls[2]!.url).toContain("/api/v1/users/usr_a%20b/api-credentials/apic_1");
     expect(calls[2]!.init.method).toBe("DELETE");
     expect((calls[2]!.init.headers as Record<string, string>)["X-CSRF-Token"]).toBe("csrf-123");
+  });
+});
+
+describe("field errors", () => {
+  it("matches an indexed element to the field that edits its list", () => {
+    expect(fieldMatches("domains", "domains")).toBe(true);
+    expect(fieldMatches("domains[0]", "domains")).toBe(true);
+    expect(fieldMatches("targets.site_ids[12]", "targets.site_ids")).toBe(true);
+    expect(fieldMatches("matrix[1][2]", "matrix")).toBe(true);
+    // A row's own field is addressed exactly.
+    expect(fieldMatches("origin.endpoints[0].url", "origin.endpoints")).toBe(false);
+    expect(fieldMatches("origin.endpoints[0].url", "origin.endpoints[0].url")).toBe(true);
+    // Not a prefix match: other fields and malformed indexes stay apart.
+    expect(fieldMatches("domains_extra", "domains")).toBe(false);
+    expect(fieldMatches("domains[x]", "domains")).toBe(false);
+    expect(fieldMatches("domains[0]", "domain")).toBe(false);
+    expect(fieldMatches(undefined, "domains")).toBe(false);
+    expect(fieldMatches("domains[0]", "")).toBe(false);
   });
 });

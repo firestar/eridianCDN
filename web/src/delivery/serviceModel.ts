@@ -350,3 +350,16 @@ export function parseTestUrl<Z extends { id: string; hostname: string }>(text: s
 export function servicesOfShare<T extends Pick<ServiceRequest, "origin" | "name">>(list: T[], shareId: string): T[] {
   return list.filter((s) => s.origin.kind !== "proxy" && s.origin.share_id === shareId).sort((a, b) => a.name.localeCompare(b.name));
 }
+
+/**
+ * A refusal that names another service by ID ("… is already bound by
+ * service svc_…", detail service_id), with the ID replaced by the service's
+ * name. Only a service in `visible` (the list this user may read) is named;
+ * any other ID stays as it is, so the name of another customer's service is
+ * never shown and never asked for.
+ */
+export function nameServiceInMessage(message: string, serviceId: string | undefined, visible: readonly { id: string; name: string }[]): string {
+  const s = serviceId ? visible.find((x) => x.id === serviceId) : undefined;
+  if (!s || !s.name || !message.includes(s.id)) return message;
+  return message.split(s.id).join(`“${s.name}”`);
+}
