@@ -198,6 +198,7 @@ path | prefix
 | `link_too_long` | valid for longer than the service allows (`max_lifetime_seconds`, 7 days by default) |
 | `link_wrong_address` | bound to another address |
 | `encoded_slash` | the path has a `%2F`; signed services refuse these |
+| `dot_segment` | the path has a segment that is, or that some servers read as, `.` or `..`, such as `..;` or `%252e%252e` |
 
 `503` instead of `403` means that the edge has no keys yet. See below.
 
