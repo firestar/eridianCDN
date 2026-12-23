@@ -212,8 +212,8 @@ func previewAccess(in *previewInput) ([]apiv1.ValidationProblem, error) {
 	}
 	total := size * int64(len(in.edges))
 	p := problemf(apiv1.SeverityWarning, in.next.EdgeFeatureField(apiv1.FeatureCountryRules), "country_database_traffic",
-		"%s need the country database (%s each); the controller sends %s in all for every new database, usually once a month. Country data has errors and VPNs avoid it. %s",
-		servers(len(in.edges)), sizeText(size), sizeText(total), apiv1.GeoIPAttribution)
+		"%s %s the country database (%s%s); the controller sends %s in all for every new database, usually once a month. Country data has errors and VPNs avoid it. %s",
+		servers(len(in.edges)), verb(len(in.edges), "needs", "need"), sizeText(size), verb(len(in.edges), "", " each"), sizeText(total), apiv1.GeoIPAttribution)
 	p.Details["servers"], p.Details["database_bytes"] = strconv.Itoa(len(in.edges)), strconv.FormatInt(size, 10)
 	p.Details["total_bytes"], p.Details["attribution"] = strconv.FormatInt(total, 10), apiv1.GeoIPAttribution
 	if rec.SHA256 == "" {

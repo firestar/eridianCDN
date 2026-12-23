@@ -60,6 +60,15 @@ func names(l []string) string {
 	return strings.Join(l, ", ")
 }
 
+// verb is one for a single thing and many for others.
+func verb(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func itThem(n int) string { return verb(n, "it", "them") }
 func servers(n int) string {
 	if n == 1 {
 		return "1 server"
@@ -148,16 +157,16 @@ func supportProblems(pol *EdgePolicy, next *apiv1.Service, edges []apiv1.NodeIde
 		case len(l) == 0:
 		case lacking == len(edges):
 			out = append(out, featureProblem(f, problemf(apiv1.SeverityError, next.EdgeFeatureField(f), reasonUnsupported,
-				"no server would serve this service: %s run a version without %s; upgrade them first", names(l), f.Text())))
+				"no server would serve this service: %s %s a version without %s; upgrade %s first", names(l), verb(len(l), "runs", "run"), f.Text(), itThem(len(l)))))
 		default:
 			out = append(out, featureProblem(f, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), reasonUnsupported,
-				"%s run a version without %s and will not serve this service: %s; upgrade them first", servers(len(l)), f.Text(), names(l))))
+				"%s %s a version without %s and will not serve this service: %s; upgrade %s first", servers(len(l)), verb(len(l), "runs", "run"), f.Text(), names(l), itThem(len(l)))))
 		}
 	}
 	for _, f := range wants {
 		if l := without[f]; len(l) > 0 {
 			out = append(out, featureProblem(f, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), reasonUnsupported,
-				"%s run a version without %s and will serve this service without it: %s", servers(len(l)), f.Text(), names(l))))
+				"%s %s a version without %s and will serve this service without it: %s", servers(len(l)), verb(len(l), "runs", "run"), f.Text(), names(l))))
 		}
 	}
 	if loading := loadingDatabase(pol, next, edges); len(loading) > 0 {
@@ -237,12 +246,7 @@ func (s *Service) ownProblems(c *edgeChange) ([]apiv1.ValidationProblem, error) 
 	return out, nil
 }
 
-func serversAre(n int) string {
-	if n == 1 {
-		return "1 server is"
-	}
-	return fmt.Sprintf("%d servers are", n)
-}
+func serversAre(n int) string { return servers(n) + " " + verb(n, "is", "are") }
 
 // checkEdge refuses, on a direct write of sv over the stored version, what
 // the preview shows as an error.
@@ -351,8 +355,8 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 					tail = "will stop serving it, so no server would serve it any more"
 				}
 				p := problemf(apiv1.SeverityWarning, "path_prefix", "parent_unsupported",
-					"%s on the same domain also answers %s and must refuse it from now on; %s run an older version and %s: %s; upgrade them first",
-					describe(may, o), strings.Join(now, ", "), servers(len(old)), tail, names(nodeNames(old)))
+					"%s on the same domain also answers %s and must refuse %s from now on; %s %s an older version and %s: %s; upgrade %s first",
+					describe(may, o), strings.Join(now, ", "), itThem(len(now)), servers(len(old)), verb(len(old), "runs", "run"), tail, names(nodeNames(old)), itThem(len(old)))
 				if may(o.CustomerID) {
 					p.Details["service_id"] = o.ID
 				}
