@@ -1,0 +1,160 @@
+package v1
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Delivery of edge features (contract v47): what services need, what edges
+// report, and the wire form that keeps protected services away from edges
+// that do not know the protection.
+
+const (
+	maxFeatureNames = 64
+	// MaxNodeURLKeys bounds the signing key references of a snapshot.
+	MaxNodeURLKeys = 2000
+)
+
+var featureNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// validateFeatureNames checks the form only: names of newer builds pass, and
+// the reader decides what an unknown name means.
+func validateFeatureNames(l []EdgeFeature, field string) error {
+	if len(l) > maxFeatureNames {
+		return Errorf(CodeInvalidArgument, "at most %d features", maxFeatureNames).WithField(field)
+	}
+	seen := map[EdgeFeature]bool{}
+	for i, f := range l {
+		if !featureNameRe.MatchString(string(f)) || seen[f] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate feature %q", f).WithField(indexed(field, i))
+		}
+		seen[f] = true
+	}
+	return nil
+}
+
+func indexed(field string, i int) string { return fmt.Sprintf("%s[%d]", field, i) }
+
+// EdgeReport is what an edge says about its features in every heartbeat.
+// Edges before contract v47 send none.
+type EdgeReport struct {
+	// Features this build has. A feature is listed only when its step is
+	// built, never because the build knows the setting.
+	Features []EdgeFeature `json:"features"`
+	// GeoIPSHA256 is the loaded country database (empty: none).
+	GeoIPSHA256 string `json:"geoip_sha256,omitempty"`
+	// LogDropped counts access log lines dropped since the agent started.
+	LogDropped uint64 `json:"log_dropped,omitempty"`
+}
+
+// Has reports whether r lists f.
+func (r *EdgeReport) Has(f EdgeFeature) bool { return slices.Contains(r.Features, f) }
+
+func (r *EdgeReport) validate() error {
+	if err := validateFeatureNames(r.Features, "edge.features"); err != nil {
+		return err
+	}
+	if r.GeoIPSHA256 != "" && !ValidSHA256Hex(r.GeoIPSHA256) {
+		return NewError(CodeInvalidArgument, "geoip_sha256 must be 64 lowercase hex digits").WithField("edge.geoip_sha256")
+	}
+	return nil
+}
+
+// NodeURLKey names a signing key an edge fetches over the control
+// connection; the key itself is never in a snapshot.
+type NodeURLKey struct {
+	ID       string `json:"id"` // scred_...
+	Revision uint64 `json:"revision"`
+}
+
+func validateNodeURLKeys(keys []NodeURLKey) error {
+	if len(keys) > MaxNodeURLKeys {
+		return Errorf(CodeInvalidArgument, "at most %d signing keys", MaxNodeURLKeys).WithField("url_keys")
+	}
+	seen := map[string]bool{}
+	for i, k := range keys {
+		if ValidateID(k.ID, PrefixStoredCredential) != nil || seen[k.ID] {
+			return NewError(CodeInvalidArgument, "invalid or duplicate signing key").WithField(indexed("url_keys", i) + ".id")
+		}
+		if k.Revision == 0 {
+			return NewError(CodeInvalidArgument, "revision starts at 1").WithField(indexed("url_keys", i) + ".revision")
+		}
+		seen[k.ID] = true
+	}
+	return nil
+}
+
+// Needs lists the protecting features s needs: Requires, and those of its
+// own settings and guarded prefixes should Requires lack them.
+func (s *NodeService) Needs() []EdgeFeature {
+	if len(s.Requires) == 0 && s.SignedURLs == nil && s.Access == nil && len(s.GuardedPrefixes) == 0 {
+		return nil
+	}
+	out := slices.Clone(s.Requires)
+	own := s.Protections()
+	if len(s.GuardedPrefixes) > 0 {
+		own = append(own, FeatureGuardedPrefixes)
+	}
+	for _, f := range own {
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func validateEdgeDelivery(s *NodeService) error {
+	// The settings themselves are not checked here: an edge must be able to
+	// refuse one service it does not understand, not the whole snapshot.
+	if err := validateFeatureNames(s.Requires, "requires"); err != nil {
+		return err
+	}
+	for i, p := range s.GuardedPrefixes {
+		if err := ValidatePathPrefix(p); err != nil {
+			return err.(*Error).WithField(indexed("guarded_prefixes", i))
+		}
+	}
+	return nil
+}
+
+// snapshotJSON is ClusterSnapshot without its JSON methods.
+type snapshotJSON ClusterSnapshot
+
+// MarshalJSON writes the services that need a protecting feature as
+// guarded_services and the others as services. Builds before contract v47 do
+// not know guarded_services: they are not told about a service they could
+// not protect, whether they read it from the controller or, after a
+// downgrade, from their own disk.
+func (s ClusterSnapshot) MarshalJSON() ([]byte, error) {
+	guarded := func(sv NodeService) bool { return len(sv.Needs()) > 0 }
+	if slices.ContainsFunc(s.Services, guarded) {
+		all := s.Services
+		s.Services, s.GuardedServices = nil, nil
+		for _, sv := range all {
+			if guarded(sv) {
+				s.GuardedServices = append(s.GuardedServices, sv)
+			} else {
+				s.Services = append(s.Services, sv)
+			}
+		}
+	}
+	return json.Marshal(snapshotJSON(s))
+}
+
+// UnmarshalJSON joins guarded_services into Services, in service ID order.
+func (s *ClusterSnapshot) UnmarshalJSON(b []byte) error {
+	var w snapshotJSON
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	if len(w.GuardedServices) > 0 {
+		w.Services = append(w.Services, w.GuardedServices...)
+		slices.SortStableFunc(w.Services, func(a, b NodeService) int { return strings.Compare(a.ServiceID, b.ServiceID) })
+	}
+	w.GuardedServices = nil
+	*s = ClusterSnapshot(w)
+	return nil
+}

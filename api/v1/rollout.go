@@ -62,6 +62,9 @@ type ServiceDraft struct {
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
 	Revision     uint64         `json:"revision"`
+	// UnknownFields are the JSON paths of the last write that this
+	// controller does not know (contract v47); the preview warns about them.
+	UnknownFields []string `json:"unknown_fields,omitempty"`
 }
 
 // Validate checks ServiceDraft invariants (not the spec: drafts may be
@@ -191,6 +194,17 @@ type ServicePreview struct {
 	Changes []string        `json:"changes"`
 	Targets []PreviewTarget `json:"targets"`
 	Summary PreviewSummary  `json:"summary"`
+	// Protection is what the change adds to or takes from the service's
+	// protection (contract v47; nil: nothing).
+	Protection *ProtectionChange `json:"protection,omitempty"`
+}
+
+// ProtectionChange names the settings that protect a service and were added
+// or removed, as JSON paths. An added protection is complete only when every
+// server has the new version of the service.
+type ProtectionChange struct {
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
 }
 
 // DisconnectedPolicy says how a stage treats released nodes that are not
@@ -340,6 +354,9 @@ type RolloutPlan struct {
 	Blocked  string             `json:"blocked,omitempty"`
 	Stages   []RolloutPlanStage `json:"stages"`
 	Nodes    []RolloutPlanNode  `json:"nodes"`
+	// Warnings are about the plan itself (contract v47), such as a
+	// protection released in stages.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Validate checks RolloutPlan invariants.
@@ -384,6 +401,9 @@ const (
 	NodeFailed       RolloutNodeStatus = "failed"       // rejected the snapshot or timed out
 	NodeDisconnected RolloutNodeStatus = "disconnected" // released, not connected
 	NodeSkipped      RolloutNodeStatus = "skipped"      // no longer an approved edge
+	// NodeUnsupported: released, but the server runs a version without a
+	// protecting feature of the service and does not get it (contract v47).
+	NodeUnsupported RolloutNodeStatus = "unsupported"
 )
 
 // RolloutNode is one node of a rollout plan with its live status.
@@ -407,6 +427,7 @@ type RolloutProgress struct {
 	Failed       int `json:"failed"`
 	Disconnected int `json:"disconnected"`
 	Skipped      int `json:"skipped"`
+	Unsupported  int `json:"unsupported,omitempty"`
 }
 
 // ServiceRollout is a service's latest rollout (eridian.service_rollout/v1).

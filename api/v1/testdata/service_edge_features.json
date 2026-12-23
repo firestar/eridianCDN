@@ -1,0 +1,139 @@
+{
+  "schema": "eridian.service/v1",
+  "id": "svc_04000000000000000000000004",
+  "name": "media",
+  "domains": [
+    "media.example.test"
+  ],
+  "path_prefix": "/",
+  "listeners": [
+    "http",
+    "https"
+  ],
+  "origin": {
+    "kind": "proxy",
+    "endpoints": [
+      {
+        "name": "main",
+        "kind": "upstream",
+        "url": "https://origin.example.test",
+        "timeout_seconds": 30
+      }
+    ]
+  },
+  "targets": {
+    "site_ids": [
+      "site_04000000000000000000000004"
+    ]
+  },
+  "policy_ttl_seconds": 3600,
+  "cache": {
+    "default_ttl_seconds": 60,
+    "max_ttl_seconds": 2592000,
+    "query": "all",
+    "max_object_bytes": 1073741824,
+    "negative": {
+      "not_found_ttl_seconds": 30,
+      "redirect_ttl_seconds": 300
+    }
+  },
+  "revision": 3,
+  "compression": {
+    "mode": "gzip_br"
+  },
+  "headers": {
+    "origin_security": "pass",
+    "hsts": {
+      "max_age_seconds": 86400,
+      "include_subdomains": true
+    },
+    "set": [
+      {
+        "name": "Cache-Control",
+        "value": "public, max-age=300"
+      }
+    ],
+    "remove": [
+      "X-Robots-Tag"
+    ]
+  },
+  "cors": {
+    "origins": [
+      "https://app.example.com"
+    ],
+    "allow_headers": [
+      "Range"
+    ],
+    "expose_headers": [
+      "Content-Range"
+    ],
+    "max_age_seconds": 600
+  },
+  "signed_urls": {
+    "key_ids": [
+      "scred_04000000000000000000000004",
+      "scred_08000000000000000000000008"
+    ],
+    "max_lifetime_seconds": 604800
+  },
+  "access": {
+    "deny_ips": [
+      "203.0.113.0/24"
+    ],
+    "allow_ips": [
+      "198.51.100.7"
+    ],
+    "allow_countries": [
+      "DE",
+      "AT"
+    ],
+    "unknown_country": "deny"
+  },
+  "rate_limit": {
+    "requests": 600,
+    "window_seconds": 60
+  },
+  "rules": [
+    {
+      "name": "old-docs",
+      "match": {
+        "kind": "prefix",
+        "path": "/docs/v1/"
+      },
+      "redirect": {
+        "to": "/docs/v2/",
+        "status": 308,
+        "keep_rest": true,
+        "keep_query": true
+      }
+    },
+    {
+      "name": "assets",
+      "match": {
+        "kind": "suffix",
+        "path": ".js"
+      },
+      "cache": {
+        "mode": "ttl",
+        "ttl_seconds": 86400
+      },
+      "headers": {
+        "set": [
+          {
+            "name": "X-Asset",
+            "value": "1"
+          }
+        ],
+        "remove": [
+          "X-Old"
+        ]
+      }
+    }
+  ],
+  "access_log": {
+    "enabled": true,
+    "client_ip": "truncated",
+    "retention_days": 7,
+    "max_total_bytes": 268435456
+  }
+}

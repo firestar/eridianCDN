@@ -99,6 +99,8 @@ type Service struct {
 	// HTTP/1.1 only, no redirect).
 	TLS      *ServiceTLS `json:"tls,omitempty"`
 	Revision uint64      `json:"revision"`
+	// EdgeFeatures are the edge feature settings (contract v47).
+	EdgeFeatures
 }
 
 // ServiceRequest creates or replaces a service (eridian.service_request/v1).
@@ -118,6 +120,7 @@ type ServiceRequest struct {
 	CustomerID       string         `json:"customer_id,omitempty"`
 	Cache            *CachePolicy   `json:"cache,omitempty"`
 	TLS              *ServiceTLS    `json:"tls,omitempty"`
+	EdgeFeatures
 }
 
 // Service builds the normalized service for id at revision rev.
@@ -125,7 +128,7 @@ func (r *ServiceRequest) Service(id string, rev uint64) Service {
 	s := Service{Schema: SchemaService, ID: id, Name: r.Name, Description: r.Description,
 		PathPrefix: r.PathPrefix, Listeners: append([]ListenerKind(nil), r.Listeners...), Origin: r.Origin,
 		Targets: r.Targets, IndexDocument: r.IndexDocument, PolicyTTLSeconds: r.PolicyTTLSeconds, CustomerID: r.CustomerID, Revision: rev}
-	s.Origin, s.Cache = normalizeOrigin(r.Origin), normalizeCache(r.Cache)
+	s.Origin, s.Cache, s.EdgeFeatures = normalizeOrigin(r.Origin), normalizeCache(r.Cache), r.EdgeFeatures.normalized()
 	if r.TLS != nil && *r.TLS != (ServiceTLS{}) {
 		t := *r.TLS
 		s.TLS = &t
@@ -158,6 +161,9 @@ const (
 	// TargetFolderUnavailable: the node rejected or lost the share folder
 	// (or has not reported on it yet).
 	TargetFolderUnavailable TargetState = "folder_unavailable"
+	// TargetUnsupported: the server runs a version without a protecting
+	// feature the service needs (contract v47), so it does not get it.
+	TargetUnsupported TargetState = "unsupported"
 )
 
 // ServiceTarget is one selected or excluded node of a service.
@@ -170,6 +176,10 @@ type ServiceTarget struct {
 	Delivered bool `json:"delivered"`
 	// Path is the node-local share folder (members only).
 	Path string `json:"path,omitempty"`
+	// Missing are the features an unsupported server lacks and Message says
+	// what to do about it (contract v47).
+	Missing []EdgeFeature `json:"missing,omitempty"`
+	Message string        `json:"message,omitempty"`
 }
 
 // ServiceResolution lists where a service is placed
@@ -237,6 +247,14 @@ type NodeService struct {
 	// CacheShare is this edge's membership of the share cache.share names
 	// (v43 cache to share); absent when the edge is not a member.
 	CacheShare *NodeCacheShare `json:"cache_share,omitempty"`
+	// Requires lists the protecting features the service needs (contract
+	// v47). An edge that does not know one of them refuses the service.
+	Requires []EdgeFeature `json:"requires,omitempty"`
+	// GuardedPrefixes are paths below PathPrefix that belong to protected
+	// services on one of the domains: the edge refuses them here, also when
+	// it does not serve the protected service itself.
+	GuardedPrefixes []string `json:"guarded_prefixes,omitempty"`
+	EdgeFeatures
 }
 
 // ---- validation ----
@@ -382,6 +400,9 @@ func (s *Service) Validate() error {
 	if err := s.TLS.validate(s.Listeners); err != nil {
 		return err
 	}
+	if err := s.ValidateFeatures(s.PathPrefix, s.Listeners, s.Origin.IsProxy(), s.Cache); err != nil {
+		return err
+	}
 	if err := validateShareText(s.Description, ""); err != nil {
 		return err
 	}
@@ -457,6 +478,9 @@ func (s *NodeService) validate() error {
 		return err
 	}
 	if err := s.TLS.validate(s.Listeners); err != nil {
+		return err
+	}
+	if err := validateEdgeDelivery(s); err != nil {
 		return err
 	}
 	return validateEdgeHosts(s)
