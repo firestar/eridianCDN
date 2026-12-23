@@ -531,6 +531,18 @@ func drain(body io.ReadCloser) error {
 
 func secs(n int) time.Duration { return time.Duration(n) * time.Second }
 
+// originContext bounds origin requests made for r. HTTP/1.1 servers end
+// r.Context() when the client closes its sending side, which a client may
+// do and keep reading, so there it says nothing: a client that is gone
+// shows when writing to it fails. An HTTP/2 or HTTP/3 request's context
+// ends only when its stream was reset or the connection lost.
+func originContext(r *http.Request) context.Context {
+	if r.ProtoMajor < 2 {
+		return context.WithoutCancel(r.Context())
+	}
+	return r.Context()
+}
+
 // serve answers r for proxy service svc; rel is the request path below the
 // service prefix.
 func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeService, rel string) {
@@ -587,7 +599,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		p.passthrough(w, r, &svc, objPath, q, key)
 		return
 	}
-	res := p.fill(r.Context(), &svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
+	res := p.fill(originContext(r), &svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
 	switch {
 	case res.stored:
 		if !p.serveCached(w, r, &svc, key, res.status) {
@@ -713,8 +725,10 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Respons
 	}
 	body := &readErrors{Reader: resp.Body}
 	io.Copy(w, body)
-	if body.err != nil && r.Context().Err() == nil {
-		p.log().Warn("origin broke off an uncached answer", "endpoint", ep.Name, "err", body.err)
+	if body.err != nil {
+		if originContext(r).Err() == nil {
+			p.log().Warn("origin broke off an uncached answer", "endpoint", ep.Name, "err", body.err)
+		}
 		panic(http.ErrAbortHandler) // deferred accounting runs; servers do not log it
 	}
 }
@@ -738,14 +752,14 @@ func (e *readErrors) Read(b []byte) (int, error) {
 // headers forwarded). key is the cache key the request would have, ""
 // without a cache policy.
 func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query, key string) {
-	method := r.Method
-	resp, eps, err := p.fetch(r.Context(), svc, p.health.order(svc, p.now()), method, objPath, query, outHeaders(r, svc, true))
+	method, ctx := r.Method, originContext(r)
+	resp, eps, err := p.fetch(ctx, svc, p.health.order(svc, p.now()), method, objPath, query, outHeaders(r, svc, true))
 	if err != nil {
 		if errors.Is(err, errNoObject) {
 			notFound(w)
 			return
 		}
-		if r.Context().Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		p.originFailed(w, err)
@@ -806,7 +820,8 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 	res := p.fetchAndStore(fctx, svc, key, reqPath, objPath, q, hdr, shared)
 	if res.resp != nil {
 		// The caller relays and closes the body. It is this client's stream
-		// now: it ends with the client, not with the fill timeout.
+		// now: it ends with the client (ctx, or a write that fails), not
+		// with the fill timeout.
 		timeout.Stop()
 		context.AfterFunc(ctx, cancel)
 		res.resp.Body = &cancelBody{ReadCloser: res.resp.Body, cancel: cancel}
