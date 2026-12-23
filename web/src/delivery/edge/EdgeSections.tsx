@@ -59,7 +59,8 @@ export const WORDING = {
   hsts: "Browsers remember this for the whole time and refuse plain HTTP for the domain until it runs out. Start with 1 day. Turning the setting off here does not undo it: choose “Off: browsers forget it” and publish that.",
   hstsSubdomains: "Every subdomain must then work over HTTPS, also the ones this service does not serve.",
   country: "IP-to-country data has errors, and VPNs avoid it. It is not a legal or licensing guarantee.",
-  countryCost: "Each server of this service downloads the country database, about 130 MB a month, from the controller.",
+  // The size differs per database (about 130 MB for the full one): the saved draft's preview gives the real figure.
+  countryCost: "Each server of this service downloads the country database from the controller, usually once a month; the preview of the saved draft says how much that is.",
   clientAddress: "Servers see the address that connects to them. If a load balancer or proxy stands in front of a server, all visitors share its address: do not use address rules, country rules or the rate limit then.",
 } as const;
 
@@ -515,8 +516,8 @@ function Access({ e, set, error, problems }: PartProps) {
         <Notes problems={problems} at={["access.deny_ips", "access.allow_ips"]} />
       </div>
 
-      <div className="eg-group" role="group" aria-label="Countries">
-        <h5>Countries</h5>
+      <div className="eg-group" role="group" aria-label="Country rules">
+        <h5>Country rules</h5>
         <div className="form-grid">
           <Field label="Visitors by country" error={errAt(error, "access.allow_countries", "access.deny_countries")}>
             {(p) => (

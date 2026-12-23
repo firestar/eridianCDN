@@ -86,7 +86,7 @@ export function ServiceBasics({ f, up, error, problems }: SectionProps) {
       </Field>
       {/* Another service on the domain that must refuse this one's protected paths, or that would answer them: said at the path (v47). */}
       <div className="eg-wide">
-        <ProblemNotes problems={problems} at={["path_prefix"]} />
+        <ProblemNotes problems={problems} at={["path_prefix", "listeners"]} />
       </div>
       <Field label="Policy lifetime (s)" hint="Edges stop serving after this long without controller contact. Empty: 3600." error={fe("policy_ttl_seconds")}>
         {(p) => <input {...p} inputMode="numeric" value={f.ttl} placeholder="3600" onChange={(e) => up({ ttl: e.target.value })} />}

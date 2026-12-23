@@ -35,7 +35,10 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", "
 const UP = new URL(arg("upstream", "http://127.0.0.1:7730"));
 if (UP.hostname !== "127.0.0.1" && UP.hostname !== "localhost") throw new Error("the mock only talks to a local fixture");
 
-const EDGE = ["compression", "headers", "cors", "signed_urls", "access", "rate_limit", "rules", "access_log"];
+// --only compression: the controller has every feature but the named ones. Only those settings are kept here;
+// keys, the three endpoints, targets, validation and preview problems are the controller's own.
+const ONLY = arg("only", "");
+const EDGE = ONLY ? ONLY.split(",") : ["compression", "headers", "cors", "signed_urls", "access", "rate_limit", "rules", "access_log"];
 const services = new Map(); // service ID -> edge settings (with `negative`)
 const drafts = new Map(); // draft ID -> edge settings
 const keys = new Map(); // credential ID -> { entry, key }
@@ -49,7 +52,7 @@ function split(spec) {
       edge[k] = spec[k];
       delete spec[k];
     }
-  if (spec.cache?.negative !== undefined) {
+  if (!ONLY && spec.cache?.negative !== undefined) {
     edge.negative = spec.cache.negative;
     delete spec.cache.negative;
   }
@@ -81,6 +84,7 @@ function lost(cur, next) {
 
 /** Errors a write would get: the checks of api/v1 ValidateFeatures that the screens show next to a field. */
 function invalid(e, spec) {
+  if (ONLY) return null;
   for (const list of ["deny_ips", "allow_ips"])
     for (const [i, v] of (e.access?.[list] ?? []).entries()) if (!ADDR.test(v) || v.endsWith("/0")) return ["invalid_argument", `access.${list}[${i}]`, `${v} is not an IP address or a network such as 203.0.113.0/24`];
   for (const [i, o] of (e.cors?.origins ?? []).entries())
@@ -99,6 +103,7 @@ function invalid(e, spec) {
 }
 
 function previewProblems(cur, next, spec) {
+  if (ONLY) return [];
   const out = [];
   const bad = invalid(next, spec);
   if (bad) out.push({ severity: "error", code: bad[0], field: bad[1], message: bad[2] });
@@ -298,6 +303,7 @@ async function handle(req, res) {
     }
   }
 
+  if (ONLY && (p === "/api/v1/credentials" || /\/(signed-links|edge-check|access-log|access-log\/content|targets)$/.test(p))) return relay(res, await pass());
   // Signing keys.
   if (p === "/api/v1/credentials" && req.method === "GET" && url.searchParams.get("kind") === "edge.url_signing") return send(res, 200, { items: [...keys.values()].map((k) => k.entry) });
   if (p === "/api/v1/credentials" && req.method === "POST" && body?.kind === "edge.url_signing") {
