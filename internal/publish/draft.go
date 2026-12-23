@@ -232,7 +232,7 @@ type draftPlan struct {
 }
 
 // plan validates d and previews its placement inside r.
-func (s *Service) plan(r *store.ReadTx, d apiv1.ServiceDraft) (draftPlan, error) {
+func (s *Service) plan(ctx context.Context, r *store.ReadTx, d apiv1.ServiceDraft) (draftPlan, error) {
 	var p draftPlan
 	pv := apiv1.ServicePreview{Schema: apiv1.SchemaServicePreview, DraftID: d.ID, ServiceID: d.ServiceID,
 		BaseRevision: d.BaseRevision, Problems: []apiv1.ValidationProblem{}, Changes: []string{}, Targets: []apiv1.PreviewTarget{}}
@@ -283,7 +283,7 @@ func (s *Service) plan(r *store.ReadTx, d apiv1.ServiceDraft) (draftPlan, error)
 		return p, err
 	}
 	if structural == nil {
-		for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts, s.checkOwner} {
+		for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner} {
 			if err := add(check(r, &next), apiv1.SeverityError); err != nil {
 				return p, err
 			}
@@ -510,7 +510,7 @@ func (s *Service) PreviewDraft(ctx context.Context, id string) (apiv1.ServicePre
 		if err != nil {
 			return err
 		}
-		p, err := s.plan(r, d)
+		p, err := s.plan(ctx, r, d)
 		pv = p.preview
 		return err
 	})
@@ -552,7 +552,7 @@ func (s *Service) PreviewRollout(ctx context.Context, id string, req apiv1.Rollo
 		if err != nil {
 			return err
 		}
-		p, err := s.plan(r, d)
+		p, err := s.plan(ctx, r, d)
 		if err != nil {
 			return err
 		}
@@ -620,7 +620,7 @@ func (s *Service) StartRollout(ctx context.Context, actor apiv1.Actor, id string
 		if err := apiv1.CheckRevision(apiv1.ResourceServiceDraft, id, expected, d.Revision); err != nil {
 			return err
 		}
-		p, err := s.plan(&tx.ReadTx, d)
+		p, err := s.plan(ctx, &tx.ReadTx, d)
 		if err != nil {
 			return err
 		}

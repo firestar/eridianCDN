@@ -246,34 +246,66 @@ func checkRefs(r *store.ReadTx, sv *apiv1.Service) error {
 	return nil
 }
 
-// checkConflicts refuses a name used by another service and any binding
-// (domain, path prefix, listener) another service already has.
-func checkConflicts(r *store.ReadTx, sv *apiv1.Service) error {
-	return listAll(r, apiv1.ResourceService, func(res store.Resource) (bool, error) {
-		o, err := decodeService(res)
-		if err != nil || o.ID == sv.ID {
-			return err == nil, err
-		}
-		if strings.EqualFold(o.Name, sv.Name) {
-			return false, apiv1.Errorf(apiv1.CodeAlreadyExists, "service name %q is already used by %s", sv.Name, o.ID).
-				WithField("name").WithDetail("service_id", o.ID)
-		}
-		if o.PathPrefix != sv.PathPrefix {
-			return true, nil
-		}
-		for i, d := range sv.Domains {
-			if !slices.Contains(o.Domains, d) {
-				continue
+// mayReadService reports, for the caller of ctx, whether it may read a
+// service owned by a customer ("" = unowned): the scope rule of the
+// service routes (auth.Scope.Has). A call without a principal is the
+// controller itself and reads everything.
+func mayReadService(ctx context.Context) func(customerID string) bool {
+	if _, ok := auth.PrincipalFrom(ctx); !ok {
+		return func(string) bool { return true }
+	}
+	return auth.ScopeFrom(ctx).Has
+}
+
+// checkConflicts returns the check that refuses a name used by another
+// service and any binding (domain, path prefix, listener) another service
+// already has. The refusal names the other service (message and detail
+// service_id) only to a caller of ctx who may read it: a customer-scoped
+// caller learns that the name or binding is taken, not by which service
+// of another customer.
+func checkConflicts(ctx context.Context) func(*store.ReadTx, *apiv1.Service) error {
+	return conflictCheck(mayReadService(ctx))
+}
+
+// conflictCheck is checkConflicts for a caller described by may (customer
+// ID of a service, "" = unowned -> whether the caller may read it).
+func conflictCheck(may func(customerID string) bool) func(*store.ReadTx, *apiv1.Service) error {
+	return func(r *store.ReadTx, sv *apiv1.Service) error {
+		return listAll(r, apiv1.ResourceService, func(res store.Resource) (bool, error) {
+			o, err := decodeService(res)
+			if err != nil || o.ID == sv.ID {
+				return err == nil, err
 			}
-			for _, l := range sv.Listeners {
-				if slices.Contains(o.Listeners, l) {
+			see := may(o.CustomerID)
+			if strings.EqualFold(o.Name, sv.Name) {
+				if !see {
+					return false, apiv1.Errorf(apiv1.CodeAlreadyExists, "service name %q is already used by another service", sv.Name).WithField("name")
+				}
+				return false, apiv1.Errorf(apiv1.CodeAlreadyExists, "service name %q is already used by %s", sv.Name, o.ID).
+					WithField("name").WithDetail("service_id", o.ID)
+			}
+			if o.PathPrefix != sv.PathPrefix {
+				return true, nil
+			}
+			for i, d := range sv.Domains {
+				if !slices.Contains(o.Domains, d) {
+					continue
+				}
+				for _, l := range sv.Listeners {
+					if !slices.Contains(o.Listeners, l) {
+						continue
+					}
+					field := fmt.Sprintf("domains[%d]", i)
+					if !see {
+						return false, apiv1.Errorf(apiv1.CodeAlreadyExists, "%s://%s%s is already bound by another service", l, d, sv.PathPrefix).WithField(field)
+					}
 					return false, apiv1.Errorf(apiv1.CodeAlreadyExists, "%s://%s%s is already bound by service %s", l, d, sv.PathPrefix, o.ID).
-						WithField(fmt.Sprintf("domains[%d]", i)).WithDetail("service_id", o.ID)
+						WithField(field).WithDetail("service_id", o.ID)
 				}
 			}
-		}
-		return true, nil
-	})
+			return true, nil
+		})
+	}
 }
 
 func eventData(sv apiv1.Service) json.RawMessage {
@@ -305,7 +337,7 @@ func (s *Service) CreateService(ctx context.Context, actor apiv1.Actor, req apiv
 		if err := checkRefs(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
-		if err := checkConflicts(&tx.ReadTx, &sv); err != nil {
+		if err := checkConflicts(ctx)(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
 		if err := s.checkOwner(&tx.ReadTx, &sv); err != nil {
@@ -397,7 +429,7 @@ func (s *Service) UpdateService(ctx context.Context, actor apiv1.Actor, id strin
 		if err := checkRefs(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
-		if err := checkConflicts(&tx.ReadTx, &sv); err != nil {
+		if err := checkConflicts(ctx)(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
 		if err := s.checkOwner(&tx.ReadTx, &sv); err != nil {

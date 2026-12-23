@@ -497,7 +497,7 @@ func (s *Service) ActOnRollout(ctx context.Context, actor apiv1.Actor, id string
 			}
 			ro.State, ro.Message, ro.StageStartedAt, ro.StageCompleteAt = apiv1.RolloutRunning, "", now, nil
 		case ActionRollback:
-			if err := s.rollback(tx, actor, &ro); err != nil {
+			if err := s.rollback(ctx, tx, actor, &ro); err != nil {
 				return err
 			}
 			if ro.RollbackRevision == 0 {
@@ -543,7 +543,7 @@ func advance(ro *apiv1.ServiceRollout, now time.Time) {
 
 // rollback restores ro.Previous as a new service revision (or unpublishes
 // a new service) inside tx.
-func (s *Service) rollback(tx *store.Tx, actor apiv1.Actor, ro *apiv1.ServiceRollout) error {
+func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor, ro *apiv1.ServiceRollout) error {
 	switch ro.State {
 	case apiv1.RolloutRunning, apiv1.RolloutPaused, apiv1.RolloutCompleted:
 	default:
@@ -572,7 +572,7 @@ func (s *Service) rollback(tx *store.Tx, actor apiv1.Actor, ro *apiv1.ServiceRol
 	if err := restored.Validate(); err != nil {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "previous spec no longer valid: %s", err.(*apiv1.Error).Message)
 	}
-	for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts, s.checkOwner} {
+	for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner} {
 		if err := check(&tx.ReadTx, &restored); err != nil {
 			e, _ := err.(*apiv1.Error)
 			if e == nil || e.Code == apiv1.CodeInternal || e.Code == apiv1.CodeUnavailable {
