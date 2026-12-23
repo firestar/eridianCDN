@@ -28,6 +28,7 @@ func testSpec(arch string) *Spec {
 			{Path: "/usr/bin/eridian", Mode: 0o755, Data: bytes.Repeat([]byte("bin"), 1001)},
 			{Path: "/usr/lib/systemd/system/eridian.service", Mode: 0o644, Data: []byte("[Unit]\n")},
 			{Path: "/usr/share/doc/eridian/README.md", Mode: 0o644, Data: []byte("hi"), Doc: true},
+			{Path: "/usr/share/doc/eridian/THIRD-PARTY-NOTICES.txt", Mode: 0o644, Data: []byte("mit"), License: true},
 		},
 	}
 }
@@ -187,9 +188,12 @@ func TestRPM(t *testing.T) {
 		for i, base := range bases {
 			paths = append(paths, dirs[idx[i]]+base)
 		}
-		want := []string{"/usr/bin/eridian", "/usr/lib/systemd/system/eridian.service", "/usr/share/doc/eridian", "/usr/share/doc/eridian/README.md"}
+		want := []string{"/usr/bin/eridian", "/usr/lib/systemd/system/eridian.service", "/usr/share/doc/eridian", "/usr/share/doc/eridian/README.md", "/usr/share/doc/eridian/THIRD-PARTY-NOTICES.txt"}
 		if strings.Join(paths, ",") != strings.Join(want, ",") {
 			t.Fatalf("paths %v", paths)
+		}
+		if fl := main.u32(1037); fl[3] != 1<<1 || fl[4] != 1<<7 { // %doc, %license
+			t.Fatalf("file flags %v", fl)
 		}
 		// Payload: gzip cpio; contents match digests.
 		gz, err := gzip.NewReader(bytes.NewReader(payload))

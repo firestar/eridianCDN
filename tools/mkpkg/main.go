@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"eridian/internal/licenses"
 )
 
 func main() {
@@ -18,12 +20,13 @@ func main() {
 
 func run(args []string) error {
 	fs := flag.NewFlagSet("mkpkg", flag.ContinueOnError)
-	binary := fs.String("binary", "", "linux eridian executable for --arch")
+	binary := fs.String("binary", "", "eridian executable for --arch")
 	arch := fs.String("arch", "amd64", "amd64 or arm64")
 	version := fs.String("version", "0.0.0-dev", "package version")
 	src := fs.String("src", "packaging/linux", "directory with the unit, scripts and README")
 	out := fs.String("out", "dist", "output directory")
-	format := fs.String("format", "both", "deb, rpm or both")
+	format := fs.String("format", "both", "deb, rpm or both; tar.gz (Linux) or zip (Windows) for the plain download")
+	readmePath := fs.String("readme", "README.md", "README of the plain downloads")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -47,6 +50,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *format == "tar.gz" || *format == "zip" {
+		return writeArchive(*format, *version, *arch, *readmePath, *out, time.Unix(epoch, 0).UTC(), exe, unit)
+	}
 	readme, err := read("README.md")
 	if err != nil {
 		return err
@@ -67,6 +73,7 @@ func run(args []string) error {
 			{Path: "/usr/bin/eridian", Mode: 0o755, Data: exe},
 			{Path: "/usr/lib/systemd/system/eridian.service", Mode: 0o644, Data: unit},
 			{Path: "/usr/share/doc/eridian/README.md", Mode: 0o644, Data: readme, Doc: true},
+			{Path: "/usr/share/doc/eridian/" + licenses.FileName, Mode: 0o644, Data: []byte(licenses.Notices), License: true},
 		},
 	}
 	for _, sc := range []struct {
@@ -107,5 +114,36 @@ func run(args []string) error {
 		}
 		fmt.Println(p)
 	}
+	return nil
+}
+
+// writeArchive writes a plain download: the executable, the README and the
+// licence notices, for Linux with the systemd unit.
+func writeArchive(format, version, arch, readmePath, out string, mtime time.Time, exe, unit []byte) error {
+	readme, err := os.ReadFile(readmePath)
+	if err != nil {
+		return err
+	}
+	notices := archiveFile{licenses.FileName, 0o644, []byte(licenses.Notices)}
+	var b []byte
+	name := fmt.Sprintf("eridian-%s-linux-%s", version, arch)
+	if format == "zip" {
+		name = fmt.Sprintf("eridian-%s-windows-%s", version, arch)
+		b, err = buildZip(mtime, []archiveFile{{"eridian.exe", 0o755, exe}, {"README.md", 0o644, readme}, notices})
+	} else {
+		b, err = buildTarGz(name, mtime, []archiveFile{{"eridian", 0o755, exe}, {"README.md", 0o644, readme},
+			{"eridian.service", 0o644, unit}, notices})
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(out, name+"."+format)
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		return err
+	}
+	fmt.Println(p)
 	return nil
 }

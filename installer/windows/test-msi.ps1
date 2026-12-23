@@ -98,6 +98,7 @@ $log = "$work\install.log"
 $rc = Msi "/i `"$msi`" /qn /l*v `"$log`" ROLES=agent,lookup,edge CONTROLLER_URL=$ctlUrl $listen ENROLL_TOKEN_FILE=`"$tokFile`" START_SERVICE=0"
 Check ($rc -eq 0) "unattended install exit $rc"
 Check (Test-Path $exe) 'eridian.exe installed'
+Check (Test-Path (Join-Path (Split-Path -Parent $exe) 'THIRD-PARTY-NOTICES.txt')) 'licence notices installed'
 Check ($null -ne (Get-Service EridianNode -ErrorAction SilentlyContinue)) 'service registered'
 Check ((Get-CimInstance Win32_Service -Filter "Name='EridianNode'").StartMode -eq 'Auto') 'service start mode automatic'
 Check (Test-Path $cfg) 'config written'

@@ -12,7 +12,8 @@ installer\windows\build-msi.ps1 -Exe dist\eridian-<ver>-windows-amd64.exe -Versi
 
 Needs the WiX CLI, pinned to 5.0.2 (`dotnet tool install --global wix --version 5.0.2`,
 `wix extension add -g WixToolset.UI.wixext/5.0.2`; WiX 6+ requires an OSMF EULA acceptance). Output:
-`Eridian-Node-<ver>-x64.msi` + `.sha256`. Nothing is published.
+`Eridian-Node-<ver>-x64.msi` + `.sha256`. Nothing is published. The script takes the third-party licence
+notices from `eridian.exe licenses` and installs them next to the executable.
 
 ## Install
 
