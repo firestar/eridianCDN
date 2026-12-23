@@ -598,22 +598,7 @@ func lostProtection(cur, next *apiv1.EdgeFeatures) []string {
 	if cur.SignedURLs != nil && next.SignedURLs == nil {
 		out = append(out, "signed_urls")
 	}
-	switch a, b := cur.Access, next.Access; {
-	case a == nil:
-	case b == nil:
-		out = append(out, "access")
-	default:
-		for _, l := range []struct {
-			field    string
-			was, now []string
-		}{{"access.deny_ips", a.DenyIPs, b.DenyIPs}, {"access.allow_ips", a.AllowIPs, b.AllowIPs},
-			{"access.allow_countries", a.AllowCountries, b.AllowCountries}, {"access.deny_countries", a.DenyCountries, b.DenyCountries}} {
-			if len(l.was) > 0 && len(l.now) == 0 {
-				out = append(out, l.field)
-			}
-		}
-	}
-	return out
+	return append(out, apiv1.LostAccess(cur.Access, next.Access)...)
 }
 
 // publicTexts says what the loss of fields opens on cur; next has what is
@@ -639,7 +624,9 @@ func publicTexts(fields []string, cur *apiv1.Service, next *apiv1.EdgeFeatures) 
 			t = "opens from the addresses in access.deny_ips, refused until now"
 		case "access.allow_ips":
 			t = "opens from addresses outside access.allow_ips"
-			if cur.Access.Countries() {
+			if next.Access.AllowsEveryone() {
+				t = "opens from every address: access.allow_ips now covers all of them"
+			} else if cur.Access.Countries() {
 				t = "no longer has the exceptions in access.allow_ips to its country rules"
 			}
 		case "access.allow_countries":

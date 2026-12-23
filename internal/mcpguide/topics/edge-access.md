@@ -91,3 +91,9 @@ content would lose its protection, and says what becomes public. Tell the user
 exactly that. Only if they agree, repeat the call with `allow_unprotect: true`; you
 then get the usual preview and confirmation code. In a draft, `becomes_public` shows
 the same before you publish.
+
+An `allow_ips` that covers all addresses, such as `0.0.0.0/1` with `128.0.0.0/1`,
+counts as protection taken away. A change that only lets more visitors in (more
+addresses or countries, `unknown_country: allow`) needs no flag, but the preview and
+the confirmation warn with `weakens the protection` and name what is opened: show
+that to the user before you confirm.

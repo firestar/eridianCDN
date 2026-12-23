@@ -365,6 +365,11 @@ func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, aft
 		out = append(out, problemf(apiv1.SeverityWarning, l.field, "unprotect", "this change removes %s from the service; publishing it needs allow_unprotect", l.text))
 	}
 	if cur != nil {
+		for _, w := range apiv1.WeakerAccess(cur.Access, next.Access) {
+			out = append(out, problemf(apiv1.SeverityWarning, w.Field, apiv1.ReasonProtectionWeakened, "this change weakens the protection: %s", w.Text))
+		}
+	}
+	if cur != nil {
 		if o := exposedBy(cur, next, svcs); o != nil {
 			out = append(out, problemf(apiv1.SeverityWarning, "path_prefix", "unprotect",
 				"the paths below %s that this service protected will be answered by %s; publishing it needs allow_unprotect", cur.PathPrefix, describe(may, o)))
@@ -441,22 +446,14 @@ func lostProtection(cur, next *apiv1.Service) []lostSetting {
 	if cur.SignedURLs != nil && next.SignedURLs == nil {
 		out = append(out, lostSetting{"signed_urls", "signed URLs"})
 	}
-	if cur.Access == nil {
-		return out
-	}
-	if next.Access == nil {
-		return append(out, lostSetting{"access", "the access rules"})
-	}
-	for _, l := range []struct {
-		field    string
-		was, now []string
-	}{
-		{"access.deny_ips", cur.Access.DenyIPs, next.Access.DenyIPs}, {"access.allow_ips", cur.Access.AllowIPs, next.Access.AllowIPs},
-		{"access.allow_countries", cur.Access.AllowCountries, next.Access.AllowCountries}, {"access.deny_countries", cur.Access.DenyCountries, next.Access.DenyCountries},
-	} {
-		if len(l.was) > 0 && len(l.now) == 0 {
-			out = append(out, lostSetting{l.field, "the list " + l.field})
+	for _, f := range apiv1.LostAccess(cur.Access, next.Access) {
+		text := "the list " + f
+		if f == "access" {
+			text = "the access rules"
+		} else if f == "access.allow_ips" && next.Access.AllowsEveryone() {
+			text = "the protection of access.allow_ips, which now covers all addresses,"
 		}
+		out = append(out, lostSetting{f, text})
 	}
 	return out
 }
