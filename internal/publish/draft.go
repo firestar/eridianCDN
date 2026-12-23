@@ -20,7 +20,7 @@ func specOf(sv apiv1.Service) apiv1.ServiceRequest {
 	return apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: sv.Name, Description: sv.Description,
 		Domains: slices.Clone(sv.Domains), PathPrefix: sv.PathPrefix, Listeners: slices.Clone(sv.Listeners), Origin: sv.Origin,
 		Targets: sv.Targets, IndexDocument: sv.IndexDocument, PolicyTTLSeconds: sv.PolicyTTLSeconds, CustomerID: sv.CustomerID,
-		Cache: sv.Cache, TLS: sv.TLS}
+		Cache: sv.Cache, TLS: sv.TLS, EdgeFeatures: sv.EdgeFeatures}
 }
 
 func decodeDraft(res store.Resource) (apiv1.ServiceDraft, error) {
@@ -86,6 +86,7 @@ func (s *Service) CreateDraft(ctx context.Context, actor apiv1.Actor, req apiv1.
 		if req.Spec != nil {
 			d.Spec = *req.Spec
 		}
+		d.UnknownFields = req.UnknownFields
 		if err := d.Validate(); err != nil {
 			return err
 		}
@@ -168,7 +169,7 @@ func (s *Service) UpdateDraft(ctx context.Context, actor apiv1.Actor, id string,
 			return apiv1.NewError(apiv1.CodeInvalidArgument, "a draft's service cannot change").WithField("service_id")
 		}
 		if req.Spec != nil {
-			d.Spec = *req.Spec
+			d.Spec, d.UnknownFields = *req.Spec, req.UnknownFields
 		}
 		if req.BaseRevision > 0 {
 			cur, err := loadServiceOpt(&tx.ReadTx, d.ServiceID)
@@ -295,12 +296,32 @@ func (s *Service) plan(ctx context.Context, r *store.ReadTx, d apiv1.ServiceDraf
 			return p, err
 		}
 	}
+	before, svcs, err := s.edgePolicy(r, nil)
+	if err != nil {
+		return p, err
+	}
+	after := before
 	if structural == nil {
 		if nextMembers, err = selectedMembers(r, next, nodes); err != nil {
 			return p, err
 		}
-		probs, err := checkRoutes(r, cur, next, nodes, prevMembers, nextMembers)
+		if after, _, err = s.edgePolicy(r, &next); err != nil {
+			return p, err
+		}
+		// Edge features (contract v47): unsupported servers, paths of other
+		// services, protection taken away.
+		probs, err := s.edgeProblems(ctx, r, before, after, svcs, cur, &next, nodes, nextMembers)
 		if err != nil {
+			return p, err
+		}
+		pv.Problems = append(pv.Problems, probs...)
+		for _, check := range saveChecks {
+			if err := add(check(r, &next), apiv1.SeverityError); err != nil {
+				return p, err
+			}
+		}
+		pv.Protection = protectionChange(cur, &next)
+		if probs, err = checkRoutes(r, cur, next, nodes, prevMembers, nextMembers, before, after); err != nil {
 			return p, err
 		}
 		pv.Problems = append(pv.Problems, probs...)
@@ -313,10 +334,14 @@ func (s *Service) plan(ctx context.Context, r *store.ReadTx, d apiv1.ServiceDraf
 		}
 		pv.Problems = append(pv.Problems, shareProbs...)
 	}
+	for _, f := range d.UnknownFields {
+		pv.Problems = append(pv.Problems, apiv1.ValidationProblem{Severity: apiv1.SeverityWarning, Code: apiv1.CodeInvalidArgument, Field: f,
+			Message: fmt.Sprintf("this controller does not know the field %q and ignores it", f), Details: map[string]string{"reason": "unknown_field"}})
+	}
 	pv.Valid = !slices.ContainsFunc(pv.Problems, func(pr apiv1.ValidationProblem) bool { return pr.Severity == apiv1.SeverityError })
 	pv.Changes = specChanges(cur, d.Spec)
 	if structural == nil {
-		pv.Targets, pv.Summary = previewTargets(cur, next, nodes, prevMembers, nextMembers, s.opts.Folder)
+		pv.Targets, pv.Summary = previewTargets(cur, next, nodes, prevMembers, nextMembers, s.opts.Folder, before, after)
 	}
 	return draftPlan{preview: pv, cur: cur, next: next, nodes: nodes, prevMembers: prevMembers, nextMembers: nextMembers}, nil
 }
@@ -357,21 +382,21 @@ func specChanges(cur *apiv1.Service, spec apiv1.ServiceRequest) []string {
 
 // previewTargets compares cur's and next's placement node by node.
 func previewTargets(cur *apiv1.Service, next apiv1.Service, nodes []apiv1.NodeIdentity, prevMembers, nextMembers map[string]apiv1.ShareMember,
-	folder FolderState) ([]apiv1.PreviewTarget, apiv1.PreviewSummary) {
+	folder FolderState, polBefore, polAfter *EdgePolicy) ([]apiv1.PreviewTarget, apiv1.PreviewSummary) {
 	nodes = Live(nodes) // retired servers are not targets of a new revision
 	before := map[string]apiv1.ServiceTarget{}
 	if cur != nil {
-		for _, t := range Resolve(*cur, nodes, prevMembers, folder).Targets {
+		for _, t := range polBefore.Resolve(*cur, nodes, prevMembers, folder).Targets {
 			before[t.NodeID] = t
 		}
 	}
 	after := map[string]apiv1.ServiceTarget{}
-	for _, t := range Resolve(next, nodes, nextMembers, folder).Targets {
+	for _, t := range polAfter.Resolve(next, nodes, nextMembers, folder).Targets {
 		after[t.NodeID] = t
 	}
 	same := false
 	if cur != nil {
-		a, b := ToNodeService(*cur), ToNodeService(next)
+		a, b := polBefore.deliver(*cur), polAfter.deliver(next)
 		a.Revision, b.Revision = 0, 0
 		same = bytes.Equal(mustJSON(a), mustJSON(b))
 	}
@@ -421,7 +446,8 @@ func previewTargets(cur *apiv1.Service, next apiv1.Service, nodes []apiv1.NodeId
 // service (card 13) before they are activated: lookups route only to share
 // replicas, a hostname routes each path prefix once, and a route must keep
 // an edge in its site or fallback site.
-func checkRoutes(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service, nodes []apiv1.NodeIdentity, prevMembers, nextMembers map[string]apiv1.ShareMember) ([]apiv1.ValidationProblem, error) {
+// before and after are the edge policies without and with the change.
+func checkRoutes(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service, nodes []apiv1.NodeIdentity, prevMembers, nextMembers map[string]apiv1.ShareMember, before, after *EdgePolicy) ([]apiv1.ValidationProblem, error) {
 	var mine, others []apiv1.ZoneRoute
 	if err := listAll(r, apiv1.ResourceZone, func(res store.Resource) (bool, error) {
 		var z apiv1.ZoneRoute
@@ -443,13 +469,13 @@ func checkRoutes(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service, nodes 
 			Details: map[string]string{"zone_id": zone}})
 	}
 	prefixes := map[string]string{}
-	edges := func(sv apiv1.Service, members map[string]apiv1.ShareMember, z apiv1.ZoneRoute) int {
+	edges := func(sv apiv1.Service, members map[string]apiv1.ShareMember, z apiv1.ZoneRoute, pol *EdgePolicy) int {
 		c := 0
 		for _, n := range nodes {
 			if !z.InZone(n.SiteID) { // own and fallback site, or a global zone's sites (v44)
 				continue
 			}
-			if _, m := members[n.ID]; Delivers(sv, n, m) {
+			if _, m := members[n.ID]; Delivers(sv, n, m) && pol.Supports(&sv, n.ID) {
 				c++
 			}
 		}
@@ -483,9 +509,9 @@ func checkRoutes(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service, nodes 
 					"%s%s is already routed by zone route %s", z.Hostname, next.PathPrefix, o.ID)
 			}
 		}
-		if edges(next, nextMembers, z) == 0 {
+		if edges(next, nextMembers, z, after) == 0 {
 			sev := apiv1.SeverityWarning
-			if cur != nil && !cur.Origin.IsProxy() && edges(*cur, prevMembers, z) > 0 {
+			if cur != nil && !cur.Origin.IsProxy() && edges(*cur, prevMembers, z, before) > 0 {
 				sev = apiv1.SeverityError
 			}
 			bad(sev, apiv1.CodeFailedPrecondition, "targets", z.ID,
@@ -567,6 +593,10 @@ func (s *Service) PreviewRollout(ctx context.Context, id string, req apiv1.Rollo
 				break
 			}
 		}
+		if c := p.preview.Protection; c != nil && len(c.Added) > 0 && len(strat.Stages) > 1 {
+			out.Warnings = append(out.Warnings, "servers of later stages keep serving without the new protection until their stage is released; "+
+				"the protection is complete only when the rollout is; release all servers at once to avoid that")
+		}
 		nodes, perr := rolloutNodes(p, strat)
 		if perr != nil && out.Blocked == "" {
 			out.Blocked = perr.Error()
@@ -598,7 +628,8 @@ func (s *Service) PreviewRollout(ctx context.Context, id string, req apiv1.Rollo
 // req: the service takes the draft's spec as a new revision and stage 1
 // is released; nodes of later stages keep the previous spec. A draft with
 // any error problem is refused with the first one; the draft is consumed.
-func (s *Service) StartRollout(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.RolloutRequest) (apiv1.ServiceRollout, error) {
+// Without AllowUnprotect a draft that removes protection is refused.
+func (s *Service) StartRollout(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.RolloutRequest, opts ...WriteOption) (apiv1.ServiceRollout, error) {
 	if err := validID(id, apiv1.PrefixDraft, "id"); err != nil {
 		return apiv1.ServiceRollout{}, err
 	}
@@ -637,6 +668,13 @@ func (s *Service) StartRollout(ctx context.Context, actor apiv1.Actor, id string
 				return e.WithDetail("problems", fmt.Sprint(len(p.preview.Problems)))
 			}
 		}
+		removed, err := s.checkUnprotect(ctx, &tx.ReadTx, p.cur, &p.next, opts)
+		if err != nil {
+			return err
+		}
+		if err := appendUnprotected(tx, actor, &p.next, removed, "rollout"); err != nil {
+			return err
+		}
 		nodes, err := rolloutNodes(p, strat)
 		if err != nil {
 			return err
@@ -645,7 +683,7 @@ func (s *Service) StartRollout(ctx context.Context, actor apiv1.Actor, id string
 		ro = apiv1.ServiceRollout{Schema: apiv1.SchemaServiceRollout, ID: apiv1.NewID(apiv1.PrefixRollout), ServiceID: d.ServiceID,
 			DraftID: d.ID, ToRevision: p.next.Revision, Strategy: strat, State: apiv1.RolloutRunning, Nodes: nodes,
 			CreatedBy: actor, CreatedAt: now, StageStartedAt: now}
-		ch := store.Change{Actor: actor, Summary: fmt.Sprintf("service rollout %s started", ro.ID), EventData: eventData(p.next)}
+		ch := store.Change{Actor: actor, Summary: fmt.Sprintf("service rollout %s started", ro.ID), EventData: changeEvent(p.cur, p.next)}
 		if p.cur == nil {
 			if _, err := tx.Create(apiv1.ResourceService, p.next.ID, mustJSON(p.next), ch); err != nil {
 				return err

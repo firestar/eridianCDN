@@ -13,14 +13,22 @@ import (
 
 const maxBody = 256 << 10 // up to 2000 node IDs
 
-func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error {
+func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
-		return apiv1.NewError(apiv1.CodeInvalidArgument, "Content-Type must be application/json")
+		return nil, apiv1.NewError(apiv1.CodeInvalidArgument, "Content-Type must be application/json")
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
-		return apiv1.NewError(apiv1.CodeInvalidArgument, "request body too large or unreadable")
+		return nil, apiv1.NewError(apiv1.CodeInvalidArgument, "request body too large or unreadable")
+	}
+	return body, nil
+}
+
+func readJSON(w http.ResponseWriter, r *http.Request, want string, v any) error {
+	body, err := readBody(w, r)
+	if err != nil {
+		return err
 	}
 	return apiv1.Decode(body, want, v)
 }
@@ -70,6 +78,10 @@ func pageLimit(n int) int {
 //	PUT    /api/v1/services/{id}           If-Match + eridian.service_request/v1 -> eridian.service/v1
 //	DELETE /api/v1/services/{id}           If-Match -> 204 (unpublish)
 //	GET    /api/v1/services/{id}/targets   eridian.service_resolution/v1
+//
+// Writes report request fields this build does not know (unknown_fields and
+// the header Eridian-Unknown-Fields) and refuse them with ?strict=1. A PUT or
+// DELETE that removes protection needs ?allow_unprotect=1 (contract v47).
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -171,7 +183,8 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	})))
 	mux.Handle("POST /api/v1/services", a.Require(auth.PermServiceEdit, handler(func(w http.ResponseWriter, r *http.Request) error {
 		var req apiv1.ServiceRequest
-		if err := readJSON(w, r, apiv1.SchemaServiceRequest, &req); err != nil {
+		unknown, err := readRequest(w, r, apiv1.SchemaServiceRequest, "", &req)
+		if err != nil {
 			return err
 		}
 		if err := assignable(r, req.CustomerID); err != nil {
@@ -184,7 +197,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		if err != nil {
 			return err
 		}
-		writeDoc(w, http.StatusCreated, sv.Revision, sv)
+		writeDoc(w, http.StatusCreated, sv.Revision, writtenService{sv, unknown})
 		return nil
 	})))
 	mux.Handle("GET /api/v1/services/{id}", read(func(w http.ResponseWriter, r *http.Request) error {
@@ -201,7 +214,8 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return err
 		}
 		var req apiv1.ServiceRequest
-		if err := readJSON(w, r, apiv1.SchemaServiceRequest, &req); err != nil {
+		unknown, err := readRequest(w, r, apiv1.SchemaServiceRequest, "", &req)
+		if err != nil {
 			return err
 		}
 		if err := assignable(r, req.CustomerID); err != nil {
@@ -210,11 +224,11 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		if err := s.scopedCredentials(a, r, &req, r.PathValue("id"), nil); err != nil {
 			return err
 		}
-		sv, err := s.UpdateService(r.Context(), actor(r), r.PathValue("id"), rev, req)
+		sv, err := s.UpdateService(r.Context(), actor(r), r.PathValue("id"), rev, req, writeOpts(r)...)
 		if err != nil {
 			return err
 		}
-		writeDoc(w, http.StatusOK, sv.Revision, sv)
+		writeDoc(w, http.StatusOK, sv.Revision, writtenService{sv, unknown})
 		return nil
 	}))
 	mux.Handle("DELETE /api/v1/services/{id}", edit(func(w http.ResponseWriter, r *http.Request) error {
@@ -222,7 +236,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		if err != nil {
 			return err
 		}
-		if err := s.DeleteService(r.Context(), actor(r), r.PathValue("id"), rev); err != nil {
+		if err := s.DeleteService(r.Context(), actor(r), r.PathValue("id"), rev, writeOpts(r)...); err != nil {
 			return err
 		}
 		w.WriteHeader(http.StatusNoContent)

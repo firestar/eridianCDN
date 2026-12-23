@@ -103,6 +103,7 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	ns.listenProbe = hb.HasCapability(apiv1.CapabilityListenProbe)
 	ns.shareFiles = hb.HasCapability(apiv1.CapabilityShareFiles)
 	ns.shareReads = hb.HasCapability(apiv1.CapabilityShareFileRead)
+	s.observeEdgeLocked(ns, &hb)
 	ns.shares = make(map[string]apiv1.ShareReport, len(hb.Shares))
 	for _, r := range hb.Shares {
 		ns.shares[r.ShareID] = r
@@ -184,8 +185,8 @@ func (s *Service) Exchange(ctx context.Context, n apiv1.NodeIdentity, hb apiv1.H
 	usage := deliveredUsage(s.nodes[n.ID].snap, hb.Usage)
 	cfg := s.nodes[n.ID].observeConfigLocked(hb)
 	s.mu.Unlock()
-	if s.modeDirty.Load() {
-		s.Notify() // rebuild in the node's new peer delivery mode
+	if s.modeDirty.Load() || s.edgeDirty.Load() {
+		s.Notify() // rebuild in the node's new peer delivery mode or with its features
 	}
 	// Card ST3: a changed configuration-file report (file seeds to import
 	// once, legacy roots, certificate files, origin credential names).

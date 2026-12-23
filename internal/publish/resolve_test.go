@@ -54,7 +54,7 @@ func TestResolveUnionMinusExclusions(t *testing.T) {
 		return apiv1.MemberActive, true
 	}
 	delete(members, id(apiv1.PrefixNode, 1)) // group member without a membership
-	res := Resolve(svc, nodes, members, folder)
+	res := (*EdgePolicy)(nil).Resolve(svc, nodes, members, folder)
 	want := map[string]apiv1.TargetState{
 		id(apiv1.PrefixNode, 0): apiv1.TargetMaintenance,
 		id(apiv1.PrefixNode, 1): apiv1.TargetNoMember,
@@ -113,12 +113,12 @@ func TestLiveSkipsDecommissioned(t *testing.T) {
 	}
 	svc := apiv1.Service{ID: id(apiv1.PrefixService, 1), Origin: apiv1.ServiceOrigin{Kind: apiv1.OriginProxy},
 		Targets: apiv1.ServiceTargets{SiteIDs: []string{site}, NodeIDs: []string{id(apiv1.PrefixNode, 2)}}}
-	res := Resolve(svc, Live(nodes), nil, nil)
+	res := (*EdgePolicy)(nil).Resolve(svc, Live(nodes), nil, nil)
 	if len(res.Targets) != 2 || res.Serving != 1 || res.Targets[0].NodeID != id(apiv1.PrefixNode, 1) ||
 		res.Targets[1].State != apiv1.TargetNotApproved {
 		t.Fatalf("resolution: %+v", res)
 	}
-	if all := Resolve(svc, nodes, nil, nil); len(all.Targets) != 3 {
+	if all := (*EdgePolicy)(nil).Resolve(svc, nodes, nil, nil); len(all.Targets) != 3 {
 		t.Fatalf("full resolution dropped the retired node: %+v", all)
 	}
 	if len(nodes) != 3 {

@@ -180,6 +180,12 @@ type Service struct {
 	// modeDirty: a node's peer delivery mode changed since the last
 	// rebuild (it advertised or dropped apiv1.CapabilityPeerSets).
 	modeDirty atomic.Bool
+	// edgeDirty: an edge gained or lost a feature that a service needs
+	// (contract v47, edgereport.go). neededFeatures are those features and
+	// edgeGen counts report changes (both guarded by mu).
+	edgeDirty      atomic.Bool
+	neededFeatures map[apiv1.EdgeFeature]bool
+	edgeGen        uint64
 	// imports are origin credential import requests by node/name (card
 	// ST3; persisted in control_origin_imports, guarded by mu).
 	imports map[string]*originImport
@@ -254,6 +260,10 @@ type nodeState struct {
 	shareFiles bool
 	// shareReads: same for apiv1.CapabilityShareFileRead (contract v46).
 	shareReads bool
+	// edge is the last edge feature report (contract v47; nil: none ever),
+	// edgeUnsaved that control_node_edge does not have it yet.
+	edge        *apiv1.EdgeReport
+	edgeUnsaved bool
 }
 
 // snapHistory bounds nodeState.hist.
@@ -498,6 +508,9 @@ func (s *Service) load(ctx context.Context) error {
 		if err := s.loadOriginImportsLocked(ctx, r); err != nil {
 			return err
 		}
+		if err := s.loadEdgeReportsLocked(ctx, r); err != nil {
+			return err
+		}
 		return s.loadPeerSets(ctx, r)
 	})
 }
@@ -575,8 +588,14 @@ func (s *Service) flush(ctx context.Context) error {
 			ns.dirty = false
 		}
 	}
+	edges := s.takeEdgeRowsLocked()
 	s.mu.Unlock()
-	if err := s.write(ctx, rows, nil); err != nil {
+	var extra []func(*store.Tx) error
+	if len(edges) > 0 {
+		extra = append(extra, saveEdgeRows(edges, now))
+	}
+	if err := s.write(ctx, rows, nil, extra...); err != nil {
+		s.retryEdgeRows(edges)
 		s.mu.Lock()
 		for _, ns := range dirty {
 			ns.dirty = true
@@ -599,7 +618,7 @@ func nodeEvent(typ string, actor apiv1.Actor, id string, data map[string]any) ap
 // ---- snapshots ----
 
 // reconcileIfChanged rebuilds snapshots when the event log advanced or a
-// node's peer delivery mode changed.
+// node's peer delivery mode or edge features changed.
 func (s *Service) reconcileIfChanged(ctx context.Context) error {
 	st := s.src.Store()
 	if st == nil {
@@ -616,7 +635,7 @@ func (s *Service) reconcileIfChanged(ctx context.Context) error {
 	s.recMu.Lock()
 	same := seq == s.lastSeq
 	s.recMu.Unlock()
-	if same && !s.modeDirty.Load() {
+	if same && !s.modeDirty.Load() && !s.edgeDirty.Load() {
 		return nil
 	}
 	return s.Reconcile(ctx)
@@ -683,11 +702,16 @@ type clusterState struct {
 	// syncPeers are the cache sync candidates by service ID (v42).
 	syncPeers map[string][]apiv1.NodeIdentity
 	// geoip is the controller's IP geolocation database (contract v44),
-	// delivered to lookups of global zones; nil: none yet.
+	// delivered to lookups of global zones and edges with country rules;
+	// nil: none yet.
 	geoip *apiv1.NodeGeoIP
+	// edge decides which edges may have which services (contract v47);
+	// urlKeys are the stored signing keys by ID, without the keys.
+	edge    *publish.EdgePolicy
+	urlKeys map[string]apiv1.NodeURLKey
 }
 
-func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error) {
+func readState(r *store.ReadTx, creds map[string][]string, reports publish.EdgeReports) (clusterState, error) {
 	cs := clusterState{sites: map[string]apiv1.Site{}, groups: map[string]apiv1.Group{},
 		shares: map[string]apiv1.Share{}, members: map[string][]apiv1.ShareMember{},
 		byShare: map[string][]apiv1.ShareMember{}, nodeByID: map[string]apiv1.NodeIdentity{}}
@@ -745,12 +769,14 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 	if err != nil {
 		return cs, err
 	}
+	var stored []apiv1.Service
 	err = listAll(r, apiv1.ResourceService, func(res store.Resource) error {
 		var sv apiv1.Service
 		if err := json.Unmarshal(res.Data, &sv); err != nil {
 			return apiv1.Wrap(apiv1.CodeInternal, err, "decode service")
 		}
 		sv.Revision = res.Revision
+		stored = append(stored, sv)
 		// One bad record must not block every snapshot.
 		if sv.Validate() == nil {
 			cs.services = append(cs.services, sv)
@@ -782,6 +808,12 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 	if cs.originCreds, err = readOriginCredentials(r); err != nil {
 		return cs, err
 	}
+	if cs.urlKeys, err = readURLKeys(r); err != nil {
+		return cs, err
+	}
+	// Paths of protected services stay closed (contract v47) also while the
+	// service itself is held below or its record is not valid.
+	cs.edge = &publish.EdgePolicy{Guards: publish.ComputeGuards(stored, cs.rollouts), Reports: reports}
 	cs.services, cs.refused = publish.HoldRefusedCredentials(cs.services, cs.rollouts, expandRegistry(creds, cs.originCreds))
 	err = listAll(r, apiv1.ResourceZone, func(res store.Resource) error {
 		var z apiv1.ZoneRoute
@@ -803,7 +835,7 @@ func readState(r *store.ReadTx, creds map[string][]string) (clusterState, error)
 	}
 	cs.planRouting()
 	// Cache sync (v42): the agent-role edges of each syncing service.
-	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes)
+	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes, cs.edge)
 	return cs, nil
 }
 
@@ -822,7 +854,7 @@ func (cs *clusterState) planRouting() {
 				}
 			}
 			return false
-		}, Internal: cs.internal, Sites: cs.sites})
+		}, Internal: cs.internal, Sites: cs.sites, Edge: cs.edge})
 }
 
 // listAll pages through every live resource of kind.
@@ -866,7 +898,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 	}
 	snap.Shares = nodeShares(cs, n, peerSets)
 	// Staged rollouts (card 28): nodes not yet released get the previous spec.
-	snap.Services = publish.NodeServicesWith(cs.services, n, snap.Shares, cs.rollouts)
+	// Edges without a protecting feature of a service do not get it (v47).
+	snap.Services = publish.NodeServicesWith(cs.services, n, snap.Shares, cs.rollouts, cs.edge)
 	for i := range snap.Services {
 		if id := snap.Services[i].CustomerID; id != "" {
 			snap.Services[i].Suspended = cs.blocked[id]
@@ -905,6 +938,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		// fetches are refused until it is released.
 		if n.Delivery != apiv1.DeliveryHeld {
 			snap.OriginCredentials = originRefs(snap.Services, cs.originCreds)
+			// And the signing keys of signed URLs (contract v47).
+			snap.URLKeys = urlKeyRefs(snap.Services, cs.urlKeys)
 		}
 		snap.CredentialUploads = cs.uploads[n.ID]
 		// Controller node listener URL (card ST5), once changed; per node
@@ -922,12 +957,9 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		}
 		// Reversed, impossible or re-addressed peer links (card PD3).
 		snap.PeerLinks = peerLinks(cs, n, snap.Shares, snap.Services, snap.Routes)
-		// IP geolocation database (contract v44): lookups of global zones.
-		for _, r := range snap.Routes {
-			if r.Scope == apiv1.ZoneScopeGlobal {
-				snap.GeoIP = cs.geoip
-				break
-			}
+		// IP geolocation database (contract v44).
+		if needsGeoIP(&snap) {
+			snap.GeoIP = cs.geoip
 		}
 	}
 	content, _ := json.Marshal(struct {
@@ -965,8 +997,10 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		PeerLinks []apiv1.PeerLink `json:"peer_links,omitempty"`
 		// And the geolocation database (contract v44).
 		GeoIP *apiv1.NodeGeoIP `json:"geoip,omitempty"`
+		// And the signing key references (contract v47).
+		URLKeys []apiv1.NodeURLKey `json:"url_keys,omitempty"`
 	}{snap.Node, snap.Site, snap.Groups, snap.Shares, snap.Services, snap.Routes, snap.Certificates, snap.Challenges, snap.Transport, snap.Actions, snap.Agent,
-		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks, snap.GeoIP})
+		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks, snap.GeoIP, snap.URLKeys})
 	sum := sha256.Sum256(content)
 	return snap, hex.EncodeToString(sum[:])
 }
@@ -1138,13 +1172,15 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 		return apiv1.NewError(apiv1.CodeUnavailable, "controller store is not open")
 	}
 	var cs clusterState
+	s.edgeDirty.Store(false) // this rebuild reads the current reports
+	reports, edgeGen := s.edgeReports()
 	if err := st.View(ctx, func(r *store.ReadTx) error {
 		var err error
 		reg := s.opts.OriginCredentials
 		if s.opts.CredentialRegistry != nil {
 			reg = s.opts.CredentialRegistry()
 		}
-		cs, err = readState(r, reg)
+		cs, err = readState(r, reg, reports)
 		if err == nil && s.opts.TLS != nil {
 			cs.tls, err = s.opts.TLS(r)
 		}
@@ -1174,6 +1210,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 		}
 		return err
 	}); err != nil {
+		s.edgeDirty.Store(true) // not read after all; the next step retries
 		return err
 	}
 	s.setReach(cs)
@@ -1188,6 +1225,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 	s.modeDirty.Store(false) // this rebuild reads the current modes
 	s.mu.Lock()
 	cs.lost = s.lostLocked(cs)
+	s.noteNeededLocked(&cs, edgeGen)
 	cs.uploads = s.pendingUploadsLocked()
 	// Peer delivery modes (card 40 follow-up). Nodes not heard from since
 	// this controller started are built as peer-set nodes first; one whose

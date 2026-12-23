@@ -1,0 +1,479 @@
+package publish
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	apiv1 "eridian/api/v1"
+	"eridian/internal/store"
+)
+
+// Checks of the edge features on the controller (contract v47, sections 4.4,
+// 4.5 and 13.3): what a draft preview says, what a write refuses, and what a
+// change takes away from a service's protection.
+
+func (s *Service) built(f apiv1.EdgeFeature) bool {
+	if s.opts.BuiltFeatures != nil {
+		return slices.Contains(s.opts.BuiltFeatures, f)
+	}
+	return slices.Contains(builtFeatures, f)
+}
+
+// allServices reads every stored service.
+func allServices(r *store.ReadTx) ([]apiv1.Service, error) {
+	var out []apiv1.Service
+	err := listAll(r, apiv1.ResourceService, func(res store.Resource) (bool, error) {
+		sv, err := decodeService(res)
+		out = append(out, sv)
+		return err == nil, err
+	})
+	return out, err
+}
+
+// edgePolicy is the policy of the stored services. With next, next replaces
+// (or joins) the stored one.
+func (s *Service) edgePolicy(r *store.ReadTx, next *apiv1.Service) (*EdgePolicy, []apiv1.Service, error) {
+	svcs, err := allServices(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	ro, err := ReadRollouts(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	with := svcs
+	if next != nil {
+		with = slices.DeleteFunc(slices.Clone(svcs), func(sv apiv1.Service) bool { return sv.ID == next.ID })
+		with = append(with, *next)
+	}
+	return &EdgePolicy{Guards: ComputeGuards(with, ro), Reports: s.opts.EdgeReports}, svcs, nil
+}
+
+func names(l []string) string {
+	const shown = 5
+	if len(l) > shown {
+		return fmt.Sprintf("%s and %d more", strings.Join(l[:shown], ", "), len(l)-shown)
+	}
+	return strings.Join(l, ", ")
+}
+
+func servers(n int) string {
+	if n == 1 {
+		return "1 server"
+	}
+	return fmt.Sprintf("%d servers", n)
+}
+
+func featureTexts(l []apiv1.EdgeFeature) string {
+	out := make([]string, len(l))
+	for i, f := range l {
+		out[i] = f.Text()
+	}
+	return strings.Join(out, ", ")
+}
+
+func nodeNames(nodes []apiv1.NodeIdentity) []string {
+	out := make([]string, len(nodes))
+	for i, n := range nodes {
+		out[i] = n.Name
+	}
+	return out
+}
+
+// placedEdges are the live nodes sv is placed on, whether or not they
+// support its features.
+func placedEdges(sv *apiv1.Service, nodes []apiv1.NodeIdentity, members map[string]apiv1.ShareMember) []apiv1.NodeIdentity {
+	var out []apiv1.NodeIdentity
+	for _, n := range nodes {
+		if _, m := members[n.ID]; Delivers(*sv, n, m) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func problemf(sev apiv1.ProblemSeverity, field, reason, format string, a ...any) apiv1.ValidationProblem {
+	return apiv1.ValidationProblem{Severity: sev, Code: apiv1.CodeFailedPrecondition, Field: field, Message: fmt.Sprintf(format, a...),
+		Details: map[string]string{"reason": reason}}
+}
+
+// unbuiltProblems are errors for settings this build has no step for.
+func (s *Service) unbuiltProblems(next *apiv1.Service) []apiv1.ValidationProblem {
+	var out []apiv1.ValidationProblem
+	for _, f := range apiv1.UsedEdgeFeatures(&next.EdgeFeatures, next.Cache) {
+		if !s.built(f) {
+			field := next.EdgeFeatureField(f)
+			out = append(out, problemf(apiv1.SeverityError, field, "feature_not_built", "this version of Eridian does not support %s (%s) yet", f.Text(), field))
+		}
+	}
+	return out
+}
+
+// supportProblems compare what next needs with what its edges report.
+func supportProblems(pol *EdgePolicy, next *apiv1.Service, edges []apiv1.NodeIdentity) []apiv1.ValidationProblem {
+	if pol.Reports == nil {
+		return nil
+	}
+	var (
+		out     []apiv1.ValidationProblem
+		without = map[apiv1.EdgeFeature][]string{}
+		lacking int
+		need    = pol.Requires(next)
+		wants   = slices.DeleteFunc(apiv1.UsedEdgeFeatures(&next.EdgeFeatures, next.Cache), apiv1.EdgeFeature.Protecting)
+	)
+	for _, n := range edges {
+		if m := pol.lacks(need, n.ID); len(m) > 0 {
+			lacking++
+			for _, f := range m {
+				without[f] = append(without[f], n.Name)
+			}
+		}
+		for _, f := range pol.lacks(wants, n.ID) {
+			without[f] = append(without[f], n.Name)
+		}
+	}
+	for _, f := range need {
+		l := without[f]
+		switch {
+		case len(l) == 0:
+		case lacking == len(edges):
+			out = append(out, problemf(apiv1.SeverityError, next.EdgeFeatureField(f), "unsupported",
+				"no server would serve this service: %s run a version without %s; upgrade them first", names(l), f.Text()))
+		default:
+			out = append(out, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), "unsupported",
+				"%s run a version without %s and will not serve this service: %s; upgrade them first", servers(len(l)), f.Text(), names(l)))
+		}
+	}
+	for _, f := range wants {
+		if l := without[f]; len(l) > 0 {
+			out = append(out, problemf(apiv1.SeverityWarning, next.EdgeFeatureField(f), "unsupported",
+				"%s run a version without %s and will serve this service without it: %s", servers(len(l)), f.Text(), names(l)))
+		}
+	}
+	// Country rules answer only with a loaded database (section 10.3).
+	if next.Access.Countries() {
+		var loading []string
+		for _, n := range edges {
+			if rep, known := pol.Reports(n.ID); known && rep.Has(apiv1.FeatureCountryRules) && rep.GeoIPSHA256 == "" {
+				loading = append(loading, n.Name)
+			}
+		}
+		if len(loading) > 0 {
+			out = append(out, problemf(apiv1.SeverityError, next.EdgeFeatureField(apiv1.FeatureCountryRules), "country_database_loading",
+				"%s still loading the country database: %s", serversAre(len(loading)), names(loading)))
+		}
+	}
+	return out
+}
+
+func serversAre(n int) string {
+	if n == 1 {
+		return "1 server is"
+	}
+	return fmt.Sprintf("%d servers are", n)
+}
+
+// checkEdge refuses, on a direct write or a rollback, what the preview shows
+// as an error.
+func (s *Service) checkEdge(r *store.ReadTx, sv *apiv1.Service) error {
+	probs := s.unbuiltProblems(sv)
+	if len(probs) == 0 && s.opts.EdgeReports != nil {
+		pol, _, err := s.edgePolicy(r, sv)
+		if err != nil {
+			return err
+		}
+		if len(pol.Requires(sv)) > 0 {
+			nodes, err := readNodes(r)
+			if err != nil {
+				return err
+			}
+			members, err := selectedMembers(r, *sv, nodes)
+			if err != nil {
+				return err
+			}
+			probs = supportProblems(pol, sv, placedEdges(sv, Live(nodes), members))
+		}
+	}
+	for _, p := range probs {
+		if p.Severity == apiv1.SeverityError {
+			return &apiv1.Error{Code: p.Code, Field: p.Field, Message: p.Message, Details: p.Details}
+		}
+	}
+	for _, check := range saveChecks {
+		if err := check(r, sv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// describe names another service to a caller who may read it.
+func describe(may func(string) bool, o *apiv1.Service) string {
+	if may(o.CustomerID) {
+		return fmt.Sprintf("service %q", o.Name)
+	}
+	return "another service"
+}
+
+// edgeProblems are the preview's problems from the edge features of next and
+// from what next does to other services.
+func (s *Service) edgeProblems(ctx context.Context, r *store.ReadTx, before, after *EdgePolicy, svcs []apiv1.Service, cur, next *apiv1.Service, nodes []apiv1.NodeIdentity,
+	members map[string]apiv1.ShareMember) ([]apiv1.ValidationProblem, error) {
+	live := Live(nodes)
+	edges := placedEdges(next, live, members)
+	out := s.unbuiltProblems(next)
+	out = append(out, supportProblems(after, next, edges)...)
+	may := mayReadService(ctx)
+	protectedNow := len(next.Protections()) > 0
+	for i := range svcs {
+		o := &svcs[i]
+		if o.ID == next.ID {
+			continue
+		}
+		// A parent on the same domain must know the paths to refuse.
+		if was, now := before.GuardedPrefixes(o), after.GuardedPrefixes(o); len(now) > 0 && !slices.Equal(was, now) && after.Reports != nil {
+			om, err := selectedMembers(r, *o, nodes)
+			if err != nil {
+				return nil, err
+			}
+			oe := placedEdges(o, live, om)
+			var old []apiv1.NodeIdentity
+			for _, n := range oe {
+				if len(after.lacks([]apiv1.EdgeFeature{apiv1.FeatureGuardedPrefixes}, n.ID)) > 0 {
+					old = append(old, n)
+				}
+			}
+			if len(old) > 0 {
+				tail := "will stop serving it"
+				if len(old) == len(oe) {
+					tail = "will stop serving it, so no server would serve it any more"
+				}
+				p := problemf(apiv1.SeverityWarning, "path_prefix", "parent_unsupported",
+					"%s on the same domain also answers %s and must refuse it from now on; %s run an older version and %s: %s; upgrade them first",
+					describe(may, o), strings.Join(now, ", "), servers(len(old)), tail, names(nodeNames(old)))
+				if may(o.CustomerID) {
+					p.Details["service_id"] = o.ID
+				}
+				out = append(out, p)
+			}
+		}
+		out = append(out, exposureProblems(may, next, protectedNow, o)...)
+	}
+	for _, l := range lostProtection(cur, next) {
+		out = append(out, problemf(apiv1.SeverityWarning, l.field, "unprotect", "this change removes %s from the service; publishing it needs allow_unprotect", l.text))
+	}
+	if cur != nil {
+		if o := exposedBy(cur, next, svcs); o != nil {
+			out = append(out, problemf(apiv1.SeverityWarning, "path_prefix", "unprotect",
+				"the paths below %s that this service protected will be answered by %s; publishing it needs allow_unprotect", cur.PathPrefix, describe(may, o)))
+		}
+	}
+	in := &previewInput{r: r, cur: cur, next: next, edges: edges}
+	for _, hook := range previewHooks {
+		ps, err := hook(in)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ps...)
+	}
+	return out, nil
+}
+
+// sameFiles reports whether two share folders are the same or one contains
+// the other.
+func sameFiles(a, b string) bool {
+	x, y := foldPath(a)+"/", foldPath(b)+"/"
+	return a == "" || b == "" || strings.HasPrefix(x, y) || strings.HasPrefix(y, x)
+}
+
+// exposureProblems warn when content that one of next and o protects is
+// also served by the other without protection: guarded prefixes cover paths
+// on one domain, not the same files under another name.
+func exposureProblems(may func(string) bool, next *apiv1.Service, protected bool, o *apiv1.Service) []apiv1.ValidationProblem {
+	if protected == (len(o.Protections()) > 0) {
+		return nil
+	}
+	shared := func(a, b *apiv1.Service) bool { // a's cache copies are b's files
+		return a.Origin.IsProxy() && a.Cache.ShareOn() && !b.Origin.IsProxy() && b.Origin.ShareID == a.Cache.Share.ShareID
+	}
+	var field, msg string
+	switch files := !next.Origin.IsProxy() && !o.Origin.IsProxy() && next.Origin.ShareID == o.Origin.ShareID && sameFiles(next.Origin.Path, o.Origin.Path); {
+	case files && protected:
+		field, msg = "origin.path", fmt.Sprintf("%s serves files of the same share folder without protection", describe(may, o))
+	case files:
+		field, msg = "origin.path", fmt.Sprintf("%s protects files of the same share folder; this service serves them without protection", describe(may, o))
+	case protected && shared(next, o):
+		field, msg = "cache.share", fmt.Sprintf("cache.share copies the protected content into a share that %s serves without protection", describe(may, o))
+	case !protected && shared(o, next):
+		field, msg = "origin.share_id", fmt.Sprintf("%s copies protected content into this share; this service serves it without protection", describe(may, o))
+	default:
+		return nil
+	}
+	p := problemf(apiv1.SeverityWarning, field, "same_content", "%s", msg)
+	if may(o.CustomerID) {
+		p.Details["service_id"] = o.ID
+	}
+	return []apiv1.ValidationProblem{p}
+}
+
+// ---- lost protection ----
+
+type lostSetting struct{ field, text string }
+
+// lostProtection lists the protecting settings of cur that next lacks (next
+// nil: all of them).
+func lostProtection(cur, next *apiv1.Service) []lostSetting {
+	if cur == nil {
+		return nil
+	}
+	var none apiv1.Service
+	if next == nil {
+		next = &none
+	}
+	var out []lostSetting
+	if cur.SignedURLs != nil && next.SignedURLs == nil {
+		out = append(out, lostSetting{"signed_urls", "signed URLs"})
+	}
+	if cur.Access == nil {
+		return out
+	}
+	if next.Access == nil {
+		return append(out, lostSetting{"access", "the access rules"})
+	}
+	for _, l := range []struct {
+		field    string
+		was, now []string
+	}{
+		{"access.deny_ips", cur.Access.DenyIPs, next.Access.DenyIPs}, {"access.allow_ips", cur.Access.AllowIPs, next.Access.AllowIPs},
+		{"access.allow_countries", cur.Access.AllowCountries, next.Access.AllowCountries}, {"access.deny_countries", cur.Access.DenyCountries, next.Access.DenyCountries},
+	} {
+		if len(l.was) > 0 && len(l.now) == 0 {
+			out = append(out, lostSetting{l.field, "the list " + l.field})
+		}
+	}
+	return out
+}
+
+// exposedBy returns a service that would answer paths cur protects once
+// cur is gone (next nil) or became next: next no longer covers them, or
+// covers them behind a longer prefix.
+func exposedBy(cur, next *apiv1.Service, svcs []apiv1.Service) *apiv1.Service {
+	if len(cur.Protections()) == 0 {
+		return nil
+	}
+	covers := func(sv *apiv1.Service, d string) bool {
+		return slices.Contains(sv.Domains, d) && strings.HasPrefix(foldPath(cur.PathPrefix), foldPath(sv.PathPrefix))
+	}
+	for _, d := range cur.Domains {
+		keep := next != nil && covers(next, d)
+		for i := range svcs {
+			o := &svcs[i]
+			if o.ID != cur.ID && covers(o, d) && len(o.PathPrefix) < len(cur.PathPrefix) && (!keep || len(o.PathPrefix) > len(next.PathPrefix)) {
+				return o
+			}
+		}
+	}
+	return nil
+}
+
+// WriteOption changes how a service write is checked.
+type WriteOption func(*writeOptions)
+
+type writeOptions struct{ unprotect bool }
+
+// AllowUnprotect lets a write remove protection from a service. Without it
+// such a write is refused, because a client that does not know a protecting
+// setting drops it when it writes the service back.
+func AllowUnprotect(o *writeOptions) { o.unprotect = true }
+
+// checkUnprotect refuses a change from cur to next (nil: deleted) that
+// removes protection, unless opts allow it. It returns the fields removed.
+func (s *Service) checkUnprotect(ctx context.Context, r *store.ReadTx, cur, next *apiv1.Service, opts []WriteOption) ([]string, error) {
+	var o writeOptions
+	for _, f := range opts {
+		f(&o)
+	}
+	if cur == nil || len(cur.Protections()) == 0 {
+		return nil, nil
+	}
+	var lost []lostSetting
+	if next != nil {
+		lost = lostProtection(cur, next)
+	}
+	svcs, err := allServices(r)
+	if err != nil {
+		return nil, err
+	}
+	open := exposedBy(cur, next, svcs)
+	if len(lost) == 0 && open == nil {
+		return nil, nil
+	}
+	var fields []string
+	for _, l := range lost {
+		fields = append(fields, l.field)
+	}
+	msg := ""
+	if len(lost) > 0 {
+		msg = "this removes " + lost[0].text + " from the service"
+	} else {
+		fields = []string{"path_prefix"}
+		msg = fmt.Sprintf("the paths below %s that this service protects would be answered by %s", cur.PathPrefix, describe(mayReadService(ctx), open))
+	}
+	if !o.unprotect {
+		return nil, apiv1.Errorf(apiv1.CodeFailedPrecondition, "%s; repeat the request with allow_unprotect=1 if that is intended", msg).
+			WithField(fields[0]).WithDetail("reason", "unprotect").WithDetail("fields", strings.Join(fields, ","))
+	}
+	return fields, nil
+}
+
+// protectionChange names the protecting settings a change adds and removes
+// (nil: none).
+func protectionChange(cur, next *apiv1.Service) *apiv1.ProtectionChange {
+	fields := func(l []lostSetting) (out []string) {
+		for _, x := range l {
+			out = append(out, x.field)
+		}
+		return out
+	}
+	var c apiv1.ProtectionChange
+	if next != nil {
+		var was apiv1.Service
+		if cur != nil {
+			was = *cur
+		}
+		c.Added = fields(lostProtection(next, &was))
+	}
+	if cur != nil {
+		c.Removed = fields(lostProtection(cur, next))
+	}
+	if len(c.Added)+len(c.Removed) == 0 {
+		return nil
+	}
+	return &c
+}
+
+// changeEvent is eventData with what the change from cur did.
+func changeEvent(cur *apiv1.Service, next apiv1.Service) json.RawMessage {
+	d := eventFields(next)
+	if cur != nil {
+		d["changed_fields"] = specChanges(cur, specOf(next))
+	}
+	if c := protectionChange(cur, &next); c != nil {
+		d["protection"] = c
+	}
+	return mustJSON(d)
+}
+
+// appendUnprotected audits a write that removed protection on purpose.
+func appendUnprotected(tx *store.Tx, actor apiv1.Actor, sv *apiv1.Service, fields []string, how string) error {
+	if len(fields) == 0 {
+		return nil
+	}
+	_, err := tx.Append(apiv1.Event{Type: "service.protection_removed", Source: apiv1.Source{Role: apiv1.RoleController}, Actor: actor,
+		Subject: apiv1.Subject{Kind: apiv1.ResourceService, ID: sv.ID},
+		Data:    mustJSON(map[string]any{"name": sv.Name, "customer_id": sv.CustomerID, "fields": fields, "by": how})})
+	return err
+}

@@ -92,6 +92,9 @@ type ServiceDraftRequest struct {
 	ServiceID    string          `json:"service_id,omitempty"`
 	BaseRevision uint64          `json:"base_revision,omitempty"`
 	Spec         *ServiceRequest `json:"spec,omitempty"`
+	// UnknownFields are the request's fields this build does not know, set
+	// by the controller when it reads a request; never on the wire.
+	UnknownFields []string `json:"-"`
 }
 
 // Validate checks ServiceDraftRequest invariants.

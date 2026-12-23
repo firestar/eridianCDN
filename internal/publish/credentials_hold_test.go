@@ -67,14 +67,14 @@ func TestHoldRefusedCredentials(t *testing.T) {
 	prev := steal
 	prev.ID = own.ID
 	ro := Rollouts{own.ID: &activeRollout{to: 2, previous: &prev, released: map[string]bool{}}}
-	if svcs := NodeServicesWith([]apiv1.Service{next}, edgeNode(), nil, ro); len(svcs) != 1 || svcs[0].Endpoints[0].CredentialRef != "beta-ro" {
+	if svcs := NodeServicesWith([]apiv1.Service{next}, edgeNode(), nil, ro, nil); len(svcs) != 1 || svcs[0].Endpoints[0].CredentialRef != "beta-ro" {
 		t.Fatalf("precondition: unreleased node gets the previous spec: %+v", svcs)
 	}
 	kept, refused = HoldRefusedCredentials([]apiv1.Service{next}, ro, reg)
 	if len(kept) != 1 || len(refused) != 1 || refused[0].Service.Revision != prev.Revision {
 		t.Fatalf("rollout previous: kept %d refused %+v", len(kept), refused)
 	}
-	if svcs := NodeServicesWith(kept, edgeNode(), nil, ro); len(svcs) != 0 {
+	if svcs := NodeServicesWith(kept, edgeNode(), nil, ro, nil); len(svcs) != 0 {
 		t.Fatalf("held previous spec delivered: %+v", svcs)
 	}
 }
@@ -100,7 +100,7 @@ func TestProxyHeldCredentialNotSigned(t *testing.T) {
 	if len(refused) != 1 || refused[0].Service.ID != steal.ID {
 		t.Fatalf("refused %+v", refused)
 	}
-	svcs := NodeServicesWith(kept, edgeNode(), nil, Rollouts{})
+	svcs := NodeServicesWith(kept, edgeNode(), nil, Rollouts{}, nil)
 	f := newProxyFixture(t, "", svcs...)
 	f.proxy.Credentials = map[string]string{"beta-ro": credFile}
 

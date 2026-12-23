@@ -41,6 +41,8 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 	ctl.InFlight = e.InFlight
 	// Per-service usage counters go out in heartbeats (customer metering).
 	ctl.Usage = e.Usage
+	// Which edge features this build has (contract v47).
+	ctl.EdgeReport = e.Report
 	// Request, latency and cache counters for fleet telemetry (card 35).
 	ctl.AddTelemetry(func(t *apiv1.TelemetryReport) {
 		ec, cc := e.Telemetry()

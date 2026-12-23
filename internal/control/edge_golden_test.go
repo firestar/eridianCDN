@@ -71,7 +71,7 @@ func goldenState() clusterState {
 		cs.byShare[share] = append(cs.byShare[share], m)
 	}
 	cs.planRouting()
-	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes)
+	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes, nil)
 	return cs
 }
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"slices"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/httpapi"
@@ -35,6 +36,13 @@ func readGeoIP(r *store.ReadTx) (*apiv1.NodeGeoIP, error) {
 		return nil, nil
 	}
 	return g, nil
+}
+
+// needsGeoIP reports whether a node with this snapshot needs the database:
+// a lookup of a global zone, or an edge with country rules (contract v47).
+func needsGeoIP(snap *apiv1.ClusterSnapshot) bool {
+	return slices.ContainsFunc(snap.Routes, func(r apiv1.NodeRoute) bool { return r.Scope == apiv1.ZoneScopeGlobal }) ||
+		slices.ContainsFunc(snap.Services, func(sv apiv1.NodeService) bool { return sv.Access.Countries() })
 }
 
 // nodeGeoIPRoutes registers the database download on the node listener:

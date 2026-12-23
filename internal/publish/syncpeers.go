@@ -11,15 +11,16 @@ import (
 
 // CacheSyncCandidates lists, per proxy service with cache sync on (v42),
 // the nodes it is delivered to that run the agent role (and so have a
-// peer listener): the edges that sync with each other.
-func CacheSyncCandidates(services []apiv1.Service, nodes []apiv1.NodeIdentity) map[string][]apiv1.NodeIdentity {
+// peer listener): the edges that sync with each other. pol keeps edges out
+// that lack a protecting feature (contract v47; nil: none).
+func CacheSyncCandidates(services []apiv1.Service, nodes []apiv1.NodeIdentity, pol *EdgePolicy) map[string][]apiv1.NodeIdentity {
 	out := map[string][]apiv1.NodeIdentity{}
 	for _, s := range services {
 		if !s.Origin.IsProxy() || !s.Cache.SyncOn() {
 			continue
 		}
 		for _, n := range nodes {
-			if slices.Contains(n.Roles, apiv1.RoleAgent) && Delivers(s, n, false) {
+			if slices.Contains(n.Roles, apiv1.RoleAgent) && Delivers(s, n, false) && pol.Supports(&s, n.ID) {
 				out[s.ID] = append(out[s.ID], n)
 			}
 		}

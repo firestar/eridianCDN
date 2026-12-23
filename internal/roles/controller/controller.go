@@ -79,7 +79,7 @@ func LocalNodeInfo(cfg *config.Config) enroll.EnrollInfo {
 // rebuild snapshots at once, resolutions show live folder states and
 // staged rollouts follow per-node apply acknowledgments (card 28).
 func PublishOptions(ctl *control.Service, log *slog.Logger) publish.Options {
-	return publish.Options{Logger: log.With("component", "publish"), Changed: ctl.Notify, Acks: ctl,
+	return publish.Options{Logger: log.With("component", "publish"), Changed: ctl.Notify, Acks: ctl, EdgeReports: ctl.EdgeReport,
 		Folder: func(nodeID, shareID string) (apiv1.MemberState, bool) {
 			reps, _ := ctl.ShareReports(nodeID)
 			r, ok := reps[shareID]

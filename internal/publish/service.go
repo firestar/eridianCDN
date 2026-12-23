@@ -27,6 +27,12 @@ type Options struct {
 	// Folder gives the nodes' live share folder states for resolutions
 	// (nil: not checked).
 	Folder FolderState
+	// EdgeReports gives the edges' last feature reports (contract v47,
+	// control.Service.EdgeReport). nil: not checked.
+	EdgeReports EdgeReports
+	// BuiltFeatures replaces the features of this build (tests); nil:
+	// BuiltFeatures().
+	BuiltFeatures []apiv1.EdgeFeature
 	// Rate gives a service's live request rate and egress (v25 console;
 	// telemetry.Service.ServiceRate). nil or !ok: left out of responses.
 	Rate func(serviceID string) (apiv1.ServiceRate, bool)
@@ -308,7 +314,9 @@ func conflictCheck(may func(customerID string) bool) func(*store.ReadTx, *apiv1.
 	}
 }
 
-func eventData(sv apiv1.Service) json.RawMessage {
+func eventData(sv apiv1.Service) json.RawMessage { return mustJSON(eventFields(sv)) }
+
+func eventFields(sv apiv1.Service) map[string]any {
 	d := map[string]any{"name": sv.Name, "domains": sv.Domains, "path_prefix": sv.PathPrefix,
 		"share_id": sv.Origin.ShareID, "customer_id": sv.CustomerID}
 	if sv.Origin.IsProxy() {
@@ -320,7 +328,7 @@ func eventData(sv apiv1.Service) json.RawMessage {
 		}
 		d["origin_kind"], d["origin_hosts"], d["cached"] = sv.Origin.Kind, hosts, sv.Cache != nil
 	}
-	return mustJSON(d)
+	return d
 }
 
 // CreateService publishes a new service.
@@ -343,8 +351,11 @@ func (s *Service) CreateService(ctx context.Context, actor apiv1.Actor, req apiv
 		if err := s.checkOwner(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
+		if err := s.checkEdge(&tx.ReadTx, &sv); err != nil {
+			return err
+		}
 		_, err := tx.Create(apiv1.ResourceService, sv.ID, mustJSON(sv), store.Change{Actor: actor, Summary: "service published",
-			EventData: eventData(sv)})
+			EventData: changeEvent(nil, sv)})
 		return err
 	})
 	if err == nil {
@@ -395,8 +406,9 @@ func (s *Service) ListServices(ctx context.Context, after string, limit int) ([]
 }
 
 // UpdateService replaces service id at revision expected. An identical
-// request makes no new revision.
-func (s *Service) UpdateService(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.ServiceRequest) (apiv1.Service, error) {
+// request makes no new revision. Without AllowUnprotect a request that
+// removes protection is refused.
+func (s *Service) UpdateService(ctx context.Context, actor apiv1.Actor, id string, expected uint64, req apiv1.ServiceRequest, opts ...WriteOption) (apiv1.Service, error) {
 	if err := validID(id, apiv1.PrefixService, "id"); err != nil {
 		return apiv1.Service{}, err
 	}
@@ -435,10 +447,19 @@ func (s *Service) UpdateService(ctx context.Context, actor apiv1.Actor, id strin
 		if err := s.checkOwner(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
+		removed, err := s.checkUnprotect(ctx, &tx.ReadTx, &cur, &sv, opts)
+		if err != nil {
+			return err
+		}
+		if err := s.checkEdge(&tx.ReadTx, &sv); err != nil {
+			return err
+		}
 		changed = true
-		_, err = tx.Update(apiv1.ResourceService, id, expected, mustJSON(sv), store.Change{Actor: actor, Summary: "service updated",
-			EventData: eventData(sv)})
-		return err
+		if _, err = tx.Update(apiv1.ResourceService, id, expected, mustJSON(sv), store.Change{Actor: actor, Summary: "service updated",
+			EventData: changeEvent(&cur, sv)}); err != nil {
+			return err
+		}
+		return appendUnprotected(tx, actor, &sv, removed, "update")
 	})
 	if err == nil && changed {
 		s.changed()
@@ -448,8 +469,10 @@ func (s *Service) UpdateService(ctx context.Context, actor apiv1.Actor, id strin
 }
 
 // DeleteService unpublishes service id; edges stop serving it as soon as
-// their snapshot updates, and at the latest after its policy TTL.
-func (s *Service) DeleteService(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {
+// their snapshot updates, and at the latest after its policy TTL. Without
+// AllowUnprotect a protected service is not deleted while another one
+// would answer its path.
+func (s *Service) DeleteService(ctx context.Context, actor apiv1.Actor, id string, expected uint64, opts ...WriteOption) error {
 	if err := validID(id, apiv1.PrefixService, "id"); err != nil {
 		return err
 	}
@@ -463,6 +486,13 @@ func (s *Service) DeleteService(ctx context.Context, actor apiv1.Actor, id strin
 			return err
 		}
 		if err := apiv1.CheckRevision(apiv1.ResourceService, id, expected, cur.Revision); err != nil {
+			return err
+		}
+		removed, err := s.checkUnprotect(ctx, &tx.ReadTx, &cur, nil, opts)
+		if err != nil {
+			return err
+		}
+		if err := appendUnprotected(tx, actor, &cur, removed, "delete"); err != nil {
 			return err
 		}
 		if _, err = tx.Delete(apiv1.ResourceService, id, expected, store.Change{Actor: actor, Summary: "service unpublished",
@@ -501,9 +531,13 @@ func (s *Service) ResolveService(ctx context.Context, id string) (apiv1.ServiceR
 		nodes     []apiv1.NodeIdentity
 		members   = map[string]apiv1.ShareMember{}
 		suspended apiv1.SuspensionReason
+		pol       *EdgePolicy
 	)
 	err = st.View(ctx, func(r *store.ReadTx) error {
 		if sv, err = loadService(r, id); err != nil {
+			return err
+		}
+		if pol, _, err = s.edgePolicy(r, nil); err != nil {
 			return err
 		}
 		if s.opts.Tenancy != nil {
@@ -544,7 +578,7 @@ func (s *Service) ResolveService(ctx context.Context, id string) (apiv1.ServiceR
 	if err != nil {
 		return apiv1.ServiceResolution{}, err
 	}
-	res := Resolve(sv, Live(nodes), members, s.opts.Folder)
+	res := pol.Resolve(sv, Live(nodes), members, s.opts.Folder)
 	res.Suspended = suspended
 	return res, nil
 }

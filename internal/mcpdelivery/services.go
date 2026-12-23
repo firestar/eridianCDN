@@ -436,7 +436,7 @@ func draftView(ctx context.Context, c *mcpserver.Call, d apiv1.ServiceDraft) (Dr
 func specOf(s apiv1.Service) apiv1.ServiceRequest {
 	return apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: s.Name, Description: s.Description, Domains: s.Domains,
 		PathPrefix: s.PathPrefix, Listeners: s.Listeners, Origin: s.Origin, Targets: s.Targets, IndexDocument: s.IndexDocument,
-		PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID, Cache: s.Cache, TLS: s.TLS}
+		PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID, Cache: s.Cache, TLS: s.TLS, EdgeFeatures: s.EdgeFeatures}
 }
 
 // patch applies the set fields of in to spec.
