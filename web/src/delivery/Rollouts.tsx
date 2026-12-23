@@ -14,6 +14,7 @@ import { ConfirmButton, nodePath, usePoll, when, type Labels } from "../servers/
 import { Field, InlineError, toApiError } from "../setup";
 import {
   delivery,
+  neverRolledOut,
   rolloutActive,
   targetStateText,
   type DisconnectedPolicy,
@@ -30,7 +31,7 @@ import type { DeliveryData } from "./DeliveryPage";
 import { ServiceForm, useEdges } from "./ServiceForm";
 import { fromRequest, rolloutsHref, toRequest } from "./serviceModel";
 import { MultiPick } from "./MultiPick";
-import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, toleranceUsed, type PlanPreset } from "./rolloutPlan";
+import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, stageFact, toleranceUsed, type PlanPreset } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
@@ -233,7 +234,8 @@ function DraftPanel({
           draft={d}
           disabled={busy || !pv.valid || !!pv.stale}
           labels={labels}
-          targets={pv.targets.map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
+          // Edges only: a lookup in a targeted site is selected but never receives the service.
+          targets={pv.targets.filter((t) => t.after !== "not_edge").map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
           onStart={(strategy) =>
             act(async () => {
               const ro = await delivery.startRollout(d, strategy);
@@ -540,16 +542,18 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
   const [drift, setDrift] = useState<ServiceDrift | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  // The service list says which services have a rollout: one that has none is not asked for (the 404 lands in the browser's log).
+  const none = neverRolledOut(data.rollouts, serviceId);
   const load = useCallback(async () => {
     try {
-      const [r, d] = await Promise.all([delivery.rollout(serviceId), delivery.drift(serviceId)]);
+      const [r, d] = await Promise.all([none ? null : delivery.rollout(serviceId), delivery.drift(serviceId)]);
       setRo(r);
       setDrift(d);
       setError(null);
     } catch (e) {
       setError(toApiError(e));
     }
-  }, [serviceId]);
+  }, [serviceId, none]);
   useEffect(() => void load(), [load]);
   usePoll(() => void load(), 3000, rolloutActive(ro));
   const act = async (fn: () => Promise<unknown>) => {
@@ -720,6 +724,8 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
  * the edge line with stage cuts and each server's state. */
 function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: string) => string }) {
   const total = ro.strategy.stages?.length ?? 1;
+  // A rollback or a superseding change stops the rollout where it was: later stages were never released.
+  const fact = stageFact(ro);
   const tol = toleranceUsed(ro);
   const cuts = stageCuts(
     ro.nodes.map((n) => ({ id: n.node_id, name: nodeName(n.node_id), stage: n.stage, ...(n.status ? { state: n.status } : {}), ...(n.error ? { error: n.error } : {}) })),
@@ -730,7 +736,7 @@ function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: strin
     <section className="stack" aria-label="Rollout stages">
       <ul className="rl-facts">
         <li>
-          Current stage <strong>{rolloutActive(ro) ? `${ro.stage + 1} of ${total}` : `${total} of ${total} (all released)`}</strong>
+          {fact.label} <strong>{fact.value}</strong>
         </li>
         <li>
           Failures <strong>{tol.text}</strong>
@@ -748,7 +754,7 @@ function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: strin
           title="Rollout stages and server states"
           cuts={cuts}
           percents={(ro.strategy.stages ?? [{ percent: 100 }]).map((s) => s.percent)}
-          current={rolloutActive(ro) ? ro.stage : total - 1}
+          current={fact.reached}
           active={rolloutActive(ro)}
           live
         />

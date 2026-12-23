@@ -135,6 +135,29 @@ func loadRollout(r *store.ReadTx, id string) (apiv1.ServiceRollout, bool, error)
 	return ro, err == nil, err
 }
 
+// RolloutIDs returns the ID of the latest rollout of each of svcs that has
+// one, by service ID (never nil; a service without a rollout is absent).
+func (s *Service) RolloutIDs(ctx context.Context, svcs []apiv1.Service) (map[string]string, error) {
+	out := map[string]string{}
+	st, err := s.store()
+	if err != nil {
+		return out, err
+	}
+	err = st.View(ctx, func(r *store.ReadTx) error {
+		for _, sv := range svcs {
+			ro, ok, err := loadRollout(r, sv.ID)
+			if err != nil {
+				return err
+			}
+			if ok {
+				out[sv.ID] = ro.ID
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
 // checkNoActiveRollout refuses direct writes while service id is split
 // between specs.
 func checkNoActiveRollout(r *store.ReadTx, id string) error {

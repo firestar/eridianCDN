@@ -595,6 +595,16 @@ export function rolloutActive(r: ServiceRollout | null | undefined): boolean {
   return !!r && (r.state === "running" || r.state === "paused");
 }
 
+/**
+ * Whether the service list already says serviceId has no rollout, so
+ * GET /services/{id}/rollout (a 404 the browser logs) need not be sent.
+ * rollouts is the list's `rollouts` (service ID to rollout ID); undefined
+ * from a controller that does not send it: unknown, so ask.
+ */
+export function neverRolledOut(rollouts: Record<string, string> | undefined, serviceId: string): boolean {
+  return rollouts !== undefined && !Object.hasOwn(rollouts, serviceId);
+}
+
 export type DriftState = "in_sync" | "pending" | "drifted" | "failed" | "disconnected";
 
 export interface ServiceDrift {
@@ -725,21 +735,27 @@ const enc = encodeURIComponent;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
 
 export const delivery = {
-  /** Services plus their rates; services without reported usage have no rate (unknown). Older controllers send none. */
-  async servicesWithRates(signal?: AbortSignal): Promise<{ services: DeliveryService[]; rates: Record<string, ServiceRate> }> {
+  /**
+   * Services plus their rates and rollouts. Services without reported usage have no rate (unknown); older controllers send none.
+   * rollouts maps a service to its latest rollout's ID; undefined when the controller does not say (older).
+   */
+  async servicesWithRates(signal?: AbortSignal): Promise<{ services: DeliveryService[]; rates: Record<string, ServiceRate>; rollouts: Record<string, string> | undefined }> {
     const services: DeliveryService[] = [];
     const rates: Record<string, ServiceRate> = {};
+    let rollouts: Record<string, string> | undefined = {};
     let after: string | undefined;
     do {
-      const p = await api.get<Page<DeliveryService> & { rates?: Record<string, ServiceRate> }>("/api/v1/services", {
+      const p = await api.get<Page<DeliveryService> & { rates?: Record<string, ServiceRate>; rollouts?: Record<string, string> }>("/api/v1/services", {
         query: { limit: 1000, after },
         ...(signal ? { signal } : {}),
       });
       services.push(...p.items);
       Object.assign(rates, p.rates ?? {});
+      // One page without the field: the whole answer is unknown.
+      rollouts = rollouts && p.rollouts ? Object.assign(rollouts, p.rollouts) : undefined;
       after = p.next_cursor || undefined;
     } while (after && services.length < 5000);
-    return { services, rates };
+    return { services, rates, rollouts };
   },
   services: (signal?: AbortSignal) => all<DeliveryService>("/api/v1/services", signal),
   async createService(req: ServiceRequest): Promise<DeliveryService> {

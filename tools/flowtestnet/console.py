@@ -3,6 +3,8 @@
     go run ./tools/routefixture -dir .fixture/console -proxy -port 7770
     python3 tools/flowtestnet/console.py [width ...]        (default 1280 375)
 
+A fixture on another port: set ROUTEFIXTURE_PORT to its -port (the console,
+first edge and origin follow from it).
 At each width: publish a share and a proxy service from scratch, create a
 zone, run a URL test, purge with a dry run, roll out a draft, roll it back
 and drain a server. Every step saves a screenshot under .fixture/shots and
@@ -12,8 +14,9 @@ playwright package and google-chrome. Exit code 1 when a check fails.
 import json, os, re, sys, time, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
 
-BASE, ORIGIN = "http://127.0.0.1:7770", "http://127.0.0.1:7780"
-EDGE1 = "http://127.0.0.1:7773"
+PORT = int(os.environ.get("ROUTEFIXTURE_PORT", "7770"))  # routefixture -port: console, +3 first edge, +10 origin
+BASE, ORIGIN = f"http://127.0.0.1:{PORT}", f"http://127.0.0.1:{PORT + 10}"
+EDGE1 = f"http://127.0.0.1:{PORT + 3}"
 OUT = ".fixture/shots"
 results, console = [], []
 
@@ -240,6 +243,12 @@ class Walk:
         p.locator("main").get_by_role("button", name=re.compile("^Save")).first.click()
         p.wait_for_timeout(1500)
         self.shot("draft-saved")
+        # The plan orders servers by node ID, which differs in every fixture, and the default
+        # plan releases one server first. Name the edge the checks ask (sfo-edge-01) as the
+        # stage 1 canary, as an operator would, so the walk does not depend on the IDs.
+        self.pick("Stage 1 canary servers", "sfo-edge-01")
+        p.wait_for_timeout(800)
+        self.shot("rollout-plan")
         p.locator("main").get_by_role("button", name="Start rollout").click()
         p.wait_for_timeout(3000)
         self.shot("rollout-running")

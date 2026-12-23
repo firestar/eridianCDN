@@ -3,7 +3,7 @@
 // TLS options and placement targets. Used to publish a new service and to
 // edit drafts of existing ones (changes then go out as a staged rollout).
 
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, type ApiError } from "../api/client";
 import type { FleetNode } from "../api/types";
 import { Combobox } from "../components/Combobox";
@@ -32,6 +32,26 @@ export function useEdges(): { nodes: FleetNode[]; error: ApiError | null } {
 /** Field errors arrive as "x" from services and "spec.x" from drafts. */
 export function errFor(e: ApiError | null, f: string): string | undefined {
   return fieldError(e, f) ?? fieldError(e, `spec.${f}`);
+}
+
+/**
+ * After a refusal, moves focus to the first field it marks (else to the
+ * message) inside the returned ref's element and scrolls it into view. On a
+ * phone the field is otherwise below the fold and the form seems to have
+ * done nothing.
+ */
+export function useRevealError<T extends HTMLElement>(error: ApiError | null) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const root = ref.current;
+    if (!error || !root) return;
+    const el = root.querySelector<HTMLElement>('[aria-invalid="true"]') ?? root.querySelector<HTMLElement>(".field-error, .form-error");
+    if (!el) return;
+    if (el.matches("input, select, textarea, button")) el.focus({ preventScroll: true });
+    // The whole field: its label, control and message.
+    (el.closest<HTMLElement>(".field") ?? el).scrollIntoView({ block: "center" });
+  }, [error]);
+  return ref;
 }
 
 /** What every section of the service editor works on. */

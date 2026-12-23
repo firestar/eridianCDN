@@ -3,14 +3,18 @@ import { certCovers, SCENARIOS, type ServiceRequest } from "./api";
 import { strategyOf } from "./Rollouts";
 import { holdsFileText, PROXY_NA, requestPath, utilization } from "./RouteTest";
 import {
+  edgeTargets,
   emptyForm,
   fromRequest,
   listenerText,
   lookupState,
   missing,
   newEndpoint,
+  nameServiceInMessage,
   originSummary,
   parseTestUrl,
+  proxyCacheOff,
+  readyEdges,
   serviceHref,
   servicesOfShare,
   serviceStatus,
@@ -149,6 +153,27 @@ describe("route test helpers", () => {
     expect(SCENARIOS.map((s) => s.value)).toEqual(["", "edge_offline", "edge_stale", "site_unavailable", "lookup_offline"]);
   });
 
+  it("names the other service of a refusal only when the user may see it", () => {
+    const msg = "http://media.route.test/ is already bound by service svc_01aaa";
+    const visible = [{ id: "svc_01aaa", name: "media" }];
+    expect(nameServiceInMessage(msg, "svc_01aaa", visible)).toBe("http://media.route.test/ is already bound by service “media”");
+    // Another customer's service is not in the list: its ID stays, no name appears.
+    expect(nameServiceInMessage(msg, "svc_01aaa", [{ id: "svc_01bbb", name: "mine" }])).toBe(msg);
+    expect(nameServiceInMessage(msg, undefined, visible)).toBe(msg);
+    expect(nameServiceInMessage("domains: at least one is required", "svc_01aaa", visible)).toBe("domains: at least one is required");
+  });
+
+  it("knows a proxy service without an edge cache, the default of a new one", () => {
+    // The form's default is unchanged: caching starts off.
+    const fresh = toRequest({ ...emptyForm(), originKind: "proxy", endpoints: [newEndpoint()] });
+    expect(fresh.cache).toBeUndefined();
+    expect(proxyCacheOff(fresh)).toBe(true);
+    expect(proxyCacheOff(toRequest({ ...emptyForm(), originKind: "proxy", endpoints: [newEndpoint()], cacheOn: true }))).toBe(false);
+    expect(proxyCacheOff(proxy)).toBe(false);
+    // A share service has no edge cache to speak of.
+    expect(proxyCacheOff(toRequest(emptyForm()))).toBe(false);
+  });
+
   it("deep-links services and finds the services publishing a share", () => {
     expect(serviceHref("svc 1")).toBe("/delivery?service=svc%201#services");
     expect(serviceHref("svc_1", "zones")).toBe("/zones?service=svc_1#zones");
@@ -171,12 +196,25 @@ describe("route test helpers", () => {
     expect(listenerText({ listeners: ["http", "https"], tls: { redirect_http: true } })).toBe("HTTP → HTTPS");
     expect(listenerText({ listeners: ["https"] })).toBe("HTTPS");
     expect([45, 300, 3600, 172800].map(ttlText)).toEqual(["45 s", "5 min", "1 h", "2 d"]);
+    const t = (...states: string[]) => states.map((state) => ({ state }));
     expect(serviceStatus(undefined).text).toBe("Checking");
-    expect(serviceStatus({ serving: 2, targets: [1, 2], suspended: "overdue" })).toEqual({ text: "Suspended", tone: "bad" });
+    expect(serviceStatus({ serving: 2, targets: t("serving", "serving"), suspended: "overdue" })).toEqual({ text: "Suspended", tone: "bad" });
     expect(serviceStatus({ serving: 0, targets: [] }).text).toBe("No targets");
-    expect(serviceStatus({ serving: 0, targets: [1] }).tone).toBe("bad");
-    expect(serviceStatus({ serving: 1, targets: [1, 2] }).text).toBe("Partly serving");
-    expect(serviceStatus({ serving: 2, targets: [1, 2] })).toEqual({ text: "Serving", tone: "good" });
+    expect(serviceStatus({ serving: 0, targets: t("held") }).tone).toBe("bad");
+    expect(serviceStatus({ serving: 1, targets: t("serving", "draining") }).text).toBe("Partly serving");
+    expect(serviceStatus({ serving: 2, targets: t("serving", "serving") })).toEqual({ text: "Serving", tone: "good" });
+  });
+
+  it("leaves servers without the edge role out of the ready count and the status", () => {
+    // SFO and LAX: three edges and the two lookups of the site.
+    const targets = ["serving", "not_edge", "serving", "not_edge", "serving"].map((state, i) => ({ state, node_id: `n${i}` }));
+    expect(edgeTargets(targets).map((x) => x.node_id)).toEqual(["n0", "n2", "n4"]);
+    expect(readyEdges({ serving: 3, targets })).toEqual({ serving: 3, total: 3 });
+    expect(serviceStatus({ serving: 3, targets })).toEqual({ text: "Serving", tone: "good" });
+    expect(readyEdges({ serving: 2, targets: [...targets.slice(0, 4), { state: "held", node_id: "n4" }] })).toEqual({ serving: 2, total: 3 });
+    expect(serviceStatus({ serving: 2, targets: [...targets.slice(0, 4), { state: "held", node_id: "n4" }] }).text).toBe("Partly serving");
+    // Only lookups selected: nothing can serve.
+    expect(serviceStatus({ serving: 0, targets: [{ state: "not_edge" }] })).toEqual({ text: "No targets", tone: "warn" });
   });
 
   it("flags zones without two healthy lookups", () => {

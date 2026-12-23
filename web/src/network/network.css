@@ -211,6 +211,12 @@
   .net-row-actions a.button {
     display: none;
   }
+  /* The table scrolls sideways on a phone: Inspect stays pinned to the right edge. */
+  .table td:has(> .net-row-actions) {
+    position: sticky;
+    right: 0;
+    background: var(--panel);
+  }
 }
 /* Overview entry rows keep their badge or chevron on the title's line. */
 .ov .ui-entry {

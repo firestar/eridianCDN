@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState, type Ref } from "react";
 import { can, sectionAllowed } from "../access";
-import type { ApiError } from "../api/client";
+import { ApiError } from "../api/client";
 import type { Session } from "../api/types";
 import { Empty, Loading } from "../components/States";
 import { linkHandler, navigate } from "../router";
@@ -21,13 +21,17 @@ import type { DeliveryData } from "./DeliveryPage";
 import { Purges } from "./Origins";
 import { Facts, formatRate, formatRps } from "./parts";
 import { RolloutCard } from "./Rollouts";
-import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, type SectionProps } from "./ServiceForm";
+import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, useRevealError, type SectionProps } from "./ServiceForm";
 import {
   DELIVERY,
+  edgeTargets,
   emptyForm,
   listenerText,
   missing,
+  nameServiceInMessage,
   originSummary,
+  proxyCacheOff,
+  readyEdges,
   rolloutsHref,
   serviceHref,
   serviceStatus,
@@ -129,7 +133,9 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
       cell: (s) => {
         const r = res[s.id];
         if (!r) return <span className="muted">—</span>;
-        return <span className={r.serving < r.targets.length || r.serving === 0 ? "tone-warn dl-strong" : "tone-good dl-strong"}>{`${r.serving}/${r.targets.length}`}</span>;
+        // Edges only: lookups in a targeted site are selected but never serve.
+        const { serving, total } = readyEdges(r);
+        return <span className={serving < total || serving === 0 ? "tone-warn dl-strong" : "tone-good dl-strong"}>{`${serving}/${total}`}</span>;
       },
     },
     ...(hasRates
@@ -253,7 +259,9 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
           />
         )}
       </Card>
-      {edit ? <PublishDialog open={creating} onClose={() => setCreating(false)} labels={labels} certificates={data.certificates} onDone={data.reload} /> : null}
+      {edit ? (
+        <PublishDialog open={creating} onClose={() => setCreating(false)} labels={labels} certificates={data.certificates} services={data.services} onDone={data.reload} />
+      ) : null}
       <PurgeDialog service={purging} edit={edit} onClose={() => setPurging(null)} />
     </div>
   );
@@ -306,7 +314,22 @@ function stepOfField(field: string | undefined): StepId | null {
   return "route";
 }
 
-function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: boolean; onClose: () => void; labels: Labels; certificates: Certificate[]; onDone: () => void }) {
+function PublishDialog({
+  open,
+  onClose,
+  labels,
+  certificates,
+  services,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  labels: Labels;
+  certificates: Certificate[];
+  /** The services this user may see: a refusal that names one of them shows its name. */
+  services: readonly DeliveryService[];
+  onDone: () => void;
+}) {
   const toast = useToast();
   const edges = useEdges();
   const [f, setF] = useState(emptyForm);
@@ -318,6 +341,8 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
   const at = steps.findIndex((s) => s.id === step);
   const lacking = stepMissing(step, f);
   const sp: SectionProps = { f, up, error, labels, certificates, edges: edges.nodes };
+  // A refusal opens its step (fail below); then its field takes focus and scrolls into view.
+  const body = useRevealError<HTMLDivElement>(error);
 
   const reset = () => {
     setF(emptyForm());
@@ -331,7 +356,13 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
     onClose();
   };
   const fail = (e: unknown) => {
-    const err = toApiError(e);
+    const raw = toApiError(e);
+    // "… already bound by service svc_…": show the service's name when it is one of the user's.
+    const message = nameServiceInMessage(raw.message, raw.details?.service_id, services);
+    const err =
+      message === raw.message
+        ? raw
+        : new ApiError(raw.code, message, raw.status, { ...(raw.field !== undefined ? { field: raw.field } : {}), ...(raw.details !== undefined ? { details: raw.details } : {}), cause: raw });
     setError(err);
     const s = stepOfField(err.field);
     if (s) {
@@ -390,11 +421,14 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
       ? [
           {
             label: "Edge cache",
-            after: req.cache
-              ? `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}${
-                  req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""
-                }`
-              : "Not cached",
+            after: req.cache ? (
+              `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}${
+                req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""
+              }`
+            ) : (
+              // Off is the default for a new proxy service: say so where it is confirmed, not in passing.
+              <b className="tone-warn">Off: nothing is cached, every request goes to the origin</b>
+            ),
           },
         ]
       : []),
@@ -436,7 +470,7 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
           </>
         }
       >
-        <div className="stack wide dl-publish">
+        <div className="stack wide dl-publish" ref={body}>
           <Stepper steps={steps} current={step} onStep={(id) => setStep(id as StepId)} label="Publish steps" />
           <p className="muted small">
             Step {at + 1} of {steps.length} · Unpublished until you confirm
@@ -457,7 +491,20 @@ function PublishDialog({ open, onClose, labels, certificates, onDone }: { open: 
         open={open && review}
         title={`Publish ${f.name.trim() || "service"}`}
         changes={changes}
-        impact="Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup traffic to it."
+        impact={
+          <>
+            <p>
+              Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup
+              traffic to it.
+            </p>
+            {proxyCacheOff(req) ? (
+              <p className="tone-warn">
+                Edge caching is off, the default for a new proxy service: each edge forwards every request to the origin and keeps no copy. To cache responses, cancel,
+                go back to Origin &amp; cache and turn on “Cache responses on edges”. You can also turn it on later through a draft.
+              </p>
+            ) : null}
+          </>
+        }
         confirmLabel="Publish"
         busy={busy}
         error={error?.message}
@@ -540,6 +587,7 @@ export function ServiceDetail({
   const zonesHref = serviceHref(s.id, "zones");
   const rate = data.rates[s.id] ?? res?.rate;
   const st = serviceStatus(res ?? undefined);
+  const ready = res ? readyEdges(res) : null;
   const https = s.listeners.includes("https");
   const o = s.origin;
   const hc = o.health_check;
@@ -587,9 +635,9 @@ export function ServiceDetail({
           <Kpi label="Status" value={st.text} tone={st.tone} sub={res?.suspended ? `Customer suspended (${res.suspended})` : `Revision ${s.revision}`} />
           <Kpi
             label="Ready edges"
-            value={res ? `${res.serving} / ${res.targets.length}` : "—"}
-            tone={res && res.serving < res.targets.length ? "warn" : undefined}
-            sub={res ? `${res.targets.length - res.serving} not serving` : "Resolving targets"}
+            value={ready ? `${ready.serving} / ${ready.total}` : "—"}
+            tone={ready && ready.serving < ready.total ? "warn" : undefined}
+            sub={ready ? `${ready.total - ready.serving} not serving` : "Resolving targets"}
           />
           <Kpi label="Requests" value={rate ? `${formatRps(rate.rps)} RPS` : "—"} sub={rate ? `Last ${Math.round(rate.window_seconds / 60)} min` : "No usage reported"} />
           <Kpi label="Egress" value={rate ? formatRate(rate.egress_bps) : "—"} sub={rate ? `Last ${Math.round(rate.window_seconds / 60)} min` : "No usage reported"} />
@@ -726,7 +774,7 @@ function CacheSyncCard({ s, res, canRead }: { s: DeliveryService; res: ServiceRe
   usePoll(() => void load(), 30_000, canRead);
 
   // Targets without the edge role (lookups in a targeted site) never serve.
-  const edges = (res?.targets ?? []).filter((x) => x.state !== "not_edge");
+  const edges = edgeTargets(res?.targets ?? []);
   const t = syncTotals(
     sum,
     edges.map((x) => x.node_id),
@@ -798,7 +846,7 @@ function CacheShareCard({ s, res, canRead }: { s: DeliveryService; res: ServiceR
   usePoll(() => void load(), 30_000, canRead);
 
   // Targets without the edge role (lookups in a targeted site) never serve.
-  const edges = (res?.targets ?? []).filter((x) => x.state !== "not_edge");
+  const edges = edgeTargets(res?.targets ?? []);
   const t = shareTotals(
     sum,
     edges.map((x) => x.node_id),
@@ -867,18 +915,20 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (res?.targets ?? [])
-      .filter((t) => filter === "all" || (filter === "serving") === (t.state === "serving"))
+      .filter((t) => filter === "all" || (filter === "serving" ? t.state === "serving" : t.state !== "serving" && t.state !== "not_edge"))
       .filter((t) => !needle || t.name.toLowerCase().includes(needle) || (targetStateText[t.state] ?? t.state).toLowerCase().includes(needle))
       .sort((a, b) => Number(a.state === "serving") - Number(b.state === "serving") || a.name.localeCompare(b.name));
   }, [res, filter, q]);
   const total = res?.targets.length ?? 0;
-  const blocked = total - (res?.serving ?? 0);
+  // Blocked counts edges only: a server without the edge role is listed, but it was never going to serve.
+  const edges = edgeTargets(res?.targets ?? []).length;
+  const blocked = edges - (res?.serving ?? 0);
   const shown = rows.slice(0, 200);
   return (
     <Card
       title="Target readiness"
       level={3}
-      meta={res ? `${total} server${total === 1 ? "" : "s"}` : undefined}
+      meta={res ? `${edges} edge${edges === 1 ? "" : "s"}${total > edges ? ` · ${total - edges} without the edge role` : ""}` : undefined}
       flush
       actions={
         res ? (
@@ -925,7 +975,9 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
               {
                 id: "state",
                 header: "Readiness",
-                cell: (t) => <StatusBadge tone={t.state === "serving" ? "good" : t.state === "excluded" ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>,
+                cell: (t) => (
+                  <StatusBadge tone={t.state === "serving" ? "good" : t.state === "excluded" || t.state === "not_edge" ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>
+                ),
               },
               { id: "delivered", header: "Delivered", optional: true, cell: (t) => (t.delivered ? "Yes" : "No") },
               { id: "path", header: s.origin.kind === "proxy" ? "Origin" : "Share folder", optional: true, cell: (t) => <span className="mono small">{t.path ?? "—"}</span> },

@@ -161,6 +161,11 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 				}
 			}
 		}
+		// Which of them have a rollout, so a client does not ask (and get a
+		// 404) for each service that was published directly.
+		if p.Rollouts, err = s.RolloutIDs(r.Context(), p.Items); err != nil {
+			return err
+		}
 		httpapi.WriteJSON(w, http.StatusOK, p)
 		return nil
 	})))
