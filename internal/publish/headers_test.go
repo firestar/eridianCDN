@@ -370,3 +370,24 @@ func TestPreviewHeaders(t *testing.T) {
 		}
 	}
 }
+
+// TestSignedDropsCDNCacheHeaders: another CDN in front must not be told to
+// keep an answer past the link's end, not even with no-store.
+func TestSignedDropsCDNCacheHeaders(t *testing.T) {
+	for _, cc := range []string{"", "no-store", "no-cache"} {
+		h := http.Header{}
+		if cc != "" {
+			h.Set("Cache-Control", cc)
+		}
+		names := []string{"CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"}
+		for _, k := range names {
+			h.Set(k, "max-age=86400")
+		}
+		signedCacheControl(h, time.Minute)
+		for _, k := range names {
+			if h.Get(k) != "" {
+				t.Errorf("%q: %s kept", cc, k)
+			}
+		}
+	}
+}

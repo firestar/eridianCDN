@@ -73,6 +73,9 @@ func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares
 		// origin transport live; stored origin credentials arrive over the
 		// control connection and stay in memory.
 		ap.Proxy, ap.Credentials = proxy, ctl
+		// Signing keys of signed URLs, too (contract v47).
+		ap.URLKeys, ap.URLKeySource = &nodesettings.URLKeys{}, ctl
+		e.Keys = ap.URLKeys
 		if lookups != nil {
 			ap.Capacity = lookups.SetCapacity
 		}

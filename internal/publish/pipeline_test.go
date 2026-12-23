@@ -125,7 +125,7 @@ func TestGuardedProxyParent(t *testing.T) {
 // serve, not even in the drain grace; ordinary services are not affected.
 func TestUnknownProtectionIsRefused(t *testing.T) {
 	f := newFixture(t)
-	f.edge.Features = []apiv1.EdgeFeature{apiv1.FeatureGuardedPrefixes}
+	f.edge.Features = []apiv1.EdgeFeature{apiv1.FeatureGuardedPrefixes} // a build with none of the others
 	const host = "a.example.test"
 	for name, c := range map[string]struct {
 		edit func(sv *apiv1.NodeService)

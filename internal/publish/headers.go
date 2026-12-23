@@ -146,6 +146,12 @@ func (e *Edge) finishHeaders(h http.Header, status int, r *http.Request, st *req
 // it twice changes nothing.
 func signedCacheControl(h http.Header, left time.Duration) {
 	delete(h, "Age")
+	// These outrank Cache-Control in other CDNs and may carry a vendor prefix.
+	for k := range h {
+		if k == "Surrogate-Control" || strings.HasSuffix(k, "Cdn-Cache-Control") {
+			delete(h, k)
+		}
+	}
 	cc := parseCacheControl(h.Values("Cache-Control"))
 	if _, ok := cc["no-store"]; ok {
 		return

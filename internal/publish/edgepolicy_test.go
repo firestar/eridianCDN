@@ -211,6 +211,11 @@ func newEdgeFixture(t *testing.T, nodes int, have map[int][]apiv1.EdgeFeature) *
 		m[vid(apiv1.PrefixNode, n)] = l
 	}
 	f.pub.opts.EdgeReports, f.pub.opts.BuiltFeatures = reports(m), apiv1.EdgeFeatureList
+	for n := 1; n <= 2; n++ { // the keys of signedBy
+		kid := vid(apiv1.PrefixStoredCredential, n)
+		f.put(apiv1.ResourceStoredCredential, kid, apiv1.StoredCredential{Schema: apiv1.SchemaStoredCredential, ID: kid,
+			Kind: apiv1.CredentialKindURLSigning, Name: "key " + strings.Repeat("i", n)})
+	}
 	return f
 }
 
@@ -308,7 +313,7 @@ func TestPreviewUnsupportedEdges(t *testing.T) {
 	pv := f.preview(f.draft("", spec))
 	var fields []string
 	for _, p := range pv.Problems {
-		if p.Details["reason"] == "client_address" { // a note about every rate limit
+		if r := p.Details["reason"]; r == "signed_over_http" || r == "client_address" { // notes about these settings, not about servers
 			continue
 		}
 		if p.Severity != apiv1.SeverityWarning || p.Details["reason"] != "unsupported" || !strings.Contains(p.Message, "nn") {
