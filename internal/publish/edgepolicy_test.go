@@ -513,6 +513,15 @@ func TestUnprotectNeedsTheFlag(t *testing.T) {
 		wantRefusal(t, put(edit), field, "unprotect")
 	}
 	d := f.draft(sv.ID, func() apiv1.ServiceRequest { r := specOf(sv); r.SignedURLs = nil; return r }())
+	// An allow list for everybody protects nothing; a wider one is said.
+	all := func(r *apiv1.ServiceRequest) { r.Access.AllowIPs = []string{"0.0.0.0/1", "128.0.0.0/1"} }
+	wantRefusal(t, put(all), "access.allow_ips", "unprotect")
+	wider := specOf(sv)
+	wider.EdgeFeatures = wider.CloneFeatures()
+	wider.Access.AllowIPs = []string{"198.51.100.0/31"}
+	if p := find(f.preview(f.draft(sv.ID, wider)), apiv1.ReasonProtectionWeakened); p == nil || p.Severity != apiv1.SeverityWarning || p.Field != "access.allow_ips" || !strings.Contains(p.Message, "lets in 198.51.100.0") {
+		t.Errorf("wider allow list: %+v", p)
+	}
 	pv := f.preview(d)
 	if p := find(pv, "unprotect"); p == nil || p.Severity != apiv1.SeverityWarning || p.Field != "signed_urls" || !pv.Valid || !slices.Equal(pv.Protection.Removed, []string{"signed_urls"}) {
 		t.Errorf("preview %+v %+v", p, pv.Protection)

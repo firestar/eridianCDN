@@ -417,6 +417,21 @@ var (
 	errStalled = fmt.Errorf("%w: no data", errTimeout)
 )
 
+// withoutURL is err without the request's URL, whose path and query are the
+// visitor's: the error goes into logs and health reports.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	// The client quotes a Location it cannot read, which may repeat the
+	// request.
+	if strings.Contains(ue.Err.Error(), "Location header") {
+		return errors.New("the origin sent an invalid Location header")
+	}
+	return withoutURL(ue.Err)
+}
+
 // try sends one request to ep; timeout covers connect to response headers.
 func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.Duration, method, objPath, query string, hdr http.Header) (*http.Response, error) {
 	tctx, cancel := context.WithCancel(ctx)
@@ -425,7 +440,7 @@ func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.D
 	if err != nil {
 		timer.Stop()
 		cancel()
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	resp, err := p.client.Load().Do(req)
 	if !timer.Stop() && ctx.Err() == nil {
@@ -437,7 +452,7 @@ func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.D
 	}
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
@@ -718,7 +733,7 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, st *reqState
 // client's response is aborted (connection closed or stream reset) so it
 // never looks complete.
 func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, st *reqState, resp *http.Response, ep apiv1.OriginEndpoint) {
-	defer resp.Body.Close()
+	defer func() { resp.Body.Close() }() // relayDecoded may replace it
 	if ep.Kind == apiv1.EndpointObject {
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
@@ -990,8 +1005,10 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 			(ep.Kind == apiv1.EndpointObject && resp.StatusCode == http.StatusForbidden)) {
 			p.cache.remove(key)
 		}
-		if f.neg != (negKey{}) {
-			p.negativePut(f.neg, svc, f.reqPath, ep, resp)
+		if f.neg != (negKey{}) && p.negativePut(f.neg, svc, f.reqPath, ep, resp) && have {
+			// A normal entry comes first, so the expired one would hide
+			// this answer and every request would go to the origin.
+			p.cache.remove(key)
 		}
 		return fillResult{resp: resp, ep: ep}
 	}

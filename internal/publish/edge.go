@@ -392,15 +392,25 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 	}
 	e.inFlight.Add(1)
 	defer e.inFlight.Add(-1)
-	uc := e.counter(rt.svc.ServiceID)
-	uc.requests.Add(1)
-	cw := &countingWriter{ResponseWriter: w, n: &uc.bytes}
-	w = cw
 	start := time.Now() // monotonic
-	defer e.served(cw, start)
+	// Refused requests are neither usage of the customer nor telemetry:
+	// count is called once nothing can refuse this one any more.
+	var cw *countingWriter
+	count := func() {
+		uc := e.counter(rt.svc.ServiceID)
+		uc.requests.Add(1)
+		cw = &countingWriter{ResponseWriter: w, n: &uc.bytes}
+		w = cw
+	}
+	defer func() {
+		if cw != nil {
+			e.served(cw, start)
+		}
+	}()
 	if tl := rt.svc.TLS; tl != nil {
 		httpsPort, altSvc := e.publicPorts()
 		if kind == apiv1.ListenerHTTP && tl.RedirectHTTP {
+			count()
 			// HTTPS redirect (card 27): same host, path and query.
 			target := "https://" + host
 			if httpsPort != 0 && httpsPort != 443 {
@@ -414,10 +424,14 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 			w.Header().Set("Alt-Svc", altSvc)
 		}
 	}
+	if r.Method == http.MethodOptions {
+		count()
+	}
 	if e.preflight(w, r, st) {
 		return
 	}
 	if redirect {
+		count()
 		target := rt.svc.PathPrefix
 		if st.rawQuery != "" {
 			target += "?" + st.rawQuery
@@ -425,7 +439,11 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 		http.Redirect(w, r, target, http.StatusPermanentRedirect)
 		return
 	}
-	if e.checkEncodedSlash(w, r, st) || e.checkSignature(w, r, st) || e.applyRule(w, r, st) {
+	if e.checkEncodedSlash(w, r, st) || e.checkSignature(w, r, st) {
+		return
+	}
+	count()
+	if e.applyRule(w, r, st) {
 		return
 	}
 	if rt.svc.OriginKind == apiv1.OriginProxy {

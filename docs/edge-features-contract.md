@@ -89,11 +89,11 @@ Steps run in this order. A step answers and stops, or passes on.
 | 8 | gate, plus: unknown `requires`, keys or country database missing | 503 | `gate()` (P0) |
 | 9 | IP and country rules | 403 | `access.go` (E) |
 | 10 | rate limit | 429 | `ratelimit.go` (E) |
-| 11 | in-flight and usage counters | | `edge.go` (exists) |
+| 11 | in-flight counter; usage is counted by the step that answers, or after step 15 | | `edge.go` (exists) |
 | 12 | HTTP to HTTPS redirect | 308 | `edge.go` (exists) |
 | 13 | CORS preflight | 204 | `cors.go` (B) |
 | 14 | service prefix redirect `/p` to `/p/` | 308 | `edge.go` (exists) |
-| 15a | signed service: path with an encoded slash (9.3) | 403 `encoded_slash` | `pipeline.go` (P0) |
+| 15a | signed service: path with an encoded slash or a dot segment in any spelling (9.2) | 403 `encoded_slash`, `dot_segment` | `pipeline.go` (P0) |
 | 15 | signature check; signature parameters removed | 403 | `signedurl.go` (D) |
 | 16 | path rule match; redirect rule | 30x | `rules.go` (F) |
 | 17 | content: share file, or proxy with negative cache | | `edge.go`, `proxy.go`, `negcache.go` (C) |
@@ -104,8 +104,10 @@ Steps run in this order. A step answers and stops, or passes on.
 Why this order:
 
 - ACME is before every rule, so certificates renew behind any deny list.
-- Refused requests (9, 10) are not counted as customer usage, as with gates
-  today. An attack must not use up a customer's quota.
+- Refused requests (403 and 405 of steps 4 to 9 and 15, 429, and 503 without
+  keys) count neither as customer usage nor in the edge's request telemetry,
+  as with gates today. An attack must not use up a customer's quota. What is
+  answered before the signature check (steps 12 to 14) does count.
 - The signature is checked before path rules, so a redirect rule reveals
   nothing. Steps 12 to 14 reveal only configuration.
 - Headers come last so that CORS, HSTS and custom headers are also on
@@ -314,7 +316,10 @@ has a guarded prefix that covers the path.
   refused by the path check before content is looked at.
 - Some origin servers read `/private;x/`, `/private./`, `/private::$DATA/` or
   `/x/..;/private/` as `/private/`. A service with guarded prefixes refuses
-  these, too. Services without them are not affected.
+  these, too, and dot segments in every spelling of 9.2. A name that is only
+  encoded twice (`/%2570rivate/`) is another name. Services without guarded
+  prefixes are not affected. Path rules match the path as text: they protect
+  nothing, and a rule never overrides an origin's `no-store` or `private`.
 - On Windows a file also opens by its short name (`PRIVAT~1`). The edge serves
   a file only under its own name, in any letter case, and checks share
   exclusions with the names on disk. This costs one lookup per path segment,
@@ -572,8 +577,17 @@ It decodes when all of this holds, for every proxy service:
   just served uncompressed.
 - Edges run on servers with 0.5 GiB of memory (t3a.nano). A benchmark in package A must show peak
   extra memory below 32 MiB; reduce the brotli window if not.
-- Brotli decoders share 64 MiB: a stream names its window, up to 16 MiB, and
-  a slow client keeps it.
+- Decoders share 64 MiB, of which one service may use at most 44, so there is
+  always room for the largest decoder of another one. Each is charged the most
+  it can hold before it is made (`decode_memory.go`): brotli its window, which
+  the stream names (1 KiB to 16 MiB), plus 3 MiB for tables that a stream of
+  1.3 KB can fill; gzip 192 KiB. That is, for one service and for the edge:
+  14 and 21 brotli decoders with the smallest window, 6 and 9 with 4 MiB, 2
+  and 3 with 16 MiB, or 234 and 341 for gzip. What is kept of a body until it
+  is known to decode counts too.
+- A client that takes no block (32 KiB) for 2 minutes, or in all more than 10
+  minutes plus a second per 4 KiB, loses its decoder: the connection is broken
+  off. Time spent waiting for the origin does not count.
 - Double compression cannot happen: encoded bodies are never queued.
 - BREACH needs a secret and attacker input in one compressed answer. The edge
   only compresses cached bodies, which are the same for everyone, and never
@@ -675,8 +689,8 @@ access control.
   could send HTTPS clients to HTTP, or one domain's clients to another.
 - `Location` is passed unchanged, only from upstream endpoints, as today.
 - Lookup order: normal entry first, then negative entry. A stored 200 removes
-  the negative entry of its key. Requests waiting on the same fetch use its
-  result.
+  the negative entry of its key, and a stored negative answer the expired 200,
+  redirects included. Requests waiting on the same fetch use its result.
 - Purge: entries keep path and purge mark and use `purged()`.
 - Cache sync and cache to share ignore them. Share metadata allows only status
   200 (`cacheshare.go:174`), and older members would refuse others.
@@ -717,6 +731,15 @@ path | prefix
   the signature. Objects with a slash in a name cannot be served signed.
   Creating a link (9.5) refuses such paths, too. A `%252F` is an ordinary
   name with a percent sign and is signed as decoded once.
+- **No dot segments, in no spelling.** `/media/show/..;/other` starts with the
+  signed folder `/media/show/`, but Java servers, Windows servers and proxies
+  that decode once more read it as `/media/other`. A signed service refuses
+  (403, reason `dot_segment`) every path with a segment that is `.`, `..` or
+  only dots once a `;parameter`, `:stream`, `?`, `#`, spaces or control
+  characters are cut off, also when it is encoded again (up to three times), in
+  overlong UTF-8, `%u002e`, full-width characters or with `\` as the slash
+  (`urlsign.HasDotSegment`). Such links cannot be made either. A name such as
+  `a..b`, `..a` or `v1..` is ordinary.
 - **Query** (path links) is the raw query split at `&`, without pieces whose
   name starts with `eri_`, in the given order, joined with `&`. No decoding or
   sorting. Changing or adding a parameter breaks a path link. For prefix links
@@ -884,6 +907,9 @@ uses the address of the QUIC connection.
 - Token bucket per service and client: IPv4 address or IPv6 /64. Capacity
   `requests`, refilled evenly over `window_seconds`. Each request costs one,
   including HEAD, ranges and 304.
+- When the limit changes, the share a client has used of the old one counts as
+  used of the new one: 10 of 60 become 17 of 100. Nobody waits because of the
+  other window, and a change gives no second burst.
 - 429 with `Retry-After` in whole seconds until one token is free, at least 1,
   and `no-store`; code `resource_exhausted` (`api/v1/errors.go:24`).
 - Memory: 64 shards, at most 65536 buckets per edge, about 10 MB. When a shard
@@ -965,6 +991,8 @@ are targets, because clients then see different answers per edge.
 `status`, `bytes`, `duration_ms`, `cache`, `encoding`, `protocol`, `tls`,
 `client_ip`, `country` (only when the edge has the database), `range`,
 `referer_host`, `user_agent` (at most 256 bytes), `rule`, `refused` (reason).
+Control characters from 0x7F on and invisible ones, such as those that turn the
+text direction, are written as `\u202e`.
 
 Never written: any query string, signatures, the full `Referer` (it may hold a
 signed URL), cookies, authorization, other request headers. `truncated`
@@ -1030,11 +1058,22 @@ a service would drop `access` without knowing it. So these need
 `?allow_unprotect=1`, else `failed_precondition` with the field name:
 
 - a `PUT` that removes `signed_urls` or `access`, or empties one of the lists
-  inside `access`;
+  inside `access`, or makes `allow_ips` cover all addresses;
 - deleting a protected service while another service covers its path (4.5), or
   moving it to another prefix or domain so that the other service answers the
   old path;
 - a rollback to a revision without the protection.
+
+An allow list that covers every public IPv4 or every public IPv6 address
+(`0.0.0.0/1` and `128.0.0.0/1`) protects nothing, so changing to one needs the
+flag like emptying the list. Address lists are compared as sets of addresses,
+not as text (`api/v1/access_compare.go`).
+
+A change that keeps the settings but lets more in needs no flag. The preview
+warns (reason `protection_weakened`) and names what is opened: addresses added
+to `allow_ips` or taken off `deny_ips`, countries, `unknown_country`, and
+country rules beside a list that was the only way in. The MCP confirmation
+repeats these warnings, also for a rollback.
 
 Drafts show it as a warning, since a person reviews them. The rollout start
 takes the same flag. Audit events name the protection removed.
@@ -1230,7 +1269,7 @@ Rules that avoid conflicts:
 | 3 | compile error drops the service | 503 for a protecting setting; otherwise the feature is off |
 | 3 | `wrapHeaders` outside `countingWriter` | inside it, from step 5 on, so refusals have the headers |
 | 3 | `entity` holds header, ETag, type, encoding | they are in the response already |
-| 3, 9.2 | | signed services refuse `%2F` (step 15a) |
+| 3, 9.2 | | signed services refuse `%2F` and segments that servers may read as `.` or `..` (step 15a) |
 | 4.2 | split by `requires` | by `requires` or a protecting setting |
 | 4.3 | `publish.Supports(sv, node)` | `EdgePolicy.Supports`; dirty only when a service needs the feature |
 | 4.4 | | settings without a built step are errors; `protection` and `warnings` fields |

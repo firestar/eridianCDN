@@ -2436,6 +2436,7 @@ routes. Session + CSRF, `customer.read` (operator, viewer) /
   to several customers. Hook: `publish.Options.Tenancy`
   (`CheckService`, `Suspension`).
 - Metering: `publish.Edge` counts requests that passed every delivery gate
+  and were not refused (access rules, rate limit, signature)
   and response body bytes per service (`Edge.Usage`, cumulative per process)
   → `heartbeat.usage` (`control.Agent.Usage`). `control.Service` passes only
   services in the node's snapshot to `Options.Usage` = `tenancy.Record`

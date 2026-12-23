@@ -353,6 +353,9 @@ preview names both.
 - **Taking protection away** by PUT, DELETE, publish or rollback is refused with reason
   `unprotect`. Repeat with `?allow_unprotect=1` if you mean it. The audit log gets
   `service.protection_removed`.
+  An `allow_ips` that covers all addresses counts as taken away. A change that only
+  lets more in (more addresses or countries, `unknown_country: allow`) is allowed; the
+  preview warns and names what it opens.
 - **Scripts:** a PUT replaces the whole service. Send `?strict=1`, which refuses unknown
   fields, and check that the answer contains the protection you sent. A controller before
   v47 ignores both.

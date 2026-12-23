@@ -42,7 +42,7 @@ server. Details: `edge-access`, `edge-content`.
 | `403` `path_protected` | a protected service with a longer path prefix owns this path, but does not answer here (another listener, or not on this server) | use the protected service's URL and listener |
 | `403` `address_denied`, `country_denied` | the access rules refuse this address or country | change `access`; behind a load balancer every visitor has its address, so do not use the rules there |
 | `403` `signature_missing`, `signature_invalid`, `link_expired`, `link_too_long`, `link_wrong_address` | signed service: no link, a changed link, too old, valid for longer than allowed, or used from another address | create a new link with `eridian_delivery_signed_link` |
-| `403` `encoded_slash` | a signed service refuses `%2F` in a path | rename the file |
+| `403` `encoded_slash`, `dot_segment` | a signed service refuses `%2F` in a path, and segments that some servers read as `.` or `..` (such as `..;`) | rename the file |
 | `429` | rate limit of this server reached | wait for `Retry-After`, or raise `rate_limit` |
 | `503` on one service only | the edge has no signing keys (restarted while the controller was down, or over 2000 different keys on this edge), is still loading the country database, or is too old for the protection | restore the control connection, share keys between services, wait, or upgrade the server |
 

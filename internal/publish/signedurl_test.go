@@ -187,6 +187,13 @@ func TestSignedProxyService(t *testing.T) {
 			t.Errorf("%s: %d %s", p, r.code, r.body)
 		}
 	}
+	// A folder link does not lead out of its folder at a lenient origin.
+	show := link(sid, "", "", signKey1, folder("/media/show/"))
+	for _, p := range []string{"..;/", "..;x=1/", "..%20/", "..%252F", "%252e%252e/", ".;/", "a/..;/../"} {
+		if r := rawPath(t, f.srv, host, below(show, "/media/show/"+p+"other/secret.txt")); r.code != 403 || !strings.Contains(r.body, `"dot_segment"`) {
+			t.Errorf("%s: %d %s", p, r.code, r.body)
+		}
+	}
 	if o.count() != before {
 		t.Error("a refused request reached the origin")
 	}

@@ -268,6 +268,41 @@ func TestNegativeReplacesExpiredObject(t *testing.T) {
 	}
 }
 
+// TestNegativeReplacesExpiredWithRedirect: an object that became a permanent
+// redirect is asked for once, not on every request. One whose redirect is
+// not kept stays for stale_if_error.
+func TestNegativeReplacesExpiredWithRedirect(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		kept   bool
+	}{{301, true}, {308, true}, {302, false}} {
+		o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "v1") })
+		sv := negativeService(upstream("o", o.URL))
+		sv.Cache.StaleIfErrorSeconds = 3600
+		f := newProxyFixture(t, "", sv)
+		f.expect(f.getAs("http", negHost, "/a"), 200, "v1", "MISS")
+		o.set(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Location", "/b")
+			w.WriteHeader(c.status)
+		})
+		f.advance(301 * time.Second)
+		before := o.count()
+		f.expect(f.getAs("http", negHost, "/a"), c.status, "", "BYPASS")
+		for range 3 {
+			r := f.getAs("http", negHost, "/a")
+			if r.code != c.status || r.h.Get("Location") != "/b" || (r.h.Get("X-Cache") == "HIT") != c.kept {
+				t.Errorf("%d: %d %v", c.status, r.code, r.h)
+			}
+		}
+		if n := o.count() - before; (n == 1) != c.kept {
+			t.Errorf("%d: %d origin requests", c.status, n)
+		}
+		o.set(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) })
+		if r := f.getAs("http", negHost, "/a"); !c.kept && (r.code != 200 || r.h.Get("X-Cache") != "STALE") {
+			t.Errorf("%d, then the origin fails: %d %v", c.status, r.code, r.h)
+		}
+	}
+}
 func TestNegativeBodies(t *testing.T) {
 	big := strings.Repeat("x", negMaxBody+1)
 	body := big

@@ -13,6 +13,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/httpapi"
+	"eridian/internal/urlsign"
 )
 
 // The request pipeline of an edge (docs/edge-features-contract.md section 3).
@@ -172,6 +173,7 @@ func (e *Edge) refuse(w http.ResponseWriter, st *reqState, reason, msg string) {
 const (
 	reasonPathProtected = "path_protected"
 	reasonEncodedSlash  = "encoded_slash"
+	reasonDotSegment    = "dot_segment"
 )
 
 // checkMethod answers methods edges do not serve.
@@ -185,16 +187,23 @@ func checkMethod(w http.ResponseWriter, r *http.Request, st *reqState) bool {
 	return true
 }
 
-// checkEncodedSlash refuses, on a service with signed URLs, a path with an
-// encoded slash. "/a%2Fb" and "/a/b" are two objects of an upstream origin
-// but one decoded path, which is what a link signs: one signature would
-// open both.
+// checkEncodedSlash refuses, on a service with signed URLs, a path that a
+// link does not cover for certain. "/a%2Fb" and "/a/b" are two objects of an
+// upstream origin but one decoded path, which is what a link signs: one
+// signature would open both. "/a/..;/b" is below the folder "/a/" here, but
+// some servers read it as "/b".
 func (e *Edge) checkEncodedSlash(w http.ResponseWriter, r *http.Request, st *reqState) bool {
-	if st.rt.svc.SignedURLs == nil || !encodedSlash(r.URL) {
+	switch {
+	case st.rt.svc.SignedURLs == nil:
 		return false
+	case encodedSlash(r.URL):
+		e.refuse(w, st, reasonEncodedSlash, "this service does not accept paths with an encoded slash")
+		return true
+	case urlsign.HasDotSegment(r.URL.Path):
+		e.refuse(w, st, reasonDotSegment, "this service does not accept paths with a segment that servers may read as . or ..")
+		return true
 	}
-	e.refuse(w, st, reasonEncodedSlash, "this service does not accept paths with an encoded slash")
-	return true
+	return false
 }
 
 // encodedSlash reports whether u's path has a slash as %2F.

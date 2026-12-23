@@ -333,8 +333,9 @@ func (p *Proxy) serveNegative(w http.ResponseWriter, r *http.Request, st *reqSta
 	}
 	st.relayed = true // the origin's answer, as in relay
 	h.Set("X-Content-Type-Options", "nosniff")
-	if st.edge.relayDecoded(w, r, st, &http.Response{StatusCode: e.status, Header: e.header.Clone(),
-		Body: io.NopCloser(bytes.NewReader(e.body)), ContentLength: int64(len(e.body))}) {
+	resp := &http.Response{StatusCode: e.status, Header: e.header.Clone(), Body: io.NopCloser(bytes.NewReader(e.body)), ContentLength: int64(len(e.body))}
+	defer func() { resp.Body.Close() }()
+	if st.edge.relayDecoded(w, r, st, resp) {
 		return true
 	}
 	h.Set("Content-Length", strconv.Itoa(len(e.body)))

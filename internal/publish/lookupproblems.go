@@ -55,8 +55,8 @@ func (s *Service) lookupProblems(r *store.ReadTx, next *apiv1.Service, nodes []a
 		field = next.EdgeFeatureField(p[0])
 	}
 	return []apiv1.ValidationProblem{problemf(apiv1.SeverityWarning, field, "lookup_unsupported",
-		"%s of this service's zones on an older version: such a lookup still shows whether a file exists (redirect or 404), and redirect rules for missing files do not work through it: %s; upgrade them first",
-		lookupCount(len(old)), names(old))}, nil
+		"%s of this service's zones %s an older version: such a lookup still shows whether a file exists (redirect or 404), and redirect rules for missing files do not work through it: %s; upgrade %s first",
+		lookupCount(len(old)), verb(len(old), "runs", "run"), names(old), itThem(len(old)))}, nil
 }
 
 func lookupCount(n int) string {

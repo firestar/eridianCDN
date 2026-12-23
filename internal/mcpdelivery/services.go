@@ -485,6 +485,9 @@ func rollbackOpens(ctx context.Context, c *mcpserver.Call, ro *apiv1.ServiceRoll
 	var opens []string
 	if ro.Previous != nil {
 		opens = publicTexts(lostProtection(&cur.EdgeFeatures, &ro.Previous.EdgeFeatures), &cur, &ro.Previous.EdgeFeatures)
+		for _, w := range apiv1.WeakerAccess(cur.Access, ro.Previous.Access) {
+			imp.Warnings = append(imp.Warnings, "this change weakens the protection: "+w.Text)
+		}
 		if ro.Previous.Access.Countries() && !cur.Access.Countries() {
 			imp.Warnings = append(imp.Warnings, "the previous version has country rules: servers without the country database answer 503 until it is loaded")
 		}
@@ -735,6 +738,11 @@ func (m *module) publish(ctx context.Context, c *mcpserver.Call, in PublishIn) (
 		imp.Summary = append(imp.Summary, "adds protection: "+strings.Join(p.Added, ", ")+"; it is complete only when the rollout is complete")
 	}
 	imp.Warnings = append(imp.Warnings, rp.Warnings...)
+	for _, p := range pv.Problems {
+		if p.Details["reason"] == apiv1.ReasonProtectionWeakened {
+			imp.Warnings = append(imp.Warnings, p.Message)
+		}
+	}
 	if len(d.unknown) > 0 {
 		imp.Warnings = append(imp.Warnings, unknownNote(d.unknown))
 	}

@@ -200,7 +200,7 @@ func TestAccessLogLines(t *testing.T) {
 	l := got[0]
 	if l.ServiceID != id(apiv1.PrefixService, 1) || l.Host != host || l.Method != "GET" || l.Path != "/docs/guide.txt" || l.Status != 206 || l.Bytes != 2 ||
 		l.Protocol != "HTTP/1.1" || l.TLS != "" || l.ClientIP != "127.0.0.0" || l.Country != "DE" || l.Range != "bytes=1-2" || l.RefererHost != "ref.example.test" ||
-		l.UserAgent != "test/1 \"q\" <b>\uFFFD" || l.Refused != "" || l.Cache != "" || l.Time.IsZero() || l.DurationMS <= 0 {
+		l.UserAgent != `test/1 "q" <b>\u0085` || l.Refused != "" || l.Cache != "" || l.Time.IsZero() || l.DurationMS <= 0 {
 		t.Errorf("line: %+v", l)
 	}
 	if l = got[1]; l.Status != 405 || l.Refused != "method" || l.Method != "POST" || l.Bytes == 0 {
@@ -311,6 +311,17 @@ func TestAccessLogValues(t *testing.T) {
 	}
 	if got := logPath("/" + strings.Repeat("é", 2000)); len(got) > maxLogPath || !strings.HasSuffix(got, "é") {
 		t.Errorf("long path: %d bytes", len(got))
+	}
+	// What is no UTF-8 is cut too, not left out.
+	if got := clip(strings.Repeat("\x80", 300), 256); len(got) != 256 {
+		t.Errorf("%d of 256 continuation bytes are kept", len(got))
+	}
+	// Characters that hide or turn around text are shown as what they are.
+	for in, want := range map[string]string{"/ü 日本 😀\\u": "/ü 日本 😀\\u", "/a\u202egnp.exe": `/a\u202egnp.exe`, "\u202a\u2066\u2069": `\u202a\u2066\u2069`,
+		"a\u200b\u200fb": `a\u200b\u200fb`, "\u009b31m\u007f": `\u009b31m\u007f`, "\ufeff\u00ad\u3164": `\ufeff\u00ad\u3164`, "\U000e0041": `\U000e0041`} {
+		if got := printable(in); got != want {
+			t.Errorf("%+q: %q, want %q", in, got, want)
+		}
 	}
 	// Bytes that are no UTF-8 still make a line of JSON.
 	var b bytes.Buffer

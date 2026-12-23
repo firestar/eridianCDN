@@ -168,6 +168,8 @@ func TestEdgeCheckUnchecked(t *testing.T) {
 	}
 	req.URL = "https://www.example.test/s/a%2Fb"
 	expectStop(t, f.check(sv, req), apiv1.EdgeStepEncodedSlash, reasonEncodedSlash, 403)
+	req.URL = "https://www.example.test/s/show/..;/other"
+	expectStop(t, f.check(sv, req), apiv1.EdgeStepEncodedSlash, reasonDotSegment, 403)
 }
 
 // TestEdgeCheckCountry: with the controller's own database the check gives the
