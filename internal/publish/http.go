@@ -78,6 +78,7 @@ func pageLimit(n int) int {
 //	PUT    /api/v1/services/{id}           If-Match + eridian.service_request/v1 -> eridian.service/v1
 //	DELETE /api/v1/services/{id}           If-Match -> 204 (unpublish)
 //	GET    /api/v1/services/{id}/targets   eridian.service_resolution/v1
+//	POST   /api/v1/services/{id}/edge-check   eridian.edge_check_request/v1 -> eridian.edge_check/v1 (writes nothing)
 //
 // Writes report request fields this build does not know (unknown_fields and
 // the header Eridian-Unknown-Fields) and refuse them with ?strict=1. A PUT or
@@ -256,6 +257,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		httpapi.WriteJSON(w, http.StatusOK, res)
 		return nil
 	}))
+	s.edgeCheckRoutes(mux, a) // edgecheck.go
 }
 
 // listOwned pages through services owned by the scope's customers after

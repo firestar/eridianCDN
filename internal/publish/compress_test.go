@@ -1109,8 +1109,8 @@ func TestVaryIsMerged(t *testing.T) {
 		if in != "" {
 			h.Set("Vary", in)
 		}
-		addVary(h)
-		addVary(h)
+		addVary(h, "Accept-Encoding")
+		addVary(h, "Accept-Encoding")
 		if got := strings.Join(h["Vary"], "|"); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
@@ -1135,5 +1135,109 @@ func TestVariantKeepsSendfile(t *testing.T) {
 	f.edge.Handler(apiv1.ListenerHTTP).ServeHTTP(w, r)
 	if w.Header().Get("Content-Encoding") != "br" || !w.sentFile() {
 		t.Errorf("%v, ReadFrom got %T", w.Header(), w.from)
+	}
+}
+
+// TestCompressionWithHeadersAndCORS: custom headers, security headers, CORS
+// and rule headers on variants, decoded bodies, 304s and kept 404s.
+func TestCompressionWithHeadersAndCORS(t *testing.T) {
+	body := page(1, 20000)
+	encoded := encode(t, "gzip", body)
+	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", "text/css")
+		h.Set("ETag", `"v1"`)
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("X-Robots-Tag", "noindex")
+		h.Set("Vary", "Origin")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/missing"):
+			h.Set("Content-Encoding", "gzip")
+			w.WriteHeader(404)
+			io.WriteString(w, encoded)
+		case strings.HasPrefix(r.URL.Path, "/gz"):
+			h.Set("Content-Encoding", "gzip")
+			io.WriteString(w, encoded)
+		default:
+			io.WriteString(w, body)
+		}
+	})
+	const site = "https://app.example.com"
+	sv := proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL))
+	sv.Cache.Negative = &apiv1.NegativeCache{NotFoundTTLSeconds: 30}
+	sv.EdgeFeatures = apiv1.EdgeFeatures{
+		Compression: &apiv1.Compression{Mode: apiv1.CompressionGzipBr},
+		Headers: &apiv1.HeaderRules{OriginSecurity: apiv1.OriginSecurityPass,
+			HeaderEdits: apiv1.HeaderEdits{Set: []apiv1.HeaderValue{{Name: "X-Own", Value: "service"}}, Remove: []string{"X-Robots-Tag"}}},
+		CORS: &apiv1.CORS{Origins: []string{site}, ExposeHeaders: []string{"Content-Encoding"}},
+		Rules: []apiv1.PathRule{{Name: "css", Match: apiv1.PathMatch{Kind: apiv1.PathMatchSuffix, Path: ".css"},
+			Headers: &apiv1.HeaderEdits{Set: []apiv1.HeaderValue{{Name: "X-Own", Value: "rule"}, {Name: "Cache-Control", Value: "public, max-age=99"}}}}},
+	}
+	f := newCompressFixture(t, "", sv)
+	check := func(what string, r resp, code int, coding, tag, own, content string) {
+		t.Helper()
+		vary := strings.Join(r.h.Values("Vary"), ", ")
+		cc := ""
+		if own == "rule" {
+			cc = "public, max-age=99"
+		}
+		if r.code != code || r.coding() != coding || r.h.Get("ETag") != tag || r.h.Get("X-Own") != own || r.h.Get("Cache-Control") != cc ||
+			r.h.Get("X-Frame-Options") != "DENY" || r.h.Get("X-Robots-Tag") != "" || r.h.Get("Access-Control-Allow-Origin") != site ||
+			r.h.Get("Access-Control-Expose-Headers") != "Content-Encoding" || strings.Count(vary, "Origin") != 1 || strings.Count(vary, "Accept-Encoding") != 1 {
+			t.Errorf("%s: %d %v", what, r.code, r.h)
+		}
+		if content != "" && decode(t, r.coding(), r.body) != content {
+			t.Errorf("%s: another body", what)
+		}
+	}
+	for path, own := range map[string]string{"/a.css": "rule", "/a": "service"} {
+		get := func(method, accept string, hdr ...string) resp {
+			return f.get(method, path, accept, append(hdr, "Origin", site)...)
+		}
+		check("plain", get("GET", "br"), 200, "", `"v1"`, own, body)
+		f.proxy.variants.idle(t)
+		check("variant", get("GET", "br"), 200, "br", `"v1-br"`, own, body)
+		check("variant, HEAD", get("HEAD", "br"), 200, "br", `"v1-br"`, own, "")
+		check("variant, 304", get("GET", "br", "If-None-Match", `"v1-br"`), 304, "", `"v1-br"`, own, "")
+		check("range", get("GET", "br", "Range", "bytes=0-9"), 206, "", `"v1"`, own, body[:10])
+		if r := f.get("GET", path, "br", "Origin", "https://other.example.com"); r.coding() != "br" || r.h.Get("Access-Control-Allow-Origin") != "" || !strings.Contains(strings.Join(r.h.Values("Vary"), ","), "Origin") {
+			t.Errorf("a site that is not listed: %v", r.h)
+		}
+	}
+	for path, own := range map[string]string{"/gz.css": "rule", "/gz": "service"} {
+		get := func(method, accept string, hdr ...string) resp {
+			return f.get(method, path, accept, append(hdr, "Origin", site)...)
+		}
+		check("encoded", get("GET", "gzip"), 200, "gzip", `"v1"`, own, body)
+		check("decoded", get("GET", "identity"), 200, "", `"v1-identity"`, own, body)
+		check("decoded, HEAD", get("HEAD", "identity"), 200, "", `"v1-identity"`, own, "")
+		check("decoded, 304", get("GET", "identity", "If-None-Match", `"v1-identity"`), 304, "", `"v1-identity"`, own, "")
+	}
+	// A 404 is no complete 200: unchanged, from the origin and from memory.
+	for path, own := range map[string]string{"/missing.css": "rule", "/missing": "service"} {
+		for _, state := range []string{"BYPASS", "HIT", "HIT"} {
+			r := f.get("GET", path, "identity", "Origin", site)
+			check("404 "+state, r, 404, "gzip", `"v1"`, own, body)
+			if r.h.Get("X-Cache") != state || r.body != encoded {
+				t.Errorf("%s: X-Cache %q, want %q; same bytes %v", path, r.h.Get("X-Cache"), state, r.body == encoded)
+			}
+		}
+		h := f.get("HEAD", path, "", "Origin", site)
+		check("404 HEAD", h, 404, "gzip", `"v1"`, own, "")
+		if h.h.Get("Content-Length") != strconv.Itoa(len(encoded)) {
+			t.Errorf("404 HEAD: length %q", h.h.Get("Content-Length"))
+		}
+	}
+	// The edge's own error has CORS headers, but is not the origin's content.
+	decodeInUse.Add(decodeMemory)
+	defer decodeInUse.Add(-decodeMemory)
+	o.set(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Encoding", "br")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, encode(t, "br", body))
+	})
+	r := f.get("GET", "/busy.css", "identity", "Origin", site)
+	if r.code != 503 || r.h.Get("X-Own") != "" || r.h.Get("Cache-Control") != "no-store" || r.h.Get("Access-Control-Allow-Origin") != site {
+		t.Errorf("busy: %d %v", r.code, r.h)
 	}
 }

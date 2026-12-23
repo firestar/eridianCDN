@@ -187,17 +187,6 @@ func compressible(contentType string) bool {
 	return false
 }
 
-func addVary(h http.Header) {
-	for _, v := range h["Vary"] {
-		for _, name := range strings.Split(v, ",") {
-			if name = strings.TrimSpace(name); name == "*" || strings.EqualFold(name, "Accept-Encoding") {
-				return
-			}
-		}
-	}
-	h.Add("Vary", "Accept-Encoding")
-}
-
 // codedTag is the entity tag of a body in another coding: suffix goes
 // before the closing quote. Without a usable tag it is made from id, or
 // empty when that is empty, too.
@@ -229,7 +218,7 @@ func (e *Edge) writeVariant(w http.ResponseWriter, r *http.Request, st *reqState
 			return false
 		}
 		if compressible(h.Get("Content-Type")) {
-			addVary(h)
+			addVary(h, "Accept-Encoding")
 		} else if coding == "" {
 			return false
 		}
@@ -238,7 +227,7 @@ func (e *Edge) writeVariant(w http.ResponseWriter, r *http.Request, st *reqState
 		if !decodable(coding) {
 			return false
 		}
-		addVary(h)
+		addVary(h, "Accept-Encoding")
 		return wantsDecoded(r, plan, coding) && e.writeDecoded(w, r, st, ent, coding)
 	}
 	if e.Proxy == nil || r.Header.Get("Range") != "" || ent.size < variantMinSize || ent.size > variantMaxSize {
@@ -384,13 +373,13 @@ func (p *preconditions) ReadFrom(r io.Reader) (int64, error) {
 func (e *Edge) relayDecoded(w http.ResponseWriter, r *http.Request, st *reqState, resp *http.Response) bool {
 	h, plan := w.Header(), st.rt.rules.compression
 	if plan != nil && (resp.StatusCode == http.StatusNotModified || compressible(h.Get("Content-Type"))) {
-		addVary(h)
+		addVary(h, "Accept-Encoding")
 	}
 	coding := contentCoding(h)
 	if !decodable(coding) || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent) {
 		return false
 	}
-	addVary(h)
+	addVary(h, "Accept-Encoding")
 	if resp.StatusCode != http.StatusOK || resp.ContentLength == 0 || resp.ContentLength > decodeLimit(st) || !wantsDecoded(r, plan, coding) {
 		return false
 	}
@@ -458,17 +447,13 @@ func (p *replayReader) stop() { p.done, p.got = true, nil }
 func (p *replayReader) replay(body io.ReadCloser) io.ReadCloser {
 	var rest io.Reader = body
 	if p.err != nil {
-		rest = failingReader{p.err}
+		rest = failedReader{p.err}
 	}
 	return struct {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(p.got), rest), body}
 }
-
-type failingReader struct{ err error }
-
-func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
 
 var (
 	errDecodedTooLarge = errors.New("the decoded body is too large")
@@ -494,6 +479,7 @@ func (e *Edge) decodeBusy(w http.ResponseWriter, st *reqState, err error) bool {
 		return false
 	}
 	dropEntity(w.Header())
+	st.relayed = false // the edge's own error
 	unavailable(w, "too many bodies are being decoded on this edge")
 	return true
 }

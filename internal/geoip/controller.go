@@ -65,12 +65,13 @@ type Alerts interface {
 }
 
 // Controller downloads and refreshes the IP geolocation database of
-// global zones (service "controller.geoip", contract v44). It works only
-// while geoip.enabled is on and at least one global zone exists. A new
+// global zones and country rules (service "controller.geoip", contracts v44
+// and v47). It works only while geoip.enabled is on and something needs the
+// database: a global zone, or a service or draft with country rules. A new
 // file is gunzipped, hashed, opened and checked before it replaces the
 // current one, so a failed or bad download keeps the last good copy. The
 // record (resource geoip/current) names the file; control.Service
-// delivers its digest to the lookups of global zones, which fetch it from
+// delivers its digest to the nodes that need it, which fetch it from
 // the node listener (control.Service nodeGeoIPRoutes, Options.GeoIPFile =
 // File).
 type Controller struct {
@@ -86,6 +87,8 @@ type Controller struct {
 	// whether it was evaluated since start (guarded by mu).
 	alerted    string
 	alertKnown bool
+
+	countries countries // see controller_country.go
 }
 
 // NewController returns the service over src.
@@ -190,7 +193,7 @@ func (c *Controller) File(sum string) string {
 	return p
 }
 
-// Kick asks Run to check now (a new global zone, a settings change, a
+// Kick asks Run to check now (a new global zone or draft, a settings change, a
 // refresh request).
 func (c *Controller) Kick() {
 	select {
@@ -228,13 +231,38 @@ func (c *Controller) RequestRefresh() {
 	c.Kick()
 }
 
-// state reads the record and whether a global zone exists.
-func (c *Controller) state(ctx context.Context) (apiv1.GeoIPRecord, bool, error) {
+// uses says what needs the database.
+type uses struct{ zones, countries bool }
+
+func (u uses) any() bool { return u.zones || u.countries }
+
+// find reports whether some resource of kind matches.
+func find(r *store.ReadTx, kind apiv1.ResourceKind, match func(data []byte) bool) (bool, error) {
+	after := ""
+	for {
+		page, err := r.List(kind, after, 1000)
+		if err != nil {
+			return false, err
+		}
+		for _, res := range page {
+			if match(res.Data) {
+				return true, nil
+			}
+		}
+		if len(page) < 1000 {
+			return false, nil
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+// state reads the record and what needs the database.
+func (c *Controller) state(ctx context.Context) (apiv1.GeoIPRecord, uses, error) {
 	var rec apiv1.GeoIPRecord
-	needed := false
+	var needed uses
 	st, err := c.store()
 	if err != nil {
-		return rec, false, err
+		return rec, needed, err
 	}
 	err = st.View(ctx, func(r *store.ReadTx) error {
 		res, err := r.Get(apiv1.ResourceGeoIP, apiv1.GeoIPRecordID)
@@ -244,24 +272,29 @@ func (c *Controller) state(ctx context.Context) (apiv1.GeoIPRecord, bool, error)
 		case apiv1.CodeOf(err) != apiv1.CodeNotFound:
 			return err
 		}
-		after := ""
-		for {
-			page, err := r.List(apiv1.ResourceZone, after, 1000)
-			if err != nil {
-				return err
-			}
-			for _, res := range page {
-				var z apiv1.ZoneRoute
-				if json.Unmarshal(res.Data, &z) == nil && z.Global() {
-					needed = true
-					return nil
-				}
-			}
-			if len(page) < 1000 {
-				return nil
-			}
-			after = page[len(page)-1].ID
+		if needed.zones, err = find(r, apiv1.ResourceZone, func(b []byte) bool {
+			var z apiv1.ZoneRoute
+			return json.Unmarshal(b, &z) == nil && z.Global()
+		}); err != nil {
+			return err
 		}
+		type rules struct {
+			Access *apiv1.AccessRules `json:"access"`
+		}
+		if needed.countries, err = find(r, apiv1.ResourceService, func(b []byte) bool {
+			var sv rules
+			return json.Unmarshal(b, &sv) == nil && sv.Access.Countries()
+		}); err != nil || needed.countries {
+			return err
+		}
+		// Drafts, too: servers load the database before the publication.
+		needed.countries, err = find(r, apiv1.ResourceServiceDraft, func(b []byte) bool {
+			var d struct {
+				Spec rules `json:"spec"`
+			}
+			return json.Unmarshal(b, &d) == nil && d.Spec.Access.Countries()
+		})
+		return err
 	})
 	return rec, needed, err
 }
@@ -289,20 +322,20 @@ func (c *Controller) step(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
-	if c.enabled() && needed && (force || c.due(rec)) {
+	if c.enabled() && needed.any() && (force || c.due(rec)) {
 		err = c.Refresh(ctx)
 		if r2, n2, serr := c.state(ctx); serr == nil {
 			rec, needed = r2, n2
 		}
 	}
-	c.alert(ctx, c.status(rec, needed))
+	c.alert(ctx, c.status(rec, needed), needed)
 	return err
 }
 
 // alert raises geoip_missing or geoip_stale while the database is needed
 // and missing or older than 60 days, and resolves them otherwise. Only
 // changes reach the ops inbox.
-func (c *Controller) alert(ctx context.Context, s apiv1.GeoIPStatus) {
+func (c *Controller) alert(ctx context.Context, s apiv1.GeoIPStatus, needed uses) {
 	if c.opts.Alerts == nil {
 		return
 	}
@@ -310,7 +343,13 @@ func (c *Controller) alert(ctx context.Context, s apiv1.GeoIPStatus) {
 	msg := ""
 	switch s.State {
 	case apiv1.GeoIPMissing:
-		want, msg = apiv1.AlertGeoIPMissing, "Global zones have no IP geolocation database: lookups route every client from their own site."
+		want = apiv1.AlertGeoIPMissing
+		if needed.zones {
+			msg = "Global zones have no IP geolocation database: lookups route every client from their own site."
+		}
+		if needed.countries {
+			msg = strings.TrimSpace(msg + " Services with country rules have no IP geolocation database: servers that hold no older copy refuse their requests (503).")
+		}
 		if s.Error != "" {
 			msg += " Last download error: " + s.Error
 		}
@@ -557,8 +596,8 @@ func (c *Controller) Status(ctx context.Context) (apiv1.GeoIPStatus, error) {
 	return c.status(rec, needed), nil
 }
 
-func (c *Controller) status(rec apiv1.GeoIPRecord, needed bool) apiv1.GeoIPStatus {
-	s := apiv1.GeoIPStatus{Schema: apiv1.SchemaGeoIPStatus, Enabled: c.enabled(), Needed: needed, GeoIPRecord: rec,
+func (c *Controller) status(rec apiv1.GeoIPRecord, needed uses) apiv1.GeoIPStatus {
+	s := apiv1.GeoIPStatus{Schema: apiv1.SchemaGeoIPStatus, Enabled: c.enabled(), Needed: needed.any(), GeoIPRecord: rec,
 		Attribution: apiv1.GeoIPAttribution}
 	age := time.Duration(0)
 	switch {
@@ -573,7 +612,7 @@ func (c *Controller) status(rec apiv1.GeoIPRecord, needed bool) apiv1.GeoIPStatu
 	switch {
 	case !s.Enabled:
 		s.State = apiv1.GeoIPDisabled
-	case !needed:
+	case !needed.any():
 		s.State = apiv1.GeoIPNotNeeded
 	case rec.SHA256 == "" || c.File(rec.SHA256) == "":
 		s.State = apiv1.GeoIPMissing
@@ -582,7 +621,7 @@ func (c *Controller) status(rec apiv1.GeoIPRecord, needed bool) apiv1.GeoIPStatu
 	default:
 		s.State = apiv1.GeoIPOK
 	}
-	if s.Enabled && needed {
+	if s.Enabled && needed.any() {
 		next := c.now()
 		if rec.CheckedAt != nil {
 			wait := c.refreshEvery()
@@ -651,7 +690,7 @@ func (c *Controller) StartRefresh(ctx context.Context) (apiv1.GeoIPStatus, error
 	case !s.Enabled:
 		return s, apiv1.NewError(apiv1.CodeFailedPrecondition, "IP geolocation is off (setting geoip.enabled)")
 	case !s.Needed:
-		return s, apiv1.NewError(apiv1.CodeFailedPrecondition, "no global zone exists, so the controller keeps no geolocation database")
+		return s, apiv1.NewError(apiv1.CodeFailedPrecondition, "no global zone and no service or draft with country rules exists, so the controller keeps no geolocation database")
 	}
 	c.RequestRefresh()
 	return s, nil

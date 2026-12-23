@@ -471,8 +471,8 @@ func (f EdgeFeatures) normalized() EdgeFeatures {
 		s.MaxLifetimeSeconds = DefaultSignedLifetime
 	}
 	if a := n.Access; a != nil {
-		a.DenyIPs, a.AllowIPs = emptyToNil(a.DenyIPs), emptyToNil(a.AllowIPs)
-		a.AllowCountries, a.DenyCountries = emptyToNil(a.AllowCountries), emptyToNil(a.DenyCountries)
+		// An empty allow list stays, for Validate to refuse it.
+		a.DenyIPs, a.DenyCountries = emptyToNil(a.DenyIPs), emptyToNil(a.DenyCountries)
 		for _, l := range [][]string{a.DenyIPs, a.AllowIPs} {
 			for i := range l {
 				if p, err := ParseAccessIP(l[i]); err == nil {
@@ -486,7 +486,7 @@ func (f EdgeFeatures) normalized() EdgeFeatures {
 			}
 		}
 		switch {
-		case !a.IPs() && !a.Countries() && a.UnknownCountry == "":
+		case !a.IPs() && !a.Countries() && a.UnknownCountry == "" && a.emptyAllow() == nil:
 			n.Access = nil
 		case a.UnknownCountry == "" && len(a.AllowCountries) > 0:
 			a.UnknownCountry = UnknownCountryDeny
@@ -803,10 +803,27 @@ func (s *SignedURLs) Validate() error {
 	return nil
 }
 
+// emptyAllow refuses an allow list that is given but empty. It can only
+// mean "nobody", and stored as absent it would let everybody in.
+func (a *AccessRules) emptyAllow() error {
+	const msg = "an empty allow list is not stored, so it would not protect anything; list who may use the service, or leave the field out"
+	switch {
+	case a == nil:
+	case a.AllowIPs != nil && len(a.AllowIPs) == 0:
+		return featureErr("access.allow_ips", msg)
+	case a.AllowCountries != nil && len(a.AllowCountries) == 0:
+		return featureErr("access.allow_countries", msg)
+	}
+	return nil
+}
+
 // Validate checks AccessRules (nil: valid).
 func (a *AccessRules) Validate() error {
 	if a == nil {
 		return nil
+	}
+	if err := a.emptyAllow(); err != nil {
+		return err
 	}
 	for _, l := range []struct {
 		field string
