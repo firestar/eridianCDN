@@ -22,11 +22,14 @@ test seam.
 | `eridian_delivery_draft_save` | service.edit | `GET /services/{id}` or `/drafts/{id}`, `POST /drafts` or `PUT /drafts/{id}` (If-Match), `/preview` | no (drafts serve nothing) |
 | `eridian_delivery_draft_delete` | service.edit | `DELETE /drafts/{id}` (If-Match) | no (applies at once; the published service is not affected) |
 | `eridian_delivery_rollout_preview` | service.read | `POST /drafts/{id}/rollout/preview` (eridian.rollout_request/v1 → eridian.rollout_plan/v1, nothing stored) | — |
-| `eridian_delivery_publish` | service.edit | `/drafts/{id}`, `/preview`, `POST /drafts/{id}/rollout/preview` (stage cuts in the impact), `POST /drafts/{id}/rollout` (If-Match draft rev) | yes |
-| `eridian_delivery_rollout_action` | service.edit | `GET/POST /services/{id}/rollout/{advance,pause,resume,rollback}` (If-Match) | all but pause |
-| `eridian_delivery_unpublish` | service.edit | `/services/{id}`, `/targets`, zones, `DELETE /services/{id}` (If-Match) | yes |
+| `eridian_delivery_publish` | service.edit | `/drafts/{id}`, `/preview`, `POST /drafts/{id}/rollout/preview` (stage cuts in the impact), `POST /drafts/{id}/rollout` (If-Match draft rev; `allow_unprotect`) | yes |
+| `eridian_delivery_rollout_action` | service.edit | `GET/POST /services/{id}/rollout/{advance,pause,resume,rollback}` (If-Match; rollback: `allow_unprotect`) | all but pause |
+| `eridian_delivery_unpublish` | service.edit | `/services/{id}`, `/targets`, zones, `DELETE /services/{id}` (If-Match; `allow_unprotect`) | yes |
 | `eridian_delivery_purge` | service.edit | `POST /services/{id}/purges?dry_run=1` (preview), `POST /services/{id}/purges` | yes |
 | `eridian_delivery_drift_reconcile` | service.edit | `GET /services/{id}/drift` (preview), `POST /services/{id}/drift/reconcile` (card W4: redelivers to drifted nodes; the code binds revision + drifted set) | yes (not disruptive) |
+| `eridian_delivery_edge_check` | service.read | `POST /services/{id}/edge-check` (eridian.edge_check_request/v1 → eridian.edge_check/v1; asks no edge) | — |
+| `eridian_delivery_access_log` | service_log.read (never a default grant) | `GET /services/{id}/access-log` (files per server), `GET /services/{id}/access-log/content?node_id=&tail=` (at most 200 lines; audited) | — |
+| `eridian_delivery_signed_link` | service.edit | `POST /services/{id}/signed-links` (eridian.signed_link_request/v1; audited without the URL) | no |
 | `eridian_zones`, `eridian_zone` | cluster.read | `GET /api/v1/zones[/{id}]` | — |
 | `eridian_zone_save` | cluster.edit | `POST /zones` (create) / `PUT /zones/{id}` (If-Match); `dns` (provider_id, ttl, adopt, families) / `clear_dns` for managed DNS records (v41); `scope` `global` with optional `site_ids` / `clear_site_ids` for global zones (v44: no `site_id`, lookups in any site, nearest site per client) | update only |
 | `eridian_zone_delete` | cluster.edit | `DELETE /zones/{id}` (If-Match) | yes |
@@ -59,6 +62,15 @@ Draft origins (card W4): `origin_kind` share|proxy switches the origin explicitl
 Cache sync (v42): `cache.sync` {`mode` off|push (schema enum), `max_object_bytes` (0: 64 MiB, at most the policy's), `min_ttl_seconds` (0: 60)} is partial like the rest of `cache`; with push, edges that fill an object from the origin push it to the service's other agent-role edges (one per other site first). The draft preview (`problems`, severity warning, field `cache.sync`) names delivering edges without the agent role and warns when fewer than two can sync. Reads (`eridian_delivery_service`, drafts) show `cache.sync` in the spec; edges report `cache_sync_out`, `cache_sync_in`, `cache_sync_dropped`, `peer_hits` in telemetry. No `/api/v1` route was added (peer routes are `/peer/v1/cache/...`).
 
 Cache to share (v43): `cache.share` {`share_id`, `max_object_bytes` (0: 64 MiB, at most the policy's), `max_total_bytes` (0: 4 GiB per edge)} is partial like the rest of `cache`; `clear` takes `cache.share` to turn it off and keep the other cache settings. Edges that are members of the share write fresh origin fills there (`<folder>/<request path>`, metadata in `.eridian-cache/`) and serve misses from their local copy (`X-Cache-Fill: share`). Saving with a share that does not exist is an error problem (field `cache.share.share_id`); the preview warns (field `cache.share`) about delivering edges that are not members, have no agent role, or receive only. Edges report `cache_share_written`, `cache_share_hits`, `cache_share_dropped`, `cache_share_evicted`. No `/api/v1` route was added.
+
+Edge features (v47, `edge_features.go`): `compression`, `headers` (with `hsts`), `cors`, `signed_urls`, `access`, `rate_limit`, `rules`, `access_log` and `cache.negative`, with the field names of the API.
+
+- **Partial.** Only the fields given change; lists replace the whole list. `clear` takes each setting and the parts `headers.hsts`, `access.deny_ips`, `access.allow_ips`, `access.allow_countries`, `access.deny_countries`. A setting both given and cleared is refused, as is an empty allow list. `unknown_country` goes with the last country list.
+- **Nothing is dropped.** The tool works out the change on the typed document and carries it over to the JSON the controller sent, so fields of a newer controller survive, also inside a changed setting or a rule or endpoint of the same name. `notes` lists such fields.
+- **Strict.** Draft writes send `?strict=1`. A controller before v47 ignores that and the settings; the tool compares the answer and fails with `setting_not_stored`.
+- **Losing protection.** `eridian_delivery_draft_save` and `_draft_preview` return `becomes_public`. `eridian_delivery_publish`, `_rollout_action` (rollback) and `_unpublish` fail with `failed_precondition`, field `allow_unprotect`, `details.reason: unprotect` and a message that says what becomes public. With `allow_unprotect: true` they return the preview (`impact.becomes_public`) and a confirmation code; only then is `?allow_unprotect=1` sent. If the controller finds something that the preview did not show, for example a service the caller may not see, the change is refused.
+- **Untrusted lines.** Access log lines come with a notice. Text that looks like an API credential is replaced by `[removed]`; otherwise one request by a visitor would make the server withhold the whole result.
+- Signing keys never pass through MCP: `eridian_credential_change` refuses the kind `edge.url_signing`.
 
 Enums are schema enums: listeners (`http`, `https`), routing strategy (also
 the items of route preview `strategies`), route-test method and simulation
@@ -153,6 +165,11 @@ origin credential by `auth_ref` (the spec's `credential_ref`; card W4), never
 the secret. Outputs pass through the core's credential screening.
 
 ## Tests
+
+`internal/mcpdelivery/edge_features_test.go` covers the edge features: partial edits
+and `clear`, unknown settings of a newer controller, an older controller that drops a
+setting, `allow_unprotect` for publish, rollback and unpublish, edge check, access
+logs (permission, untrusted lines, bounds) and signed links against a fake route.
 
 `internal/mcpdelivery/delivery_test.go` drives the SDK client against a real
 controller handler (auth, team, publish + rollout + purge, tenancy, routing,

@@ -93,9 +93,10 @@ default) lets the credential read the contents of share files: `GET
 files needs only `cluster.read`. Every read is audited.
 
 `service_log.read` (owners and operators hold it, a customer's operator for that
-customer's services; viewers do not; never a default) is for the access logs
-of edges, which hold visitors' addresses. The logs themselves are not built
-yet (`docs/edge-features-contract.md` section 12), so it opens nothing today.
+customer's services; viewers do not; never a default) lets the credential read the
+access logs of services: `GET /api/v1/services/{id}/access-log`, `.../content` and
+MCP `eridian_delivery_access_log`. The logs hold personal data of visitors. Every
+read of log lines is audited (`service.access_log_read`).
 
 ## Managing credentials (console, browser session only)
 

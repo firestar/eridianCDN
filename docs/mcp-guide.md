@@ -15,7 +15,7 @@ Source: `internal/mcpguide/tools.go` (module `mcpguide.Tools`),
 | --- | --- | --- |
 | (always) | core (`mcpserver.Core`) | `eridian_identity`, `eridian_status`, `eridian_discover` |
 | 1 | `mcpfleet.Tools` | servers, health, node actions, configuration retry, audit log, shares (create, delete, assign, rename, restore/resolve, file list/read/upload/delete), replication, file versions, catch-up, telemetry, alerts, notifications, test email, automation, jobs, every settings document with history and rollback, link policies, certificates and readiness, ACME DNS providers, remote enrollments, stored credentials, sites, groups, invitations, team (read only), server rename, listen addresses, reachability, site exposure ([mcp-fleet.md](mcp-fleet.md)) |
-| 2 | `mcpdelivery.Tools` | services (incl. proxy origins, drift reconcile, purge history), drafts, publish, rollouts, zones, zone files, zone DNS, IP geolocation, route test/preview, customers, cloud (connect accounts, provision), origin credentials ([mcp-delivery.md](mcp-delivery.md)) |
+| 2 | `mcpdelivery.Tools` | services (incl. proxy origins, edge features, drift reconcile, purge history), drafts, publish, rollouts, edge check, access logs, signed links, zones, zone files, zone DNS, IP geolocation, route test/preview, customers, cloud (connect accounts, provision), origin credentials ([mcp-delivery.md](mcp-delivery.md)) |
 | 3 | `mcpguide.Tools` | `eridian_help`, `eridian_config_check`, `eridian://guide/…` resources |
 
 `eridian mcp stdio` (`internal/cli/mcp.go`) and the controller's `/mcp`
