@@ -6,7 +6,9 @@
 package publish
 
 import (
+	"bytes"
 	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -98,4 +100,48 @@ func TestVariantMemory(t *testing.T) {
 			t.Errorf("window 2^%d: the heap grows by %d bytes", win, n)
 		}
 	}
+}
+
+// TestDecoderMemory: decoders at work hold no more than they are charged,
+// with streams made to need as much as they can.
+func TestDecoderMemory(t *testing.T) {
+	live := func() int64 {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int64(m.HeapAlloc)
+	}
+	e, r := &Edge{}, httptest.NewRequest("GET", "/", nil)
+	check := func(name, coding string, body []byte, want int) {
+		start := func(id int) *decoding {
+			d, err := e.startDecoding(r, decodeState(strconv.Itoa(id)), bytes.NewReader(body), int64(len(body)), coding, true)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return d
+		}
+		start(0).close() // the library's own tables
+		open := make([]*decoding, 0, want)
+		base := live()
+		for i := range want {
+			open = append(open, start(i))
+		}
+		held, charged := live()-base, decodeInUse.Load()
+		for _, d := range open {
+			d.close()
+		}
+		t.Logf("%s: %d bytes held per decoder, %d charged", name, held/int64(want), charged/int64(want))
+		if held > charged || held < charged/2 {
+			t.Errorf("%s: %d decoders hold %d bytes and are charged %d", name, want, held, charged)
+		}
+	}
+	for _, win := range hostileWindows {
+		n := 8
+		if win.name == "16 MiB" {
+			n = 3
+		}
+		check("brotli, "+win.name, "br", hostileBrotli(win.first, win.bits), n)
+	}
+	check("gzip", "gzip", hostileGzip(t), 100)
 }

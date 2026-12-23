@@ -1091,9 +1091,9 @@ func TestDecodeLimits(t *testing.T) {
 			t.Errorf("window %d: %d %v", win, got, err)
 		}
 	}
-	decodeInUse.Add(decodeMemory)
+	free := fillDecodeMemory()
 	r, unchanged := fetch(t, f.srv, "on.example.test", "GET", "/br", "deflate"), f.get("GET", "/br", "deflate")
-	decodeInUse.Add(-decodeMemory)
+	free()
 	if r.code != 503 || r.h.Get("Retry-After") == "" || r.coding() != "" || r.h.Get("ETag") != "" {
 		t.Errorf("without decode memory, compression on: %d %v", r.code, r.h)
 	}
@@ -1272,8 +1272,7 @@ func TestCompressionWithHeadersAndCORS(t *testing.T) {
 		}
 	}
 	// The edge's own error has CORS headers, but is not the origin's content.
-	decodeInUse.Add(decodeMemory)
-	defer decodeInUse.Add(-decodeMemory)
+	defer fillDecodeMemory()()
 	o.set(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Encoding", "br")
 		w.Header().Set("Cache-Control", "no-store")

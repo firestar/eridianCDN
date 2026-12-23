@@ -718,7 +718,7 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, st *reqState
 // client's response is aborted (connection closed or stream reset) so it
 // never looks complete.
 func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, st *reqState, resp *http.Response, ep apiv1.OriginEndpoint) {
-	defer resp.Body.Close()
+	defer func() { resp.Body.Close() }() // relayDecoded may replace it
 	if ep.Kind == apiv1.EndpointObject {
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:

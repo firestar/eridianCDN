@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -410,9 +409,9 @@ func (p *preconditions) ReadFrom(r io.Reader) (int64, error) {
 }
 
 // relayDecoded is step 18 for an uncached origin answer. The headers to
-// send are in w, the status is not written. True: it answered; the caller
-// closes the body it got. False: the caller sends resp.Body, which gives
-// what the origin sent.
+// send are in w, the status is not written. True: it answered. False: the
+// caller sends resp.Body, which gives what the origin sent. Either way the
+// caller closes resp.Body, which may be another one than before.
 func (e *Edge) relayDecoded(w http.ResponseWriter, r *http.Request, st *reqState, resp *http.Response) bool {
 	h, plan := w.Header(), st.rt.rules.compression
 	if plan != nil && (resp.StatusCode == http.StatusNotModified || compressible(h.Get("Content-Type"))) {
@@ -428,13 +427,19 @@ func (e *Edge) relayDecoded(w http.ResponseWriter, r *http.Request, st *reqState
 	var d *decoding
 	if r.Method != http.MethodHead {
 		// Its start is kept until it is known to decode.
-		in := &replayReader{r: resp.Body}
+		in := &replayReader{r: resp.Body, mem: decodeShare{service: st.rt.svc.ServiceID}}
+		replayed := false
+		defer func() {
+			if !replayed {
+				in.stop()
+			}
+		}()
 		var err error
 		if d, err = e.startDecoding(r, st, in, resp.ContentLength, coding, false); err != nil {
 			if e.decodeBusy(w, st, err) {
 				return true
 			}
-			resp.Body = in.replay(resp.Body)
+			resp.Body, replayed = in.replay(resp.Body), true
 			return false
 		}
 		in.stop()
@@ -460,22 +465,30 @@ func (e *Edge) relayDecoded(w http.ResponseWriter, r *http.Request, st *reqState
 const replayMax = 1 << 20
 
 // replayReader keeps what is read from r, so that it can be sent as it was.
+// What it keeps is counted in mem.
 type replayReader struct {
 	r    io.Reader
 	got  []byte
 	err  error // of r, other than io.EOF
 	done bool  // nothing is kept any more
+	mem  decodeShare
 }
 
 func (p *replayReader) Read(b []byte) (int, error) {
 	if p.done {
 		return p.r.Read(b)
 	}
-	room := replayMax - len(p.got)
-	if room == 0 {
-		return 0, errors.New("no decoded data in the first MiB")
+	if len(p.got) == cap(p.got) {
+		size := min(max(2*len(p.got), 4<<10), replayMax)
+		if size == len(p.got) {
+			return 0, errors.New("no decoded data in the first MiB")
+		}
+		if !p.mem.grow(int64(size - len(p.got))) {
+			return 0, errDecodeBusy
+		}
+		p.got = append(make([]byte, 0, size), p.got...)
 	}
-	n, err := p.r.Read(b[:min(len(b), room)])
+	n, err := p.r.Read(b[:min(len(b), cap(p.got)-len(p.got))])
 	p.got = append(p.got, b[:n]...)
 	if err != nil && err != io.EOF {
 		p.err = err
@@ -483,18 +496,46 @@ func (p *replayReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func (p *replayReader) stop() { p.done, p.got = true, nil }
+func (p *replayReader) stop() {
+	p.done, p.got = true, nil
+	p.mem.release()
+}
 
-// replay is the body from its start, a read error included.
+// replay is the body from its start, a read error included. It must be
+// closed.
 func (p *replayReader) replay(body io.ReadCloser) io.ReadCloser {
 	var rest io.Reader = body
 	if p.err != nil {
 		rest = failedReader{p.err}
 	}
-	return struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(p.got), rest), body}
+	return &replayedBody{in: p, rest: rest, body: body}
+}
+
+// replayedBody gives what in kept, then rest.
+type replayedBody struct {
+	in   *replayReader
+	at   int
+	rest io.Reader
+	body io.Closer
+}
+
+func (p *replayedBody) Read(b []byte) (int, error) {
+	if p.at < len(p.in.got) {
+		n := copy(b, p.in.got[p.at:])
+		p.at += n
+		return n, nil
+	}
+	if !p.in.done {
+		p.at = 0
+		p.in.stop()
+	}
+	return p.rest.Read(b)
+}
+
+func (p *replayedBody) Close() error {
+	p.at = 0
+	p.in.stop()
+	return p.body.Close()
 }
 
 var (
@@ -528,27 +569,23 @@ func (e *Edge) decodeBusy(w http.ResponseWriter, st *reqState, err error) bool {
 
 // decoding is a body whose first block was decoded.
 type decoding struct {
-	dec     io.Reader
-	buf     []byte
-	n       int   // decoded bytes in buf
-	err     error // after them: nil or io.EOF
-	limit   int64
-	release func()
-	fail    func(error)
+	dec   io.Reader
+	buf   []byte
+	n     int   // decoded bytes in buf
+	err   error // after them: nil or io.EOF
+	limit int64
+	mem   decodeShare
+	fail  func(error)
 }
 
-func (d *decoding) close() {
-	if d.release != nil {
-		d.release()
-	}
-}
+func (d *decoding) close() { d.mem.release() }
 
 // startDecoding decodes the first block of src (size bytes, -1 if unknown);
 // nothing has been sent when it fails. whole reads a full block, which a
 // slow origin's stream must not wait for.
 func (e *Edge) startDecoding(r *http.Request, st *reqState, src io.Reader, size int64, coding string, whole bool) (*decoding, error) {
 	in := &readErrors{Reader: src}
-	d := &decoding{limit: decodeLimit(st), fail: func(err error) {
+	d := &decoding{limit: decodeLimit(st), mem: decodeShare{service: st.rt.svc.ServiceID}, fail: func(err error) {
 		if in.err != nil {
 			err = in.err
 		}
@@ -559,12 +596,20 @@ func (e *Edge) startDecoding(r *http.Request, st *reqState, src io.Reader, size 
 	if size > d.limit {
 		return nil, errDecodedTooLarge
 	}
-	var err error
-	if d.dec, d.release, err = newDecoder(r, in, coding); err != nil {
+	var (
+		err error
+		ok  bool
+	)
+	defer func() {
+		if !ok { // also when a decoder panics
+			d.close()
+		}
+	}()
+	if d.dec, err = newDecoder(r, in, coding, &d.mem); err != nil {
 		d.fail(err)
 		return nil, err
 	}
-	d.buf = make([]byte, 32<<10)
+	d.buf = make([]byte, decodeBlock)
 	for idle := 0; d.err == nil && d.n < len(d.buf) && (whole || d.n == 0); {
 		var k int
 		k, d.err = d.dec.Read(d.buf[d.n:])
@@ -575,28 +620,50 @@ func (e *Edge) startDecoding(r *http.Request, st *reqState, src io.Reader, size 
 		}
 	}
 	if d.err != nil && d.err != io.EOF {
-		d.close()
 		d.fail(d.err)
 		return nil, d.err
 	}
+	ok = true
 	return d, nil
 }
 
+// A client that takes its data too slowly must not keep a decoder: it may
+// take decodeStall for one block, and decodeSlow in all plus a second for
+// every decodeRate bytes. Time spent waiting for the origin does not count.
+// (Variables for tests.)
+var (
+	decodeStall = 2 * time.Minute
+	decodeSlow  = 10 * time.Minute
+)
+
+const decodeRate = 4 << 10
+
 // send answers 200 with the decoded body. When a later block cannot be
-// decoded the connection is broken off, so that the body never looks
-// complete.
+// decoded, or the client is too slow, the connection is broken off, so that
+// the body never looks complete.
 func (d *decoding) send(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
 	}
+	rc := http.NewResponseController(w)
+	var writing time.Duration
 	n, err, total := d.n, d.err, int64(d.n)
 	for idle := 0; ; {
 		if total > d.limit {
 			err = errDecodedTooLarge
 		} else if n > 0 {
 			idle = 0
-			if _, werr := w.Write(d.buf[:n]); werr != nil {
+			start := time.Now()
+			may := min(decodeStall, decodeSlow+time.Duration(total/decodeRate)*time.Second-writing)
+			_ = rc.SetWriteDeadline(start.Add(may))
+			_, werr := w.Write(d.buf[:n])
+			_ = rc.SetWriteDeadline(time.Time{})
+			took := time.Since(start)
+			if writing += took; werr != nil {
+				if took >= may {
+					panic(http.ErrAbortHandler) // HTTP/3 would end the body properly
+				}
 				return // the client left
 			}
 		} else if idle++; err == nil && idle == 100 {
@@ -614,41 +681,41 @@ func (d *decoding) send(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// decodeMemory bounds the windows of all brotli decoders at work. A stream
-// names its window, up to 16 MiB, and a client that reads slowly keeps it.
-const decodeMemory = 64 << 20
-
 // decodeWait is how long a request waits for a share of decodeMemory.
 const decodeWait = 2 * time.Second
 
-var decodeInUse atomic.Int64
-
-// newDecoder reads the start of src. release, unless nil, must be called
-// once the decoder is done with.
-func newDecoder(r *http.Request, src io.Reader, coding string) (io.Reader, func(), error) {
+// newDecoder reads the start of src. mem holds the decoder's memory; the
+// caller releases it once the decoder is done with, also after an error.
+func newDecoder(r *http.Request, src io.Reader, coding string, mem *decodeShare) (io.Reader, error) {
 	if coding == codingGzip {
-		zr, err := gzip.NewReader(src) // window of 32 KiB
-		return zr, nil, noEOF(err)
+		if !waitGrow(r, mem, gzipDecoderMemory) {
+			return nil, errDecodeBusy
+		}
+		zr, err := gzip.NewReader(src)
+		return zr, noEOF(err)
 	}
 	var first [1]byte
 	if _, err := io.ReadFull(src, first[:]); err != nil {
-		return nil, nil, noEOF(err)
+		return nil, noEOF(err)
 	}
 	window, err := brotliWindowSize(first[0])
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	for end := time.Now().Add(decodeWait); ; {
-		if decodeInUse.Add(window) <= decodeMemory {
-			break
-		}
-		decodeInUse.Add(-window)
+	if !waitGrow(r, mem, window+brotliDecoderMemory) {
+		return nil, errDecodeBusy
+	}
+	return brotli.NewReader(io.MultiReader(bytes.NewReader(first[:]), src)), nil
+}
+
+// waitGrow waits up to decodeWait until mem can grow by n.
+func waitGrow(r *http.Request, mem *decodeShare, n int64) bool {
+	for end := time.Now().Add(decodeWait); !mem.grow(n); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) || r.Context().Err() != nil {
-			return nil, nil, errDecodeBusy
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
 	}
-	return brotli.NewReader(io.MultiReader(bytes.NewReader(first[:]), src)), func() { decodeInUse.Add(-window) }, nil
+	return true
 }
 
 func noEOF(err error) error {

@@ -568,8 +568,17 @@ It decodes when all of this holds, for every proxy service:
   just served uncompressed.
 - Edges run on servers with 0.5 GiB of memory (t3a.nano). A benchmark in package A must show peak
   extra memory below 32 MiB; reduce the brotli window if not.
-- Brotli decoders share 64 MiB: a stream names its window, up to 16 MiB, and
-  a slow client keeps it.
+- Decoders share 64 MiB, of which one service may use at most 44, so there is
+  always room for the largest decoder of another one. Each is charged the most
+  it can hold before it is made (`decode_memory.go`): brotli its window, which
+  the stream names (1 KiB to 16 MiB), plus 3 MiB for tables that a stream of
+  1.3 KB can fill; gzip 192 KiB. That is, for one service and for the edge:
+  14 and 21 brotli decoders with the smallest window, 6 and 9 with 4 MiB, 2
+  and 3 with 16 MiB, or 234 and 341 for gzip. What is kept of a body until it
+  is known to decode counts too.
+- A client that takes no block (32 KiB) for 2 minutes, or in all more than 10
+  minutes plus a second per 4 KiB, loses its decoder: the connection is broken
+  off. Time spent waiting for the origin does not count.
 - Double compression cannot happen: encoded bodies are never queued.
 - BREACH needs a secret and attacker input in one compressed answer. The edge
   only compresses cached bodies, which are the same for everyone, and never
