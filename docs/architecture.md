@@ -1496,16 +1496,26 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   services stored before 26b and registry edits followed by restart.
 - Requests forwarded: GET/HEAD only; `cache.key_headers`, X-Forwarded-For
   (client IP, not appended), -Host, -Proto (upstream only); Range/If-*
-  only on uncached passthrough. Never Authorization/Cookie. Responses:
+  only on uncached passthrough. Paths (`proxy_path.go`) are checked fully
+  decoded (no empty, `.` or `..` segments, backslash or control character,
+  however encoded) and re-encoded strictly, so equivalent encodings are one
+  path; only an encoded slash (`%2F`) is kept for upstream endpoints, as
+  its own path and cache entry. Object keys have plain slashes. Never Authorization/Cookie. Responses:
   header allowlist (no Set-Cookie, no x-amz-*); object 403/404 → 404,
   other object errors → 502.
 - Fallback/health (`health.go`): request order = healthy endpoints in
   configured order, then down ones as last resort. Connection error,
   timeout (`timeout_seconds`, connect → headers) or 5xx fails over and
-  counts a failure; `unhealthy_threshold` consecutive failures mark down,
+  counts a failure. Success counts when the body ended, not at the headers:
+  a body the origin breaks off is a failure, a client that leaves neither.
+  HEAD, 304, empty answers and probes do not reset body failures of an
+  endpoint that is up. A cache fill also fails over on a broken body and
+  when no byte arrives for `timeout_seconds` (at least 10 s); once an
+  uncached answer is being streamed, a broken body aborts the client's
+  response (connection closed or stream reset). `unhealthy_threshold` consecutive failures mark down,
   `healthy_threshold` successes mark up. With `health_check.path`,
   `Proxy.Run` (service `edge.origins`) probes each endpoint every
-  `interval_seconds` (2xx/3xx healthy); without it a down endpoint gets one
+  `interval_seconds` (2xx/3xx with a whole body healthy); without it a down endpoint gets one
   half-open request per interval. All failed → 502 (504 on timeout) with
   Retry-After, unless a stale entry may be served.
 - Cache (`cache.go`, `<data_dir>/edge/cache`, `edge.cache_max_bytes`
@@ -1522,6 +1532,12 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   (single flight per key, detached from the client, 10 min cap), then serve
   from disk with `http.ServeContent` (Range, If-Range, If-None-Match, HEAD).
   Unknown-length bodies over the limit are spilled and streamed uncached.
+  Objects that turn out too large or not cacheable (`proxy_large.go`): a
+  range request is sent to the origin as the client made it (206, 416 and
+  If-Range are the origin's answers), a matching If-None-Match or
+  If-Modified-Since answers 304. Too large objects are remembered for 10
+  minutes and skip the fill, until purged, seen within the limit or the
+  limit changes; not cacheable ones do so for range requests only.
   Expired: conditional GET (ETag/Last-Modified) → 304 refresh
   (`X-Cache: REVALIDATED`); within `stale_while_revalidate_seconds` serve
   STALE + one background refresh; on origin failure within
@@ -1534,7 +1550,11 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   service; last 64 retained, older fold into `floor`; `all` sets floor =
   seq−1. Entry with mark m (purge seq at fetch) is invalid if m < floor,
   m > seq (controller state went back) or a retained purge > m matches its
-  request path — no clock dependence. Lookups drop entries lazily; Run
+  request path — no clock dependence. `/dir/` and `/dir/<index_document>`
+  are one entry and either purges it (also synced and shared copies).
+  Purge paths may be decoded or percent-encoded; `%2F` and `/` count as
+  equal. A request that knows of a purge does not join a fill that began
+  before it: it starts a new one that later requests share. Lookups drop entries lazily; Run
   sweeps disk on purge-seq change and every 30 s (also entries of services
   no longer delivered). Partitioned edges stop serving at policy TTL.
   Deleting a service deletes its `service_cache`.
@@ -1688,8 +1708,8 @@ of the share serves its first miss from its local copy: `X-Cache: HIT`,
   adds `@q-<first 12 hex of its SHA-256>` before the extension (suffix
   when there is none, dotfiles included); key header values add
   `@h-<12 hex>` likewise. Paths with `.`/`..`/empty segments, `.eridian*`
-  names or not portable as share paths (`apiv1.ValidatePath`) are not
-  written. Symbolic links on the way are refused for reads and writes.
+  names, an encoded slash or not portable as share paths
+  (`apiv1.ValidatePath`) are not written. Symbolic links on the way are refused for reads and writes.
   Services sharing one share should use distinct path prefixes: equal
   request paths of two services map to one file
   (each key's metadata and the SHA-256 check keep answers correct; the

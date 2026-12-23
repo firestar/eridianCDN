@@ -8,8 +8,9 @@ import (
 )
 
 // Endpoint health (card 26). Every proxied request is a passive check:
-// connection errors, timeouts and 5xx answers count as failures, anything
-// else as success. unhealthy_threshold consecutive failures mark an
+// connection errors, timeouts, 5xx answers and bodies the origin breaks off
+// count as failures, an answer whose body arrived whole as success. Clients
+// that leave count as neither. unhealthy_threshold consecutive failures mark an
 // endpoint down; healthy_threshold consecutive successes bring it back.
 // With an active check path, Proxy.Run probes every endpoint each
 // interval; without one, a down endpoint is retried by one request per
@@ -25,9 +26,25 @@ type EndpointStatus struct {
 	CheckedAt time.Time `json:"checked_at,omitempty"`
 }
 
+// checkResult is what one request says about an endpoint.
+type checkResult int
+
+const (
+	checkFailed     checkResult = iota // no answer, timeout or 5xx
+	checkBodyFailed                    // answered, then broke off the body
+	checkOK                            // the whole body arrived
+	checkNoBody                        // a good answer without a body (HEAD, 304, empty)
+	checkProbeOK                       // a passed active probe
+)
+
 type endpointHealth struct {
-	down      bool
-	fails     int
+	down  bool
+	fails int
+	// bodyFails: a body broke off since the last whole one. Answers that
+	// carry no body and probes do not disprove that: they leave the
+	// failure count of an endpoint that is up alone. Probes still bring a
+	// down endpoint back.
+	bodyFails bool
 	oks       int
 	lastErr   string
 	checkedAt time.Time
@@ -91,19 +108,28 @@ func (b *healthBook) order(svc *apiv1.NodeService, now time.Time) []apiv1.Origin
 }
 
 // record notes one check result for endpoint e of svc.
-func (b *healthBook) record(svc *apiv1.NodeService, e apiv1.OriginEndpoint, ok bool, errMsg string, now time.Time) {
+func (b *healthBook) record(svc *apiv1.NodeService, e apiv1.OriginEndpoint, res checkResult, errMsg string, now time.Time) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	unhealthy, healthy, interval := thresholds(svc.HealthCheck)
 	h := b.get(endpointKey(svc.ServiceID, e))
 	h.checkedAt = now
-	if ok {
+	switch res {
+	case checkOK, checkNoBody, checkProbeOK:
+		if h.bodyFails && (res == checkNoBody || (res == checkProbeOK && !h.down)) {
+			return
+		}
 		h.fails, h.lastErr = 0, ""
 		h.oks++
 		if h.down && h.oks >= healthy {
 			h.down = false
 		}
+		if !h.down {
+			h.bodyFails = false
+		}
 		return
+	case checkBodyFailed:
+		h.bodyFails = true
 	}
 	h.oks = 0
 	h.fails++
