@@ -213,3 +213,25 @@ describe("desired configuration", () => {
     expect(pendingSplit([])).toEqual({ ready: 0, unreachable: 0, unknown: 0 });
   });
 });
+// Access log alerts (contract v47, api/v1/edge_log.go): a built-in source like zone_dns.
+import { builtinSource as sourceText, conditionLabel as kindText, serviceLogHref } from "./model";
+
+describe("access log alerts", () => {
+  it("have a plain title and source", () => {
+    expect(kindText("access_log_dropped")).toBe("Access log lines dropped");
+    expect(sourceText("access_log")).toBe("Access logs");
+    expect(sourceText("zone_dns")).toBe("Zone DNS records");
+    expect(sourceText("heartbeat")).toBe("Heartbeat");
+  });
+  it("link to a service's page with its access log open", () => {
+    expect(serviceLogHref("svc_1")).toBe("/delivery?service=svc_1&tool=log#services");
+  });
+});
+
+describe("geolocation database alerts", () => {
+  it("have a plain title and source", () => {
+    expect(kindText("geoip_missing")).toBe("Country and location database missing");
+    expect(kindText("geoip_stale")).toBe("Country and location database out of date");
+    expect(sourceText("geoip")).toBe("IP geolocation database");
+  });
+});

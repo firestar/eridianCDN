@@ -7,6 +7,8 @@ import { api } from "../api/client";
 import type { FleetNode, FleetPage, Page } from "../api/types";
 import type { CertificateChallenge } from "./acmeDns";
 import type { ZoneDns } from "./zoneDns";
+import type { EdgeFeature, EdgeFeatures, NegativeCache, ProtectionChange } from "./edge/types";
+import { onlyServerSentUnknown } from "./edge/model";
 
 export const DeliverySchemas = {
   service: "eridian.service/v1",
@@ -120,6 +122,8 @@ export interface CachePolicy {
   max_object_bytes: number;
   sync?: CacheSync;
   share?: CacheShare;
+  /** Keep the origin's "not found" answers and permanent redirects for a short time, in memory (v47). Absent: off. */
+  negative?: NegativeCache;
 }
 
 /** One edge's cache sync counters over the summary's window (all its services). */
@@ -151,7 +155,7 @@ export interface ServiceTLS {
   http3?: boolean;
 }
 
-export interface DeliveryService {
+export interface DeliveryService extends EdgeFeatures {
   schema: string;
   id: string;
   name: string;
@@ -169,7 +173,7 @@ export interface DeliveryService {
   revision: number;
 }
 
-export interface ServiceRequest {
+export interface ServiceRequest extends EdgeFeatures {
   name: string;
   description?: string;
   domains: string[];
@@ -199,7 +203,9 @@ export type TargetState =
   | "held"
   | "draining"
   | "maintenance"
-  | "folder_unavailable";
+  | "folder_unavailable"
+  /** The server runs a version without a protecting feature the service needs, so it does not get the service (v47). */
+  | "unsupported";
 
 export const targetStateText: Record<TargetState, string> = {
   serving: "Serving",
@@ -211,6 +217,7 @@ export const targetStateText: Record<TargetState, string> = {
   draining: "Draining",
   maintenance: "Maintenance",
   folder_unavailable: "Share folder unavailable",
+  unsupported: "Needs an upgrade",
 };
 
 /** Requests and response bytes per second over the last complete minutes (edge usage counters). */
@@ -226,7 +233,8 @@ export interface ServiceResolution {
   schema: string;
   service_id: string;
   revision: number;
-  targets: { node_id: string; name: string; state: TargetState; delivered: boolean; path?: string }[];
+  /** missing and message: the features an unsupported server lacks, and what to do about it (v47). */
+  targets: { node_id: string; name: string; state: TargetState; delivered: boolean; path?: string; missing?: EdgeFeature[]; message?: string }[];
   serving: number;
   suspended?: string;
   /** Absent when no edge reported usage for the service (unknown, not 0). */
@@ -508,6 +516,8 @@ export interface ServiceDraft {
   created_at: string;
   updated_at: string;
   revision: number;
+  /** JSON paths of the last write this controller does not know (v47); the preview warns about each. */
+  unknown_fields?: string[];
 }
 
 export interface ValidationProblem {
@@ -532,6 +542,8 @@ export interface ServicePreview {
   changes: string[];
   targets: { node_id: string; name: string; site_id?: string; before?: TargetState; after?: TargetState; change: PreviewChange }[];
   summary: { add: number; remove: number; update: number; unchanged: number; serving_after: number };
+  /** What the change adds to or takes from the service's protection (v47); absent: nothing. */
+  protection?: ProtectionChange;
 }
 
 export interface RolloutStage {
@@ -551,7 +563,7 @@ export interface RolloutStrategy {
 }
 
 export type RolloutState = "running" | "paused" | "completed" | "rolled_back" | "superseded";
-export type RolloutNodeStatus = "pending" | "applying" | "applied" | "failed" | "disconnected" | "skipped";
+export type RolloutNodeStatus = "pending" | "applying" | "applied" | "failed" | "disconnected" | "skipped" | "unsupported";
 export type RolloutAction = "advance" | "pause" | "resume" | "rollback";
 
 export interface ServiceRollout {
@@ -568,7 +580,8 @@ export interface ServiceRollout {
   stage: number;
   message?: string;
   nodes: { node_id: string; stage: number; status?: RolloutNodeStatus; expected_revision: number; applied_revision: number; error?: string }[];
-  progress: Record<RolloutNodeStatus, number>;
+  /** unsupported (v47): released servers that lack a protecting feature and do not get the service; absent while zero. */
+  progress: Record<Exclude<RolloutNodeStatus, "unsupported">, number> & { unsupported?: number };
   created_by: Actor;
   created_at: string;
   stage_started_at: string;
@@ -590,6 +603,8 @@ export interface RolloutPlan {
   blocked?: string;
   stages: { percent: number; nodes: number; cumulative: number }[];
   nodes: { node_id: string; name?: string; site_id?: string; stage: number; named?: boolean }[];
+  /** About the plan itself (v47), such as a protection released in stages. */
+  warnings?: string[];
 }
 export function rolloutActive(r: ServiceRollout | null | undefined): boolean {
   return !!r && (r.state === "running" || r.state === "paused");
@@ -733,6 +748,9 @@ async function all<T>(path: string, signal?: AbortSignal, query: Record<string, 
 
 const enc = encodeURIComponent;
 const sig = (signal?: AbortSignal) => (signal ? { signal } : {});
+/** Service and draft writes refuse fields the controller does not know (v47 section 13.1): a protection under a wrong name must not look saved. */
+const STRICT = { strict: 1 };
+const unprotect = (allow: boolean) => (allow ? { query: { allow_unprotect: 1 } } : {});
 
 export const delivery = {
   /**
@@ -761,13 +779,15 @@ export const delivery = {
   async createService(req: ServiceRequest): Promise<DeliveryService> {
     return (
       await api.request<DeliveryService>("POST", "/api/v1/services", {
+        query: STRICT,
         body: { schema: DeliverySchemas.serviceRequest, ...req },
         schema: DeliverySchemas.service,
       })
     ).data;
   },
-  async deleteService(id: string, revision: number): Promise<void> {
-    await api.request("DELETE", `/api/v1/services/${enc(id)}`, { ifMatch: revision });
+  /** allowUnprotect: the user confirmed that paths the service protected become public (v47 section 13.3). */
+  async deleteService(id: string, revision: number, allowUnprotect = false): Promise<void> {
+    await api.request("DELETE", `/api/v1/services/${enc(id)}`, { ifMatch: revision, ...unprotect(allowUnprotect) });
   },
   resolution: (id: string, signal?: AbortSignal) =>
     api.get<ServiceResolution>(`/api/v1/services/${enc(id)}/targets`, { schema: DeliverySchemas.serviceResolution, ...sig(signal) }),
@@ -782,6 +802,7 @@ export const delivery = {
   async createDraft(serviceId: string | undefined, spec?: ServiceRequest): Promise<ServiceDraft> {
     return (
       await api.request<ServiceDraft>("POST", "/api/v1/drafts", {
+        query: STRICT,
         body: {
           schema: DeliverySchemas.draftRequest,
           ...(serviceId ? { service_id: serviceId } : {}),
@@ -791,18 +812,30 @@ export const delivery = {
       })
     ).data;
   },
-  async updateDraft(d: ServiceDraft, spec: ServiceRequest): Promise<ServiceDraft> {
-    return (
-      await api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
+  /**
+   * Strict, with one exception (edge/model onlyServerSentUnknown): when the only fields refused are ones the
+   * controller itself returned in d.spec and the form passed through, the write is repeated without strict.
+   */
+  /** from: the spec as the controller first sent it to this editor (default d.spec); what it holds may pass without strict. */
+  async updateDraft(d: ServiceDraft, spec: ServiceRequest, from: unknown = d.spec): Promise<ServiceDraft> {
+    const put = (strict: boolean) =>
+      api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
+        ...(strict ? { query: STRICT } : {}),
         body: { schema: DeliverySchemas.draftRequest, spec: { schema: DeliverySchemas.serviceRequest, ...spec } },
         ifMatch: d.revision,
         schema: DeliverySchemas.draft,
-      })
-    ).data;
+      });
+    try {
+      return (await put(true)).data;
+    } catch (e) {
+      if (!onlyServerSentUnknown(e as { code?: string }, from, spec)) throw e;
+      return (await put(false)).data;
+    }
   },
   async rebaseDraft(d: ServiceDraft, currentRevision: number): Promise<ServiceDraft> {
     return (
       await api.request<ServiceDraft>("PUT", `/api/v1/drafts/${enc(d.id)}`, {
+        query: STRICT,
         body: { schema: DeliverySchemas.draftRequest, base_revision: currentRevision, spec: d.spec },
         ifMatch: d.revision,
         schema: DeliverySchemas.draft,
@@ -823,9 +856,11 @@ export const delivery = {
       })
     ).data;
   },
-  async startRollout(d: ServiceDraft, strategy: RolloutStrategy): Promise<ServiceRollout> {
+  /** allowUnprotect: the user confirmed the protection this draft removes. */
+  async startRollout(d: ServiceDraft, strategy: RolloutStrategy, allowUnprotect = false): Promise<ServiceRollout> {
     return (
       await api.request<ServiceRollout>("POST", `/api/v1/drafts/${enc(d.id)}/rollout`, {
+        ...unprotect(allowUnprotect),
         body: { schema: DeliverySchemas.rolloutRequest, strategy },
         ifMatch: d.revision,
         schema: DeliverySchemas.rollout,
@@ -837,9 +872,11 @@ export const delivery = {
     const r = await api.request<ServiceRollout>("GET", `/api/v1/services/${enc(serviceId)}/rollout`, { acceptStatus: [404], ...sig(signal) });
     return r.status === 404 ? null : r.data;
   },
-  async rolloutAction(r: ServiceRollout, action: RolloutAction): Promise<ServiceRollout> {
+  /** allowUnprotect: a rollback to a revision without the protection, confirmed by the user. */
+  async rolloutAction(r: ServiceRollout, action: RolloutAction, allowUnprotect = false): Promise<ServiceRollout> {
     return (
       await api.request<ServiceRollout>("POST", `/api/v1/services/${enc(r.service_id)}/rollout/${action}`, {
+        ...unprotect(allowUnprotect),
         ifMatch: r.revision,
         schema: DeliverySchemas.rollout,
       })

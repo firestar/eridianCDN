@@ -4,7 +4,9 @@
     python3 tools/flowtestnet/console.py [width ...]        (default 1280 375)
 
 A fixture on another port: set ROUTEFIXTURE_PORT to its -port (the console,
-first edge and origin follow from it).
+first edge and origin follow from it). A console served from another local
+address than the fixture's controller (the edge feature mock, web/mock):
+set CONSOLE_URL to it.
 At each width: publish a share and a proxy service from scratch, create a
 zone, run a URL test, purge with a dry run, roll out a draft, roll it back
 and drain a server. Every step saves a screenshot under .fixture/shots and
@@ -15,7 +17,7 @@ import json, os, re, sys, time, urllib.request, urllib.error
 from playwright.sync_api import sync_playwright
 
 PORT = int(os.environ.get("ROUTEFIXTURE_PORT", "7770"))  # routefixture -port: console, +3 first edge, +10 origin
-BASE, ORIGIN = f"http://127.0.0.1:{PORT}", f"http://127.0.0.1:{PORT + 10}"
+BASE, ORIGIN = os.environ.get("CONSOLE_URL", f"http://127.0.0.1:{PORT}").rstrip("/"), f"http://127.0.0.1:{PORT + 10}"
 EDGE1 = f"http://127.0.0.1:{PORT + 3}"
 OUT = ".fixture/shots"
 results, console = [], []
@@ -311,6 +313,298 @@ class Walk:
         check(f"{w}: release the server; the edge serves again", got[0] == 200, f"edge {got}")
         check(f"{w}: no layout overflow in {self.n} screens", not self.overflow, self.overflow[:8])
 
+    def protect(self):
+        """Edge features against the real endpoints (EDGE_WALK=real; fixture -proxy -geo): a signing
+        key shown once, the protected badge, Create link, Check a request, the country database,
+        the access log, and the confirmation for removing a protection. The edge is asked too."""
+        w, p = self.w, self.p
+        self.overflow, first = [], self.n
+        tag = f"{w}-{int(time.time()) % 100000}"
+        name, dom = f"priv-{tag}", f"priv-{tag}.route.test"
+        sec = lambda root, title: root.locator("details.eg-section > summary", has_text=re.compile("^" + title)).first.click()
+        flat = lambda t: re.sub(r"\s+", " ", t)
+
+        # Publish with signed links and a blocked address; the key is made in the dialog.
+        self.go("/delivery")
+        p.get_by_role("button", name="+ Create service").click()
+        self.fill("Service name", name)
+        self.fill("Domains", dom)
+        self.press("Continue")
+        self.proxy_origin()
+        d = self.top()
+        sec(d, "Access")
+        d.get_by_label("Serve only links signed with a key").check()
+        self.press("Create a key")
+        self.fill("Key name", f"key {tag}")
+        self.fill("Your password", "route-fixture-password")
+        self.press("Create key")
+        p.wait_for_timeout(1500)
+        shown = self.top().locator("code.eg-key")
+        key = shown.inner_text().strip() if shown.count() else ""
+        self.shot("key-once")
+        check(f"{w}: a signing key is stored and shown once", re.fullmatch(r"[A-Za-z0-9_-]{43}", key) is not None and "shown only now" in self.text(), flat(self.text())[:200].replace(key, "<key>"))
+        self.top().get_by_label("I saved the key").check()
+        self.press("Done")
+        d = self.top()
+        d.get_by_role("button", name="Block an address").click()
+        d.get_by_label("Blocked address 1", exact=True).fill("203.0.113.0/24")
+        self.shot("access-filled")
+        self.press("Continue")
+        self.pick("Target sites", "SFO", "LAX")
+        self.press("Review and publish")
+        self.shot("protected-review")
+        self.press("Publish")
+        p.wait_for_timeout(2500)
+        self.shot("protected-published")
+        t = p.locator("main").inner_text()
+        svc = re.search(r"svc_[0-9a-z]{26}", p.url)
+        check(f"{w}: a service with signed links is published and marked protected", bool(svc) and "Protected" in t and p.get_by_role("button", name="Create link").count() == 1,
+              f"{p.url} {flat(self.text())[-300:] if not svc else ''}")
+        svc = svc.group(0) if svc else ""
+        for _ in range(40):
+            got = edge(dom, "/hello.txt")
+            if got[0] == 403:
+                break
+            time.sleep(0.5)
+        check(f"{w}: the edge refuses a request without a signature", got[0] == 403, got)
+
+        # Create link: the edge serves it.
+        p.get_by_role("button", name="Create link").click()
+        self.fill("Path of the file", "/hello.txt")
+        self.press("Create link")
+        p.wait_for_timeout(1500)
+        out = self.top().locator("code.eg-key")
+        url = out.inner_text().strip() if out.count() else ""
+        self.shot("link")
+        got = (0, "")
+        for _ in range(20):
+            if dom not in url:
+                break
+            got = edge(dom, url.split(dom, 1)[1])
+            if got[0] == 200:
+                break
+            time.sleep(0.5)
+        check(f"{w}: Create link gives a link the edge serves", got[0] == 200, f"{re.sub(r'eri_sig=[^&]+', 'eri_sig=<sig>', url)} edge {got} {flat(self.text())[-200:] if not url else ''}")
+        p.keyboard.press("Escape")
+
+        # Check a request: the signed link from an allowed and from a blocked address.
+        p.get_by_role("button", name="Check a request").click()
+        self.fill("Address to check", url or f"http://{dom}/hello.txt")
+        self.fill("Visitor address", "198.51.100.7")
+        self.press("Check")
+        p.wait_for_timeout(1200)
+        ok = flat(self.top().locator(".eg-result").inner_text())
+        self.shot("check-allowed")
+        self.fill("Visitor address", "203.0.113.9")
+        self.press("Check")
+        p.wait_for_timeout(1200)
+        no = flat(self.top().locator(".eg-result").inner_text())
+        self.shot("check-blocked")
+        check(f"{w}: Check a request passes the signed link and stops a blocked address", "would answer 200" in ok and "would answer 403" in no and "Stopped here" in no, f"allowed: {ok[:260]} || blocked: {no[:260]}")
+        p.keyboard.press("Escape")
+
+        # The draft comes back with a field this controller does not know, as one written by a newer controller
+        # would (the list answer is changed on its way to the browser; the saves below are the real server's).
+        def newer(route):
+            r = route.fetch()
+            try:
+                body = r.json()
+                for x in body.get("items", []):
+                    x["spec"]["zz_from_newer"] = {"on": True}
+                route.fulfill(response=r, json=body)
+            except Exception:
+                route.fulfill(response=r)
+
+        puts = []
+        on_put = lambda r: puts.append((r.status, "strict=1" in r.url)) if r.request.method == "PUT" and "/api/v1/drafts/" in r.url else None
+        p.on("response", on_put)
+        p.route(re.compile(r"/api/v1/drafts\?"), newer)
+        p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
+        p.wait_for_timeout(1500)
+        p.unroute(re.compile(r"/api/v1/drafts\?"))
+        m = p.locator("main")
+        self.shot("editor-sections-closed")
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2500)
+        t = m.inner_text()
+        check(f"{w}: a field the controller itself sent does not block saving: refused with strict, then saved without", puts == [(400, True), (200, False)] and m.locator(".form-error").count() == 0,
+              f"PUT (status, strict): {puts}; preview: {re.findall(r'[^\n]*zz_from_newer[^\n]*', t)[:2]}")
+
+        # Each section open, for review; then a country rule and logs: the preview waits for the country database.
+        for title in ("Delivery", "Access", "Path rules", "Logs"):
+            s = m.locator("details.eg-section > summary", has_text=re.compile("^" + title)).first
+            s.click()
+            p.wait_for_timeout(250)
+            s.scroll_into_view_if_needed()
+            p.evaluate("window.scrollBy(0, -70)")
+            p.wait_for_timeout(150)
+            p.screenshot(path=f"{OUT}/{w}-editor-{title.lower().replace(' ', '-')}-open.png")
+        m.get_by_label("Visitors by country", exact=True).select_option("deny")
+        self.pick("Countries", "Japan")
+        m.get_by_label("Write an access log on each server").check()
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2500)
+        self.shot("draft-countries")
+        t = m.inner_text()
+        seen = re.findall(r"[^\n]*country database[^\n]*", t)
+        notes = [flat(x.inner_text()) for x in m.locator("details.eg-section .eg-notes li").all()]
+        check(f"{w}: the draft's preview problems show in their section", len(notes) > 0, notes[:6])
+        ready = False
+        for _ in range(40):
+            b = m.get_by_role("button", name="Start rollout")
+            if b.count() and b.is_enabled():
+                ready = True
+                break
+            p.wait_for_timeout(3000)
+            p.reload()
+            p.wait_for_timeout(1500)
+        plan = m.get_by_label("Plan", exact=True).input_value() if m.get_by_label("Plan", exact=True).count() else ""
+        t = m.inner_text()
+        self.shot("draft-ready")
+        check(f"{w}: the country database is named while it loads, then the draft can roll out all at once", ready and plan == "all" and "complete only when the rollout is complete" in t,
+              f"while loading: {seen[:2]}; plan {plan}; problems now: {re.findall(r'(?:error|warning) [^\n]*', t)[:6]}")
+        m.get_by_role("button", name="Start rollout").click()
+        p.wait_for_timeout(5000)
+        self.shot("rollout-protect")
+        q = url.split(dom, 1)[1] if dom in url else "/hello.txt"
+        for _ in range(30):
+            got = edge(dom, q)
+            if got[0] == 200:
+                break
+            time.sleep(1)
+        edge(dom, "/hello.txt")
+        edge(dom, q)
+
+        # Access log: read from the edge that was asked.
+        self.go(f"/delivery?service={svc}")
+        p.get_by_role("button", name="Access log").click()
+        p.wait_for_timeout(2500)
+        states = flat(self.top().locator(".eg-nodes").inner_text()) if self.top().locator(".eg-nodes").count() else flat(self.text())[:300]
+        t = ""
+        if self.top().get_by_label("Server", exact=True).count():
+            self.top().get_by_label("Server", exact=True).select_option(label="sfo-edge-01")
+            for _ in range(10):
+                self.top().get_by_role("button", name=re.compile("Show latest lines|Read again")).click()
+                p.wait_for_timeout(1500)
+                t = self.text()
+                if "/hello.txt" in t:
+                    break
+                p.wait_for_timeout(2000)
+        self.shot("access-log")
+        rows = [flat(r.inner_text()) for r in self.top().locator(".eg-log tbody tr").all()[-3:]]
+        check(f"{w}: Access log lists the servers and shows the edge's lines", "/hello.txt" in t and "eri_sig" not in t, f"servers: {states[:300]} || last lines: {rows}")
+        p.keyboard.press("Escape")
+
+        # Removing signed links asks first and names what becomes public.
+        p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
+        p.wait_for_timeout(1500)
+        m = p.locator("main")
+        # A redirect that leads back into its own rule: the server's preview error shows on the field.
+        sec(m, "Path rules")
+        m.get_by_role("button", name="Add a rule").click()
+        m.get_by_label("Path", exact=True).first.fill("/loop/")
+        to = m.get_by_label("Send visitors to", exact=True).first
+        to.fill("/loop/again/")
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2500)
+        self.shot("redirect-loop")
+        msg = flat(to.locator("xpath=ancestor::div[contains(@class,'field')][1]").inner_text())
+        check(f"{w}: a redirect loop is refused by the server and shown on 'Send visitors to'",
+              to.get_attribute("aria-invalid") == "true" and re.search("leads back|never end|loop", msg.replace("/loop/again/", ""), re.I) is not None and not m.get_by_role("button", name="Start rollout").is_enabled(),
+              f"aria-invalid {to.get_attribute('aria-invalid')}; {msg[:300]}")
+        m.get_by_role("button", name="Remove rule-1", exact=True).click()
+        sec(m, "Access")
+        m.get_by_label("Serve only links signed with a key").uncheck()
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2500)
+        t = m.inner_text()
+        self.shot("draft-unprotect")
+        said = "Removes protection: Signed links" in t
+        # A removal is not preselected as all at once: choose it, so the edge that is asked is in the first stage.
+        m.get_by_label("Plan", exact=True).select_option("all")
+        p.wait_for_timeout(1000)
+        m.get_by_role("button", name="Start rollout").click()
+        p.wait_for_timeout(800)
+        self.shot("unprotect-confirm")
+        dt = flat(self.text())
+        asked = "This becomes public" in dt and "Signed links are no longer needed" in dt
+        still = edge(dom, "/hello.txt")
+        check(f"{w}: removing signed links is announced and asked for; nothing changed yet", said and asked and still[0] == 403, f"preview note {said}; edge {still}; dialog: {dt[:300]}")
+        if asked:
+            self.top().get_by_label("I understand what becomes public").check()
+            self.top().get_by_role("button", name=re.compile("^Remove protection")).click()
+            p.wait_for_timeout(4000)
+            for _ in range(30):
+                got = edge(dom, "/hello.txt")
+                if got[0] == 200:
+                    break
+                time.sleep(1)
+            self.shot("unprotected")
+            check(f"{w}: after the confirmation the rollout removes the protection", got[0] == 200, f"{got} {flat(p.locator('main').inner_text())[-400:] if got[0] != 200 else ''}")
+        check(f"{w}: no layout overflow in {self.n - first} screens of the protected service", not self.overflow, self.overflow[:8])
+
+    def edge(self):
+        """Edge feature screens (contract v47) on the fixture's proxy service "media" (-proxy):
+        Check a request, and the four sections of the editor. Needs a controller that accepts
+        the settings: every feature built, or web/mock in front of it. EDGE_WALK=1 adds this
+        to the walk, EDGE_WALK=only runs nothing else."""
+        w, p = self.w, self.p
+        self.overflow, first = [], self.n
+        self.go("/delivery")
+        p.get_by_role("link", name=re.compile(r"^media\.route\.test")).first.click()
+        p.wait_for_timeout(1200)
+        p.get_by_role("button", name="Check a request").click()
+        self.press("Check")
+        p.wait_for_timeout(1000)
+        self.shot("edge-check")
+        t = self.text()
+        check(f"{w}: Check a request shows the answer and what it does not cover", "A server would answer" in t and "It does not cover rate limits" in t, re.sub(r"\s+", " ", t)[-300:])
+        p.keyboard.press("Escape")
+        p.wait_for_timeout(300)
+        p.get_by_role("button", name="Access log").click()
+        p.wait_for_timeout(1500)
+        before = self.text()
+        self.press("Show latest lines")
+        p.wait_for_timeout(1200)
+        self.shot("edge-access-log")
+        t = self.text()
+        # Every read is audited: lines appear only when asked for, and the list has a refresh button.
+        check(f"{w}: Access log shows each server's state and reads lines only on request", "Refresh the list" in t and "Latest " not in before.replace("Latest lines", "") and "newest last" in t,
+              re.sub(r"\s+", " ", t)[:300])
+        p.keyboard.press("Escape")
+        p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
+        p.wait_for_timeout(1500)
+        m = p.locator("main")
+        closed = m.locator("details.eg-section:not([open])").count()
+        lines = [s.inner_text().replace("\n", " ") for s in m.locator("details.eg-section > summary").all()]
+        check(f"{w}: the four sections are closed and say what is on", closed == 4 and len(lines) == 4, lines)
+        # Open each with the keyboard.
+        for s in m.locator("details.eg-section > summary").all():
+            s.focus()
+            p.keyboard.press("Enter")
+        check(f"{w}: Enter on a section's summary opens it", m.locator("details.eg-section[open]").count() == 4, m.locator("details.eg-section[open]").count())
+        m.get_by_label("Compression", exact=True).select_option("gzip_br")
+        m.get_by_label("Scripts of other websites may read this service", exact=True).select_option("any")
+        m.get_by_label("Limit how many requests one visitor may make").check()
+        if not m.get_by_label("Blocked address 1", exact=True).count():
+            m.get_by_role("button", name="Block an address").click()
+        m.get_by_label("Blocked address 1", exact=True).fill("203.0.113.0/24")
+        if not m.get_by_label("Send visitors to", exact=True).count():
+            m.get_by_role("button", name="Add a rule").click()
+        m.get_by_label("Send visitors to", exact=True).first.fill("/new/")
+        m.get_by_label("Write an access log on each server").check()
+        self.shot("edge-sections")
+        t = m.inner_text()
+        fixed = ("it is not DDoS protection", "It is not access control", "all visitors share its address")
+        check(f"{w}: rate limit, CORS and client address carry the required wording", all(x in t for x in fixed), [x for x in fixed if x not in t])
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2000)
+        self.shot("edge-draft-saved")
+        t = m.inner_text()
+        plan = m.get_by_label("Plan", exact=True).input_value() if m.get_by_label("Plan", exact=True).count() else ""
+        check(f"{w}: a draft that adds protection says when it is complete and plans all at once", "complete only when the rollout is complete" in t and plan == "all", f"plan {plan}")
+        check(f"{w}: no layout overflow in {self.n - first} edge screens", not self.overflow, self.overflow[:8])
+
     def publish_retry(self, name, domain):
         """Fix the refused domain in the open dialog, as an operator would."""
         d = self.top()
@@ -345,12 +639,20 @@ def main():
             page.wait_for_timeout(1500)
             k = Walk(page, w)
             try:
-                k.run()
+                mode = os.environ.get("EDGE_WALK", "")
+                if mode == "real":
+                    k.protect()
+                else:
+                    if mode != "only":
+                        k.run()
+                    if mode:
+                        k.edge()
             except Exception as e:
                 page.screenshot(path=f"{OUT}/{w}-stopped.png", full_page=True)
                 check(f"{w}: walk completed", False, f"after screen {k.n}: {str(e)[:400]}")
             # A refused publish answers 409 on purpose; Chrome logs it.
-            real = [e for e in errs if not re.search(r"status of (401|409)", e)]
+            # The strict refusal of the real walk (400) is on purpose too.
+            real = [e for e in errs if not re.search(r"status of (400|401|409)" if os.environ.get("EDGE_WALK") == "real" else r"status of (401|409)", e)]
             check(f"{w}: no browser console errors", not real, f"{real[:3]}; refused requests: {sorted(set(bad))}")
         b.close()
     with open(".fixture/console.json", "w") as f:

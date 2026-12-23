@@ -22,6 +22,11 @@ import { Purges } from "./Origins";
 import { Facts, formatRate, formatRps } from "./parts";
 import { RolloutCard } from "./Rollouts";
 import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, useRevealError, type SectionProps } from "./ServiceForm";
+import { EdgeSections } from "./edge/EdgeSections";
+import { accessSummary, deliverySummary, logsSummary, rulesSummary, sectionOfField, unprotectFields } from "./edge/model";
+import { EdgeCard, ProtectedBadge } from "./edge/ServiceTools";
+import { edgeFeatureText } from "./edge/types";
+import { UnprotectDialog } from "./edge/UnprotectDialog";
 import {
   DELIVERY,
   edgeTargets,
@@ -124,6 +129,7 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
               {s.name} · r{s.revision} · {s.origin.kind === "proxy" ? "Proxy" : "Share"}
               {s.domains.length > 1 ? ` · +${s.domains.length - 1} domain${s.domains.length === 2 ? "" : "s"}` : ""}
             </small>
+            <ProtectedBadge s={s} />
             {/* Narrow screens drop the Status column (the pinned actions would cover it): the status sits here instead. */}
             <span className="dl-svc-status">
               <StatusBadge tone={st.tone}>{st.text}</StatusBadge>
@@ -304,12 +310,10 @@ type StepId = (typeof steps)[number]["id"];
 /** What a step still needs before moving on (the server validates the rest). */
 function stepMissing(step: StepId, f: ServiceFormState): string[] {
   const all = missing(f);
-  const of: Record<StepId, string[]> = {
-    route: ["a name", "a domain", "a listener"],
-    origin: ["a share", "an endpoint name and URL"],
-    placement: ["a target"],
-  };
-  return all.filter((m) => of[step].includes(m));
+  const route = ["a name", "a domain", "a listener"];
+  const placement = ["a target"];
+  // Everything else (origin, cache, and the delivery and access settings) is on the middle step.
+  return all.filter((m) => (step === "route" ? route.includes(m) : step === "placement" ? placement.includes(m) : !route.includes(m) && !placement.includes(m)));
 }
 
 /** The step that owns a server field error. */
@@ -317,7 +321,7 @@ function stepOfField(field: string | undefined): StepId | null {
   if (!field) return null;
   const f = field.replace(/^spec\./, "");
   if (f.startsWith("targets")) return "placement";
-  if (f.startsWith("origin") || f.startsWith("cache") || f === "index_document") return "origin";
+  if (f.startsWith("origin") || f.startsWith("cache") || f === "index_document" || sectionOfField(f)) return "origin";
   return "route";
 }
 
@@ -439,6 +443,10 @@ function PublishDialog({
           },
         ]
       : []),
+    { label: "Delivery", after: deliverySummary(f.edge, f.originKind === "proxy", https) },
+    { label: "Access", after: accessSummary(f.edge) },
+    ...(f.edge.rules.length ? [{ label: "Path rules", after: rulesSummary(f.edge) }] : []),
+    ...(f.edge.logOn ? [{ label: "Logs", after: logsSummary(f.edge) }] : []),
     { label: "Placement", after: targets.join(", ") || "none" },
   ];
 
@@ -488,7 +496,19 @@ function PublishDialog({
               <ServiceTlsFields {...sp} />
             </>
           ) : null}
-          {step === "origin" ? <ServiceOriginFields {...sp} /> : null}
+          {step === "origin" ? (
+            <>
+              <ServiceOriginFields {...sp} />
+              <div className="stack wide" role="group" aria-labelledby="publish-edge-h">
+                <h4 id="publish-edge-h">Delivery and access</h4>
+                <p className="muted small">
+                  Optional. A new service compresses text{f.originKind === "proxy" ? " and passes on the origin's security headers" : ""}; everything else is off. Open a part to change
+                  it.
+                </p>
+                <EdgeSections f={f} up={up} error={error} />
+              </div>
+            </>
+          ) : null}
           {step === "placement" ? <ServicePlacementFields {...sp} /> : null}
           <InlineError error={error ?? edges.error} />
           {lacking.length ? <p className="muted small">Needs {lacking.join(", ")}.</p> : null}
@@ -549,6 +569,8 @@ export function ServiceDetail({
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [purging, setPurging] = useState(false);
+  // Protections a refused unpublish would remove (v47): asked for in a dialog that names what becomes public.
+  const [unprotect, setUnprotect] = useState<string[] | null>(null);
   const load = () =>
     delivery.resolution(s.id).then(
       (r) => {
@@ -574,9 +596,17 @@ export function ServiceDetail({
       setBusy(false);
     }
   };
-  const del = () =>
+  const del = (allow = false) =>
     run(async () => {
-      await delivery.deleteService(s.id, s.revision);
+      try {
+        await delivery.deleteService(s.id, s.revision, allow);
+      } catch (e) {
+        const lost = allow ? null : unprotectFields(toApiError(e));
+        if (!lost) throw e;
+        setUnprotect(lost);
+        return;
+      }
+      setUnprotect(null);
       toast({ tone: "good", title: `Unpublished ${s.name}` });
       data.reload();
       navigate(`${DELIVERY}#services`);
@@ -627,7 +657,7 @@ export function ServiceDetail({
             ) : null}
             {edit ? (
               <>
-                <ConfirmButton label="Unpublish" name={`Unpublish ${s.name}`} message={`Stop serving ${s.name}? Shares keep replicating.`} disabled={busy} onConfirm={del} />
+                <ConfirmButton label="Unpublish" name={`Unpublish ${s.name}`} message={`Stop serving ${s.name}? Shares keep replicating.`} disabled={busy} onConfirm={() => del()} />
                 <button type="button" className="primary" disabled={busy} onClick={change} aria-label={`Edit ${s.name} through a rollout`}>
                   Edit service
                 </button>
@@ -718,6 +748,7 @@ export function ServiceDetail({
           />
         </Card>
 
+        <EdgeCard s={s} session={session} zones={data.zones} />
         <Readiness s={s} res={res} failed={!!error && !res} />
 
         <Card title="Staged rollout" level={3} actions={<RolloutsLink id={s.id} />}>
@@ -755,6 +786,17 @@ export function ServiceDetail({
         ) : null}
       </div>
       <PurgeDialog service={purging ? s : null} edit={edit} onClose={() => setPurging(false)} />
+      <UnprotectDialog
+        fields={unprotect}
+        service={s.name}
+        action="Unpublish"
+        busy={busy}
+        error={unprotect && error ? error.message : undefined}
+        onConfirm={() => void del(true)}
+        onClose={() => {
+          if (!busy) setUnprotect(null);
+        }}
+      />
     </>
   );
 }
@@ -983,7 +1025,17 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
                 id: "state",
                 header: "Readiness",
                 cell: (t) => (
-                  <StatusBadge tone={t.state === "serving" ? "good" : neverServes(t.state) ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>
+                  <>
+                    <StatusBadge tone={t.state === "serving" ? "good" : neverServes(t.state) ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>
+                    {t.state === "unsupported" ? (
+                      <span className="eg-unsupported">
+                        {t.message ?? `This server runs a version without ${(t.missing ?? []).map((m) => edgeFeatureText[m] ?? m).join(", ") || "a feature this service needs"}; upgrade it.`}{" "}
+                        <a href={nodePath(t.node_id)} onClick={linkHandler(nodePath(t.node_id))}>
+                          Open {t.name}
+                        </a>
+                      </span>
+                    ) : null}
+                  </>
                 ),
               },
               { id: "delivered", header: "Delivered", optional: true, cell: (t) => (t.delivered ? "Yes" : "No") },
