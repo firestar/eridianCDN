@@ -116,6 +116,9 @@ type Options struct {
 	// (card ST3) for an edge whose snapshot references it. nil: edges
 	// cannot fetch stored origin credentials.
 	OriginCredentialKeys func(ctx context.Context, id string) (apiv1.OriginKeys, error)
+	// URLKey reads a stored signing key (contract v47) for an edge whose
+	// snapshot references it. nil: edges cannot fetch signing keys.
+	URLKey func(ctx context.Context, id string) ([]byte, error)
 	// OriginCredentialImported stores keys an edge uploaded for an import
 	// request as an origin.s3 credential, as the requesting user; it
 	// returns the stored credential ID.

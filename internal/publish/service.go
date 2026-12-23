@@ -15,6 +15,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/certs"
+	"eridian/internal/secrets"
 	"eridian/internal/store"
 )
 
@@ -125,6 +126,9 @@ type Service struct {
 	// 26c; NoteRefusedCredentials), by service@revision/credential_ref.
 	refusedMu sync.Mutex
 	refused   map[string]bool
+
+	// urlKeys holds the signing keys (RegisterURLKeys); nil: none.
+	urlKeys *secrets.Service
 }
 
 // New returns a Service over src.
