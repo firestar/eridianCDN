@@ -79,6 +79,8 @@ type Proxy struct {
 	bg      sync.WaitGroup
 	// uncached are objects recently found too large or not cacheable.
 	uncached uncachedBook
+	// negative keeps "not found" answers and redirects, in memory (v47).
+	negative negativeCache
 
 	// answers by X-Cache state (card 35)
 	hits, misses, stale, revalidated, bypass atomic.Uint64
@@ -1175,6 +1177,7 @@ func (p *Proxy) tick(ctx context.Context, snap *apiv1.ClusterSnapshot, lastSweep
 		if n > 0 {
 			p.log().Info("cache entries removed", "entries", n)
 		}
+		p.sweepNegative(svcs)
 		p.sweepVariants(svcs)
 		p.health.prune(keep)
 		// Cache to share (v43): purges and caps apply to the share copies.
