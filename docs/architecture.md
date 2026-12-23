@@ -495,7 +495,8 @@ The next request is heartbeat, acknowledgment and poll at once.
   `draining` only from `active`); `GET /api/v1/nodes/{id}/health`,
   `GET /api/v1/node-health?connectivity=&after=&limit=`.
   `eligible` = approved ∧ active ∧ ¬maintenance ∧ online ∧ status≠failing;
-  `drained` = draining and the node reported `in_flight` 0.
+  `drained` = draining, applied by the node, and the node reported
+  `in_flight` 0; during the drain grace (below) it reports at least 1.
 - Audit: `node.online|stale|offline|agent_restarted|status_changed|
   snapshot_rejected|drained` (actor node or system `control`),
   `node.assignment_changed|maintenance_changed|delivery_changed`,
@@ -1355,6 +1356,20 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
   when unknown, snapshot `generated_at`) younger than `policy_ttl_seconds` (default 3600, 60s–7d;
   stale → 503), local share folder accepted by `shares.Node` (active or
   paused; else 503). An edge without the agent role serves nothing.
+- Taking an edge out (`control/drain.go`, `Agent.InDrainGrace` ->
+  `Edge.Grace`): when a drain or maintenance arrives, `ServiceStatus` says
+  not serving at once, but new requests are still served for 10 s
+  (`DefaultDrainGrace`), because lookups may already have sent clients here.
+  A lookup knows from its own snapshot in about 1 s; one that lost the
+  controller from the status probe within 6.5 s (5 s ±10% on a 1 s tick)
+  plus the round trip; the rest is for clients following a redirect. The
+  grace runs once from the arrival, needs a node that was serving and
+  connected in this process (a node restarted while drained refuses at
+  once), and does not extend the policy lifetime. **Hold is an immediate
+  stop**: new requests get 503 as soon as it arrives, also from clients a
+  lookup just redirected; so are revocation and suspension (403). To take
+  an edge out without failed requests, drain first, then hold. Requests in
+  progress always finish.
 - Files: request rest must be a canonical portable path; served through
   `os.Root` at `<member folder>/<origin path>` (no `..`, no escapes);
   every component must not be a symlink (links refused, fail closed);

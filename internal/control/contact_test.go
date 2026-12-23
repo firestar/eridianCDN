@@ -31,7 +31,7 @@ func contacted(t *testing.T, f *fixture, name string) (*Agent, *clock) {
 // restarted is a new agent process on a's state directory.
 func restarted(f *fixture, a *Agent, name string, ac *clock) *Agent {
 	b := f.agent(a.Identity, name)
-	b.Now = ac.Now
+	b.Now, b.DrainGrace, b.InFlight = ac.Now, a.DrainGrace, a.InFlight
 	return b
 }
 

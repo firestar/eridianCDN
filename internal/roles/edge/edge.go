@@ -37,7 +37,7 @@ import (
 // these listeners.
 func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
-		LastContact: func() time.Time { return ctl.Status().LastContact }}
+		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace}
 	ctl.InFlight = e.InFlight
 	// Per-service usage counters go out in heartbeats (customer metering).
 	ctl.Usage = e.Usage

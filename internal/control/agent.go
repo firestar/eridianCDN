@@ -110,6 +110,9 @@ type Agent struct {
 
 	MaxBackoff time.Duration // cap for retrying an unreachable controller (default 10s)
 	IdlePoll   time.Duration // re-check identity while not approved (default 5s)
+	// DrainGrace is how long the edge keeps serving new requests after a
+	// drain or maintenance arrives (default DefaultDrainGrace, drain.go).
+	DrainGrace time.Duration
 
 	rxBytes atomic.Int64 // control response bytes received
 	// peer set updates applied (PeerSetStats)
@@ -133,6 +136,7 @@ type Agent struct {
 	confirmedUp time.Duration
 	saved       time.Time
 	savedSum    string
+	stoppedAt   time.Time            // drain or maintenance arrived (drain.go)
 	uptime      func() time.Duration // tests; nil: hostUptime
 	wait        int                  // heartbeat seconds from the controller
 	staleAfter  time.Duration
@@ -460,6 +464,9 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	var inFlight int64
 	if a.InFlight != nil {
 		inFlight = max(a.InFlight(), 0)
+		if a.drainOpen() {
+			inFlight = max(inFlight, 1)
+		}
 	}
 	reports := a.shareReports()
 	var actResults []apiv1.NodeActionResult
@@ -575,6 +582,7 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 	uptime := a.hostUptime()
 	a.mu.Lock()
 	a.initLocked()
+	connected := !a.lastContact.IsZero() // heard from the controller before
 	a.lastContact = a.now()
 	a.wait = resp.HeartbeatSeconds
 	a.staleAfter = time.Duration(resp.StaleAfterSeconds) * time.Second
@@ -609,7 +617,11 @@ func (a *Agent) handle(ctx context.Context, resp apiv1.ControlResponse) (bool, e
 	a.runShareFileOps(ctx, resp.ShareFileOps)
 	if applied || peerView {
 		a.mu.Lock()
+		old := a.view
 		a.refreshViewLocked()
+		if applied {
+			a.noteDeliveryLocked(old, connected)
+		}
 		close(a.changed)
 		a.changed = make(chan struct{})
 		a.mu.Unlock()
