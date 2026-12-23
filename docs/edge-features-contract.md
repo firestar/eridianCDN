@@ -685,8 +685,8 @@ access control.
   could send HTTPS clients to HTTP, or one domain's clients to another.
 - `Location` is passed unchanged, only from upstream endpoints, as today.
 - Lookup order: normal entry first, then negative entry. A stored 200 removes
-  the negative entry of its key. Requests waiting on the same fetch use its
-  result.
+  the negative entry of its key, and a stored negative answer the expired 200,
+  redirects included. Requests waiting on the same fetch use its result.
 - Purge: entries keep path and purge mark and use `purged()`.
 - Cache sync and cache to share ignore them. Share metadata allows only status
   200 (`cacheshare.go:174`), and older members would refuse others.
@@ -903,6 +903,9 @@ uses the address of the QUIC connection.
 - Token bucket per service and client: IPv4 address or IPv6 /64. Capacity
   `requests`, refilled evenly over `window_seconds`. Each request costs one,
   including HEAD, ranges and 304.
+- When the limit changes, the share a client has used of the old one counts as
+  used of the new one: 10 of 60 become 17 of 100. Nobody waits because of the
+  other window, and a change gives no second burst.
 - 429 with `Retry-After` in whole seconds until one token is free, at least 1,
   and `no-store`; code `resource_exhausted` (`api/v1/errors.go:24`).
 - Memory: 64 shards, at most 65536 buckets per edge, about 10 MB. When a shard

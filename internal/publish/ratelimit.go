@@ -2,6 +2,7 @@ package publish
 
 import (
 	"hash/maphash"
+	"math/bits"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -59,12 +60,14 @@ func rateKey(service string, a netip.Addr) bucketKey {
 	return k
 }
 
-// bucket is a token bucket, stored as the time it will be full again. That
-// needs no limit next to it: a changed limit applies to the buckets there
-// are, and a full bucket is one whose time has passed.
+// bucket is a token bucket, stored as the time it will be full again. A full
+// bucket is one whose time has passed. burst is the one of the rule it was
+// used with: when the limit changes, the used share of the old one counts as
+// the same share of the new one.
 type bucket struct {
 	key        bucketKey
 	full       time.Duration
+	burst      time.Duration
 	prev, next *bucket // most recently used first
 }
 
@@ -120,6 +123,17 @@ func (s *rateShard) makeRoom(now time.Duration) {
 	}
 }
 
+// scaled is used/was of now, rounded up so that no change of the limit adds
+// a token.
+func scaled(used, was, now time.Duration) time.Duration {
+	hi, lo := bits.Mul64(uint64(used), uint64(now))
+	q, rest := bits.Div64(hi, lo, uint64(was)) // used <= was, so it fits
+	if rest > 0 {
+		q++
+	}
+	return time.Duration(q)
+}
+
 // take takes a token of client addr of service. Without one it returns the
 // time until there is.
 func (l *rateLimiter) take(service string, addr netip.Addr, rule *rateRule) (wait time.Duration) {
@@ -141,15 +155,19 @@ func (l *rateLimiter) take(service string, addr netip.Addr, rule *rateRule) (wai
 		if len(s.buckets) >= maxShardBuckets {
 			s.makeRoom(now)
 		}
-		b = &bucket{key: key, full: now}
+		b = &bucket{key: key, full: now, burst: rule.burst}
 		s.buckets[key] = b
 	} else {
 		s.unlink(b)
 	}
 	s.touch(b)
-	// Not in the past, and no emptier than empty: the latter matters when
-	// the limit has a shorter window than before.
-	full := min(max(b.full, now), now+rule.burst)
+	// Not in the past, and no emptier than empty.
+	used := min(max(b.full-now, 0), b.burst)
+	if b.burst != rule.burst {
+		used = scaled(used, b.burst, rule.burst)
+		b.burst = rule.burst
+	}
+	full := now + used
 	if wait = full + rule.every - rule.burst - now; wait > 0 {
 		b.full = full
 		s.idleAt = min(s.idleAt, full)

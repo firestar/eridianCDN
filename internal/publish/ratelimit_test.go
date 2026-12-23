@@ -125,6 +125,48 @@ func TestLimitChanges(t *testing.T) {
 	}
 }
 
+// TestLimitChangeKeepsTheShare: what a client used of the old limit counts
+// for the same share of the new one, in both directions, and changing back
+// and forth gives no new burst.
+func TestLimitChangeKeepsTheShare(t *testing.T) {
+	a := netip.MustParseAddr(addrDE)
+	served := func(l *rateLimiter, r *rateRule) (n int) {
+		for n < 5000 && l.take("s", a, r) == 0 {
+			n++
+		}
+		return n
+	}
+	for _, c := range []struct {
+		was, now   [2]int
+		used, left int
+	}{
+		{[2]int{60, 60}, [2]int{100, 1}, 10, 83}, // 1/6 used
+		{[2]int{100, 1}, [2]int{60, 60}, 50, 30},
+		{[2]int{100, 1}, [2]int{60, 60}, 1, 59},
+		{[2]int{60, 60}, [2]int{600, 60}, 30, 300},
+		{[2]int{600, 60}, [2]int{6, 60}, 0, 6},
+		{[2]int{10, 10}, [2]int{10, 60}, 10, 0},
+	} {
+		l, _ := manualLimiter()
+		was, now := rule(t, c.was[0], c.was[1]), rule(t, c.now[0], c.now[1])
+		for range c.used {
+			l.take("s", a, was)
+		}
+		if n := served(l, now); n != c.left {
+			t.Errorf("%v to %v after %d requests: %d more, want %d", c.was, c.now, c.used, n, c.left)
+		}
+		if n := served(l, was) + served(l, now) + served(l, was); n != 0 {
+			t.Errorf("%v to %v and back: %d more", c.was, c.now, n)
+		}
+	}
+	// The largest values do not overflow.
+	l, _ := manualLimiter()
+	l.take("s", a, rule(t, 1, 60))
+	if w := l.take("s", a, rule(t, 1000000, 60)); w <= 0 || w > time.Millisecond {
+		t.Errorf("wait %v", w)
+	}
+}
+
 func v6(n uint64) netip.Addr {
 	var b [16]byte
 	b[0] = 0x20
