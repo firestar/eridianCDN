@@ -79,6 +79,8 @@ describe("service form model", () => {
       origin: { share_id: "shr_1", path: "x/y" },
       targets: { site_ids: ["site_1"] },
       index_document: "index.html",
+      // A new service starts with compression on (contract v47 section 14); nothing else is added.
+      compression: { mode: "gzip_br" },
     });
   });
 
