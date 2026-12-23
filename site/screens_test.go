@@ -8,6 +8,7 @@ package site
 import (
 	"html"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -35,7 +36,7 @@ func TestScreensPage(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<section class="sec grp" id="([^"]+)"`).FindAllStringSubmatch(page, -1) {
 		groups = append(groups, m[1])
 	}
-	want := "fleet placement delivery route-test provisioning settings phone" // ids other pages link to
+	want := "fleet placement delivery access route-test provisioning settings phone" // ids other pages link to
 	if got := strings.Join(groups, " "); got != want {
 		t.Errorf("groups %q, want %q", got, want)
 	}
@@ -75,8 +76,49 @@ func TestScreensPage(t *testing.T) {
 			}
 		}
 	}
-	if leads != 6 {
-		t.Errorf("%d lead images, want one for each of the six console groups", leads)
+	if leads != 7 {
+		t.Errorf("%d lead images, want one for each of the seven console groups", leads)
+	}
+
+	// The heading counts the images, and each group its own.
+	if n := regexp.MustCompile(`in (\d+) screenshots`).FindStringSubmatch(page); n == nil || n[1] != strconv.Itoa(len(byFile)) {
+		t.Errorf("heading says %v screenshots, the manifest lists %d", n, len(byFile))
+	}
+	secs := regexp.MustCompile(`(?s)<section class="sec grp" id="([^"]+)".*?</section>`).FindAllStringSubmatch(page, -1)
+	for i, sec := range secs {
+		m := regexp.MustCompile(`<p class="sec-n">(\d\d) &#183; (\d+) screenshots?</p>`).FindStringSubmatch(sec[0])
+		if m == nil {
+			t.Errorf("group %s: no number and count", sec[1])
+			continue
+		}
+		if want := strconv.Itoa(i + 1); strings.TrimLeft(m[1], "0") != want {
+			t.Errorf("group %s is numbered %s, want %s", sec[1], m[1], want)
+		}
+		if got := strings.Count(sec[0], `<figure class="shot`); strconv.Itoa(got) != m[2] {
+			t.Errorf("group %s says %s screenshots and shows %d", sec[1], m[2], got)
+		}
+		if !strings.Contains(nav[1], `<a href="#`+sec[1]+`"><b>`+m[1]+`</b>`) {
+			t.Errorf("group navigation does not number %s as %s", sec[1], m[1])
+		}
+	}
+
+	// The protection group shows what it claims: every image of the manifest's
+	// access slot, and the limits the console states next to the settings.
+	access := ""
+	for _, sec := range secs {
+		if sec[1] == "access" {
+			access = sec[0]
+		}
+	}
+	for _, s := range screens(t) {
+		if (s.Slot == "access") != strings.Contains(access, `href="`+s.File+`"`) {
+			t.Errorf("%s (slot %s): wrong group on the screenshots page", s.File, s.Slot)
+		}
+	}
+	for _, want := range []string{"not DDoS protection", "Anyone who has", "personal data"} {
+		if !strings.Contains(html.UnescapeString(access), want) {
+			t.Errorf("the protection group must say %q", want)
+		}
 	}
 
 	// The shared header and footer carry no version number.

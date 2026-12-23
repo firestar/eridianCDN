@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Eridian console screenshots</title>
-<meta name="description" content="Real captures of the Eridian console with disposable sample data: fleet health, share placement, delivery, route testing, cloud provisioning and settings.">
+<meta name="description" content="Real captures of the Eridian console with disposable sample data: fleet health, share placement, delivery, protection and access logs, route testing, cloud provisioning and settings.">
 <link rel="canonical" href="https://eridian.cloud/screens/">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/ui.css">
@@ -15,7 +15,7 @@
 <header class="top"><div class="wrap bar"><a class="brand" href="../index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="../index.html">Home</a><a href="../playground/index.html">Playground</a><a href="../guide/index.html">Docs</a><a href="index.html" aria-current="page">Screens</a><a class="btn" href="../download/index.html">Download</a></nav></div></header>
 <main id="main" data-gallery="screens">
 <div class="wrap sc-hero">
-<h1>The console, <em>in 22 screenshots.</em></h1>
+<h1>The console, <em>in 27 screenshots.</em></h1>
 <div><p class="lead">A sample fleet, a six-node delivery cluster and mock cloud accounts, captured from the running console. Each picture says what to look for; select one to enlarge it.</p>
 <p class="fine">Captured 2026-12-22 from console version 1.1.13. Sample data only: no customer data is shown.</p></div>
 </div>
@@ -23,10 +23,11 @@
 <li><a href="#fleet"><b>01</b> Fleet health</a></li>
 <li><a href="#placement"><b>02</b> Shares and placement</a></li>
 <li><a href="#delivery"><b>03</b> Delivery</a></li>
-<li><a href="#route-test"><b>04</b> Route testing</a></li>
-<li><a href="#provisioning"><b>05</b> Cloud provisioning</a></li>
-<li><a href="#settings"><b>06</b> Settings and access</a></li>
-<li><a href="#phone"><b>07</b> On a phone</a></li>
+<li><a href="#access"><b>04</b> Protection and logs</a></li>
+<li><a href="#route-test"><b>05</b> Route testing</a></li>
+<li><a href="#provisioning"><b>06</b> Cloud provisioning</a></li>
+<li><a href="#settings"><b>07</b> Settings and access</a></li>
+<li><a href="#phone"><b>08</b> On a phone</a></li>
 </ol></div></nav>
 
 <section class="sec grp" id="fleet" aria-labelledby="fleet-h">
@@ -100,24 +101,24 @@
 <figure class="shot lead">
 <div class="shot-view">
 <div class="shot-bar"><span class="shot-path">console / delivery / publish</span><span class="shot-dim">1440 &#215; 1000</span></div>
-<a class="frame zoom" href="delivery-publish.png"><img src="delivery-publish.png" width="1440" height="1000" loading="lazy" alt="Publish docs review dialog over the Delivery page in the Eridian console: service docs, URL docs.route.test/, listener HTTP, origin share web-assets / docs, placement site LAX and site SFO. An impact note says edges in the placement start serving as soon as they receive the service, shares keep replicating either way, and a zone route added afterwards sends lookup traffic to it."><span class="zoom-hint">Enlarge</span></a>
+<a class="frame zoom" href="delivery-publish.png"><img src="delivery-publish.png" width="1440" height="1000" loading="lazy" alt="Publish downloads review dialog over the Delivery page in the Eridian console: service downloads, URL downloads.example.net/, listener HTTP, origin share web-assets, delivery Compression gzip and Brotli, access Signed links only, 1 address blocked and 600 requests per minute, logs On with shortened addresses, kept 7 days, at most 256 MiB per server, placement site LAX and site SFO. An impact note says edges in the placement start serving as soon as they receive the service, shares keep replicating either way, and a zone route added afterwards sends lookup traffic to it."><span class="zoom-hint">Enlarge</span></a>
 </div>
-<figcaption><span class="cap"><strong>Delivery:</strong> review a service before it goes live, a share folder under your domain on chosen sites; replication alone never serves files.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>URL docs.route.test/</li><li>Origin: share web-assets / docs</li><li>Placement: site LAX and site SFO</li><li>Shares keep replicating either way</li></ul></figcaption>
+<figcaption><span class="cap"><strong>Delivery:</strong> review a service before it goes live, a share folder under your domain on chosen sites; replication alone never serves files.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>URL downloads.example.net/</li><li>Origin: share web-assets</li><li>Access: signed links only</li><li>Placement: site LAX and site SFO</li><li>Shares keep replicating either way</li></ul></figcaption>
 </figure>
 <div class="shots c2">
 <figure class="shot">
 <div class="shot-view">
 <div class="shot-bar"><span class="shot-path">console / delivery / services</span><span class="shot-dim">1440 &#215; 720</span></div>
-<a class="frame zoom" href="delivery-services.png"><img src="delivery-services.png" width="1440" height="720" loading="lazy" alt="Delivery page, Services tab, listing three CDN services: docs.route.test/ (docs, revision r1, share origin, 2 of 6 edges ready), media.route.test/ (media, r1, proxy origin, 3 of 6 edges ready, 0.18 requests per second, 11 B/s egress, cache TTL 1 min, with Trace and Purge buttons) and www.route.test/ (web, r1, share origin, 2 of 6 edges ready, 0.01 requests per second). All use HTTP and are Partly serving."><span class="zoom-hint">Enlarge</span></a>
+<a class="frame zoom" href="delivery-services.png"><img src="delivery-services.png" width="1440" height="720" loading="lazy" alt="Delivery page, Services tab, listing three CDN services: downloads.example.net/ (downloads, revision r1, share origin, marked Protected, 2 of 4 edges ready, 0.03 requests per second, 4 B/s egress), media.route.test/ (media, r1, proxy origin, 3 of 4 edges ready, 0.59 requests per second, 34 B/s egress, cache TTL 1 min, with Trace and Purge buttons) and www.route.test/ (web, r1, share origin, 2 of 4 edges ready, with a Trace button). All use HTTP and are Partly serving."><span class="zoom-hint">Enlarge</span></a>
 </div>
-<figcaption><span class="cap"><strong>After publishing:</strong> each service shows its URL, listener, ready edges, traffic, cache TTL and status.</span><ul class="facts" aria-label="What to notice"><li>3 services, all Partly serving</li><li>media: 3 of 6 edges ready</li><li>Trace and Purge on the proxy service</li></ul></figcaption>
+<figcaption><span class="cap"><strong>After publishing:</strong> each service shows its URL, listener, ready edges, traffic, cache TTL and status, and whether it is protected.</span><ul class="facts" aria-label="What to notice"><li>3 services, all Partly serving</li><li>downloads: marked Protected</li><li>Trace and Purge on the proxy service</li></ul></figcaption>
 </figure>
 <figure class="shot">
 <div class="shot-view">
 <div class="shot-bar"><span class="shot-path">console / delivery / media</span><span class="shot-dim">1440 &#215; 920</span></div>
-<a class="frame zoom" href="delivery-cache-share.png"><img src="delivery-cache-share.png" width="1440" height="920" loading="lazy" alt="Service page for media.route.test/ (media, r1): Partly serving with 3 of 6 edges ready, 0.18 RPS and 11 B/s egress over the last 5 minutes. Origin and cache: proxy origin local-origin, passive health check, cache TTL 1 min (max 30 d), cache key query all, cache sync off, and cache to share Saved to share media-cache with objects up to 64 MiB and a 4 GiB cap. The Cache to share card for the last hour, 2 of 4 edges with cache activity, shows 36 fills written to the share, 56 share hits (100% of 56 cache hits), 0 dropped and 0 evicted."><span class="zoom-hint">Enlarge</span></a>
+<a class="frame zoom" href="delivery-cache-share.png"><img src="delivery-cache-share.png" width="1440" height="920" loading="lazy" alt="Service page for media.route.test/ (media, r1): Partly serving with 3 of 4 edges ready, 0.59 RPS and 34 B/s egress over the last 5 minutes. Origin and cache: proxy origin local-origin, passive health check, cache TTL 1 min (max 30 d), cache key query all, cache sync off, and cache to share Saved to share media-cache with objects up to 64 MiB and a 4 GiB cap. The Cache to share card for the last hour, 2 of 4 edges with cache activity, shows 70 fills written to the share, 124 share hits (100% of 124 cache hits), 0 dropped and 0 evicted."><span class="zoom-hint">Enlarge</span></a>
 </div>
-<figcaption><span class="cap"><strong>Cache to share:</strong> a proxy service saves what it fetches into a replicated share, so other edges serve it without asking the origin again.</span><ul class="facts" aria-label="What to notice"><li>36 fills written to the share</li><li>56 share hits, 100% of 56 cache hits</li><li>Objects up to 64 MiB, 4 GiB cap</li></ul></figcaption>
+<figcaption><span class="cap"><strong>Cache to share:</strong> a proxy service saves what it fetches into a replicated share, so other edges serve it without asking the origin again.</span><ul class="facts" aria-label="What to notice"><li>70 fills written to the share</li><li>124 share hits, 100% of 124 cache hits</li><li>Objects up to 64 MiB, 4 GiB cap</li></ul></figcaption>
 </figure>
 <figure class="shot cut">
 <div class="shot-view">
@@ -137,9 +138,51 @@
 </div>
 </section>
 
+<section class="sec grp" id="access" aria-labelledby="access-h">
+<div class="wrap">
+<div class="head"><div><p class="sec-n">04 &#183; 5 screenshots</p><h2 id="access-h">Protection and logs</h2></div><p>One service that answers only signed links, with a blocked address range, a rate limit and an access log. Each setting says where it stops.</p></div>
+<figure class="shot lead">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / downloads</span><span class="shot-dim">1216 &#215; 721</span></div>
+<a class="frame zoom" href="delivery-protected.png"><img src="delivery-protected.png" width="1216" height="721" loading="lazy" alt="Service page for the service downloads, cut to four of its cards. Route and transport: domain downloads.example.net, path prefix /, listener HTTP, policy lifetime 1 h. Origin and cache: share folder web-assets, whole share, index document index.html. Placement: sites LAX and SFO, no groups, no included or excluded servers. The Delivery &amp; access card is marked Protected and has the buttons Check a request, Create link and Access log. It sums up Delivery as Compression gzip and Brotli, Access as Signed links only, 1 address blocked and 600 requests per minute, Path rules as No rules, and Logs as On with shortened addresses, kept 7 days, at most 256 MiB per server."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>A protected service:</strong> its page sums up what the edges send and whom they answer, next to the tools that check a request, create a link and read the log.</span><p class="facts-h">What to notice</p><ul class="facts" aria-label="What to notice"><li>Marked Protected</li><li>Signed links only, 1 address blocked</li><li>600 requests per minute</li><li>Logs on, shortened addresses, kept 7 days</li></ul></figcaption>
+</figure>
+<div class="shots c2">
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / publish / access</span><span class="shot-dim">880 &#215; 1267</span></div>
+<a class="frame zoom" href="service-access.png"><img src="service-access.png" width="880" height="1267" loading="lazy" alt="Publish a service form with the part Access open, summed up as Signed links only, 1 address blocked, 600 requests per minute. Signed links: Serve only links signed with a key is ticked, the signing key is downloads-links, there is no second key, the longest life of a link is 7 days, and a note says keys are kept in server memory only. Addresses: 203.0.113.0/24 is blocked and no address is allowed. Country rules: Off, every country. Rate limit: 600 requests per minute, with two notices. The first: counted on each server separately, a client that reaches three servers can make three times as many requests, this limits load and is not DDoS protection. The second: servers see the address that connects to them, so behind a load balancer or proxy do not use address rules, country rules or the rate limit. The parts Delivery (Compression gzip and Brotli) and Path rules (No rules) are closed."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Access:</strong> signed links, address and country rules and a rate limit for one service, each with its limit stated next to the setting.</span><ul class="facts" aria-label="What to notice"><li>Serve only links signed with a key</li><li>203.0.113.0/24 blocked</li><li>Rate limit: counted on each server separately, not DDoS protection</li></ul></figcaption>
+</figure>
+<figure class="shot">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / downloads / create link</span><span class="shot-dim">1440 &#215; 1000</span></div>
+<a class="frame zoom" href="service-create-link.png"><img src="service-create-link.png" width="1440" height="1000" loading="lazy" alt="Create link dialog for downloads over its service page: host downloads.example.net, the link opens One file, path of the file /docs/guide.txt, works for 1 hour, and the service allows at most 7 d. A part for the query string and visitor address is closed. Below is the new link to http://downloads.example.net/docs/guide.txt with its expiry and signature parameters and a Copy button. A notice says anyone who has this link can open the file until 12/23/2026, 11:38:53 PM, that it is not stored anywhere, and that creating it was written to the audit log, without the link. Buttons: Close and Create another."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Create link:</strong> a signed link to one file that runs out after an hour. Anyone who has it can use it until then.</span><ul class="facts" aria-label="What to notice"><li>One file, works for 1 hour</li><li>Anyone who has this link can open the file</li><li>Not stored; the audit log records it without the link</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / downloads / check a request</span><span class="shot-dim">880 &#215; 964</span></div>
+<a class="frame zoom" href="service-check.png"><img src="service-check.png" width="880" height="964" loading="lazy" alt="Check a request dialog for downloads: an address of downloads.example.net to check, method GET, visitor address 198.51.100.24, no asking website, browser accepts gzip and Brotli. Result: A server would answer 403. A notice says not everything could be checked: the rate limit is not checked, a server runs that step and may still refuse the request there. Steps: Rate limit, Not checked, each server counts requests itself; Signature, Stopped here, the link is not signed (signature_missing); Service for this address, Method, Address and country rules and Encoded slash in a signed path, all Passed; five steps that are not used are folded away. Headers of the answer: Cache-Control no-store, Content-Type application/json, X-Content-Type-Options nosniff. A closing notice says the check runs the service's rules on the controller, contacts no server, changes nothing, does not cover rate limits and does not know whether the file exists."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Check a request:</strong> what a server would answer and at which step it stops, worked out on the controller without sending anything.</span><ul class="facts" aria-label="What to notice"><li>A server would answer 403</li><li>Signature: stopped here, the link is not signed</li><li>Rate limit: not checked, each server counts itself</li></ul></figcaption>
+</figure>
+<figure class="shot cut">
+<div class="shot-view">
+<div class="shot-bar"><span class="shot-path">console / delivery / downloads / access log</span><span class="shot-dim">880 &#215; 880</span></div>
+<a class="frame zoom" href="service-access-log.png"><img src="service-access-log.png" width="880" height="880" loading="lazy" alt="Access log dialog for downloads. A notice says logs stay on each server and are read from there when you ask, that they hold personal data and every read is written to the audit log, and that there is no search across servers. Servers: sfo-edge-02 reachable with no files, sfo-edge-01 reachable with 1 file of 2.6 KiB and lax-edge-01 reachable with 1 file of 635 B, both with their oldest line at 12/23/2026, 10:39:06 PM. Below are the latest 8 lines of sfo-edge-01, newest last, with time (UTC), status, request, bytes, cache, visitor and note: two requests GET /docs/guide.txt answered 200 with 62 bytes, then GET /docs/guide.txt and GET /assets/app.css answered 403 with the note Refused: the link is not signed. The visitor column shows the shortened address 127.0.0.0. A part to download whole files is closed."><span class="zoom-hint">Enlarge</span></a>
+</div>
+<figcaption><span class="cap"><strong>Access log:</strong> the newest lines of one server, read on request, with shortened visitor addresses and the reason for each refusal.</span><ul class="facts" aria-label="What to notice"><li>Logs stay on each server; every read is audited</li><li>Visitor addresses shortened: 127.0.0.0</li><li>403: Refused, the link is not signed</li></ul></figcaption>
+</figure>
+</div>
+</div>
+</section>
 <section class="sec grp" id="route-test" aria-labelledby="route-test-h">
 <div class="wrap">
-<div class="head"><div><p class="sec-n">04 &#183; 4 screenshots</p><h2 id="route-test-h">Route testing</h2></div><p>One request traced through a lookup, with the reason for every decision. The cluster behind it is six real node processes on one machine.</p></div>
+<div class="head"><div><p class="sec-n">05 &#183; 4 screenshots</p><h2 id="route-test-h">Route testing</h2></div><p>One request traced through a lookup, with the reason for every decision. The cluster behind it is six real node processes on one machine.</p></div>
 <figure class="shot lead cut">
 <div class="shot-view">
 <div class="shot-bar"><span class="shot-path">console / zones / test URL</span><span class="shot-dim">1216 &#215; 1872</span></div>
@@ -175,7 +218,7 @@
 
 <section class="sec grp" id="provisioning" aria-labelledby="provisioning-h">
 <div class="wrap">
-<div class="head"><div><p class="sec-n">05 &#183; 1 screenshot</p><h2 id="provisioning-h">Cloud provisioning</h2></div><p>The review step before servers are created. The account is invented and the provider API is a local mock: nothing is created anywhere.</p></div>
+<div class="head"><div><p class="sec-n">06 &#183; 1 screenshot</p><h2 id="provisioning-h">Cloud provisioning</h2></div><p>The review step before servers are created. The account is invented and the provider API is a local mock: nothing is created anywhere.</p></div>
 <figure class="shot lead cut">
 <div class="shot-view">
 <div class="shot-bar"><span class="shot-path">console / provisioning / review</span><span class="shot-dim">1440 &#215; 1400</span></div>
@@ -188,7 +231,7 @@
 
 <section class="sec grp" id="settings" aria-labelledby="settings-h">
 <div class="wrap">
-<div class="head"><div><p class="sec-n">06 &#183; 3 screenshots</p><h2 id="settings-h">Settings and access</h2></div><p>Listen addresses, the endpoint for AI agents and API credentials, all changed from the console.</p></div>
+<div class="head"><div><p class="sec-n">07 &#183; 3 screenshots</p><h2 id="settings-h">Settings and access</h2></div><p>Listen addresses, the endpoint for AI agents and API credentials, all changed from the console.</p></div>
 <figure class="shot lead cut">
 <div class="shot-view">
 <div class="shot-bar"><span class="shot-path">console / settings / listen addresses</span><span class="shot-dim">1440 &#215; 1400</span></div>
@@ -217,7 +260,7 @@
 
 <section class="sec grp" id="phone" aria-labelledby="phone-h">
 <div class="wrap">
-<div class="head"><div><p class="sec-n">07 &#183; 2 screenshots</p><h2 id="phone-h">On a phone</h2></div><p>The same console at phone width, 390 pixels. Nothing is a separate mobile app.</p></div>
+<div class="head"><div><p class="sec-n">08 &#183; 2 screenshots</p><h2 id="phone-h">On a phone</h2></div><p>The same console at phone width, 390 pixels. Nothing is a separate mobile app.</p></div>
 <div class="shots phones">
 <figure class="shot">
 <div class="shot-view">
