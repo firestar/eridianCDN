@@ -17,6 +17,11 @@ import (
 // client location the lookup's own site comes first, then the sites
 // nearest to it.
 
+// Report is the lookup object of heartbeats (contract v47).
+func (l *Lookup) Report() *apiv1.LookupReport {
+	return &apiv1.LookupReport{Features: []apiv1.EdgeFeature{apiv1.LookupEdgeDecides}}
+}
+
 // GeoLocator locates client addresses (geoip.Node on lookups).
 type GeoLocator interface {
 	// Locate returns addr's location; ok false with why (no database, not

@@ -78,6 +78,8 @@ type Agent struct {
 	// EdgeReport returns the edge's features and state for the next
 	// heartbeat (contract v47, publish.Edge.Report); nil: no edge role.
 	EdgeReport func() *apiv1.EdgeReport
+	// LookupReport is the same for the lookup role (routing.Lookup.Report).
+	LookupReport func() *apiv1.LookupReport
 	// InlinePeers: do not advertise apiv1.CapabilityPeerSets, so the
 	// controller lists peers inline in every snapshot as before card 40's
 	// follow-up (compatibility tests and the fleet bench baseline).
@@ -495,6 +497,10 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 	if a.EdgeReport != nil {
 		edge = a.EdgeReport()
 	}
+	var lookup *apiv1.LookupReport
+	if a.LookupReport != nil {
+		lookup = a.LookupReport()
+	}
 	a.mu.Lock()
 	a.initLocked()
 	a.seq++
@@ -504,7 +510,7 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 		ApplyError: a.applyErr, ControllerBoot: a.ctrlBoot, Status: status, Checks: checks,
 		InFlight: inFlight, WaitSeconds: min(max(wait, 0), apiv1.MaxControlWait), Shares: reports, PeerAddress: a.PeerAddress,
 		ControlListen: a.ControlListen,
-		Usage:         usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials, Edge: edge,
+		Usage:         usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials, Edge: edge, Lookup: lookup,
 	}
 	if a.snap != nil && a.snap.NodeID == st.NodeID {
 		hb.AppliedRevision = a.snap.Revision

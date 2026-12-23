@@ -264,6 +264,9 @@ type nodeState struct {
 	// edgeUnsaved that control_node_edge does not have it yet.
 	edge        *apiv1.EdgeReport
 	edgeUnsaved bool
+	// lookup is the same for the lookup role; nil: not heard from since
+	// this controller started (in memory only: it serves a warning).
+	lookup *apiv1.LookupReport
 }
 
 // snapHistory bounds nodeState.hist.
@@ -705,6 +708,10 @@ type clusterState struct {
 	// delivered to lookups of global zones and edges with country rules;
 	// nil: none yet.
 	geoip *apiv1.NodeGeoIP
+	// countries are the versions of services and drafts with country rules:
+	// the edges they select need the database, also those that have another
+	// version (needsGeoIP).
+	countries []apiv1.Service
 	// edge decides which edges may have which services (contract v47);
 	// urlKeys are the stored signing keys by ID, without the keys.
 	edge    *publish.EdgePolicy
@@ -833,6 +840,9 @@ func readState(r *store.ReadTx, creds map[string][]string, reports publish.EdgeR
 	if cs.geoip, err = readGeoIP(r); err != nil {
 		return cs, err
 	}
+	if cs.countries, err = readCountryRules(r, stored, cs.rollouts); err != nil {
+		return cs, err
+	}
 	cs.planRouting()
 	// Cache sync (v42): the agent-role edges of each syncing service.
 	cs.syncPeers = publish.CacheSyncCandidates(cs.services, cs.nodes, cs.edge)
@@ -957,8 +967,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		}
 		// Reversed, impossible or re-addressed peer links (card PD3).
 		snap.PeerLinks = peerLinks(cs, n, snap.Shares, snap.Services, snap.Routes)
-		// IP geolocation database (contract v44).
-		if needsGeoIP(&snap) {
+		// IP geolocation database (contracts v44 and v47).
+		if needsGeoIP(&cs, n, &snap) {
 			snap.GeoIP = cs.geoip
 		}
 	}

@@ -159,9 +159,10 @@ func controllerSettingKeys() []SettingKey {
 
 		// ---- IP geolocation (global zones, contract v44) ----
 		ctl(SettingKey{Key: "geoip.enabled", Section: "geoip", Title: "Download the IP geolocation database",
-			Help: "Global zones send each client to the nearest site by locating its IP address in DB-IP's free City Lite database " +
-				"(" + GeoIPAttribution + "). The controller downloads it only while a global zone exists, refreshes it and hands it to " +
-				"the lookups of global zones. Off: lookups route every client from their own site.",
+			Help: "Global zones send each client to the nearest site, and country rules allow or refuse a client, by locating its IP address in " +
+				"DB-IP's free City Lite database (" + GeoIPAttribution + "). The controller downloads it only while a global zone, or a service " +
+				"or draft with country rules, exists, refreshes it and hands it to the servers that need it. Off: no new downloads; without a " +
+				"database lookups route every client from their own site and servers refuse requests to services with country rules.",
 			Type: SettingBool, Default: json.RawMessage(`true`)}),
 		ctl(SettingKey{Key: "geoip.url_template", Section: "geoip", Title: "Download URL",
 			Help: "Gzipped MMDB file to download; {year} and {month} are replaced by the current month (the previous month is tried " +

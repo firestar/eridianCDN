@@ -17,6 +17,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
 	"eridian/internal/control"
+	"eridian/internal/geoip"
 	"eridian/internal/httpapi"
 	"eridian/internal/lifecycle"
 	"eridian/internal/listenslot"
@@ -34,10 +35,11 @@ import (
 // load and serving state. cacheSync, when set (agent role with a peer
 // listener), is cache sync between edges (v42). colo, when set (the node
 // also runs the lookup role), sends the lookup's zone hostnames to it on
-// these listeners.
-func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
+// these listeners. geo is the process's IP geolocation database, for
+// country rules (contract v47).
+func Services(cfg *config.Config, ctl *control.Agent, shares publish.LocalShares, lookups *routing.EdgeServer, cacheSync *publish.CacheSync, colo *routing.Colocated, geo *geoip.Node, log *slog.Logger, ap *nodesettings.Applier) []lifecycle.Service {
 	e := &publish.Edge{Snapshots: ctl, Shares: shares, Log: log.With("component", "publish"),
-		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace}
+		LastContact: func() time.Time { return ctl.Status().LastContact }, Grace: ctl.InDrainGrace, Countries: geo}
 	ctl.InFlight = e.InFlight
 	// Per-service usage counters go out in heartbeats (customer metering).
 	ctl.Usage = e.Usage

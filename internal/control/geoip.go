@@ -7,13 +7,15 @@ import (
 	"slices"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/geoip"
 	"eridian/internal/httpapi"
+	"eridian/internal/publish"
 	"eridian/internal/store"
 )
 
-// IP geolocation database delivery (contract v44). Snapshots of lookups
-// of global zones name the controller's database by digest (readGeoIP);
-// the lookup fetches the file once from GET /node/v1/geoip/{sha256} over
+// IP geolocation database delivery (contracts v44 and v47). Snapshots of
+// lookups of global zones and of edges with country rules name the
+// controller's database by digest (readGeoIP); the node fetches the file once from GET /node/v1/geoip/{sha256} over
 // its usual control transport (node- or controller-dialed) and verifies
 // it. The file never travels inside a snapshot.
 
@@ -38,11 +40,41 @@ func readGeoIP(r *store.ReadTx) (*apiv1.NodeGeoIP, error) {
 	return g, nil
 }
 
-// needsGeoIP reports whether a node with this snapshot needs the database:
-// a lookup of a global zone, or an edge with country rules (contract v47).
-func needsGeoIP(snap *apiv1.ClusterSnapshot) bool {
-	return slices.ContainsFunc(snap.Routes, func(r apiv1.NodeRoute) bool { return r.Scope == apiv1.ZoneScopeGlobal }) ||
-		slices.ContainsFunc(snap.Services, func(sv apiv1.NodeService) bool { return sv.Access.Countries() })
+// readCountryRules collects the versions of services with country rules:
+// those stored, those servers of later rollout stages or a rollback have,
+// and drafts. A draft may still be wrong elsewhere; only its rules and its
+// targets matter here.
+func readCountryRules(r *store.ReadTx, stored []apiv1.Service, ro publish.Rollouts) ([]apiv1.Service, error) {
+	var out []apiv1.Service
+	add := func(sv *apiv1.Service) {
+		if sv.Access.Countries() && sv.Access.Validate() == nil {
+			out = append(out, *sv)
+		}
+	}
+	for i := range stored {
+		add(&stored[i])
+		ro.Previous(stored[i], add)
+	}
+	err := listAll(r, apiv1.ResourceServiceDraft, func(res store.Resource) error {
+		var d apiv1.ServiceDraft
+		if json.Unmarshal(res.Data, &d) == nil && d.Spec.Access.Countries() {
+			sv := d.Spec.Service(d.ServiceID, 1)
+			add(&sv)
+		}
+		return nil // a bad record must not block snapshots
+	})
+	return out, err
+}
+
+// needsGeoIP reports whether node n with this snapshot needs the database: a
+// lookup of a global zone, or an edge that has country rules or is selected
+// by a service or draft with them (contract v47, section 10.3). The latter
+// lets it load the database before it has to answer.
+func needsGeoIP(cs *clusterState, n apiv1.NodeIdentity, snap *apiv1.ClusterSnapshot) bool {
+	return geoip.Needed(snap) || slices.ContainsFunc(cs.countries, func(sv apiv1.Service) bool {
+		member := slices.ContainsFunc(cs.members[n.ID], func(m apiv1.ShareMember) bool { return m.ShareID == sv.Origin.ShareID })
+		return publish.Delivers(sv, n, member)
+	})
 }
 
 // nodeGeoIPRoutes registers the database download on the node listener:
