@@ -389,7 +389,7 @@ func (s *Service) CreateCertificate(ctx context.Context, actor apiv1.Actor, req 
 			return err
 		}
 		if err := tenancy.CheckDomains(&tx.ReadTx, c.CustomerID, c.Domains); err != nil {
-			return err
+			return auth.HideCustomerID(ctx, err)
 		}
 		if err := checkProviders(&tx.ReadTx, &c); err != nil {
 			return err
@@ -521,7 +521,7 @@ func (s *Service) mutate(ctx context.Context, actor apiv1.Actor, id string, expe
 				return err
 			}
 			if err := tenancy.CheckDomains(&tx.ReadTx, c.CustomerID, c.Domains); err != nil {
-				return err
+				return auth.HideCustomerID(ctx, err)
 			}
 			if err := checkUsers(&tx.ReadTx, &c); err != nil {
 				return err

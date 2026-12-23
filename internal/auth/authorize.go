@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -184,6 +185,24 @@ func ScopeFrom(ctx context.Context) Scope {
 		return Scope{}
 	}
 	return ScopeOf(p.User)
+}
+
+// HideCustomerID returns err without its detail customer_id when the caller
+// of ctx has no access to that customer: a customer-scoped user learns that
+// a domain is taken, not by whom. A call without a principal is the
+// controller itself and sees everything.
+func HideCustomerID(ctx context.Context, err error) error {
+	e, ok := err.(*apiv1.Error)
+	if !ok || e.Details["customer_id"] == "" {
+		return err
+	}
+	if _, ok := PrincipalFrom(ctx); !ok || ScopeFrom(ctx).Has(e.Details["customer_id"]) {
+		return err
+	}
+	c := *e
+	c.Details = maps.Clone(e.Details)
+	delete(c.Details, "customer_id")
+	return &c
 }
 
 // CheckCustomer returns nil when the request's principal may perform perm

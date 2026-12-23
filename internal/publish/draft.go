@@ -284,7 +284,7 @@ func (s *Service) plan(ctx context.Context, r *store.ReadTx, d apiv1.ServiceDraf
 		return p, err
 	}
 	if structural == nil {
-		for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner} {
+		for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner(ctx)} {
 			if err := add(check(r, &next), apiv1.SeverityError); err != nil {
 				return p, err
 			}

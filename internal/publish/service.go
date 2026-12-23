@@ -75,9 +75,14 @@ type Tenancy interface {
 	Suspension(r *store.ReadTx, customerID string) (apiv1.SuspensionReason, error)
 }
 
-// checkOwner applies the origin restriction, certificate (card 27) and
-// tenancy checks to sv.
-func (s *Service) checkOwner(r *store.ReadTx, sv *apiv1.Service) error {
+// checkOwner returns the check of the origin restriction, certificate (card
+// 27) and tenancy rules. Its refusals name another customer only to a
+// caller of ctx who may read that customer.
+func (s *Service) checkOwner(ctx context.Context) func(*store.ReadTx, *apiv1.Service) error {
+	return func(r *store.ReadTx, sv *apiv1.Service) error { return auth.HideCustomerID(ctx, s.ownerError(r, sv)) }
+}
+
+func (s *Service) ownerError(r *store.ReadTx, sv *apiv1.Service) error {
 	nets := s.opts.AllowOriginNetworks
 	if s.opts.OriginNetworks != nil {
 		nets = s.opts.OriginNetworks()
@@ -348,7 +353,7 @@ func (s *Service) CreateService(ctx context.Context, actor apiv1.Actor, req apiv
 		if err := checkConflicts(ctx)(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
-		if err := s.checkOwner(&tx.ReadTx, &sv); err != nil {
+		if err := s.checkOwner(ctx)(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
 		if err := s.checkEdge(&tx.ReadTx, &sv); err != nil {
@@ -444,7 +449,7 @@ func (s *Service) UpdateService(ctx context.Context, actor apiv1.Actor, id strin
 		if err := checkConflicts(ctx)(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
-		if err := s.checkOwner(&tx.ReadTx, &sv); err != nil {
+		if err := s.checkOwner(ctx)(&tx.ReadTx, &sv); err != nil {
 			return err
 		}
 		removed, err := s.checkUnprotect(ctx, &tx.ReadTx, &cur, &sv, opts)
