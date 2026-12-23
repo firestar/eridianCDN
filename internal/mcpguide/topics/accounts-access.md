@@ -17,6 +17,7 @@ are managed only in the console, by a signed-in owner.
 user must grant them:
 
 - `share_content.read`: read the contents of share files
+- `service_log.read`: reserved for the access logs of edges
   (`eridian_share_file_read`). Listing files needs only `cluster.read`.
 - `credentials.secret_write`: store secrets and change the settings that ask for
   a password in the console, including turning remote MCP off.

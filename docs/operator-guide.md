@@ -414,7 +414,7 @@ Independent of role, a user has a scope:
 | Scope | Reach |
 | --- | --- |
 | `infrastructure` (default; owners always) | everything the role grants |
-| `customers` + customer list | only `customer.read/edit` and `service.read/edit`, and only for those customers' services and domains; anything else answers 404 |
+| `customers` + customer list | only `customer.read/edit`, `service.read/edit` and, for operators, `service_log.read`, and only for those customers' services and domains; anything else answers 404 |
 
 Customer-scoped users cannot touch nodes, shares, certificates they do not
 own, team, audit, or proxy `credential_ref`, and may suspend but not lift a
@@ -424,9 +424,9 @@ codes; an owner resets a member's MFA. Sign-in is throttled after 5 failures.
 
 Programmatic access (scripts, MCP clients) uses API credentials, not
 sessions; see [api-credentials.md](api-credentials.md) and [mcp.md](mcp.md).
-Two permissions are never granted by default: `credentials.secret_write` (store
-secrets, change trust settings) and `share_content.read` (read the contents of
-share files). `eridian_team` lists members, their effective permissions and
+Three permissions are never granted by default: `credentials.secret_write` (store
+secrets, change trust settings), `share_content.read` (read the contents of
+share files) and `service_log.read` (reserved for access logs). `eridian_team` lists members, their effective permissions and
 pending invitations; changing the team stays in the console.
 
 ## 8. Cloud accounts and costs

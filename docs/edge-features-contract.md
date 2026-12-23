@@ -4,9 +4,9 @@ Shared design for seven edge features, so several people can build them in
 parallel: compression, response headers and CORS, negative caching, signed
 URLs, access rules and rate limits, path rules, access logs.
 
-Status: design, nothing here is built. Line numbers refer to commit 0dcc017.
-Three bug-fix branches are changing `proxy.go`, `health.go`, `edge.go gate()`,
-control and `web/`; package P0 re-checks the numbers after they merge.
+Status: approved; package P0 (section 17) is built on release 1.1.14, the
+features are not. Code is named by function, not by line. Where P0 differs
+from the first draft, this text was corrected; section 20 lists the changes.
 
 Contents: 1 decisions, 2 today, 3 pipeline, 4 protection and mixed versions,
 5 API, 6 to 12 features, 13 unknown fields and lost protection, 14 defaults
@@ -41,27 +41,33 @@ plan, 18 left out, 19 risks.
 
 | Fact | Where |
 |---|---|
-| Order: snapshot, SNI check (421), ACME, route, method (405), suspended (403), gate (503), counters, HTTPS redirect, prefix redirect, content | `internal/publish/edge.go:260-362` |
-| Longest prefix wins among services **bound to this listener and delivered to this edge**; otherwise the next shorter one answers | `edge.go:289-301` |
-| A share with invalid exclusions is not served (fail closed) | `edge.go:125-138` |
-| Usage counts only requests that passed the gates | `edge.go:325-331`, `usage.go:33-37` |
-| Share files: `http.ServeContent`, ETag = size and mtime; no Cache-Control | `edge.go:498-502` |
-| Cache key: service ID, origin digest, path, query, key headers | `proxy.go:152-164` |
-| Purge matches the stored request path and purge mark | `proxy.go:169-179` |
-| Only 200 is stored; other statuses are relayed every time | `proxy.go:765-771` |
-| Response headers are an allow-list without CSP, HSTS, X-Frame-Options, Referrer-Policy | `proxy.go:263-268` |
-| `Vary: Origin` makes an answer uncacheable; `Vary: Accept-Encoding` is ignored | `proxy.go:220-230` |
-| `Content-Encoding` is stored and sent to every client, whatever it accepts | `proxy.go:263`, `proxy.go:542` |
-| The edge never asks an origin for compression | `originnet.go:25-26`, `originnet.go:48` |
-| Origins get the client IP in X-Forwarded-For; an incoming one is never read | `proxy.go:303-305` |
-| Lookups redirect with path and raw query unchanged | `internal/routing/lookup.go:803-809` |
-| Lookups answer 404 when no edge's index lists the file, 405 for OPTIONS | `lookup.go:720-724`, `lookup.go:760`, `lookup.go:779-782` |
-| Snapshots are written to disk on the node and reused after a restart | `internal/control/agent.go:171-198`, `agent.go:624-637` |
-| Origin keys are never in snapshots; edges fetch them, memory only | `api/v1/origin_credentials.go:20-27`, `internal/nodesettings/nodesettings.go:214-268` |
-| The geolocation file goes only to lookups with a global zone | `internal/control/service.go:925-932` |
-| Heartbeats carry at most 16 capabilities, kept in controller memory only | `api/v1/peerset.go:33`, `control/service.go:246-256` |
-| Unknown JSON fields are ignored | `api/v1/schema.go:170-194`, `docs/architecture.md:3642` |
-| A database from a newer build is refused | `internal/store/migrate.go:577` |
+| Order: snapshot, SNI check (421), ACME, route, method (405), suspended (403), gate (503), counters, HTTPS redirect, prefix redirect, content | `publish.Edge.serve` |
+| Longest prefix wins among services **bound to this listener and delivered to this edge**; otherwise the next shorter one answers | `Edge.serve`, `Edge.tableFor` |
+| A share with invalid exclusions is not served (fail closed) | `Edge.tableFor` |
+| For 10 s after a drain or maintenance arrives new requests are still served; hold, approval, policy lifetime and protection never wait | `Edge.gate`, `control/drain.go` |
+| Usage counts only requests that passed the gates | `Edge.serve`, `Edge.Usage` |
+| Share files: `http.ServeContent`, ETag = size and mtime; no Cache-Control | `Edge.serveFile`, `Edge.writeEntity` |
+| Cache key: service ID, origin digest, path, query, key headers | `cacheKey` |
+| An encoded slash in a path of an upstream origin stays one: `a%2Fb` and `a/b` are two objects with two entries; everything else is handled decoded | `proxy_path.go` |
+| Purge matches the stored request path and purge mark, in decoded and encoded form, and a folder with its index document | `purged`, `purgeForms` |
+| Only 200 is stored; other statuses are relayed every time | `Proxy.download` |
+| Objects found too large or not cacheable are remembered for 10 minutes; their requests skip the fill | `proxy_large.go` |
+| An endpoint is healthy once a body arrived in full, not at its headers; a fill whose body breaks off goes on with the next endpoint | `Proxy.fetch`, `originBody` |
+| A client that closed its sending side still gets its answer: origin requests use `originContext(r)`, never `r.Context()` | `originContext` |
+| When an origin breaks off while an answer is relayed, the handler panics with `http.ErrAbortHandler`; deferred functions still run | `Proxy.relay` |
+| Response headers are an allow-list without CSP, HSTS, X-Frame-Options, Referrer-Policy | `storedHeaders`, `relayedHeaders` |
+| `Vary: Origin` makes an answer uncacheable; `Vary: Accept-Encoding` is ignored | `freshness`, `fillShareable` |
+| `Content-Encoding` is stored and sent to every client, whatever it accepts | `storedHeaders`, `Proxy.serveCached` |
+| The edge never asks an origin for compression | `originnet.go` |
+| Origins get the client IP in X-Forwarded-For; an incoming one is never read | `outHeaders` |
+| Lookups redirect with path and raw query unchanged | `routing.Lookup.answer` |
+| Lookups answer 404 when no edge's index lists the file, 405 for OPTIONS | `Lookup.answer`, `Lookup.chooseFor` |
+| Snapshots are written to disk on the node and reused after a restart | `control.Agent.initLocked`, `Agent.apply` |
+| Origin keys are never in snapshots; edges fetch them, memory only | `api/v1/origin_credentials.go`, `internal/nodesettings` |
+| The geolocation file goes only to lookups with a global zone | `control.needsGeoIP` (P0 adds edges with country rules) |
+| Heartbeats carry at most 16 capabilities, kept in controller memory only | `api/v1/peerset.go` |
+| Unknown JSON fields are ignored | `apiv1.Decode` |
+| A database from a newer build is refused | `store.migrate` |
 
 **Are geolocation databases on edges today?** No. Only lookups run
 `geoip.Node` (`internal/roles/lookup/lookup.go:39`).
@@ -86,6 +92,7 @@ Steps run in this order. A step answers and stops, or passes on.
 | 12 | HTTP to HTTPS redirect | 308 | `edge.go` (exists) |
 | 13 | CORS preflight | 204 | `cors.go` (B) |
 | 14 | service prefix redirect `/p` to `/p/` | 308 | `edge.go` (exists) |
+| 15a | signed service: path with an encoded slash (9.3) | 403 `encoded_slash` | `pipeline.go` (P0) |
 | 15 | signature check; signature parameters removed | 403 | `signedurl.go` (D) |
 | 16 | path rule match; redirect rule | 30x | `rules.go` (F) |
 | 17 | content: share file, or proxy with negative cache | | `edge.go`, `proxy.go`, `negcache.go` (C) |
@@ -101,17 +108,19 @@ Why this order:
 - The signature is checked before path rules, so a redirect rule reveals
   nothing. Steps 12 to 14 reveal only configuration.
 - Headers come last so that CORS, HSTS and custom headers are also on
-  errors. Without CORS headers a browser script cannot read a 403.
+  errors. Without CORS headers a browser script cannot read a 403. For that
+  `wrapHeaders` wraps the writer right after step 5 and acts when the status
+  is written. Only the refusals of steps 1 to 4 are outside it.
 
 ### Function boundary (written by P0)
 
 ```go
 // internal/publish/pipeline.go
 type reqState struct {
+    edge    *Edge
     kind    apiv1.ListenerKind
     host    string
-    rt      *route          // rt.svc, rt.edge (compiled settings)
-    client  netip.Addr      // from RemoteAddr only, unmapped
+    rt      *route          // rt.svc, rt.rules (compiled settings), rt.needs
     query   string          // raw query without eri_ parameters
     rawQuery string         // as received; only for same-service redirects
     expires time.Time       // zero: request is not signed
@@ -119,6 +128,7 @@ type reqState struct {
     reason  string          // refusal reason, for the log
     rec     *logRecord      // nil: logging off
 }
+func (st *reqState) clientAddr(r *http.Request) netip.Addr // RemoteAddr only, unmapped
 
 // Each step reports true when it answered the request.
 func (e *Edge) checkAccess(w http.ResponseWriter, r *http.Request, st *reqState) bool
@@ -130,22 +140,52 @@ func (e *Edge) applyRule(w http.ResponseWriter, r *http.Request, st *reqState) b
 // Wrappers and content.
 func (e *Edge) startLog(w http.ResponseWriter, r *http.Request, st *reqState) (http.ResponseWriter, func())
 func (e *Edge) wrapHeaders(w http.ResponseWriter, r *http.Request, st *reqState) http.ResponseWriter
-func (e *Edge) writeEntity(w http.ResponseWriter, r *http.Request, st *reqState, ent entity)
-func (p *Proxy) negativeGet(key negKey, svc *apiv1.NodeService) (negEntry, bool)
-func (p *Proxy) negativePut(key negKey, svc *apiv1.NodeService, resp *http.Response) bool
+func (e *Edge) writeEntity(w http.ResponseWriter, r *http.Request, st *reqState, ent *entity)
 
-// Compiled once per snapshot in tableFor. An error drops the service from
-// the table, as invalid exclusions do today.
-func compileEdge(sv *apiv1.NodeService) (*edgeRules, error)
+// Part of the gate (503): why the service cannot be protected now.
+func (e *Edge) signingReady(rt *route) string
+func (e *Edge) accessReady(rt *route) string
+
+// Hooks inside the content steps.
+func (e *Edge) writeVariant(w http.ResponseWriter, r *http.Request, st *reqState, ent *entity) bool         // A, in writeEntity
+func (e *Edge) relayDecoded(w http.ResponseWriter, r *http.Request, st *reqState, resp *http.Response) bool // A, in relay
+func passthroughEncoding(r *http.Request, svc *apiv1.NodeService) string                                  // A, in outHeaders
+func (p *Proxy) sweepVariants(svcs map[string]*apiv1.NodeService)                                          // A, in tick
+func (e *Edge) originHeaders(st *reqState, h http.Header, names []string) http.Header                      // B, cached and relayed
+func varyIgnored(name string) bool                                                                         // B, freshness and fillShareable
+func (p *Proxy) serveNegative(w http.ResponseWriter, r *http.Request, st *reqState, key negKey) bool        // C, in Proxy.serve
+func (p *Proxy) negativeGet(key negKey, svc *apiv1.NodeService) (negEntry, bool)
+func (p *Proxy) negativePut(key negKey, svc *apiv1.NodeService, reqPath string, ep apiv1.OriginEndpoint, resp *http.Response) bool // C, in download
+func (p *Proxy) negativeDrop(cacheKey string)                                                              // C, in download
+func (st *reqState) bypassCache() bool                                                                     // F, in Proxy.serve
+func ruleFreshness(rule *compiledRule, pol *apiv1.CachePolicy, h http.Header, now time.Time) (time.Duration, bool) // F, in download
+
+// Compiled once per snapshot in tableFor; each feature has its compileX.
+func compileEdge(sv *apiv1.NodeService, warn func(error)) (*edgeRules, error)
 ```
 
-`entity` holds the open file, name, modification time, stored header, ETag,
-content type, current encoding and a **body identity** that changes with every
-new body. `serveFile` (`edge.go:502`) and `serveCached` (`proxy.go:567`) both
-end in `writeEntity` instead of `http.ServeContent`.
+An error in a protecting setting keeps the service in the table and answers
+503. Dropping it, as invalid exclusions do, would leave its paths to a shorter
+prefix. An error in another setting switches that feature off and is logged.
 
-`wrapHeaders` sits outside `countingWriter`, implements `Unwrap`, and keeps
-`ReadFrom`, so sendfile still works (`usage.go:74-96`).
+`negativePut` runs before the requests that wait for the same fetch go on, so
+they find the entry. It gets the endpoint, because a 403 and a 404 of object
+storage are relayed differently.
+
+On the controller each feature has `previewX(in *previewInput)` for its own
+preview warnings, and `saveChecks` (`features.go`) for checks on every write:
+`checkURLKeys` (D) and `checkRuleLoops` (F).
+
+`entity` holds the open file, name, modification time, size and a **body
+identity** (`entity.identity`) that changes with every new body. Its headers
+(ETag, content type, encoding) are already in the response. `serveFile` and
+`serveCached` both end in `writeEntity`.
+
+Writers from the inside out: the connection, log, headers, `countingWriter`.
+A wrapper must implement `Unwrap` and keep `ReadFrom`, or sendfile is lost;
+`hookWriter` does both and runs a function right before the header is written.
+`TestPipelineKeepsSendfile` checks it. A step for a service without the
+feature must not allocate (`BenchmarkEdge`).
 
 The decision functions behind steps 4, 9, 15 and 16 are pure (settings and
 request facts in, decision out). The controller's check endpoint (section 11)
@@ -166,7 +206,10 @@ would raise the load on the rest. The preview warns instead.
 `NodeService.requires` lists the protecting features the service needs. A v47
 or later edge that finds a name it does not know refuses that service (503,
 "this edge does not support <name>"). Future protecting features need no new
-mechanism.
+mechanism. The edge also derives the list from the settings it knows, so a
+controller that forgot `requires` leaks nothing. An edge does not reject a
+snapshot because of edge settings it cannot read; that would stop updates of
+every other service. It refuses the one service.
 
 ### 4.2 On the wire
 
@@ -174,12 +217,12 @@ mechanism.
 memory, `Services` stays the complete list, so its many readers do not change.
 Only the JSON form splits it:
 
-- `MarshalJSON` writes services with a non-empty `requires` to
-  `guarded_services`, the rest to `services`.
+- `MarshalJSON` writes services with a non-empty `requires`, or with a
+  protecting setting, to `guarded_services`, the rest to `services`.
 - `UnmarshalJSON` joins them, sorted by service ID.
 - `Validate` runs on the joined list.
 
-The persisted `snapshot.json` uses the same methods (`agent.go:631`), so:
+The persisted `snapshot.json` uses the same methods (`Agent.apply`), so:
 
 - An old edge that is sent a v47 snapshot ignores the unknown field. The
   service is not delivered there and is not served.
@@ -201,9 +244,14 @@ correct.
   treated as supporting everything; the wire split keeps that safe.
 - For a node known not to support a needed feature, `NodeServicesWith`,
   `routing.Build` and `CacheSyncCandidates` leave the service out. All three
-  must use one function, `publish.Supports(sv, node)`.
-- A change of reported features marks snapshots dirty, like `modeDirty`
-  (`internal/control/health.go:93-100`).
+  use one function, `publish.EdgePolicy.Supports(sv, node)`; so do placement,
+  previews and rollouts. The policy holds the guarded prefixes and the
+  reports, because `requires` depends on other services.
+- A heartbeat of an edge without the `edge` object means "none of the
+  features", not "unknown".
+- A change of reported features marks snapshots dirty when some service needs
+  the feature. Otherwise the first heartbeats after a controller upgrade
+  would rebuild every snapshot many times.
 - New target state `unsupported`: "this server runs a version without signed
   URLs; upgrade it".
 
@@ -213,23 +261,27 @@ correct.
 |---|---|
 | No edge would serve the protected service | preview **error**, field of the feature; publish refused |
 | Some edges lack support | preview **warning** with their names; publish allowed; they stop serving when their stage is released |
-| A zone would lose every edge of its site | the existing `checkRoutes` rule applies (`draft.go:486-493`) |
+| A zone would lose every edge of its site | the existing `checkRoutes` rule applies |
+| A setting this build has no step for | **error**, also on a direct write |
 | An edge lacks a non-protecting feature | warning |
 | Country rules, and an edge has not loaded the database | error until it has (section 10.3) |
 
 In a staged rollout, edges not yet released keep the previous spec
-(`rollout.go:82-94`). **A new protection is complete only when the rollout is
-complete.** The console and the MCP publish preview must say so. A rollout
-that adds protection preselects "all at once".
+(`Rollouts.Effective`). **A new protection is complete only when the rollout
+is complete.** The console and the MCP publish preview must say so:
+`ServicePreview.protection` {added, removed} names the settings, and
+`RolloutPlan.warnings` has the sentence for a plan with more than one stage. A
+rollout that adds protection preselects "all at once".
 
-A node that receives nothing counts as applied today (`rollout.go:275`).
-Rollout status shows `unsupported` for such nodes, not "applied".
+A node that receives nothing counts as applied. Rollout status shows
+`unsupported` for nodes that lack the feature (`progress.unsupported`). They
+do not hold the rollout.
 
 ### 4.5 Guarded prefixes
 
 Services A (`/`, public) and B (`/private/`, signed) share a domain. Today A
 answers `/private/x` in three cases: the edge does not hold B; B is only on
-HTTPS and the request is HTTP; B is not a target there (`edge.go:289-301`).
+HTTPS and the request is HTTP; B is not a target there (`Edge.serve`).
 
 Rule: for each service, the controller lists the prefixes of protected
 services that share a domain and have a longer prefix below its own, in
@@ -237,10 +289,15 @@ services that share a domain and have a longer prefix below its own, in
 has a guarded prefix that covers the path.
 
 - Match without regard to letter case, because Windows edges find files that
-  way (`edge.go:368-375`).
-- Computed from stored services **before** `HoldRefusedCredentials`
-  (`control/service.go:785`), so a held service still guards its path. During
-  a rollout use the old and the new spec together.
+  way. Unicode letters count too (`foldPath`).
+- Match the **decoded** path, and the folder without its slash (`/private`).
+  `/%70rivate/x`, `/private%2Fx` and `/PRIVATE/x` are all refused, although an
+  upstream origin sees `%2F` as another object: refusing too much is safe
+  here. `//private/x`, `/a/../private/x`, `\` and control characters are
+  refused by the path check before content is looked at.
+- Computed from **all** stored services: before `HoldRefusedCredentials`, so a
+  held service still guards its path, and also from records that are not
+  valid. During a rollout the old and the new spec count together.
 - A non-empty list adds `guarded_prefixes` to `requires`. So **old edges lose
   the parent service too.** The preview names the service and the servers.
   Advice: upgrade edges first.
@@ -262,24 +319,26 @@ Lookups do not check signatures, addresses or limits. The edge decides, always.
 A lookup must not reveal which files exist, though, or block a redirect rule
 for a path without a file. `NodeRoute.edge_decides` is set when the service
 has signed URLs, access rules or a redirect rule. Where the lookup would
-answer 404 for a missing file, it then picks among all serving edges, as it
-does for proxy routes.
+answer 404 for a missing, hidden or excluded file, it then picks among all
+serving edges, as it does for proxy routes. One difference stays: 503 when
+only unavailable edges hold a file.
 
 An older lookup ignores the field: protected content stays safe, but the
 lookup reveals whether a file exists (307 or 404), and redirect rules for
-missing files do not work through zones. The preview warns.
+missing files do not work through zones. The preview should warn, but
+lookups do not report features yet, so P0 has no such warning.
 
 Lookups add CORS headers (section 7.3). They are not rate limited.
 
 ## 5. API
 
 All fields below are on `ServiceRequest`, `Service` and `NodeService`, with
-`omitempty`. Error fields use the JSON path, for example
-`access.deny_ips[2]`. An empty object is stored as absent. The copies in
-`ServiceRequest.Service` (`api/v1/service.go:123`), `ToNodeService`
-(`resolve.go:35`), and both `specOf` functions (`draft.go:20`,
-`internal/mcpdelivery/services.go:436`) must all carry them; P0 adds a
-reflection test for that.
+`omitempty`: the three embed one struct, `EdgeFeatures`. Error fields use the
+JSON path, for example `access.deny_ips[2]`. An empty object is stored as
+absent, unless it has a required field: `"signed_urls": {}` is an error, not
+an unprotected service. The copies in `ServiceRequest.Service`,
+`ToNodeService` and both `specOf` functions (publish, mcpdelivery) carry all
+of them; reflection tests check that.
 
 ### 5.1 Service fields
 
@@ -336,9 +395,9 @@ reflection test for that.
 | `cors.max_age_seconds` | 600 | 0 to 86400 |
 | `signed_urls.key_ids` | required | 1 to 2; stored credentials of kind `edge.url_signing` |
 | `signed_urls.max_lifetime_seconds` | 604800 | 60 to 31536000 |
-| `access.*_ips` | empty | 256 each; address or CIDR, stored masked; `/0` refused |
-| `access.*_countries` | empty | ISO 3166-1 alpha-2 from a built-in list; only one of allow and deny |
-| `access.unknown_country` | `deny` with an allow list, `allow` with a deny list | known set |
+| `access.*_ips` | empty | 256 each; address or CIDR, stored masked; `/0` and duplicates refused |
+| `access.*_countries` | empty | ISO 3166-1 alpha-2 from a built-in list, plus XK (Kosovo in geolocation data); only one of allow and deny |
+| `access.unknown_country` | `deny` with an allow list, `allow` with a deny list | known set; needs a country list |
 | `rate_limit.requests` | required | 1 to 1000000 |
 | `rate_limit.window_seconds` | required | 1, 10 or 60 |
 | `rules` | empty | 50; unique names of 1 to 64 characters; each has `redirect`, `cache` or `headers` |
@@ -350,8 +409,8 @@ reflection test for that.
 | `cache.negative.not_found_ttl_seconds` | 0 (off) | 0 to 3600 |
 | `cache.negative.redirect_ttl_seconds` | 0 (off) | 0 to 86400 |
 
-Draft previews also refuse a service whose v47 fields exceed 64 KiB as JSON.
-Snapshots are read with an 8 MiB limit (`agent.go:532`).
+A service whose v47 fields exceed 64 KiB as JSON is refused. Snapshots are
+read with an 8 MiB limit (`Agent.Exchange`).
 
 ### 5.3 Delivery fields
 
@@ -367,8 +426,9 @@ Snapshots are read with an 8 MiB limit (`agent.go:532`).
 | `ControlResponse` | `edge_log_ops` | log reads (12.4); only to edges reporting `access_log` |
 | `TargetState` | `unsupported` | 4.3 |
 
-`url_keys` and `edge_log_ops` must be added to the snapshot hash or the wake
-condition where they apply (`control/service.go:933-969`, `health.go:288`).
+`url_keys` is part of the snapshot hash (`buildMode`). `edge_log_ops` is not
+defined yet; package G adds it with its wake condition in `Service.Exchange`,
+next to `share_file_ops`.
 
 ### 5.4 New endpoints
 
@@ -381,7 +441,7 @@ condition where they apply (`control/service.go:933-969`, `health.go:288`).
 | `POST /node/v1/url-keys` | node mTLS | keys for `url_keys` |
 | `PUT /node/v1/edge-log-ops/{id}/content`, `POST .../result` | node mTLS | answers to log reads |
 
-All `/api` routes use `CheckCustomer` like the purge API (`purge.go:252-258`).
+All `/api` routes use `CheckCustomer` like the purge API.
 
 ## 6. Compression (package A)
 
@@ -590,6 +650,13 @@ path | prefix
 
 - **Path** is the percent-decoded UTF-8 request path including the service
   prefix. A **prefix** starts with the service prefix and ends with `/`.
+- **No encoded slash.** Since 1.1.14 `/a%2Fb` and `/a/b` are two objects of an
+  upstream origin, but both decode to the path that is signed, so one
+  signature would open both. A service with `signed_urls` refuses every
+  request path with `%2F` (403, reason `encoded_slash`), before it looks at
+  the signature. Objects with a slash in a name cannot be served signed.
+  Creating a link (9.5) refuses such paths, too. A `%252F` is an ordinary
+  name with a percent sign and is signed as decoded once.
 - **Query** (path links) is the raw query split at `&`, without pieces whose
   name starts with `eri_`, in the given order, joined with `&`. No decoding or
   sorting. Changing or adding a parameter breaks a path link. For prefix links
@@ -626,8 +693,9 @@ so a client or edge clock that is behind never blocks a fresh link.
 
 After the check the parameters are removed for cache key, origin request,
 cache sync, cache to share and purge. All valid links share one cache entry.
+`checkSignature` does this by setting `st.query`; `r.URL` is not changed.
 Same-service redirects (steps 12 and 14, and folder redirects in `serveFile`)
-use `rawQuery`, so the signature is kept.
+use the query as received, so the signature is kept.
 
 Answers get `Cache-Control: private, max-age=N`, where N is the smallest of
 the existing max-age (300 without one) and the time left. `no-store` and
@@ -640,7 +708,8 @@ after expiry.
   `{"key": "<base64url, 32 to 64 bytes>"}`. Creating one needs a fresh
   password and MFA, as for the other kinds. The console generates the key in
   the browser and shows it once, because the customer's application needs it.
-- Delivery copies the origin-credential path (`control/node_settings.go:211`):
+- Delivery copies the origin-credential path (`control/node_settings.go`,
+  `FetchOriginCredentials`); references come from `control/urlkeys.go`:
   the snapshot has references only; the edge fetches with mTLS; the controller
   answers only IDs in that node's current snapshot. Held edges get none.
   Memory only, never on disk.
@@ -768,7 +837,10 @@ uses the address of the QUIC connection.
 
 - Rules are tried in order; **the first match wins** and no other rule runs.
 - `match.path` is compared with the decoded full request path, with letter
-  case. `prefix`, `suffix` and `exact`; no patterns.
+  case. `prefix`, `suffix` and `exact`; no patterns. An encoded slash counts
+  as a slash here, so `/docs%2Fv1/x` does not avoid a rule for `/docs/v1/`. A
+  redirect with `keep_rest` escapes the decoded rest again and therefore
+  turns `%2F` into `/`. Path rules are not a protection.
 - Matching uses the path before the index document is added.
 
 ### 11.2 Actions
@@ -864,13 +936,15 @@ network cost arises only when someone reads them.
 ### 13.1 Unknown fields
 
 Today a request with `deny_ips` at the wrong place answers 201 and protects
-nothing. flowtestnet proves it (check G.3 in `tools/flowtestnet/flows.go`).
-Refusing all unknown fields would break newer clients on older controllers and
-the rule in `docs/architecture.md:3642`. Instead, for services and drafts:
+nothing. (Until 1.1.14; check G.3 of flowtestnet proved it.) Refusing all
+unknown fields would break newer clients on older controllers and the rule of
+the wire contracts in `docs/architecture.md`. Instead, for services and drafts:
 
 1. **Report.** Write answers carry `unknown_fields` (JSON paths) next to the
    document and the header `Eridian-Unknown-Fields`. Neither is stored in the
-   service. A draft stores them, and its preview shows a warning for each.
+   service. A draft stores them, and its preview shows a warning for each. At
+   most 50 paths of 256 bytes; `...` stands for more. Names are compared
+   without letter case, as the JSON decoder does.
 2. **Refuse known mistakes.** A short list of wrong top-level names is an
    error with the right name: `deny_ips`, `allow_ips`, `deny_countries`,
    `allow_countries`, `ip_rules`, `signed_url`, `rate_limits`, `redirects`,
@@ -893,7 +967,9 @@ a service would drop `access` without knowing it. So these need
 
 - a `PUT` that removes `signed_urls` or `access`, or empties one of the lists
   inside `access`;
-- deleting a protected service while another service covers its path (4.5);
+- deleting a protected service while another service covers its path (4.5), or
+  moving it to another prefix or domain so that the other service answers the
+  old path;
 - a rollback to a revision without the protection.
 
 Drafts show it as a warning, since a person reviews them. The rollout start
@@ -903,8 +979,8 @@ takes the same flag. Audit events name the protection removed.
 
 An older controller would drop the new fields and deliver the services without
 protection. Migration 14 prevents this: older builds refuse the newer database
-(`store/migrate.go:577`). The migration must therefore ship in the same
-release as the first protecting feature.
+(`store.migrate`). The migration must therefore ship in the same release as
+the first protecting feature.
 
 ## 14. Defaults, migration, version
 
@@ -994,9 +1070,10 @@ negative cache, `16` path rules and `17` logs. The matching INFO lines in
 edge, key rotation, IP and country rules with the test database, rate limit on
 one and two edges, protection during a staged rollout, customer scope for logs,
 and **one edge running the previous release binary** (`-old-edge PATH`) that
-must refuse protected services and guarded paths. Gap checks G.1 to G.4
-(`flows.go:968-1018`) pass today *because* the features are missing, and will
-fail; package J replaces them.
+must refuse protected services and guarded paths. Gap checks G.1, G.2 and G.4
+pass today *because* the features are missing, and will fail; package J
+replaces them. G.3 now checks that wrong names and settings that are not built
+are refused with a reason; each package takes its setting off that list.
 
 Console: Playwright for every new section, plus the existing `console.py`.
 
@@ -1023,8 +1100,12 @@ Rules that avoid conflicts:
 - P0 is one person, reviewed carefully, and merged before anything else.
 - After P0, `edge.go`, `proxy.go`, `pipeline.go` and the API types are closed.
   A package that needs a change there sends a small separate commit to the P0
-  owner. Expected cases: A in `relay` (passthrough decoding), C in
-  `Proxy.serve`, F at the call to `freshness`. P0 prepares a hook for each.
+  owner. The hooks for A in `relay`, C in `Proxy.serve` and F at the call to
+  `freshness` exist (section 3).
+- A package that is done sets its constant (`compressionBuilt`, ...) to true in
+  its own file. That one line makes edges report the feature and the
+  controller accept the setting. For tests of an unfinished step, set
+  `Edge.Features` and `publish.Options.BuiltFeatures`.
 - A to G run in parallel. H and I start right after P0, since the types are
   fixed.
 - Merge order when several are ready: D, E, B, F, A, C, G. Protection first,
@@ -1071,3 +1152,23 @@ Rules that avoid conflicts:
 7. **Signed services depend on the controller after an edge restart.** The
    alternative is keys on edge disks, which today's rule for origin keys
    excludes.
+8. **Unicode forms.** Guards ignore letter case but not composed and
+   decomposed forms of a letter. A file system that treats them as equal
+   (macOS) could serve a guarded folder with a non-ASCII name under the other
+   form. Use ASCII names for protected prefixes.
+
+## 20. Changes made by P0
+
+| Section | First draft | Now |
+|---|---|---|
+| 3 | compile error drops the service | 503 for a protecting setting; otherwise the feature is off |
+| 3 | `wrapHeaders` outside `countingWriter` | inside it, from step 5 on, so refusals have the headers |
+| 3 | `entity` holds header, ETag, type, encoding | they are in the response already |
+| 3, 9.2 | | signed services refuse `%2F` (step 15a) |
+| 4.2 | split by `requires` | by `requires` or a protecting setting |
+| 4.3 | `publish.Supports(sv, node)` | `EdgePolicy.Supports`; dirty only when a service needs the feature |
+| 4.4 | | settings without a built step are errors; `protection` and `warnings` fields |
+| 5 | an empty object is absent | an error when it lacks a required field |
+| 5.3 | `ControlResponse.edge_log_ops` | left to package G |
+| 13.3 | deletion only | also moving a protected service away from its path |
+| 16 | J replaces G.3 | P0 did, since the gap is closed |

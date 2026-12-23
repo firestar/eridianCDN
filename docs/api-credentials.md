@@ -67,7 +67,7 @@ credential may carry any of:
 
 `audit.read`, `team.read`, `cluster.read`, `cluster.edit`, `customer.read`,
 `customer.edit`, `customer.manage`, `service.read`, `service.edit`,
-`credentials.secret_write`, `share_content.read`
+`credentials.secret_write`, `share_content.read`, `service_log.read`
 
 that the owner holds when it is created. `team.manage` and `setup.manage`
 are never grantable (`invalid_argument`). Asking for a permission the owner
@@ -91,6 +91,11 @@ remote-enrollment secrets.
 default) lets the credential read the contents of share files: `GET
 /api/v1/shares/{id}/files/{path}` and MCP `eridian_share_file_read`. Listing the
 files needs only `cluster.read`. Every read is audited.
+
+`service_log.read` (owners and operators hold it, a customer's operator for that
+customer's services; viewers do not; never a default) is for the access logs
+of edges, which hold visitors' addresses. The logs themselves are not built
+yet (`docs/edge-features-contract.md` section 12), so it opens nothing today.
 
 ## Managing credentials (console, browser session only)
 

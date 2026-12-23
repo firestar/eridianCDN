@@ -1384,6 +1384,51 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
   handshakes fail (no default certificate). TLS 1.2+. Managed/imported
   certificates, renewals, HTTP/2/3 and redirects: see the certificates section below.
 
+## Edge features (v47, `internal/publish/pipeline.go`)
+
+Design, limits and reasons: `docs/edge-features-contract.md`. Built so far is
+the foundation (package P0): settings, delivery, guarded prefixes and the
+request pipeline. The features themselves (compression, headers and CORS,
+negative cache, signed URLs, access rules, rate limits, path rules, access
+logs) are not built; the controller refuses their settings
+(`feature_not_built`) and edges do not report them.
+
+- Settings: `apiv1.EdgeFeatures`, embedded in `ServiceRequest`, `Service` and
+  `NodeService`; plus `cache.negative`. Absent = as before v47, with the same
+  snapshot hash and bytes.
+- Registry: `publish/features.go`. One file per feature with one constant
+  (`signedURLsBuilt`, ...) that says whether its step is built.
+- Protecting features (`signed_urls`, `access_rules`, `country_rules`,
+  `guarded_prefixes`): an edge without one must not serve the service.
+  `ClusterSnapshot.MarshalJSON` writes such services as `guarded_services`,
+  which older builds do not read, neither from the controller nor from their
+  own `snapshot.json` after a downgrade. In memory `Services` is complete.
+- `publish.EdgePolicy` (guarded prefixes + edge reports) decides which edge may
+  have which service, for snapshots, zone routes, cache sync, placement
+  (target state `unsupported`), previews and rollouts. A node never heard from
+  counts as supporting everything; the wire form keeps that safe.
+- Guarded prefixes (`ComputeGuards`): a service whose prefix covers a protected
+  service on the same domain refuses those paths (403 `path_protected`), in any
+  letter case and encoding, also when the protected service is held, only on
+  the other listener or not on this edge.
+- Edges report `heartbeat.edge`; the last report is kept in
+  `control_node_edge` (migration 14, `control/edgereport.go`). A controller
+  build before v47 cannot open such a database; it would deliver protected
+  services openly.
+- An edge answers 503 for a service whose protection it does not know, cannot
+  read or has no keys or country database for; `ServiceStatus` says so, so
+  lookups choose another edge. The drain grace does not change that.
+- Lookups: `NodeRoute.edge_decides` makes a lookup send requests for missing
+  files to an edge instead of answering 404.
+- Writes (`edgeproblems.go`, `unknownfields.go`): taking protection from a
+  service by PUT, DELETE, rollout or rollback needs `?allow_unprotect=1` (422,
+  reason `unprotect`) and is audited as `service.protection_removed`. Unknown
+  request fields come back in `unknown_fields` and the header
+  `Eridian-Unknown-Fields`; `?strict=1` refuses them; names such as `deny_ips`
+  are always refused with the right name.
+- Permission `service_log.read` (for access logs): owners and operators, a
+  customer's operator for its own services, never a default grant.
+
 ## Proxy and object-storage origins, edge cache (`internal/publish`)
 
 Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
@@ -3705,7 +3750,9 @@ action, peer). All additive, omitempty.
 
 Every document has `"schema": "eridian.<kind>/v1"`. Readers ignore unknown
 fields; additive changes only within v1; breaking changes need `api/v2`.
-Golden files in `api/v1/testdata/` pin encodings.
+Golden files in `api/v1/testdata/` pin encodings. The current contract is
+**v47** (edge features); `api/v1/testdata/v46` is the decoder of release 1.1.14,
+which tests use as the old node.
 
 | Schema | Type | Notes |
 |---|---|---|
@@ -3745,7 +3792,11 @@ Golden files in `api/v1/testdata/` pin encodings.
 | (snapshot / heartbeat / node fields) | `SharePeer`, `peer_address` | `cluster_snapshot.shares[].peers` (other members on approved nodes: node, role, address; ≤1000), `heartbeat.peer_address` (`host:port` or `:port`), `node.peer_address` |
 | (heartbeat / control / snapshot fields, peer sets) | `PeerSetAck`, `PeerSetUpdate`, `PeerSetHash`, `CapabilityPeerSets` | `heartbeat.capabilities` (≤16, `[a-z][a-z0-9_]*`, unknown allowed), `heartbeat.peer_sets[]` (share, epoch, revision, hash), `control.peer_sets[]` (share, epoch, revision ≥1, hash, `full`, `peers` ≤1001, `removed`), `cluster_snapshot.shares[].peer_set`; all omitempty — older agents and controllers unaffected |
 | `eridian.service/v1`, `eridian.service_request/v1` | `Service`, `ServiceRequest` | resource `service` (`svc_`); lowercase `domains` (≤32, no IP/wildcard/port), `path_prefix` `/` or `/x/`, `listeners` http/https, `origin` share + optional subfolder, `targets` sites/groups/nodes/exclusions, `index_document`, `policy_ttl_seconds`; request normalizes case, empty prefix → `/`, ttl 0 → 3600 |
-| `eridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state`, `delivered`, member `path`; `serving` count |
+| (service fields, v47) | `EdgeFeatures`: `Compression`, `HeaderRules`, `CORS`, `SignedURLs`, `AccessRules`, `RateLimit`, `PathRule`, `AccessLog`; `NegativeCache` | optional on `service`, `service_request`, `cluster_snapshot.services[]`: `compression`, `headers`, `cors`, `signed_urls`, `access`, `rate_limit`, `rules`, `access_log`, and `cache.negative`; ≤64 KiB together |
+| (snapshot fields, v47) | `ClusterSnapshot`, `NodeService`, `NodeURLKey`, `NodeRoute` | `guarded_services` (wire form of the services that need a protecting feature; same type as `services`), `services[].requires`, `services[].guarded_prefixes`, `url_keys[]` (`id`, `revision`, never keys), `geoip` also for edges with country rules, `routes[].edge_decides`, `routes[].cors` |
+| (heartbeat field, v47) | `EdgeReport` | `heartbeat.edge`: `features` (≤64, unknown names allowed), `geoip_sha256`, `log_dropped`; absent = an edge before v47, which has none of the features |
+| (service and draft writes, v47) | `UnknownFields`, `ProtectionChange` | `unknown_fields` in answers and drafts, header `Eridian-Unknown-Fields`; query `strict=1`, `allow_unprotect=1`; `service_preview.protection` (`added`, `removed`), `rollout_plan.warnings`, rollout node status and count `unsupported` |
+| `eridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state` (v47 adds `unsupported` with `missing` and `message`), `delivered`, member `path`; `serving` count |
 | `eridian.share_placement/v1`, `eridian.placement_plan_request/v1` | `SharePlacementStatus`, `PlacementZone`, `PlacementNode`, `PlacementPlanRequest` | placement status / dry-run plan; policy `SharePlacement` in `share.policy.placement` (copies 0–16, ≤64 site/group IDs) |
 | `eridian.placement_whatif_request/v1`, `eridian.placement_whatif/v1` | `PlacementWhatIfRequest`, `PlacementExtraServers`, `PlacementWhatIf`, `PlacementScenario`, `PlacementScenarioZone` | PG6 what-if dry run: hypothetical servers per site (≤1024), copies comparison |
 | (snapshot field) | `NodeService` | `cluster_snapshot.services`: binding for this edge; origin share must be in `snapshot.shares` |
