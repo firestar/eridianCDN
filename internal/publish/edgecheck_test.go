@@ -169,3 +169,22 @@ func TestEdgeCheckUnchecked(t *testing.T) {
 	req.URL = "https://www.example.test/s/a%2Fb"
 	expectStop(t, f.check(sv, req), apiv1.EdgeStepEncodedSlash, reasonEncodedSlash, 403)
 }
+
+// TestEdgeCheckCountry: with the controller's own database the check gives the
+// edges' answer; without a loaded one it says so.
+func TestEdgeCheckCountry(t *testing.T) {
+	f, sv := checkFixture(t, func(r *apiv1.ServiceRequest) { r.Access = &apiv1.AccessRules{AllowCountries: []string{"DE"}} })
+	req := apiv1.EdgeCheckRequest{URL: "https://www.example.test/s/a", ClientIP: "192.0.2.1"}
+	f.pub.opts.Countries = &fakeCountries{sum: "a", codes: map[string]string{"192.0.2.1": "DE"}}
+	if c := f.check(sv, req); c.Status != 200 || !c.Complete || checkStep(c, apiv1.EdgeStepAccess).Result != apiv1.EdgeCheckPass {
+		t.Errorf("allowed country: %+v", c)
+	}
+	denied := specOf(sv)
+	denied.Access = &apiv1.AccessRules{DenyCountries: []string{"DE"}}
+	req.DraftID = f.draft(sv.ID, denied).ID
+	expectStop(t, f.check(sv, req), apiv1.EdgeStepAccess, reasonCountryDenied, 403)
+	f.pub.opts.Countries = &fakeCountries{}
+	if c := f.check(sv, req); c.Complete || checkStep(c, apiv1.EdgeStepAccess).Result != apiv1.EdgeCheckNotChecked {
+		t.Errorf("no database: %+v", c)
+	}
+}

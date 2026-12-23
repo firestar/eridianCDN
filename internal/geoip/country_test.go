@@ -156,3 +156,32 @@ func TestControllerNeededForCountries(t *testing.T) {
 	put(apiv1.ResourceService, apiv1.NewID(apiv1.PrefixService), `{"access":{"deny_countries":["FR"]}}`)
 	needed(true)
 }
+
+// TestControllerCountry: the controller answers from its current database and
+// follows a refresh.
+func TestControllerCountry(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "eridian.db"), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c := NewController(auth.Static(st), ControllerOptions{Dir: dir})
+	expect := func(want string, loaded bool, sum string) {
+		t.Helper()
+		if got, ok := c.Country(netip.MustParseAddr("203.0.113.9")); got != want || ok != loaded || c.SHA256() != sum {
+			t.Errorf("%q %v, database %q", got, ok, c.SHA256())
+		}
+	}
+	expect("", false, "")
+	for _, country := range []string{"DE", "FR"} {
+		b, ref := database(t, country)
+		if err := os.WriteFile(filepath.Join(dir, ref.SHA256+".mmdb"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.write(ctx, apiv1.GeoIPRecord{SHA256: ref.SHA256, Size: ref.Size, Version: ref.Version}, "test"); err != nil {
+			t.Fatal(err)
+		}
+		expect(country, true, ref.SHA256)
+	}
+}

@@ -27,8 +27,13 @@ import (
 // checkKeys and checkCountries give the check what edges hold in memory:
 // signing keys and the country database. nil: the step is reported as not
 // checked.
-func (s *Service) checkKeys() URLKeys        { return nil }
-func (s *Service) checkCountries() CountryDB { return nil }
+func (s *Service) checkKeys() URLKeys { return nil }
+func (s *Service) checkCountries() CountryDB {
+	if db := s.opts.Countries; db != nil && db.SHA256() != "" {
+		return db
+	}
+	return nil // not loaded: not checked, never passed
+}
 
 const edgeCheckNote = "worked out by the controller from the stored settings; no server was asked. " +
 	"Not checked: whether the file exists, rate limits, and whether servers are up and have these settings."

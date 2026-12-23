@@ -312,6 +312,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	pubOpts.CredentialRegistry = cset.CredentialRegistry
 	// Live service rates (v25 console) come from telemetry.
 	pubOpts.Rate = tel.ServiceRate
+	pubOpts.Countries = geo
 	pub = publish.New(st, pubOpts)
 	// Zone routes for lookup nodes (card 13).
 	// Route tests (card 17) sign lookup trace tokens with the cluster CA.
