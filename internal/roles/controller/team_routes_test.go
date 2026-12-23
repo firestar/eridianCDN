@@ -211,7 +211,7 @@ func TestTeamAccessAPI(t *testing.T) {
 	}
 	var eff apiv1.EffectivePermissions
 	decode(op.do("GET", "/api/v1/me/permissions", nil, nil), apiv1.SchemaEffectivePermissions, &eff)
-	if eff.Scope != apiv1.ScopeCustomers || !slices.Contains(eff.Denied, "cluster.read") || len(eff.Granted) != 4 {
+	if eff.Scope != apiv1.ScopeCustomers || !slices.Contains(eff.Denied, "cluster.read") || len(eff.Granted) != 5 {
 		t.Fatalf("effective permissions: %+v", eff)
 	}
 

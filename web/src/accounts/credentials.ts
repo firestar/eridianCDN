@@ -21,6 +21,7 @@ export const GRANTABLE = [
   "service.edit",
   "credentials.secret_write",
   "share_content.read",
+  "service_log.read",
 ] as const;
 
 /**

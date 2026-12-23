@@ -223,6 +223,7 @@ export const permissionText: Record<Permission, string> = {
   "setup.manage": "Run first-install setup",
   "credentials.secret_write": "Store and rotate secrets without a password",
   "share_content.read": "Read the contents of share files",
+  "service_log.read": "Read access logs",
 };
 
 export function permissionLabel(p: string): string {

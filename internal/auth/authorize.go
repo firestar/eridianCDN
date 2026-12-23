@@ -54,13 +54,19 @@ const (
 	// already publish or re-place any share); viewers do not. Never a
 	// default grant of a credential.
 	PermShareContentRead Permission = "share_content.read"
+	// PermServiceLogRead reads access logs of edges (contract v47). They
+	// hold personal data (addresses), so it is separate from service.read:
+	// owners and operators hold it, viewers do not, and it is never a
+	// default grant of a credential. Customer-scopable: a customer's
+	// operator reads the logs of its own services only.
+	PermServiceLogRead Permission = "service_log.read"
 )
 
 // AllPermissions lists every permission, for effective-permission reports.
 var AllPermissions = []Permission{
 	PermAuditRead, PermTeamRead, PermTeamManage, PermClusterRead, PermClusterEdit,
 	PermCustomerRead, PermCustomerEdit, PermCustomerManage, PermServiceRead, PermServiceEdit,
-	PermSetupManage, PermCredentialSecretWrite, PermShareContentRead,
+	PermSetupManage, PermCredentialSecretWrite, PermShareContentRead, PermServiceLogRead,
 }
 
 // rolePermissions grants permissions to non-owner roles. Owners hold every
@@ -70,7 +76,7 @@ var rolePermissions = map[apiv1.UserRole]map[Permission]bool{
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
 		PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
 		PermServiceRead: true, PermServiceEdit: true, PermCredentialSecretWrite: true,
-		PermShareContentRead: true,
+		PermShareContentRead: true, PermServiceLogRead: true,
 	},
 	apiv1.UserViewer: {
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true,
@@ -80,7 +86,7 @@ var rolePermissions = map[apiv1.UserRole]map[Permission]bool{
 
 // scopable permissions survive a customers scope (limited to the scope).
 var scopable = map[Permission]bool{
-	PermCustomerRead: true, PermCustomerEdit: true, PermServiceRead: true, PermServiceEdit: true,
+	PermCustomerRead: true, PermCustomerEdit: true, PermServiceRead: true, PermServiceEdit: true, PermServiceLogRead: true,
 }
 
 func roleGrants(u apiv1.User, p Permission) bool {
