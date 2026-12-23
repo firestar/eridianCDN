@@ -79,6 +79,24 @@ export function toleranceUsed(ro: Pick<ServiceRollout, "progress" | "strategy">)
   return { failed, max, exceeded, text: exceeded ? `${text} (exceeded, pauses)` : text };
 }
 
+/**
+ * The stage fact of the live card. Only a completed rollout released every
+ * stage; one that was rolled back or superseded says how far it got.
+ */
+export function stageFact(ro: Pick<ServiceRollout, "state" | "stage" | "strategy">): { label: string; value: string; reached: number } {
+  const total = ro.strategy.stages?.length ?? 1;
+  const reached = Math.min(Math.max(ro.stage, 0), total - 1);
+  const at = `${reached + 1} of ${total}`;
+  switch (ro.state) {
+    case "completed":
+      return { label: "Current stage", value: `${total} of ${total} (all released)`, reached: total - 1 };
+    case "rolled_back":
+      return { label: "Stage reached", value: `${at}, then rolled back on every server`, reached };
+    case "superseded":
+      return { label: "Stage reached", value: `${at}, then superseded`, reached };
+  }
+  return { label: "Current stage", value: at, reached };
+}
 /** What the rollout does or needs next, in words. now in ms (tests). */
 export function nextAction(ro: ServiceRollout, now: number = Date.now()): string {
   const total = ro.strategy.stages?.length ?? 1;

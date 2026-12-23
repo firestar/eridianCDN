@@ -30,7 +30,7 @@ import type { DeliveryData } from "./DeliveryPage";
 import { ServiceForm, useEdges } from "./ServiceForm";
 import { fromRequest, rolloutsHref, toRequest } from "./serviceModel";
 import { MultiPick } from "./MultiPick";
-import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, toleranceUsed, type PlanPreset } from "./rolloutPlan";
+import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, stageFact, toleranceUsed, type PlanPreset } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
@@ -721,6 +721,8 @@ export function RolloutCard({ serviceId, data, edit }: { serviceId: string; data
  * the edge line with stage cuts and each server's state. */
 function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: string) => string }) {
   const total = ro.strategy.stages?.length ?? 1;
+  // A rollback or a superseding change stops the rollout where it was: later stages were never released.
+  const fact = stageFact(ro);
   const tol = toleranceUsed(ro);
   const cuts = stageCuts(
     ro.nodes.map((n) => ({ id: n.node_id, name: nodeName(n.node_id), stage: n.stage, ...(n.status ? { state: n.status } : {}), ...(n.error ? { error: n.error } : {}) })),
@@ -731,7 +733,7 @@ function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: strin
     <section className="stack" aria-label="Rollout stages">
       <ul className="rl-facts">
         <li>
-          Current stage <strong>{rolloutActive(ro) ? `${ro.stage + 1} of ${total}` : `${total} of ${total} (all released)`}</strong>
+          {fact.label} <strong>{fact.value}</strong>
         </li>
         <li>
           Failures <strong>{tol.text}</strong>
@@ -749,7 +751,7 @@ function LiveStages({ ro, nodeName }: { ro: ServiceRollout; nodeName: (id: strin
           title="Rollout stages and server states"
           cuts={cuts}
           percents={(ro.strategy.stages ?? [{ percent: 100 }]).map((s) => s.percent)}
-          current={rolloutActive(ro) ? ro.stage : total - 1}
+          current={fact.reached}
           active={rolloutActive(ro)}
           live
         />

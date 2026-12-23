@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { RolloutPlan, ServiceRollout } from "./api";
 import { strategyOf } from "./Rollouts";
-import { failureStatement, nextAction, planPresets, planSummary, presetOf, stageCuts, toleranceUsed } from "./rolloutPlan";
+import { failureStatement, nextAction, planPresets, planSummary, presetOf, stageCuts, stageFact, toleranceUsed } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
 
 const node = (i: number, stage: number) => ({ node_id: `nod_${i}`, name: `edge-${String(i).padStart(2, "0")}`, stage });
@@ -133,6 +133,18 @@ describe("live view", () => {
     expect(nextAction(rollout({ state: "rolled_back", rollback_revision: 9 }), t0)).toBe(
       "Rolled back: revision 7's spec went to every server at once as revision 9.",
     );
+  });
+  it("says how far a rollout got: only a completed one released every stage", () => {
+    expect(stageFact(rollout({ state: "running", stage: 1 }))).toEqual({ label: "Current stage", value: "2 of 3", reached: 1 });
+    expect(stageFact(rollout({ state: "paused", stage: 0 })).value).toBe("1 of 3");
+    expect(stageFact(rollout({ state: "completed", stage: 2 }))).toEqual({ label: "Current stage", value: "3 of 3 (all released)", reached: 2 });
+    // Rolled back at stage 1: stages 2 and 3 were never released.
+    const back = stageFact(rollout({ state: "rolled_back", stage: 0, rollback_revision: 9 }));
+    expect(back).toEqual({ label: "Stage reached", value: "1 of 3, then rolled back on every server", reached: 0 });
+    expect(back.value).not.toContain("all released");
+    expect(stageFact(rollout({ state: "superseded", stage: 1 })).value).toBe("2 of 3, then superseded");
+    // No stages in the strategy: one stage.
+    expect(stageFact({ state: "rolled_back", stage: 0, strategy: {} }).value).toBe("1 of 1, then rolled back on every server");
   });
   it("renders stage cuts with each server's state as text, not colour only", () => {
     const cuts = stageCuts(
