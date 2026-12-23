@@ -78,6 +78,7 @@ func pageLimit(n int) int {
 //	PUT    /api/v1/services/{id}           If-Match + eridian.service_request/v1 -> eridian.service/v1
 //	DELETE /api/v1/services/{id}           If-Match -> 204 (unpublish)
 //	GET    /api/v1/services/{id}/targets   eridian.service_resolution/v1
+//	POST   /api/v1/services/{id}/signed-links  signedlink_http.go
 //
 // Writes report request fields this build does not know (unknown_fields and
 // the header Eridian-Unknown-Fields) and refuse them with ?strict=1. A PUT or
@@ -242,6 +243,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
 	}))
+	s.signedLinkRoute(mux, edit)
 	mux.Handle("GET /api/v1/services/{id}/targets", read(func(w http.ResponseWriter, r *http.Request) error {
 		res, err := s.ResolveService(r.Context(), r.PathValue("id"))
 		if err != nil {
