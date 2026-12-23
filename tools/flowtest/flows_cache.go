@@ -450,74 +450,18 @@ func (l *lab) shareDir(e edge) string { return filepath.Join(l.abs, "route", e.n
 
 // ---- gaps: what the product does not do ----
 
+// flowGaps: compression, CORS, headers and kept error answers were here
+// until 1.1.14; they are flows 13 to 15 now.
 func flowGaps(l *lab) {
-	r, e, s := l.rep, l.a1, l.basic()
-	text := []byte(strings.Repeat("compressible text ", 12000))
-	p := l.path("compress")
-	l.p.on(p, func(q *http.Request) reply {
-		rp := reply{hdr: map[string]string{"Cache-Control": "max-age=60", "Content-Type": "text/plain", "Vary": "Accept-Encoding"}, body: text}
-		if strings.Contains(q.Header.Get("Accept-Encoding"), "gzip") {
-			rp.hdr["Content-Encoding"] = "gzip"
-		}
-		return rp
-	})
-	a, b := l.get(e, s, p, "Accept-Encoding", "gzip, br"), l.get(e, s, p, "Accept-Encoding", "gzip, br")
-	r.info("compression", "client sends Accept-Encoding: gzip, br for %d bytes of text: %d bytes, Content-Encoding %q (%s), again %q (%s); origin saw Accept-Encoding %q",
-		len(text), len(a.body), a.h.Get("Content-Encoding"), a.cache(), b.h.Get("Content-Encoding"), b.cache(), l.p.last(p).header.Get("Accept-Encoding"))
-	web := &service{host: "www.route.test"}
-	a = l.get(e, web, "/docs/guide.txt", "Accept-Encoding", "gzip, br")
-	r.info("compression, share service", "%d, %d bytes, Content-Encoding %q", a.status, len(a.body), a.h.Get("Content-Encoding"))
-	err := l.c.do("POST", "/api/v1/services", l.spec("keyae", []edge{l.a1}, &apiv1.CachePolicy{DefaultTTLSeconds: 60, KeyHeaders: []string{"Accept-Encoding"}},
-		upstream("p", l.p, "", 30)), nil, 0)
-	r.info("Accept-Encoding as a key header", "creating a service with key_headers [Accept-Encoding]: %v", err)
-
-	p = l.path("preencoded")
-	l.p.set(p, reply{hdr: map[string]string{"Cache-Control": "max-age=60", "Content-Encoding": "br", "Vary": "Accept-Encoding"}, body: []byte("not really brotli")})
-	a, b = l.get(e, s, p), l.get(e, s, p, "Accept-Encoding", "identity")
-	r.info("origin always sends Content-Encoding: br", "client without Accept-Encoding: %s, Content-Encoding %q; client with identity: %s, Content-Encoding %q, Vary %q",
-		a, a.h.Get("Content-Encoding"), b, b.h.Get("Content-Encoding"), b.h.Get("Vary"))
-
-	p = l.path("preflight")
-	a = l.do(e, s, "OPTIONS", p, "Origin", "https://app.example", "Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "x-token")
-	r.info("CORS preflight", "OPTIONS: %d, Allow %q, Access-Control-Allow-Origin %q, origin requests %d", a.status, a.h.Get("Allow"),
-		a.h.Get("Access-Control-Allow-Origin"), l.p.count(p))
-
-	p = l.path("headers")
-	hs := []string{"X-Custom", "Strict-Transport-Security", "Content-Security-Policy", "X-Frame-Options", "Link", "Referrer-Policy",
-		"Access-Control-Allow-Origin", "Access-Control-Allow-Credentials", "X-Robots-Tag", "Content-Disposition"}
-	hdr := map[string]string{"Cache-Control": "max-age=60"}
-	for _, h := range hs {
-		hdr[h] = "v"
-	}
-	l.p.set(p, reply{hdr: hdr, body: []byte("x")})
-	a = l.get(e, s, p)
-	var kept, lost []string
-	for _, h := range hs {
-		if a.h.Get(h) == "" {
-			lost = append(lost, h)
-		} else {
-			kept = append(kept, h)
-		}
-	}
-	r.info("response headers from the origin", "passed on %v; dropped %v; the service document has no field to add headers", kept, lost)
-
-	for _, status := range []int{404, 410, 301} {
-		p = l.path("status")
-		l.p.set(p, reply{status: status, hdr: map[string]string{"Cache-Control": "max-age=60", "Location": "/elsewhere"}, body: []byte("no")})
-		var last answer
-		for range 5 {
-			last = l.get(e, s, p)
-		}
-		r.info(fmt.Sprintf("%d with max-age=60", status), "5 requests: last %s, origin requests %d", last, l.p.count(p))
-	}
+	r, e := l.rep, l.a1
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	p = l.path("must-revalidate")
+	p := l.path("must-revalidate")
 	sie := l.staleSvc()
 	l.p.set(p, reply{hdr: map[string]string{"Cache-Control": "max-age=1, must-revalidate", "Etag": `"1"`}, body: []byte("x")})
 	l.get(e, sie, p)
 	l.p.set(p, reply{status: 503})
 	time.Sleep(1500 * time.Millisecond)
-	a = l.send(ctx, e, sie, "GET", p)
+	a := l.send(ctx, e, sie, "GET", p)
 	r.info("must-revalidate with stale_if_error_seconds", "expired copy while the origin answers 503: %s", a)
 }
