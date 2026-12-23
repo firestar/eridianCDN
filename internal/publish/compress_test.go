@@ -822,18 +822,21 @@ func TestDecodeForPlainClients(t *testing.T) {
 					t.Errorf("%s/%s, %s, want it unchanged: %d, %d bytes %v", host, c, what, r.code, len(r.body), r.h)
 				}
 			}
-			for _, accept := range []string{"identity", "deflate", c + ";q=0", "*;q=0, identity", chromeMedia} {
+			for _, accept := range []string{"deflate", "zstd, identity", c + ";q=0", "*;q=0, identity, deflate"} {
 				isDecoded(accept, same(t, f.srv, host, "/"+c, accept))
+			}
+			// No coding is named.
+			for _, accept := range []string{"", "identity", "identity;q=0.5", "*;q=0, identity", chromeMedia} {
+				if r := same(t, f.srv, host, "/"+c, accept); compress {
+					isDecoded(accept, r)
+				} else {
+					isRaw(accept, r)
+				}
 			}
 			for _, accept := range []string{"gzip, br", "*", "identity;q=0", "*;q=0"} { // the last two refuse the plain body as well
 				isRaw(accept, same(t, f.srv, host, "/"+c, accept))
 			}
-			if r := same(t, f.srv, host, "/"+c, ""); compress {
-				isDecoded("no header", r)
-			} else {
-				isRaw("no header", r)
-			}
-			for _, accept := range []string{"", "gzip, br", "identity", chromeMedia} {
+			for _, accept := range []string{"", "gzip, br", "deflate", "identity", chromeMedia} {
 				if r := same(t, f.srv, host, "/"+c, accept, "Range", "bytes=0-9"); r.code != 206 || r.body != raw[:10] || r.coding() != c || r.h.Get("Vary") != "Accept-Encoding" {
 					t.Errorf("%s/%s range, accept %q: %d %v", host, c, accept, r.code, r.h)
 				}
@@ -842,13 +845,13 @@ func TestDecodeForPlainClients(t *testing.T) {
 				t.Errorf("%s/%s media request: %d %v", host, c, r.code, r.h)
 			}
 			// A part of another form than the client has is never sent.
-			isDecoded("If-Range", same(t, f.srv, host, "/"+c, "identity", "Range", "bytes=5-9", "If-Range", tag))
+			isDecoded("If-Range", same(t, f.srv, host, "/"+c, "deflate", "Range", "bytes=5-9", "If-Range", tag))
 			if stored {
-				if r := same(t, f.srv, host, "/"+c, "identity", "If-None-Match", tag); r.code != 304 || r.h.Get("ETag") != tag || r.h.Get("Vary") == "" {
+				if r := same(t, f.srv, host, "/"+c, "deflate", "If-None-Match", tag); r.code != 304 || r.h.Get("ETag") != tag || r.h.Get("Vary") == "" {
 					t.Errorf("%s/%s 304: %d %v", host, c, r.code, r.h)
 				}
-				isDecoded("the encoded body's tag", same(t, f.srv, host, "/"+c, "identity", "If-None-Match", `W/"e"`))
-				if r := fetch(t, f.srv, host, "GET", "/"+c, "identity", "Range", "bytes=9999999-"); r.code != 416 {
+				isDecoded("the encoded body's tag", same(t, f.srv, host, "/"+c, "deflate", "If-None-Match", `W/"e"`))
+				if r := fetch(t, f.srv, host, "GET", "/"+c, "deflate", "Range", "bytes=9999999-"); r.code != 416 {
 					t.Errorf("%s/%s beyond the end: %d", host, c, r.code)
 				}
 			}
@@ -860,28 +863,68 @@ func TestDecodeForPlainClients(t *testing.T) {
 	}
 }
 
-// TestDownloadsStayAsStored: a .tar.gz that its origin labels as gzip keeps
-// its bytes, and with them its checksum, for clients that send no
-// Accept-Encoding.
+// TestDownloadsStayAsStored: archives and compressed files that their origin
+// labels with an encoding keep their bytes, and with them their checksum,
+// for every client, whether the service compresses or not.
 func TestDownloadsStayAsStored(t *testing.T) {
-	archive := encode(t, "gzip", page(3, 200000))
+	const wget = "identity" // what wget sends
+	body := page(3, 200000)
+	stored := map[string]string{"gzip": encode(t, "gzip", body), "br": encode(t, "br", body)}
+	files := map[string]struct {
+		coding, contentType string
+		decoded             bool // for clients that need it
+	}{
+		"/x.tar.gz": {"gzip", "application/octet-stream", false}, "/X.TGZ": {"gzip", "text/plain", false}, "/app.js.br": {"br", "text/javascript", false}, "/x.zst": {"gzip", "text/plain", false},
+		"/a": {"gzip", "application/gzip", false}, "/b": {"gzip", "Application/X-Gzip; x=1", false}, "/c": {"gzip", "application/x-tar", false}, "/d": {"gzip", "application/x-gtar", false},
+		"/e": {"br", "application/x-brotli", false}, "/logo.svgz": {"gzip", "image/svg+xml", true}, "/gz": {"gzip", "text/plain", true}, "/x.gz/page": {"gzip", "text/html", true},
+	}
 	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/x-tar")
-		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Set("ETag", `"tar"`)
-		http.ServeContent(w, r, "", t0, strings.NewReader(archive))
+		x := files[r.URL.Path]
+		w.Header().Set("Content-Type", x.contentType)
+		w.Header().Set("Content-Encoding", x.coding)
+		w.Header().Set("ETag", `"f"`)
+		http.ServeContent(w, r, "", t0, strings.NewReader(stored[x.coding]))
 	})
-	f := newCompressFixture(t, "", proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(2, "d.example.test", "/", nil, upstream("o", o.URL)))
-	for _, host := range []string{"p.example.test", "d.example.test"} {
-		for range 2 {
-			fetch(t, f.srv, host, "GET", "/x.tar.gz", "")
-			if r := same(t, f.srv, host, "/x.tar.gz", ""); r.code != 200 || r.body != archive || r.coding() != "gzip" || r.h.Get("ETag") != `"tar"` || r.h.Get("Vary") != "Accept-Encoding" {
-				t.Errorf("%s: %d, same bytes %v, %v", host, r.code, r.body == archive, r.h)
-			}
-			if r := same(t, f.srv, host, "/x.tar.gz", "", "Range", "bytes=1000-"); r.code != 206 || r.body != archive[1000:] {
-				t.Errorf("%s: resumed download: %d", host, r.code)
+	svcs := []apiv1.NodeService{proxyService(1, "p.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(2, "d.example.test", "/", nil, upstream("o", o.URL)),
+		proxyService(3, "on.example.test", "/", policy(60), upstream("o", o.URL)), proxyService(4, "ond.example.test", "/", nil, upstream("o", o.URL))}
+	svcs[2].EdgeFeatures, svcs[3].EdgeFeatures = gzipBr, gzipBr
+	f := newCompressFixture(t, "", svcs...)
+	for _, sv := range svcs {
+		host, on := sv.Domains[0], sv.Compression != nil
+		for path, x := range files {
+			fetch(t, f.srv, host, "GET", path, "gzip, br")
+			raw := stored[x.coding]
+			for _, accept := range []string{"", wget, chromeMedia, "deflate", "gzip, br"} {
+				r := same(t, f.srv, host, path, accept)
+				if x.decoded && (accept == "deflate" || on && accept != "gzip, br") {
+					if r.code != 200 || r.body != body || r.coding() != "" || r.h.Get("ETag") != `"f-identity"` {
+						t.Errorf("%s%s, accept %q, want it decoded: %d %v", host, path, accept, r.code, r.h)
+					}
+					continue
+				}
+				if r.code != 200 || r.body != raw || r.coding() != x.coding || r.h.Get("ETag") != `"f"` {
+					t.Errorf("%s%s, accept %q, want it unchanged: %d, same bytes %v, %v", host, path, accept, r.code, r.body == raw, r.h)
+				}
+				if resumed := same(t, f.srv, host, path, accept, "Range", "bytes=1000-"); resumed.code != 206 || resumed.body != raw[1000:] {
+					t.Errorf("%s%s, accept %q, resumed: %d", host, path, accept, resumed.code)
+				}
+				// The answer depends on the client only when some get it decoded.
+				if got := r.h.Get("Vary") != ""; got != (x.decoded || on && compressible(x.contentType)) {
+					t.Errorf("%s%s: Vary %q", host, path, r.h.Get("Vary"))
+				}
 			}
 		}
+	}
+}
+
+func TestNamesCoding(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "identity": false, "Identity;q=1, *;q=0": false, "*": false, " , ;q=1": false, "gzip": true, "identity, br;q=0": true} {
+		if namesCoding([]string{v}) != want {
+			t.Errorf("%q: %v", v, !want)
+		}
+	}
+	if namesCoding(nil) || !namesCoding([]string{"identity", "gzip"}) {
+		t.Error("no header, or two")
 	}
 }
 
@@ -914,7 +957,7 @@ func TestUndecodableStaysAsItIs(t *testing.T) {
 	for path, a := range answers {
 		for _, host := range []string{"p.example.test", "d.example.test", "on.example.test"} {
 			fetch(t, f.srv, host, "GET", path, "")
-			for _, accept := range []string{"", "gzip, br", "identity", chromeMedia, "identity;q=0"} {
+			for _, accept := range []string{"", "gzip, br", "x-other", "identity", chromeMedia, "identity;q=0"} {
 				get := func(hdr ...string) resp { return same(t, f.srv, host, path, accept, hdr...) }
 				if host == "d.example.test" && decodable(a[0]) {
 					// Uncached, only a GET sees that the label is wrong.
@@ -969,7 +1012,7 @@ func TestDecodeBrokenLater(t *testing.T) {
 			if path == "/off" && host == "p.example.test" {
 				want = 502 // as every fill that breaks off
 			}
-			r := fetch(t, f.srv, host, "GET", path, "identity")
+			r := fetch(t, f.srv, host, "GET", path, "deflate")
 			if r.code != want {
 				t.Errorf("%s%s: %d %v", host, path, r.code, r.h)
 			}
@@ -1022,7 +1065,7 @@ func TestDecodeLimits(t *testing.T) {
 			t.Fatalf("%s: %d bytes", c, len(b))
 		}
 		for range 2 {
-			r := f.get("GET", "/"+c, "identity")
+			r := f.get("GET", "/"+c, "deflate")
 			if c == "fits" {
 				if r.code != 200 || len(r.body) != 3<<20 {
 					t.Errorf("%s: %d, %d bytes", c, r.code, len(r.body))
@@ -1049,7 +1092,7 @@ func TestDecodeLimits(t *testing.T) {
 		}
 	}
 	decodeInUse.Add(decodeMemory)
-	r, unchanged := fetch(t, f.srv, "on.example.test", "GET", "/br", "identity"), f.get("GET", "/br", "identity")
+	r, unchanged := fetch(t, f.srv, "on.example.test", "GET", "/br", "deflate"), f.get("GET", "/br", "deflate")
 	decodeInUse.Add(-decodeMemory)
 	if r.code != 503 || r.h.Get("Retry-After") == "" || r.coding() != "" || r.h.Get("ETag") != "" {
 		t.Errorf("without decode memory, compression on: %d %v", r.code, r.h)

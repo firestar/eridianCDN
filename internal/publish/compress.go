@@ -161,16 +161,62 @@ func contentCoding(h http.Header) string {
 }
 
 // wantsDecoded reports whether r's client must get a body stored in coding
-// (gzip or br) decoded: it sent an Accept-Encoding that excludes coding but
-// not the plain body. Without the header every coding is allowed (RFC 9110),
-// and decoding would change downloads such as a .tar.gz labelled gzip, so
-// only services with compression count such a client as plain only.
+// (gzip or br) decoded. With compression on: it does not accept coding, but
+// the plain body. With compression off it must also name another coding:
+// scripts and downloaders send nothing or "identity" (wget) and Chrome's
+// media requests "identity;q=1, *;q=0", and all of them load the stored
+// bytes today.
 func wantsDecoded(r *http.Request, plan *compressionPlan, coding string) bool {
 	accept, sent := r.Header["Accept-Encoding"]
-	if !sent {
-		return plan != nil
+	if plan == nil && !namesCoding(accept) {
+		return false
 	}
-	return codingQ(accept, coding) <= 0 && codingQ(accept, identity) != 0
+	return !sent || codingQ(accept, coding) <= 0 && codingQ(accept, identity) != 0
+}
+
+// namesCoding reports whether Accept-Encoding headers name a coding other
+// than identity.
+func namesCoding(accept []string) bool {
+	for _, v := range accept {
+		for v != "" {
+			var part string
+			part, v, _ = strings.Cut(v, ",")
+			name, _, _ := strings.Cut(part, ";")
+			if name = strings.TrimSpace(name); name != "" && name != "*" && !strings.EqualFold(name, identity) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// archive reports whether the file at path is itself an archive or a
+// compressed file: decoding it would change the file. (.svgz is an image
+// that browsers need decoded.)
+func archive(path, contentType string) bool {
+	path = strings.ToLower(path)
+	for _, ext := range []string{".gz", ".tgz", ".br", ".zst"} {
+		if strings.HasSuffix(path, ext) {
+			return true
+		}
+	}
+	t, _, _ := strings.Cut(contentType, ";")
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "application/gzip", "application/x-gzip", "application/x-tar", "application/x-gtar", "application/x-brotli":
+		return true
+	}
+	return false
+}
+
+// varyDecoded returns the coding of the 200 or 206 answer to r with headers
+// h when some clients get it decoded, and says so in Vary; else "".
+func varyDecoded(r *http.Request, h http.Header) string {
+	coding := contentCoding(h)
+	if !decodable(coding) || archive(r.URL.Path, h.Get("Content-Type")) {
+		return ""
+	}
+	addVary(h, "Accept-Encoding")
+	return coding
 }
 
 // compressible reports whether a content type is worth compressing.
@@ -224,11 +270,8 @@ func (e *Edge) writeVariant(w http.ResponseWriter, r *http.Request, st *reqState
 		}
 	}
 	if coding != "" {
-		if !decodable(coding) {
-			return false
-		}
-		addVary(h, "Accept-Encoding")
-		return wantsDecoded(r, plan, coding) && e.writeDecoded(w, r, st, ent, coding)
+		coding = varyDecoded(r, h)
+		return coding != "" && wantsDecoded(r, plan, coding) && e.writeDecoded(w, r, st, ent, coding)
 	}
 	if e.Proxy == nil || r.Header.Get("Range") != "" || ent.size < variantMinSize || ent.size > variantMaxSize {
 		return false
@@ -375,12 +418,11 @@ func (e *Edge) relayDecoded(w http.ResponseWriter, r *http.Request, st *reqState
 	if plan != nil && (resp.StatusCode == http.StatusNotModified || compressible(h.Get("Content-Type"))) {
 		addVary(h, "Accept-Encoding")
 	}
-	coding := contentCoding(h)
-	if !decodable(coding) || (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent) {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return false
 	}
-	addVary(h, "Accept-Encoding")
-	if resp.StatusCode != http.StatusOK || resp.ContentLength == 0 || resp.ContentLength > decodeLimit(st) || !wantsDecoded(r, plan, coding) {
+	coding := varyDecoded(r, h)
+	if coding == "" || resp.StatusCode != http.StatusOK || resp.ContentLength == 0 || resp.ContentLength > decodeLimit(st) || !wantsDecoded(r, plan, coding) {
 		return false
 	}
 	var d *decoding
