@@ -127,3 +127,21 @@ export function nextAction(ro: ServiceRollout, now: number = Date.now()): string
   const left = Math.max(0, Math.ceil((at - now) / 1000));
   return `Stage ${stage} of ${total} complete; baking. Stage ${stage + 1} (${servers(nextCount)}) releases by itself ${left ? `in about ${left}s` : "now"}.`;
 }
+
+/**
+ * A caution for a plan whose first stage tests nothing with traffic. A
+ * held, draining or maintenance edge still receives the service and
+ * reports it "applied" (it accepted the settings), but serves no client,
+ * so a first stage made only of such servers bakes without a request.
+ * after: each server's state after the change, by node ID (the draft
+ * preview). "" when the first stage has a serving edge, when the plan has
+ * one stage, or when the states are unknown.
+ */
+export function firstStageNote(plan: Pick<RolloutPlan, "stages" | "nodes">, after: Record<string, string>): string {
+  if (plan.stages.length < 2) return "";
+  const first = plan.nodes.filter((n) => n.stage === 0);
+  if (!first.length || first.some((n) => !after[n.node_id] || after[n.node_id] === "serving")) return "";
+  const names = first.slice(0, 3).map((n) => n.name || n.node_id);
+  const who = `${names.join(", ")}${first.length > names.length ? ` and ${first.length - names.length} more` : ""}`;
+  return `Stage 1 releases only ${first.length === 1 ? "a server that serves" : "servers that serve"} no clients now (${who}: held, draining or otherwise out of delivery). It will show as applied because it accepts the settings, but no request tests them. Name a serving edge as the stage 1 canary to try the change on traffic first.`;
+}

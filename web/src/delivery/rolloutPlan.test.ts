@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { RolloutPlan, ServiceRollout } from "./api";
 import { strategyOf } from "./Rollouts";
-import { failureStatement, nextAction, planPresets, planSummary, presetOf, stageCuts, stageFact, toleranceUsed } from "./rolloutPlan";
+import { failureStatement, firstStageNote, nextAction, planPresets, planSummary, presetOf, stageCuts, stageFact, toleranceUsed } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
 
 const node = (i: number, stage: number) => ({ node_id: `nod_${i}`, name: `edge-${String(i).padStart(2, "0")}`, stage });
@@ -168,5 +168,20 @@ describe("live view", () => {
     expect(done).not.toContain("current");
     const many = stageCuts(Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, name: `n${i}`, stage: 0 })), 1);
     expect(renderToStaticMarkup(createElement(StageLine, { title: "Plan", cuts: many, percents: [100] }))).toContain("+12 more in stage 1");
+  });
+
+  it("cautions when the first stage holds only servers that serve no clients", () => {
+    const p = plan([10, 50, 100], [1, 1, 1]);
+    // A held edge still gets the service and reports applied; nothing tests it.
+    const held = firstStageNote(p, { nod_1: "held", nod_2: "serving", nod_3: "serving" });
+    expect(held).toContain("Stage 1 releases only a server that serves no clients now (edge-01");
+    expect(held).toContain("Name a serving edge as the stage 1 canary");
+    expect(firstStageNote(p, { nod_1: "draining", nod_2: "serving", nod_3: "serving" })).not.toBe("");
+    // A serving edge in stage 1, a single stage, or unknown states: nothing to say.
+    expect(firstStageNote(p, { nod_1: "serving", nod_2: "held", nod_3: "serving" })).toBe("");
+    expect(firstStageNote(plan([10, 100], [2, 1]), { nod_1: "held", nod_2: "serving", nod_3: "serving" })).toBe("");
+    expect(firstStageNote(plan([100], [3]), { nod_1: "held", nod_2: "held", nod_3: "held" })).toBe("");
+    expect(firstStageNote(p, {})).toBe("");
+    expect(firstStageNote(plan([10, 100], [2, 1]), { nod_1: "held", nod_2: "maintenance", nod_3: "serving" })).toContain("servers that serve no clients now (edge-01, edge-02");
   });
 });

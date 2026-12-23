@@ -31,7 +31,7 @@ import type { DeliveryData } from "./DeliveryPage";
 import { ServiceForm, useEdges } from "./ServiceForm";
 import { fromRequest, neverServes, rolloutsHref, toRequest } from "./serviceModel";
 import { MultiPick } from "./MultiPick";
-import { failureStatement, nextAction, planPresets, planPresetText, planSummary, stageCuts, stageFact, toleranceUsed, type PlanPreset } from "./rolloutPlan";
+import { failureStatement, firstStageNote, nextAction, planPresets, planPresetText, planSummary, stageCuts, stageFact, toleranceUsed, type PlanPreset } from "./rolloutPlan";
 import { StageLine } from "./StageLine";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
@@ -234,6 +234,7 @@ function DraftPanel({
           draft={d}
           disabled={busy || !pv.valid || !!pv.stale}
           labels={labels}
+          after={Object.fromEntries(pv.targets.map((t) => [t.node_id, t.after ?? ""]))}
           // Edges meant to serve only: a lookup in a targeted site or an excluded server never receives the service.
           targets={pv.targets.filter((t) => !neverServes(t.after)).map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
           onStart={(strategy) =>
@@ -342,12 +343,15 @@ function StrategyForm({
   draft,
   disabled,
   targets,
+  after,
   onStart,
 }: {
   draft: ServiceDraft;
   disabled: boolean;
   labels: Labels;
   targets: { value: string; label: string; hint: string }[];
+  /** Each selected server's state after the change (preview), by node ID. */
+  after: Record<string, string>;
   onStart: (s: RolloutStrategy) => void;
 }) {
   const [preset, setPreset] = useState<PlanPreset>("canary");
@@ -391,6 +395,7 @@ function StrategyForm({
   }, [draft.id, draft.revision, key]);
   const cuts = plan ? stageCuts(plan.nodes.map((n) => ({ id: n.node_id, name: n.name || n.node_id, stage: n.stage, named: n.named })), plan.stages.length) : [];
   const max = Math.max(0, Math.trunc(Number(maxFailed) || 0));
+  const stageOne = plan ? firstStageNote(plan, after) : "";
   return (
     <form
       className="stack"
@@ -494,6 +499,11 @@ function StrategyForm({
             <p className="small">{planSummary(plan)}</p>
             <StageLine title="Planned stages" cuts={cuts} percents={plan.stages.map((s) => s.percent)} />
             <p className="rl-note">{failureStatement(max, plan.from_revision, plan.to_revision)}</p>
+            {stageOne ? (
+              <p className="rl-note tone-warn" role="status">
+                {stageOne}
+              </p>
+            ) : null}
             {plan.blocked ? <p className="rl-note tone-bad">Cannot start yet: {plan.blocked}</p> : null}
             <p className="muted small">Computed by the controller from the current fleet; the rollout freezes this plan when it starts.</p>
           </>
