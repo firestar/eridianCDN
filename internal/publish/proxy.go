@@ -193,27 +193,11 @@ func purged(svc *apiv1.NodeService, m *cacheMeta) bool {
 		if forms == nil {
 			forms = purgeForms(svc, m.Path)
 		}
-		if slices.ContainsFunc(forms, svc.Purges[i].Matches) {
+		if purgeMatches(&svc.Purges[i], forms) {
 			return true
 		}
 	}
 	return false
-}
-
-// purgeForms lists the request paths that share the entry filled by
-// reqPath: a directory and its index document are one entry.
-func purgeForms(svc *apiv1.NodeService, reqPath string) []string {
-	forms := []string{reqPath}
-	if svc.IndexDocument == "" {
-		return forms
-	}
-	if strings.HasSuffix(reqPath, "/") {
-		return append(forms, reqPath+svc.IndexDocument)
-	}
-	if dir, ok := strings.CutSuffix(reqPath, svc.IndexDocument); ok && strings.HasSuffix(dir, "/") {
-		forms = append(forms, dir)
-	}
-	return forms
 }
 
 type cacheControl map[string]string
@@ -360,6 +344,7 @@ func (p *Proxy) originRequest(ctx context.Context, ep apiv1.OriginEndpoint, meth
 	case apiv1.EndpointObject:
 		// Never a bucket-level request (listing) and never a query
 		// (subresources such as ?acl stay unreachable).
+		objPath = unmarked(objPath)
 		if objPath == "" || strings.HasSuffix(objPath, "/") {
 			return nil, errNoObject
 		}
@@ -558,6 +543,10 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		notFound(w)
 		return
 	}
+	if slices.ContainsFunc(svc.Endpoints, func(e apiv1.OriginEndpoint) bool { return e.Kind == apiv1.EndpointUpstream }) {
+		rel = objectPath(r.URL, rel) // object keys have no encoded slash
+	}
+	reqPath := svc.PathPrefix + rel
 	objPath := rel
 	if (rel == "" || strings.HasSuffix(rel, "/")) && svc.IndexDocument != "" {
 		objPath = rel + svc.IndexDocument
@@ -587,7 +576,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 			}
 			have = false
 		} else if swr := secs(svc.Cache.StaleWhileRevalidateSeconds); swr > 0 && now.Before(m.FreshTill.Add(swr)) {
-			p.revalidateAsync(svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
+			p.revalidateAsync(svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
 			if p.serveCached(w, r, &svc, key, "STALE") {
 				return
 			}
@@ -598,7 +587,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		p.passthrough(w, r, &svc, objPath, q, key)
 		return
 	}
-	res := p.fill(r.Context(), &svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
+	res := p.fill(r.Context(), &svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
 	switch {
 	case res.stored:
 		if !p.serveCached(w, r, &svc, key, res.status) {
@@ -763,7 +752,7 @@ func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 		return
 	}
 	if key != "" {
-		p.noteSize(svc, key, r.URL.Path, r, resp)
+		p.noteSize(svc, key, svc.PathPrefix+objPath, r, resp)
 	}
 	p.relay(w, r, resp, eps[0])
 }

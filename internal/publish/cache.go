@@ -35,7 +35,7 @@ type diskCache struct {
 type cacheMeta struct {
 	Key       string      `json:"key"`
 	ServiceID string      `json:"service_id"`
-	Path      string      `json:"path"` // request path (purge matching)
+	Path      string      `json:"path"` // request path (purge matching; see slashMark)
 	Body      string      `json:"body"` // body file name
 	Size      int64       `json:"size"`
 	Header    http.Header `json:"header"`
