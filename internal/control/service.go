@@ -116,6 +116,9 @@ type Options struct {
 	// (card ST3) for an edge whose snapshot references it. nil: edges
 	// cannot fetch stored origin credentials.
 	OriginCredentialKeys func(ctx context.Context, id string) (apiv1.OriginKeys, error)
+	// URLKey reads a stored signing key (contract v47) for an edge whose
+	// snapshot references it. nil: edges cannot fetch signing keys.
+	URLKey func(ctx context.Context, id string) ([]byte, error)
 	// OriginCredentialImported stores keys an edge uploaded for an import
 	// request as an origin.s3 credential, as the requesting user; it
 	// returns the stored credential ID.
@@ -202,6 +205,7 @@ type Service struct {
 // nodeState is the controller's in-memory view of one node; the
 // persisted subset lives in control_nodes.
 type nodeState struct {
+	keysOver  bool // too many signing keys, logged (urlkeys.go)
 	id        string
 	desired   uint64
 	hash      string
@@ -1287,6 +1291,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 			ns = &nodeState{id: n.ID, conn: apiv1.ConnUnknown, wake: make(chan struct{})}
 			s.nodes[n.ID] = ns
 		}
+		ns.noteURLKeysLocked(s, &snap, cs.urlKeys)
 		if mode, ok := inferred[n.ID]; ok && !ns.modeKnown {
 			ns.peerMode, ns.modeKnown = mode, true
 		}

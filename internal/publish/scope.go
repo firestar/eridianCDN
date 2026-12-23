@@ -24,6 +24,10 @@ func credentialKey(e apiv1.OriginEndpoint) apiv1.OriginEndpoint {
 // domain. Inherited endpoints are those of service serviceID (if it
 // exists) and of draft (if set), unchanged. Infrastructure scope may set
 // any credential (checkCredentials still binds it to the owner).
+//
+// Signing keys (signed_urls.key_ids, contract v47) belong to no customer
+// either: a scoped caller may reorder and remove those the service or draft
+// has, but not add one.
 func (s *Service) scopedCredentials(a *auth.Service, r *http.Request, req *apiv1.ServiceRequest, serviceID string, draft *apiv1.ServiceRequest) error {
 	if req == nil || auth.ScopeFrom(r.Context()).All() {
 		return nil
@@ -34,14 +38,23 @@ func (s *Service) scopedCredentials(a *auth.Service, r *http.Request, req *apiv1
 	for _, e := range want {
 		needs = needs || (e.CredentialRef != "" && !s.credentialBound(e.CredentialRef, next.CustomerID))
 	}
-	if !needs {
+	var keys []string // signing keys to be checked, likewise
+	if next.SignedURLs != nil {
+		keys = next.SignedURLs.KeyIDs
+	}
+	if !needs && len(keys) == 0 {
 		return nil
 	}
-	have := map[apiv1.OriginEndpoint]bool{}
-	add := func(o apiv1.ServiceOrigin) {
-		for _, e := range o.Endpoints {
+	have, haveKeys := map[apiv1.OriginEndpoint]bool{}, map[string]bool{}
+	add := func(sv apiv1.Service) {
+		for _, e := range sv.Origin.Endpoints {
 			if e.CredentialRef != "" {
 				have[credentialKey(e)] = true
+			}
+		}
+		if sv.SignedURLs != nil {
+			for _, id := range sv.SignedURLs.KeyIDs {
+				haveKeys[id] = true
 			}
 		}
 	}
@@ -49,17 +62,22 @@ func (s *Service) scopedCredentials(a *auth.Service, r *http.Request, req *apiv1
 		sv, err := s.GetService(r.Context(), serviceID)
 		switch {
 		case err == nil:
-			add(sv.Origin)
+			add(sv)
 		case apiv1.CodeOf(err) != apiv1.CodeNotFound:
 			return err
 		}
 	}
 	if draft != nil {
-		add(draft.Service("", 0).Origin)
+		add(draft.Service("", 0))
 	}
 	for _, e := range want {
 		if e.CredentialRef != "" && !s.credentialBound(e.CredentialRef, next.CustomerID) && !have[credentialKey(e)] {
 			return a.RequireInfrastructure(r, auth.PermServiceEdit, "setting or changing an origin credential_ref")
+		}
+	}
+	for _, id := range keys {
+		if !haveKeys[id] {
+			return a.RequireInfrastructure(r, auth.PermServiceEdit, "adding a signing key to a service")
 		}
 	}
 	return nil

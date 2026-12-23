@@ -35,6 +35,10 @@ func TestSigningKeysPerEdge(t *testing.T) {
 		sv.EdgeFeatures = k
 		f.put(apiv1.ResourceService, sv.ID, sv)
 	}
+	for _, k := range []apiv1.EdgeFeatures{keys[0], keys[apiv1.MaxNodeURLKeys]} { // those written through the service below
+		kid := k.SignedURLs.KeyIDs[0]
+		f.put(apiv1.ResourceStoredCredential, kid, apiv1.StoredCredential{Schema: apiv1.SchemaStoredCredential, ID: kid, Kind: apiv1.CredentialKindURLSigning, Name: kid})
+	}
 	r := proxyRequest("one-more", []string{"more.example.test"}, f.nodes[:1])
 	r.EdgeFeatures = keys[apiv1.MaxNodeURLKeys]
 	_, err := f.pub.CreateService(f.ctx, f.owner, r)
