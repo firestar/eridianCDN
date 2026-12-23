@@ -313,6 +313,56 @@ class Walk:
         check(f"{w}: release the server; the edge serves again", got[0] == 200, f"edge {got}")
         check(f"{w}: no layout overflow in {self.n} screens", not self.overflow, self.overflow[:8])
 
+    def edge(self):
+        """Edge feature screens (contract v47) on the fixture's proxy service "media" (-proxy):
+        Check a request, and the four sections of the editor. Needs a controller that accepts
+        the settings: every feature built, or web/mock in front of it. EDGE_WALK=1 adds this
+        to the walk, EDGE_WALK=only runs nothing else."""
+        w, p = self.w, self.p
+        self.overflow, first = [], self.n
+        self.go("/delivery")
+        p.get_by_role("link", name=re.compile(r"^media\.route\.test")).first.click()
+        p.wait_for_timeout(1200)
+        p.get_by_role("button", name="Check a request").click()
+        self.press("Check")
+        p.wait_for_timeout(1000)
+        self.shot("edge-check")
+        t = self.text()
+        check(f"{w}: Check a request shows the answer and what it does not cover", "A server would answer" in t and "It does not cover rate limits" in t, re.sub(r"\s+", " ", t)[-300:])
+        p.keyboard.press("Escape")
+        p.get_by_role("button", name=re.compile("Edit .* through a rollout")).click()
+        p.wait_for_timeout(1500)
+        m = p.locator("main")
+        closed = m.locator("details.eg-section:not([open])").count()
+        lines = [s.inner_text().replace("\n", " ") for s in m.locator("details.eg-section > summary").all()]
+        check(f"{w}: the four sections are closed and say what is on", closed == 4 and len(lines) == 4, lines)
+        # Open each with the keyboard.
+        for s in m.locator("details.eg-section > summary").all():
+            s.focus()
+            p.keyboard.press("Enter")
+        check(f"{w}: Enter on a section's summary opens it", m.locator("details.eg-section[open]").count() == 4, m.locator("details.eg-section[open]").count())
+        m.get_by_label("Compression", exact=True).select_option("gzip_br")
+        m.get_by_label("Scripts of other websites may read this service", exact=True).select_option("any")
+        m.get_by_label("Limit how many requests one visitor may make").check()
+        if not m.get_by_label("Blocked address 1", exact=True).count():
+            m.get_by_role("button", name="Block an address").click()
+        m.get_by_label("Blocked address 1", exact=True).fill("203.0.113.0/24")
+        if not m.get_by_label("Send visitors to", exact=True).count():
+            m.get_by_role("button", name="Add a rule").click()
+        m.get_by_label("Send visitors to", exact=True).first.fill("/new/")
+        m.get_by_label("Write an access log on each server").check()
+        self.shot("edge-sections")
+        t = m.inner_text()
+        fixed = ("it is not DDoS protection", "It is not access control", "all visitors share its address")
+        check(f"{w}: rate limit, CORS and client address carry the required wording", all(x in t for x in fixed), [x for x in fixed if x not in t])
+        m.get_by_role("button", name=re.compile("^Save")).first.click()
+        p.wait_for_timeout(2000)
+        self.shot("edge-draft-saved")
+        t = m.inner_text()
+        plan = m.get_by_label("Plan", exact=True).input_value() if m.get_by_label("Plan", exact=True).count() else ""
+        check(f"{w}: a draft that adds protection says when it is complete and plans all at once", "complete only when the rollout is complete" in t and plan == "all", f"plan {plan}")
+        check(f"{w}: no layout overflow in {self.n - first} edge screens", not self.overflow, self.overflow[:8])
+
     def publish_retry(self, name, domain):
         """Fix the refused domain in the open dialog, as an operator would."""
         d = self.top()
@@ -347,7 +397,11 @@ def main():
             page.wait_for_timeout(1500)
             k = Walk(page, w)
             try:
-                k.run()
+                mode = os.environ.get("EDGE_WALK", "")
+                if mode != "only":
+                    k.run()
+                if mode:
+                    k.edge()
             except Exception as e:
                 page.screenshot(path=f"{OUT}/{w}-stopped.png", full_page=True)
                 check(f"{w}: walk completed", False, f"after screen {k.n}: {str(e)[:400]}")
