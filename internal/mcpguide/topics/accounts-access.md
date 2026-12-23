@@ -3,7 +3,7 @@ id: accounts-access
 title: Accounts, roles, scopes and MFA
 category: feature
 summary: Owner, operator and viewer roles, infrastructure versus customer scope, invitations, MFA and sign-in protection.
-keywords: user, account, team, member, login, sign in, owner, operator, viewer, permission, share_content.read, credentials.secret_write, scope, customer, tenant, mfa, totp, recovery code, invitation, session, cookie, bootstrap token
+keywords: user, account, team, member, login, sign in, owner, operator, viewer, permission, share_content.read, service_log.read, credentials.secret_write, scope, customer, tenant, mfa, totp, recovery code, invitation, session, cookie, bootstrap token
 related: controller.public_url, controller.origin_credentials[].customers, workflow-first-install
 sources: docs/operator-guide.md, docs/architecture.md
 ---
@@ -17,8 +17,11 @@ are managed only in the console, by a signed-in owner.
 user must grant them:
 
 - `share_content.read`: read the contents of share files
-- `service_log.read`: reserved for the access logs of edges
   (`eridian_share_file_read`). Listing files needs only `cluster.read`.
+- `service_log.read`: read the access logs of services
+  (`eridian_delivery_access_log`). They hold personal data of visitors. Owners and
+  operators hold it, viewers do not; a customer's operator reads only the logs of
+  that customer's services. Every read is in the audit log. See `access-logs`.
 - `credentials.secret_write`: store secrets and change the settings that ask for
   a password in the console, including turning remote MCP off.
 

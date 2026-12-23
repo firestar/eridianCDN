@@ -63,11 +63,14 @@ type DraftDeleteIn struct {
 type DraftView struct {
 	Draft   apiv1.ServiceDraft   `json:"draft"`
 	Preview apiv1.ServicePreview `json:"preview"`
-	Next    string               `json:"next"`
+	// BecomesPublic says what publishing the draft opens.
+	BecomesPublic []string `json:"becomes_public,omitempty" jsonschema:"what publishing opens because the draft removes protection; needs the user's agreement and allow_unprotect"`
+	Notes         []string `json:"notes,omitempty"`
+	Next          string   `json:"next"`
 }
 
 // Clearable draft fields.
-var draftClearable = []string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "cache.share", "tls"}
+var draftClearable = append([]string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "cache.share", "tls"}, edgeClearable...)
 
 // DraftSaveIn creates or edits a draft. Unset fields keep the base spec:
 // the draft's (draft_id), the service's (service_id) or empty (new
@@ -83,13 +86,22 @@ type DraftSaveIn struct {
 	PathPrefix       string   `json:"path_prefix,omitempty" jsonschema:"\"/\" or \"/a/b/\""`
 	Listeners        []string `json:"listeners,omitempty"`
 	// OriginKind switches the origin explicitly (card W4).
-	OriginKind       string           `json:"origin_kind,omitempty" jsonschema:"share or proxy; needed to switch a service between a share and proxy endpoints (default: the base's kind; share for a new service)"`
-	ShareID          string           `json:"share_id,omitempty" jsonschema:"share origin: serve this share (share_...)"`
-	OriginPath       string           `json:"origin_path,omitempty" jsonschema:"share origin: subfolder to serve (no leading slash)"`
-	Endpoints        []EndpointIn     `json:"endpoints,omitempty" jsonschema:"proxy origin: upstream servers or object-storage buckets in preference order (replaces the list); auth_ref names a stored origin credential, never a secret"`
-	HealthCheck      *HealthCheckEdit `json:"health_check,omitempty" jsonschema:"proxy origin: active endpoint probes; only the fields given change"`
-	Cache            *CacheEdit       `json:"cache,omitempty" jsonschema:"proxy origin: edge cache policy; only the fields given change (a new policy starts from the defaults)"`
-	TLS              *TLSEdit         `json:"tls,omitempty" jsonschema:"HTTPS options; only the fields given change"`
+	OriginKind  string           `json:"origin_kind,omitempty" jsonschema:"share or proxy; needed to switch a service between a share and proxy endpoints (default: the base's kind; share for a new service)"`
+	ShareID     string           `json:"share_id,omitempty" jsonschema:"share origin: serve this share (share_...)"`
+	OriginPath  string           `json:"origin_path,omitempty" jsonschema:"share origin: subfolder to serve (no leading slash)"`
+	Endpoints   []EndpointIn     `json:"endpoints,omitempty" jsonschema:"proxy origin: upstream servers or object-storage buckets in preference order (replaces the list); auth_ref names a stored origin credential, never a secret"`
+	HealthCheck *HealthCheckEdit `json:"health_check,omitempty" jsonschema:"proxy origin: active endpoint probes; only the fields given change"`
+	Cache       *CacheEdit       `json:"cache,omitempty" jsonschema:"proxy origin: edge cache policy; only the fields given change (a new policy starts from the defaults)"`
+	TLS         *TLSEdit         `json:"tls,omitempty" jsonschema:"HTTPS options; only the fields given change"`
+	// Edge features (contract v47), see edge_features.go.
+	Compression      *CompressionEdit `json:"compression,omitempty" jsonschema:"send text-like files compressed; the first request of a file and ranges stay plain"`
+	Headers          *HeadersEdit     `json:"headers,omitempty" jsonschema:"response headers; only the fields given change"`
+	CORS             *CORSEdit        `json:"cors,omitempty" jsonschema:"which sites' scripts may read answers; not access control"`
+	SignedURLs       *SignedURLsEdit  `json:"signed_urls,omitempty" jsonschema:"protection: serve only requests with a valid signature, for the whole service"`
+	Access           *AccessEdit      `json:"access,omitempty" jsonschema:"protection: IP and country rules; not behind a load balancer that hides client addresses. Country rules: save the draft, wait until the servers have the database, then publish"`
+	RateLimit        *RateLimitEdit   `json:"rate_limit,omitempty" jsonschema:"limits load per client, on each server separately; not DDoS protection, and not behind a load balancer that hides client addresses"`
+	Rules            []PathRuleIn     `json:"rules,omitempty" jsonschema:"path rules in order, the first match wins (replaces the list: send every rule); not a protection"`
+	AccessLog        *AccessLogEdit   `json:"access_log,omitempty" jsonschema:"one line per request, kept on each server; holds personal data"`
 	SiteIDs          []string         `json:"site_ids,omitempty" jsonschema:"target sites (site_...)"`
 	GroupIDs         []string         `json:"group_ids,omitempty" jsonschema:"target groups (grp_...)"`
 	NodeIDs          []string         `json:"node_ids,omitempty" jsonschema:"target nodes (node_...)"`
@@ -97,7 +109,7 @@ type DraftSaveIn struct {
 	IndexDocument    string           `json:"index_document,omitempty" jsonschema:"file served for directory requests, e.g. index.html"`
 	PolicyTTLSeconds int              `json:"policy_ttl_seconds,omitempty" jsonschema:"how long edges keep serving without controller contact"`
 	CustomerID       string           `json:"customer_id,omitempty" jsonschema:"owning customer (cust_...)"`
-	Clear            []string         `json:"clear,omitempty" jsonschema:"fields to reset to empty (health_check, cache and tls remove the whole setting; cache.share turns cache to share off)"`
+	Clear            []string         `json:"clear,omitempty" jsonschema:"fields to reset to empty (health_check, cache, tls and the edge settings remove the whole setting; a dotted name removes that part only)"`
 }
 
 // PublishIn rolls a draft out.
@@ -109,6 +121,7 @@ type PublishIn struct {
 	StageTimeoutSeconds int                  `json:"stage_timeout_seconds,omitempty"`
 	MaxFailedNodes      int                  `json:"max_failed_nodes,omitempty" jsonschema:"failures tolerated before the rollout pauses"`
 	Disconnected        string               `json:"disconnected,omitempty" jsonschema:"skip (default) or wait for released nodes that are offline"`
+	AllowUnprotect      bool                 `json:"allow_unprotect,omitempty"`
 	Confirm             string               `json:"confirm,omitempty"`
 }
 
@@ -139,6 +152,7 @@ type RolloutActionIn struct {
 	ServiceID        string `json:"service_id" jsonschema:"service ID (svc_...)"`
 	Action           string `json:"action"`
 	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the rollout is still at this revision"`
+	AllowUnprotect   bool   `json:"allow_unprotect,omitempty"`
 	Confirm          string `json:"confirm,omitempty"`
 }
 
@@ -146,6 +160,7 @@ type RolloutActionIn struct {
 type UnpublishIn struct {
 	ServiceID        string `json:"service_id" jsonschema:"service ID (svc_...)"`
 	ExpectedRevision uint64 `json:"expected_revision,omitempty" jsonschema:"fail unless the service is still at this revision"`
+	AllowUnprotect   bool   `json:"allow_unprotect,omitempty"`
 	Confirm          string `json:"confirm,omitempty"`
 }
 
@@ -232,11 +247,8 @@ func (m *module) services(r *mcpserver.Registry) {
 		Description: "Validate a draft and preview it: every blocking problem and warning, the fields that change, and per node " +
 			"whether it starts, stops or keeps receiving the service."},
 		func(ctx context.Context, c *mcpserver.Call, in DraftIn) (DraftView, error) {
-			if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
-				return DraftView{}, err
-			}
-			var d apiv1.ServiceDraft
-			if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &d); err != nil {
+			d, err := loadDraft(ctx, c, in.DraftID)
+			if err != nil {
 				return DraftView{}, err
 			}
 			return draftView(ctx, c, d)
@@ -248,8 +260,12 @@ func (m *module) services(r *mcpserver.Registry) {
 			"(new service); fields you set replace the base, lists replace whole lists, clear resets fields. Origins: a share " +
 			"(share_id, origin_path) or proxy endpoints (origin_kind proxy with endpoints: upstream url/host_header or object " +
 			"bucket/region/key_prefix with auth_ref naming a stored origin credential; optional health_check and cache). Switching " +
-			"between share and proxy needs origin_kind explicitly; health_check, cache and tls change only the fields given.",
-		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...), draftOriginSchema)}, m.draftSave)
+			"between share and proxy needs origin_kind explicitly; health_check, cache and tls change only the fields given. " +
+			"Edge settings, each optional and partial in the same way: compression, headers (with hsts), cors, signed_urls, access (IP and country " +
+			"rules), rate_limit, rules (path rules, first match wins; replaces the list), access_log, cache.negative; clear takes each of them. " +
+			"Settings not mentioned are kept. becomes_public in the answer says what publishing would open. Guide topics: edge-access, " +
+			"edge-content, access-logs.",
+		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...), draftOriginSchema, draftEdgeSchema)}, m.draftSave)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_draft_delete", Title: "Delete a draft", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Delete a draft. The published service (if any) is not affected."},
@@ -293,18 +309,24 @@ func (m *module) services(r *mcpserver.Registry) {
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Activate a valid draft with a staged rollout: the service takes the new spec and released nodes start serving it " +
 			"(nodes leaving the targets stop). Two steps: without confirm returns the impact (fields changed, nodes added/removed/updated, " +
-			"stages) and a confirmation code; call again with confirm=<code> after the user approved.",
-		Schema: schemas(confirmSchema, enumOf("disconnected", string(apiv1.DisconnectedSkip), string(apiv1.DisconnectedWait)))}, m.publish)
+			"stages) and a confirmation code; call again with confirm=<code> after the user approved. A draft that removes signed URLs or " +
+			"access rules fails with details.reason unprotect and says what becomes public; repeat with allow_unprotect true only if the user agrees. " +
+			"New protection is complete only when the rollout is complete, so publish it in one stage.",
+		Schema: schemas(confirmSchema, unprotectSchema, enumOf("disconnected", string(apiv1.DisconnectedSkip), string(apiv1.DisconnectedWait)))}, m.publish)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_rollout_action", Title: "Control a rollout", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Advance, pause, resume or roll back a service's rollout. pause applies at once; advance, resume and rollback " +
-			"return the impact and a confirmation code first (call again with confirm=<code>). Rollback restores the previous spec on every node at once.",
-		Schema: schemas(confirmSchema, enumOf("action", "advance", "pause", "resume", "rollback"))}, m.rolloutAction)
+			"return the impact and a confirmation code first (call again with confirm=<code>). Rollback restores the previous spec on every node at once. " +
+			"A rollback that removes signed URLs or access rules fails with details.reason unprotect and says what becomes public; repeat with " +
+			"allow_unprotect true only if the user agrees.",
+		Schema: schemas(confirmSchema, unprotectSchema, enumOf("action", "advance", "pause", "resume", "rollback"))}, m.rolloutAction)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_unpublish", Title: "Unpublish a service", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Delete a service: every edge stops serving its domains (at the latest after its policy TTL on partitioned edges). " +
-			"Replicated content is not deleted. Returns the impact (serving nodes, zone routes) and a confirmation code; call again with confirm=<code>.",
-		Schema: confirmSchema}, m.unpublish)
+			"Replicated content is not deleted. Returns the impact (serving nodes, zone routes) and a confirmation code; call again with confirm=<code>. " +
+			"When another service would then answer paths this one protects, it fails with details.reason unprotect and says which; repeat with " +
+			"allow_unprotect true only if the user agrees.",
+		Schema: schemas(confirmSchema, unprotectSchema)}, m.unpublish)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_purge", Title: "Purge edge cache", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Invalidate cached entries of a proxy service on every edge (exact paths, path prefixes, or all); edges refetch from " +
@@ -316,6 +338,7 @@ func (m *module) services(r *mcpserver.Registry) {
 			"expected revision after the grace period). Nothing about the service changes; nodes already in sync are untouched. " +
 			"Returns the drift and a confirmation code first; call again with confirm=<code>. The result lists the nodes redelivered.",
 		Schema: confirmSchema}, m.driftReconcile)
+	m.edgeTools(r)
 }
 
 func (m *module) driftReconcile(ctx context.Context, c *mcpserver.Call, in DriftReconcileIn) (Change[apiv1.ServiceDrift, apiv1.ServiceDrift], error) {
@@ -415,21 +438,59 @@ func serviceZones(ctx context.Context, c *mcpserver.Call, serviceID string) ([]a
 	return p.Items, note, nil
 }
 
-func draftView(ctx context.Context, c *mcpserver.Call, d apiv1.ServiceDraft) (DraftView, error) {
-	v := DraftView{Draft: d}
+func draftView(ctx context.Context, c *mcpserver.Call, d loadedDraft) (DraftView, error) {
+	v := DraftView{Draft: d.ServiceDraft}
 	if err := get(ctx, c, "/api/v1/drafts/"+esc(d.ID)+"/preview", nil, &v.Preview); err != nil {
 		return DraftView{}, err
 	}
 	v.Preview.Problems, v.Preview.Changes, v.Preview.Targets = orEmpty(v.Preview.Problems), orEmpty(v.Preview.Changes), orEmpty(v.Preview.Targets)
+	var err error
+	if v.BecomesPublic, err = draftOpens(ctx, c, &d.ServiceDraft, &v.Preview); err != nil {
+		return DraftView{}, err
+	}
+	if len(d.unknown) > 0 {
+		v.Notes = append(v.Notes, unknownNote(d.unknown))
+	}
 	switch {
 	case v.Preview.Stale:
 		v.Next = "The service changed since this draft was written: call eridian_delivery_draft_save with draft_id and rebase=true, then preview again."
+	case !v.Preview.Valid && onlyLoading(v.Preview.Problems):
+		v.Next = "Nothing to fix: servers are still loading the country database, which this saved draft makes them do. Wait a few minutes, then call " +
+			"eridian_delivery_draft_preview again and publish when it is valid."
 	case !v.Preview.Valid:
 		v.Next = "Fix the error problems with eridian_delivery_draft_save (draft_id), then publish."
+	case len(v.BecomesPublic) > 0:
+		v.Next = "Valid, but publishing it removes protection. Show becomes_public to the user; only if they agree, call eridian_delivery_publish draft_id=" +
+			d.ID + " with allow_unprotect true (it previews the impact first)."
 	default:
 		v.Next = "Valid. Publish with eridian_delivery_publish draft_id=" + d.ID + " (it previews the impact first)."
 	}
 	return v, nil
+}
+
+func unknownNote(fields []string) string {
+	return "the controller is newer than this MCP server; kept unchanged but not shown here: " + strings.Join(fields, ", ")
+}
+
+// rollbackOpens says what rolling ro back makes public, and warns about
+// country rules that come back.
+func rollbackOpens(ctx context.Context, c *mcpserver.Call, ro *apiv1.ServiceRollout, imp *Impact) ([]string, error) {
+	var cur apiv1.Service
+	if err := get(ctx, c, "/api/v1/services/"+esc(ro.ServiceID), nil, &cur); err != nil {
+		if notFound(err) { // rolled back before: the controller says so
+			return nil, nil
+		}
+		return nil, err
+	}
+	var opens []string
+	if ro.Previous != nil {
+		opens = publicTexts(lostProtection(&cur.EdgeFeatures, &ro.Previous.EdgeFeatures), &cur, &ro.Previous.EdgeFeatures)
+		if ro.Previous.Access.Countries() && !cur.Access.Countries() {
+			imp.Warnings = append(imp.Warnings, "the previous version has country rules: servers without the country database answer 503 until it is loaded")
+		}
+	}
+	more, err := uncovered(ctx, c, &cur, ro.Previous)
+	return append(opens, more...), err
 }
 
 // specOf is the request that reproduces s.
@@ -461,6 +522,9 @@ func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) error {
 		}
 	}
 	if err := in.patchOrigin(spec); err != nil {
+		return err
+	}
+	if err := in.patchEdge(spec); err != nil {
 		return err
 	}
 	for _, f := range []struct {
@@ -511,15 +575,14 @@ func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) error {
 func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveIn) (DraftView, error) {
 	var (
 		spec  apiv1.ServiceRequest
-		cur   apiv1.ServiceDraft
+		raw   map[string]any // the base spec as the controller sent it (nil: new service)
+		cur   loadedDraft
 		owner string // the owner before the change ("" new service)
 	)
 	switch {
 	case in.DraftID != "":
-		if err := validID(in.DraftID, apiv1.PrefixDraft, "draft_id"); err != nil {
-			return DraftView{}, err
-		}
-		if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &cur); err != nil {
+		var err error
+		if cur, err = loadDraft(ctx, c, in.DraftID); err != nil {
 			return DraftView{}, err
 		}
 		if in.ServiceID != "" && in.ServiceID != cur.ServiceID {
@@ -528,7 +591,7 @@ func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveI
 		if err := expect(apiv1.ResourceServiceDraft, cur.ID, in.ExpectedRevision, cur.Revision); err != nil {
 			return DraftView{}, err
 		}
-		spec, owner = cur.Spec, cur.Spec.CustomerID
+		spec, raw, owner = cur.Spec, cur.raw, cur.Spec.CustomerID
 	case in.ServiceID != "":
 		if in.ExpectedRevision != 0 || in.Rebase {
 			return DraftView{}, apiv1.NewError(apiv1.CodeInvalidArgument, "expected_revision and rebase apply when editing a draft (draft_id)").WithField("draft_id")
@@ -536,18 +599,23 @@ func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveI
 		if err := validID(in.ServiceID, apiv1.PrefixService, "service_id"); err != nil {
 			return DraftView{}, err
 		}
-		var sv apiv1.Service
-		if err := get(ctx, c, "/api/v1/services/"+esc(in.ServiceID), nil, &sv); err != nil {
+		var err error
+		if spec, raw, err = loadServiceSpec(ctx, c, in.ServiceID); err != nil {
 			return DraftView{}, err
 		}
-		spec, owner = specOf(sv), sv.CustomerID
+		owner = spec.CustomerID
 	default:
 		if in.ExpectedRevision != 0 || in.Rebase {
 			return DraftView{}, apiv1.NewError(apiv1.CodeInvalidArgument, "expected_revision and rebase apply when editing a draft (draft_id)").WithField("draft_id")
 		}
 		spec = apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest}
 	}
-	in.patch(&spec)
+	// The document before the edit, for mergeSettings.
+	base, err := toTree(spec)
+	if err != nil {
+		return DraftView{}, apiv1.Wrap(apiv1.CodeInternal, err, "encode draft")
+	}
+	kind := originKind(spec.Origin)
 	if err := in.patch(&spec); err != nil {
 		return DraftView{}, err
 	}
@@ -556,8 +624,12 @@ func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveI
 			return DraftView{}, err
 		}
 	}
-	req := apiv1.ServiceDraftRequest{Schema: apiv1.SchemaServiceDraftRequest, Spec: &spec}
-	var d apiv1.ServiceDraft
+	merged, err := mergedSpec(raw, base, kind, &spec)
+	if err != nil {
+		return DraftView{}, err
+	}
+	req := draftRequest{Schema: apiv1.SchemaServiceDraftRequest, Spec: merged}
+	var d loadedDraft
 	if in.DraftID != "" {
 		if in.Rebase {
 			var sv apiv1.Service
@@ -569,14 +641,13 @@ func (m *module) draftSave(ctx context.Context, c *mcpserver.Call, in DraftSaveI
 			}
 			req.BaseRevision = sv.Revision
 		}
-		if err := send(ctx, c, http.MethodPut, "/api/v1/drafts/"+esc(cur.ID), cur.Revision, req, &d); err != nil {
-			return DraftView{}, err
-		}
+		d, err = writeDraft(ctx, c, http.MethodPut, "/api/v1/drafts/"+esc(cur.ID), cur.Revision, req, &spec)
 	} else {
 		req.ServiceID = in.ServiceID
-		if err := post(ctx, c, "/api/v1/drafts", 0, req, &d); err != nil {
-			return DraftView{}, err
-		}
+		d, err = writeDraft(ctx, c, http.MethodPost, "/api/v1/drafts", 0, req, &spec)
+	}
+	if err != nil {
+		return DraftView{}, err
 	}
 	return draftView(ctx, c, d)
 }
@@ -597,8 +668,8 @@ func (m *module) publish(ctx context.Context, c *mcpserver.Call, in PublishIn) (
 	if err != nil {
 		return out{}, err
 	}
-	var d apiv1.ServiceDraft
-	if err := get(ctx, c, "/api/v1/drafts/"+esc(in.DraftID), nil, &d); err != nil {
+	d, err := loadDraft(ctx, c, in.DraftID)
+	if err != nil {
 		return out{}, err
 	}
 	v, err := draftView(ctx, c, d)
@@ -660,13 +731,24 @@ func (m *module) publish(ctx context.Context, c *mcpserver.Call, in PublishIn) (
 	slices.Sort(tg)
 	changes := slices.Clone(pv.Changes)
 	slices.Sort(changes)
+	if p := pv.Protection; p != nil && len(p.Added) > 0 {
+		imp.Summary = append(imp.Summary, "adds protection: "+strings.Join(p.Added, ", ")+"; it is complete only when the rollout is complete")
+	}
+	imp.Warnings = append(imp.Warnings, rp.Warnings...)
+	if len(d.unknown) > 0 {
+		imp.Warnings = append(imp.Warnings, unknownNote(d.unknown))
+	}
+	opens := v.BecomesPublic
+	if err := guardUnprotect(&imp, opens, in.AllowUnprotect); err != nil {
+		return out{}, err
+	}
 	return run(ctx, m, c, in.Confirm, plan[PublishPreview, apiv1.ServiceRollout]{
-		impact: imp, preview: PublishPreview{Draft: d, Preview: pv, Strategy: strat, Plan: rp},
-		bind: []any{d.ID, d.Revision, pv.ServiceID, pv.CurrentRevision, changes, pv.Summary, tg, strat, rp.Stages},
+		impact: imp, preview: PublishPreview{Draft: d.ServiceDraft, Preview: pv, Strategy: strat, Plan: rp},
+		bind: []any{d.ID, d.Revision, pv.ServiceID, pv.CurrentRevision, changes, pv.Summary, tg, strat, rp.Stages, opens},
 		apply: func(ctx context.Context, _ string) (apiv1.ServiceRollout, error) {
 			var ro apiv1.ServiceRollout
-			err := post(ctx, c, "/api/v1/drafts/"+esc(d.ID)+"/rollout", d.Revision,
-				apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: strat}, &ro)
+			err := sendChange(ctx, c, http.MethodPost, "/api/v1/drafts/"+esc(d.ID)+"/rollout", d.Revision,
+				apiv1.RolloutRequest{Schema: apiv1.SchemaRolloutRequest, Strategy: strat}, &ro, opens)
 			return ro, err
 		}})
 }
@@ -763,12 +845,22 @@ func (m *module) rolloutAction(ctx context.Context, c *mcpserver.Call, in Rollou
 	default:
 		return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q", in.Action).WithField("action")
 	}
+	var opens []string
+	if in.Action == "rollback" {
+		var err error
+		if opens, err = rollbackOpens(ctx, c, &ro, &imp); err != nil {
+			return out{}, err
+		}
+		if err := guardUnprotect(&imp, opens, in.AllowUnprotect); err != nil {
+			return out{}, err
+		}
+	}
 	return run(ctx, m, c, in.Confirm, plan[apiv1.ServiceRollout, apiv1.ServiceRollout]{
 		impact: imp, preview: ro, direct: in.Action == "pause",
-		bind: []any{ro.ServiceID, ro.Revision, in.Action},
+		bind: []any{ro.ServiceID, ro.Revision, in.Action, opens},
 		apply: func(ctx context.Context, _ string) (apiv1.ServiceRollout, error) {
 			var res apiv1.ServiceRollout
-			err := post(ctx, c, p+"/"+in.Action, ro.Revision, nil, &res)
+			err := sendChange(ctx, c, http.MethodPost, p+"/"+in.Action, ro.Revision, nil, &res, opens)
 			return res, err
 		}})
 }
@@ -816,11 +908,18 @@ func (m *module) unpublish(ctx context.Context, c *mcpserver.Call, in UnpublishI
 		}
 		imp.Warnings = append(imp.Warnings, "zone routes still point at this service and will stop answering: "+strings.Join(ids, ", "))
 	}
+	opens, err := uncovered(ctx, c, &pv.Service, nil)
+	if err != nil {
+		return out{}, err
+	}
+	if err := guardUnprotect(&imp, opens, in.AllowUnprotect); err != nil {
+		return out{}, err
+	}
 	return run(ctx, m, c, in.Confirm, plan[UnpublishPreview, Deleted]{
 		impact: imp, preview: pv,
-		bind: []any{pv.Service.ID, pv.Service.Revision, pv.Targets.Serving, delivered},
+		bind: []any{pv.Service.ID, pv.Service.Revision, pv.Targets.Serving, delivered, opens},
 		apply: func(ctx context.Context, _ string) (Deleted, error) {
-			if err := send(ctx, c, http.MethodDelete, p, pv.Service.Revision, nil, nil); err != nil {
+			if err := sendChange(ctx, c, http.MethodDelete, p, pv.Service.Revision, nil, nil, opens); err != nil {
 				return Deleted{}, err
 			}
 			return Deleted{Kind: string(apiv1.ResourceService), ID: pv.Service.ID, Deleted: true}, nil

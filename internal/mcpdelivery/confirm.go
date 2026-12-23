@@ -42,7 +42,9 @@ type Impact struct {
 	Disruptive bool     `json:"disruptive" jsonschema:"interrupts or changes live delivery or deletes something"`
 	Billable   bool     `json:"billable" jsonschema:"creates or keeps paid cloud resources"`
 	Summary    []string `json:"summary"`
-	Warnings   []string `json:"warnings,omitempty"`
+	// BecomesPublic says what content the change opens (contract v47).
+	BecomesPublic []string `json:"becomes_public,omitempty" jsonschema:"content that loses its protection: show it to the user"`
+	Warnings      []string `json:"warnings,omitempty"`
 }
 
 // Change is the result of a confirm-gated tool: the preview (always), and

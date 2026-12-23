@@ -3,6 +3,8 @@
 // both ways. Kept free of React so it is unit-tested.
 
 import { splitList, type CachePolicy, type CacheQuery, type CacheSyncMode, type EndpointKind, type ListenerKind, type OriginKind, type ServiceRequest } from "./api";
+import { fromEdge, missingEdge, toEdge, type EdgeFormState } from "./edge/model";
+import { EDGE_FIELDS } from "./edge/types";
 
 export const DELIVERY = "/delivery";
 export const ZONES = "/zones";
@@ -72,7 +74,16 @@ export interface ServiceFormState {
   nodes: string[];
   excludes: string[];
   customerId: string;
+  /** Edge settings (contract v47): compression, headers, CORS, access, path rules, logs. */
+  edge: EdgeFormState;
+  /** Fields of the loaded request and of its cache policy that this form does not show; written back unchanged. */
+  extra: Record<string, unknown>;
+  extraCache: Record<string, unknown>;
 }
+
+const REQUEST_FIELDS = new Set<string>(["schema", "name", "description", "domains", "path_prefix", "listeners", "origin", "targets", "index_document", "policy_ttl_seconds", "customer_id", "cache", "tls", ...EDGE_FIELDS]);
+const CACHE_FIELDS = new Set<string>(["default_ttl_seconds", "max_ttl_seconds", "override_origin", "stale_while_revalidate_seconds", "stale_if_error_seconds", "query", "query_params", "key_headers", "max_object_bytes", "sync", "share", "negative"]);
+const unshown = (o: object | undefined, shown: Set<string>) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !shown.has(k)));
 
 let rowKey = 0;
 
@@ -145,6 +156,9 @@ export function fromRequest(req: ServiceRequest | undefined): ServiceFormState {
     nodes: [...(req?.targets.node_ids ?? [])],
     excludes: [...(req?.targets.exclude_node_ids ?? [])],
     customerId: req?.customer_id ?? "",
+    edge: fromEdge(req, c?.negative, !req),
+    extra: unshown(req, REQUEST_FIELDS),
+    extraCache: unshown(c, CACHE_FIELDS),
   };
 }
 
@@ -165,6 +179,7 @@ const trimSlashes = (s: string) => s.trim().replace(/^\/+|\/+$/g, "");
 /** The ServiceRequest the form describes. Validation is the server's. */
 export function toRequest(f: ServiceFormState): ServiceRequest {
   const req: ServiceRequest = {
+    ...(f.extra as Partial<ServiceRequest>),
     name: f.name.trim(),
     domains: splitList(f.domains),
     path_prefix: f.prefix.trim() || "/",
@@ -204,6 +219,7 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
     if (Object.keys(hc).length) req.origin.health_check = hc;
     if (f.cacheOn) {
       const c: CachePolicy = {
+        ...(f.extraCache as Partial<CachePolicy>),
         default_ttl_seconds: num(f.cacheDefaultTTL) ?? 0,
         max_ttl_seconds: num(f.cacheMaxTTL) ?? 0,
         query: f.cacheQuery,
@@ -235,6 +251,9 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
   if (f.groups.length) t.group_ids = [...f.groups];
   if (f.nodes.length) t.node_ids = [...f.nodes];
   if (f.excludes.length) t.exclude_node_ids = [...f.excludes];
+  const edge = toEdge(f.edge, f.originKind === "proxy");
+  Object.assign(req, edge.features);
+  if (req.cache && edge.negative) req.cache.negative = edge.negative;
   return req;
 }
 
@@ -247,6 +266,7 @@ export function missing(f: ServiceFormState): string[] {
   if (f.originKind === "share" && !f.share) out.push("a share");
   if (f.originKind === "proxy" && (!f.endpoints.length || f.endpoints.some((e) => !e.url.trim() || !e.name.trim()))) out.push("an endpoint name and URL");
   if (!f.sites.length && !f.groups.length && !f.nodes.length) out.push("a target");
+  out.push(...missingEdge(f.edge));
   return out;
 }
 

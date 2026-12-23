@@ -17,6 +17,7 @@ const stateWord: Record<RolloutNodeStatus, string> = {
   failed: "failed",
   disconnected: "disconnected",
   skipped: "skipped",
+  unsupported: "needs an upgrade",
 };
 
 const mark = (s?: RolloutNodeStatus) => (s === "applied" ? "✓" : s === "failed" ? "!" : s === "applying" ? "…" : "");

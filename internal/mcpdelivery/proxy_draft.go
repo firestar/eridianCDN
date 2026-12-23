@@ -61,6 +61,8 @@ type CacheEdit struct {
 	Sync *CacheSyncEdit `json:"sync,omitempty" jsonschema:"cache sync: edges push fresh origin fills to the service's other edges (v42)"`
 	// Share is cache to share (v43).
 	Share *CacheShareEdit `json:"share,omitempty" jsonschema:"cache to share: edges write fresh origin fills into a share and serve misses from their member folder (v43; clear with clear cache.share)"`
+	// Negative keeps "not found" and redirects for a while (v47).
+	Negative *NegativeCacheEdit `json:"negative,omitempty" jsonschema:"keep the origin's not found answers and permanent redirects for a short time (clear with clear cache.negative)"`
 }
 
 // CacheSyncEdit changes cache sync of a proxy service (v42).
@@ -145,6 +147,15 @@ func (e *CacheEdit) apply(c *apiv1.CachePolicy) *apiv1.CachePolicy {
 		setp(&s.MaxObjectBytes, e.Share.MaxObjectBytes)
 		setp(&s.MaxTotalBytes, e.Share.MaxTotalBytes)
 		out.Share = &s
+	}
+	if e.Negative != nil {
+		n := apiv1.NegativeCache{}
+		if out.Negative != nil {
+			n = *out.Negative
+		}
+		setp(&n.NotFoundTTLSeconds, e.Negative.NotFoundTTLSeconds)
+		setp(&n.RedirectTTLSeconds, e.Negative.RedirectTTLSeconds)
+		out.Negative = &n
 	}
 	return &out
 }

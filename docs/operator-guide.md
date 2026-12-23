@@ -426,7 +426,8 @@ Programmatic access (scripts, MCP clients) uses API credentials, not
 sessions; see [api-credentials.md](api-credentials.md) and [mcp.md](mcp.md).
 Three permissions are never granted by default: `credentials.secret_write` (store
 secrets, change trust settings), `share_content.read` (read the contents of
-share files) and `service_log.read` (reserved for access logs). `eridian_team` lists members, their effective permissions and
+share files) and `service_log.read` (read access logs, which hold personal data of
+visitors). `eridian_team` lists members, their effective permissions and
 pending invitations; changing the team stays in the console.
 
 ## 8. Cloud accounts and costs

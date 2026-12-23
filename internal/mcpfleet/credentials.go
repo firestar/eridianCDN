@@ -97,6 +97,13 @@ func dataFields(d map[string]any) []string {
 	return out
 }
 
+// errSigningKey: the key of signed links never passes through MCP
+// (contract v47, section 15).
+func errSigningKey(field string) error {
+	return apiv1.NewError(apiv1.CodeInvalidArgument, "keys for signed links never pass through MCP: the user creates one in the console, "+
+		"which shows it once").WithField(field)
+}
+
 // checkCredentialArgs checks which arguments an action takes.
 func checkCredentialArgs(in CredentialChangeInput, prefix string) error {
 	type arg struct {
@@ -130,6 +137,9 @@ func checkCredentialArgs(in CredentialChangeInput, prefix string) error {
 	}
 	if in.Kind != "" && !apiv1.ValidCredentialKind(in.Kind) {
 		return apiv1.NewError(apiv1.CodeInvalidArgument, "kind must name a credential kind such as smtp.password").WithField("kind")
+	}
+	if in.Kind == apiv1.CredentialKindURLSigning {
+		return errSigningKey("kind")
 	}
 	return nil
 }
@@ -217,6 +227,9 @@ func (m *module) doCredentialChange(ctx context.Context, c *mcpserver.Call, res 
 		var cur map[string]any
 		if err := get(ctx, c, res.item(in.ID), nil, &cur); err != nil {
 			return R{}, err
+		}
+		if in.Action == ActionRotate && cur["kind"] == apiv1.CredentialKindURLSigning {
+			return R{}, errSigningKey("id")
 		}
 		imp.Current, imp.Revision = redactMap(cur), revisionOf(cur)
 		if f, ok := cur["used_by"].(float64); ok {

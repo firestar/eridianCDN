@@ -41,7 +41,7 @@
 <p class="lede">Connect an AI assistant to Eridian through the Model Context Protocol (MCP). Inspect servers, check replication and test routes before approving changes.</p>
 
 <h2 id="overview">What it does</h2>
-<p>There are two ways to connect. Both serve the same <span data-tool-count>119</span> tools and the same built-in guide.</p>
+<p>There are two ways to connect. Both serve the same <span data-tool-count>122</span> tools and the same built-in guide.</p>
 <div class="table-wrap"><table class="tbl">
 <thead><tr><th>Transport</th><th>How the client signs in</th><th>Where it runs</th></tr></thead>
 <tbody>
@@ -59,6 +59,7 @@
 <li><strong>Risky changes need your approval.</strong> A change that can interrupt delivery, delete something or cost money first returns a preview and a single-use confirmation code. Nothing changes until the assistant sends the code back, after you approved the impact. Harmless changes, such as saving a draft, can apply at once.</li>
 <li><strong>Storing secrets is a separate permission.</strong> An assistant can store a password or key for you only if its credential has <code>credentials.secret_write</code>. It is never granted by default, and stored secrets are never shown again.</li>
 <li><strong>Reading file contents is a separate permission.</strong> An assistant can list a share's files with read access, but it can open one only if its credential has <code>share_content.read</code>. It is never granted by default, and every read is in the audit log.</li>
+<li><strong>Reading access logs is a separate permission.</strong> Access logs hold personal data of your visitors. An assistant can read them only if its credential has <code>service_log.read</code>. It is never granted by default, and every read is in the audit log.</li>
 <li><strong>Customer scope holds.</strong> An account limited to one customer sees and changes only that customer through MCP, exactly as in the console.</li>
 </ul>
 <p class="fine" data-src="docs/mcp.md|never a flag or a tool argument">Source: <code>docs/mcp.md</code> (Secret handling), <code>docs/api-credentials.md</code>.</p>

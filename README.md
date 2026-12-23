@@ -163,11 +163,17 @@ npm --prefix web ci && npm --prefix web run build   # console, embedded into int
 go build -trimpath -o bin/eridian ./cmd/eridian
 scripts/build.sh                                    # dist/eridian-<ver>-<os>-<arch> for linux/amd64, linux/arm64, windows/amd64
 scripts/package-linux.sh                            # .deb and .rpm into dist/
+scripts/package-archives.sh dist                    # .tar.gz and .zip from the executables in dist/
 scripts/check.sh                                    # gofmt, vet, go test -race, frontend typecheck
 ```
 
 Release candidates (reproducible builds, SBOM, signatures):
 [docs/release.md](docs/release.md).
+
+Third-party licences:
+[THIRD-PARTY-NOTICES.txt](internal/licenses/THIRD-PARTY-NOTICES.txt), in every
+package and printed by `eridian licenses`. After a dependency change run
+`go run ./tools/notices`.
 
 ## Documentation
 

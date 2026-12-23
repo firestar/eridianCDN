@@ -20,8 +20,10 @@ an expiry and only the permissions the agent needs (read-only is the
 default; `cluster.edit`, `service.edit`, `customer.edit`/`customer.manage`
 allow changes). `credentials.secret_write` lets the agent store secrets and
 change the settings that ask for a password in the console;
-`share_content.read` lets it read the contents of share files. Grant either only
-when you want that. The secret (`erdk1_…`) is shown **once**. A credential can
+`share_content.read` lets it read the contents of share files;
+`service_log.read` lets it read access logs, which hold personal data of
+visitors. None of the three is a default: grant one only when you want that.
+The secret (`erdk1_…`) is shown **once**. A credential can
 never do more than its owner may do at that moment.
 
 ## 2. Store it in a protected file
