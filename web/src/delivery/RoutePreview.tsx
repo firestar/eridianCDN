@@ -18,6 +18,8 @@ import { MultiPick } from "./MultiPick";
 import {
   BURST_SIZES,
   BURSTS,
+  burstFor,
+  burstHint,
   candidateText,
   makeBurst,
   MAX_PREVIEW_PATHS,
@@ -92,13 +94,16 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
   const zone = data.zones.find((z) => z.id === zoneId);
   const svc = data.services.find((s) => s.id === zone?.service_id);
   const start = svc?.path_prefix ?? "/";
+  // A proxy zone never lists files: it replays the paths the operator enters.
+  const proxy = svc?.origin.kind === "proxy";
+  const kind = burstFor(proxy, burst);
   const lookups = useLookups(lookupSiteOf(zone));
   const lookupName = (id: string) => lookups.nodes.find((f) => f.node.id === id)?.node.name ?? id;
 
   useEffect(() => {
     setFiles(null);
     setFilesErr(null);
-    if (!zone) return;
+    if (!zone || proxy) return;
     const ctl = new AbortController();
     zoneFiles(zone, start, ctl.signal).then(
       (f) => setFiles(f),
@@ -110,7 +115,7 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
       },
     );
     return () => ctl.abort();
-  }, [zone?.id, start]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [zone?.id, start, proxy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pickZone = (id: string) => {
     if (id === zoneId) return;
@@ -156,13 +161,13 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     let ps: string[];
-    if (burst === "custom") {
+    if (kind === "custom") {
       ps = parsePaths(custom);
       const err = pathsError(ps);
       setCustomErr(err);
       if (err) return;
     } else {
-      ps = makeBurst(burst, (files ?? []).map(requestPath), size, Date.now() % 100000);
+      ps = makeBurst(kind, (files ?? []).map(requestPath), size, Date.now() % 100000);
       if (!ps.length) return;
     }
     void run(ps, drained, false);
@@ -186,8 +191,8 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
   }, [playing, step, total]);
 
   const edges = useMemo(() => (result ? previewEdges(result) : []), [result]);
-  const noFiles = burst !== "custom" && files !== null && files.length === 0;
-  const burstHint = BURSTS.find((b) => b.value === burst)?.hint;
+  const noFiles = kind !== "custom" && files !== null && files.length === 0;
+  const kindHint = burstHint(proxy, burst);
   const compareLabel = zone ? `Zone strategy (${strategyLabel(zone.strategy)})` : "Zone strategy";
 
   if (data.loaded && data.zones.length === 0) return null;
@@ -211,9 +216,9 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
                 />
               )}
             </Field>
-            <Field label="Burst" hint={burstHint}>
+            <Field label="Burst" hint={kindHint}>
               {(p) => (
-                <select {...p} value={burst} onChange={(e) => setBurst(e.target.value as BurstKind)}>
+                <select {...p} value={kind} disabled={proxy} onChange={(e) => setBurst(e.target.value as BurstKind)}>
                   {BURSTS.map((b) => (
                     <option key={b.value} value={b.value}>
                       {b.label}
@@ -222,7 +227,7 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
                 </select>
               )}
             </Field>
-            {burst !== "custom" ? (
+            {kind !== "custom" ? (
               <Field
                 label="Requests"
                 hint={files === null ? "Reading the zone's files…" : files.length ? `${files.length} files from the lookup's replica index.` : undefined}
@@ -276,7 +281,7 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
               )}
             </Field>
           </div>
-          {burst === "custom" ? (
+          {kind === "custom" ? (
             <Field label="Request paths" hint={`One per line, at most ${MAX_PREVIEW_PATHS}. Replayed in order.`} error={customErr || fieldError(error, "paths")}>
               {(p) => (
                 <textarea
@@ -294,7 +299,7 @@ export function RoutePreviewView({ labels, data, initialZone }: { labels: Labels
             </Field>
           ) : null}
           <div>
-            <button type="submit" className="primary" disabled={busy || !zone || (burst !== "custom" && (files === null || noFiles))}>
+            <button type="submit" className="primary" disabled={busy || !zone || (kind !== "custom" && (files === null || noFiles))}>
               {busy && !result ? "Replaying…" : "Replay burst"}
             </button>
           </div>

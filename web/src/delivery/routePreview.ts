@@ -112,6 +112,17 @@ export const BURSTS: { value: BurstKind; label: string; hint: string }[] = [
 ];
 export const BURST_SIZES = [10, 25, 50, 100] as const;
 
+/** The burst a zone can replay. A proxy zone never lists files (its edges fetch from the origin on request), so it always takes custom paths. */
+export function burstFor(proxy: boolean, chosen: BurstKind): BurstKind {
+  return proxy ? "custom" : chosen;
+}
+
+/** The hint under the Burst field: neutral for a proxy zone, which is not missing anything. */
+export function burstHint(proxy: boolean, chosen: BurstKind): string {
+  if (proxy) return "A proxy zone has no file list: its edges fetch from the origin on request. Enter the request paths to replay.";
+  return BURSTS.find((b) => b.value === chosen)?.hint ?? "";
+}
+
 /** Small deterministic generator (mulberry32) so a burst replays identically. */
 function rng(seed: number): () => number {
   let a = seed >>> 0;
