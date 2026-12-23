@@ -72,6 +72,8 @@ type Proxy struct {
 	fmu     sync.Mutex
 	flights map[string]*flight
 	bg      sync.WaitGroup
+	// uncached are objects recently found too large or not cacheable.
+	uncached uncachedBook
 
 	// answers by X-Cache state (card 35)
 	hits, misses, stale, revalidated, bypass atomic.Uint64
@@ -561,7 +563,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 		objPath = rel + svc.IndexDocument
 	}
 	if svc.Cache == nil {
-		p.passthrough(w, r, &svc, objPath, r.URL.RawQuery)
+		p.passthrough(w, r, &svc, objPath, r.URL.RawQuery, "")
 		return
 	}
 	q := keyQuery(svc.Cache, r.URL.RawQuery)
@@ -592,20 +594,33 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 			have = false
 		}
 	}
-	if r.Method == http.MethodHead && !have {
-		p.passthrough(w, r, &svc, objPath, q)
+	if !have && (r.Method == http.MethodHead || p.skipFill(&svc, key, r)) {
+		p.passthrough(w, r, &svc, objPath, q, key)
 		return
 	}
 	res := p.fill(r.Context(), &svc, key, r.URL.Path, objPath, q, outHeaders(r, &svc, false), shared)
 	switch {
 	case res.stored:
 		if !p.serveCached(w, r, &svc, key, res.status) {
-			p.passthrough(w, r, &svc, objPath, q)
+			p.passthrough(w, r, &svc, objPath, q, key)
 		}
 	case res.resp != nil:
+		if whole := res.resp.StatusCode == http.StatusOK; whole && notModified(r, res.resp.Header) {
+			res.resp.Body.Close()
+			res.resp.StatusCode, res.resp.Body = http.StatusNotModified, http.NoBody
+			for _, k := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
+				res.resp.Header.Del(k)
+			}
+		} else if whole && r.Method == http.MethodGet && r.Header.Get("Range") != "" {
+			// The whole object was asked for to cache it, which is not
+			// possible: let the origin answer the range (and If-Range).
+			res.resp.Body.Close()
+			p.passthrough(w, r, &svc, objPath, q, key)
+			return
+		}
 		p.relay(w, r, res.resp, res.ep)
 	case res.follow:
-		p.passthrough(w, r, &svc, objPath, q)
+		p.passthrough(w, r, &svc, objPath, q, key)
 	case errors.Is(res.err, errNoObject):
 		notFound(w)
 	default:
@@ -731,8 +746,9 @@ func (e *readErrors) Read(b []byte) (int, error) {
 }
 
 // passthrough fetches and relays without the cache (range and conditional
-// headers forwarded).
-func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query string) {
+// headers forwarded). key is the cache key the request would have, ""
+// without a cache policy.
+func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query, key string) {
 	method := r.Method
 	resp, eps, err := p.fetch(r.Context(), svc, p.health.order(svc, p.now()), method, objPath, query, outHeaders(r, svc, true))
 	if err != nil {
@@ -745,6 +761,9 @@ func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 		}
 		p.originFailed(w, err)
 		return
+	}
+	if key != "" {
+		p.noteSize(svc, key, r.URL.Path, r, resp)
 	}
 	p.relay(w, r, resp, eps[0])
 }
@@ -927,9 +946,18 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		}
 		return fillResult{resp: resp, ep: ep}
 	}
-	limit := min(svc.Cache.MaxObjectBytes, p.cache.limit()/2)
+	limit := p.objectLimit(svc)
 	ttl, ok := freshness(svc.Cache, resp.Header, now)
-	if !ok || resp.ContentLength > limit {
+	tooLarge := func() {
+		p.cache.remove(key) // an older, smaller version
+		p.uncached.add(key, uncachedMark{large: true, limit: limit, mark: mark, path: f.reqPath}, now)
+	}
+	if resp.ContentLength > limit {
+		tooLarge()
+		return fillResult{resp: resp, ep: ep}
+	}
+	if !ok {
+		p.uncached.add(key, uncachedMark{mark: mark, path: f.reqPath}, now)
 		return fillResult{resp: resp, ep: ep}
 	}
 	cw, err := p.cache.begin()
@@ -967,6 +995,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{err: &originError{last: err}}
 	}
 	if n > limit {
+		tooLarge()
 		ob.idle = 0 // streamed to one client from here on
 		// Too large after all (no Content-Length): send what was read and
 		// the rest, uncached.

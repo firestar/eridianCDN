@@ -358,7 +358,7 @@ func (s *shareCache) lookup(svc *apiv1.NodeService, key, objPath, q string, keyH
 		return nil, false
 	}
 	p, fi, err := shareFilePath(cs.Path, m.File)
-	if err != nil || fi.Size() != m.Size || m.Size > min(svc.Cache.MaxObjectBytes, s.p.cache.limit()/2) {
+	if err != nil || fi.Size() != m.Size || m.Size > s.p.objectLimit(svc) {
 		return nil, false
 	}
 	return &shareCopy{meta: m, file: p}, now.Before(m.ExpiresAt)
