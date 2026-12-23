@@ -21,9 +21,10 @@ import (
 
 func (c *cluster) flowOldServers(oldBin string) {
 	s1, lax := c.byName["sfo-edge-01"], c.byName["lax-edge-01"]
-	old, oldLookup := c.configure("lax-edge-old", "LAX", true), c.configure("sfo-lookup-old", "SFO", false)
-	for _, n := range []*node{old, oldLookup} {
-		n.extra, n.bin = true, oldBin
+	old, oldLookup, newLookup := c.configure("lax-edge-old", "LAX", true), c.configure("lax-lookup-old", "LAX", false), c.configure("lax-lookup-new", "LAX", false)
+	old.bin, oldLookup.bin = oldBin, oldBin
+	for _, n := range []*node{old, oldLookup, newLookup} {
+		n.extra = true
 		c.join(n)
 	}
 	c.member(c.share, old, apiv1.ShareReceiveOnly, "share")
@@ -125,9 +126,9 @@ func (c *cluster) flowOldServers(oldBin string) {
 	// The lookup of the previous release.
 	z := apiv1.ZoneRoute{}
 	c.owner.must("POST", "/api/v1/zones", apiv1.ZoneRouteRequest{Schema: apiv1.SchemaZoneRouteRequest, ServiceID: sv.ID, SiteID: c.sites["LAX"].ID, Hostname: "zone.oz.flow.test", EdgeDomain: "oz.flow.test",
-		LookupNodeIDs: []string{oldLookup.id, c.lookups()[0].id}, Strategy: apiv1.StrategyWeightedRoundRobin}, &z)
+		LookupNodeIDs: []string{oldLookup.id, newLookup.id}, Strategy: apiv1.StrategyWeightedRoundRobin}, &z)
 	t = &tally{}
-	for _, l := range []*node{oldLookup, c.lookups()[0]} {
+	for _, l := range []*node{oldLookup, newLookup} {
 		c.until(40*time.Second, l.name+" to know the zone", func() bool { return c.through(l, true, z.Hostname, "/x.txt", "h2").lookup.status == 307 })
 		for i := range 12 {
 			h := c.through(l, i%2 == 0, z.Hostname, link(sv.ID, k, "/x.txt", linkOpt{query: "a=%20"}), protos[1+i%3])
@@ -176,7 +177,7 @@ func (c *cluster) flowOldServers(oldBin string) {
 	})
 	r = ask(old, "h2", signed.Domains[0], "/x.txt")
 	check("18.77", "the old edge upgraded on its data gets the protected services by itself", r.reason() == "signature_missing" && ask(old, "h2", parent.Domains[0], "/private/x.txt").status == 403, "after %s; unsigned %s", took, r)
-	for _, n := range []*node{old, oldLookup} {
+	for _, n := range []*node{old, oldLookup, newLookup} {
 		n.stop()
 	}
 	c.delivery(old, apiv1.DeliveryHeld)

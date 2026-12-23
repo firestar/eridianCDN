@@ -223,10 +223,6 @@ func (c *cluster) flowSigned() {
 		{"longer than allowed", "expires_in_seconds", apiv1.SignedLinkRequest{Path: "/a", ExpiresInSeconds: 7201}}, {"folder without slash", "path", apiv1.SignedLinkRequest{Path: "/a", Scope: apiv1.SignedLinkPrefix}},
 		{"address", "client_ip", apiv1.SignedLinkRequest{Path: "/a", ClientIP: "127.0.0.0/8"}}} {
 		_, code, body := c.apiLink(c.owner, sp.ID, x.r)
-		if x.name == "encoded slash" { // a name with a percent sign is fine; the request path has %252F
-			t.want(code == 201 || code == 400, "%s: %d %s", x.name, code, body)
-			continue
-		}
 		t.want(code == 400 && strings.Contains(body, `"field":"`+x.field+`"`), "%s: %d %s", x.name, code, body)
 	}
 	code, body = c.owner.call("POST", "/api/v1/services/"+c.web.ID+"/signed-links", 0, apiv1.SignedLinkRequest{Schema: apiv1.SchemaSignedLinkRequest, Path: "/a", ExpiresInSeconds: 60}, nil)
@@ -909,7 +905,66 @@ func (c *cluster) flowCombined() {
 	t.want(originHits("/p18/all/missing-1") == 2, "missing-1: origin requests %d, want 2", originHits("/p18/all/missing-1"))
 	check("18.52", "one purge clears the page, its br and gzip variants and the kept 404", t.ok(), "%s", t)
 
+	c.combinedZone(sv, k, app)
+	c.combinedCheck(sv, k, host, app)
 	c.combinedRollouts(sv, v1, k, k2, host)
+}
+
+// combinedZone: what a browser needs from a lookup in front of a service
+// with CORS and signed links.
+func (c *cluster) combinedZone(sv *apiv1.Service, k signingKey, app string) {
+	z := c.zone(*sv, "zone.cb.flow.test", "cb.flow.test")
+	_, req := c.get(sv.ID)
+	_, pv := c.draft(sv.ID, req)
+	warned := problem(pv, "cors_zone")
+	l := c.lookups()[0]
+	u := link(sv.ID, k, "/zone.txt", linkOpt{})
+	var h hop
+	c.until(40*time.Second, "the zone to answer", func() bool { h = c.through(l, true, z.Hostname, u, "h2", "Origin", app); return h.edge.status == 200 })
+	pre := do(request{addr: l.https, host: z.Hostname, path: "/zone.txt", proto: "h1", method: "OPTIONS", hdr: []string{"Origin", app, "Access-Control-Request-Method", "GET"}})
+	other := c.through(l, true, z.Hostname, u, "h2", "Origin", "null")
+	opt := do(request{addr: l.https, host: z.Hostname, path: "/zone.txt", proto: "h1", method: "OPTIONS"})
+	const acao = "Access-Control-Allow-Origin"
+	check("18.54", "zone in front of a service with CORS: the lookup answers preflights and its redirects can be followed by scripts; null is never listed",
+		pre.status == 204 && pre.h.Get(acao) == app && h.lookup.h.Get(acao) == app && h.edge.h.Get(acao) == app && other.lookup.h.Get(acao) == "" && other.edge.h.Get(acao) == "" && other.edge.status == 200 && opt.status == 405 && warned != nil,
+		"preflight %d %q; redirect %q, edge %q; Origin null %q %q; plain OPTIONS %d; preview warns %t", pre.status, pre.h.Get(acao), h.lookup.h.Get(acao), h.edge.h.Get(acao), other.lookup.h.Get(acao), other.edge.h.Get(acao), opt.status, warned != nil)
+}
+
+// combinedCheck compares edge-check with the edge on a service that uses
+// everything.
+func (c *cluster) combinedCheck(sv *apiv1.Service, k signingKey, host, app string) {
+	s1 := c.byName["sfo-edge-01"]
+	t := &tally{}
+	for _, x := range []struct{ name, method, u, ip string }{
+		{"signed", "GET", link(sv.ID, k, "/chk/a.html", linkOpt{}), "127.0.5.40"}, {"signed HEAD", "HEAD", link(sv.ID, k, "/chk/a.html", linkOpt{}), "127.0.5.40"}, {"folder", "GET", link(sv.ID, k, "/chk/b.txt", linkOpt{prefix: "/chk/"}), "127.0.5.40"},
+		{"unsigned", "GET", "/chk/a.html", "127.0.5.40"}, {"expired", "GET", link(sv.ID, k, "/chk/a.html", linkOpt{in: -2 * time.Minute}), "127.0.5.40"}, {"encoded slash", "GET", "/chk%2Fa.html", "127.0.5.40"},
+		{"blocked address", "GET", link(sv.ID, k, "/chk/a.html", linkOpt{}), "127.0.3.9"}, {"other address", "GET", link(sv.ID, k, "/chk/a.html", linkOpt{ip: "127.0.5.41"}), "127.0.5.40"},
+		{"redirect rule", "GET", link(sv.ID, k, "/old/x y", linkOpt{query: "n=1"}), "127.0.5.40"}, {"method", "PUT", "/chk/a.html", "127.0.5.40"}, {"preflight", "OPTIONS", "/chk/a.html", "127.0.5.40"},
+	} {
+		var ck apiv1.EdgeCheck
+		code, body := c.owner.call("POST", "/api/v1/services/"+sv.ID+"/edge-check", 0, apiv1.EdgeCheckRequest{Schema: apiv1.SchemaEdgeCheckRequest, URL: "https://" + host + x.u, Method: x.method, ClientIP: x.ip, Origin: app}, &ck)
+		if !t.want(code == 200, "%s: %d %s", x.name, code, body) {
+			continue
+		}
+		hdr := []string{"Origin", app}
+		if x.method == "OPTIONS" {
+			hdr = append(hdr, "Access-Control-Request-Method", "GET")
+		}
+		r := do(request{addr: s1.https, host: host, path: x.u, proto: "h2", method: x.method, from: x.ip, hdr: hdr})
+		stop := ""
+		for _, s := range ck.Steps {
+			if s.Result == apiv1.EdgeCheckStop {
+				stop = s.Reason
+			}
+		}
+		t.want(ck.Status == r.status && ck.Location == r.h.Get("Location") && (r.status != 403 || stop == r.reason()), "%s: check %d %q %q, edge %d %q %q", x.name, ck.Status, ck.Location, stop, r.status, r.h.Get("Location"), r.reason())
+		for _, h := range ck.Headers {
+			if h.Name != "Content-Length" && h.Name != "Cache-Control" && !slices.Contains(r.h.Values(h.Name), h.Value) {
+				t.want(false, "%s: check has %s: %q, edge %q", x.name, h.Name, h.Value, r.h.Values(h.Name))
+			}
+		}
+	}
+	check("18.55", "edge-check gives the same status, reason, location and headers as the edge, and never repeats a signature", t.ok(), "%s", t)
 }
 
 // combinedRollouts changes many features at once while clients read.

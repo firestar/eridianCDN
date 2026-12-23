@@ -137,7 +137,9 @@ func startOrigin(addr, logFile string) (stop func()) {
 			h.Set("Content-Type", "text/html; charset=utf-8")
 			h.Set("Cache-Control", "public, max-age=600")
 			h.Set("ETag", `"`+originState.Load().(string)+`"`)
-			h.Set("Vary", "Origin")
+			if strings.HasPrefix(r.URL.Path, "/p18/all/") { // 1.1.14 does not cache such an answer
+				h.Set("Vary", "Origin")
+			}
 			h.Set("X-Frame-Options", "DENY")
 			h.Set("Surrogate-Control", "max-age=9999")
 			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(body))

@@ -4,9 +4,10 @@ Shared design for seven edge features, so several people can build them in
 parallel: compression, response headers and CORS, negative caching, signed
 URLs, access rules and rate limits, path rules, access logs.
 
-Status: approved; package P0 (section 17) is built on release 1.1.14, the
-features are not. Code is named by function, not by line. Where P0 differs
-from the first draft, this text was corrected; section 20 lists the changes.
+Status: approved and built on release 1.1.14 (P0 and packages A to I); flow
+tests and docs are package J. Section 2 describes 1.1.14. Code is named by
+function, not by line. Where the code differs from the first draft, this text
+was corrected; section 20 lists the changes.
 
 Contents: 1 decisions, 2 today, 3 pipeline, 4 protection and mixed versions,
 5 API, 6 to 12 features, 13 unknown fields and lost protection, 14 defaults
@@ -348,8 +349,9 @@ only unavailable edges hold a file.
 
 An older lookup ignores the field: protected content stays safe, but the
 lookup reveals whether a file exists (307 or 404), and redirect rules for
-missing files do not work through zones. The preview should warn, but
-lookups do not report features yet, so P0 has no such warning.
+missing files do not work through zones. Lookups report `edge_decides` in
+`heartbeat.lookup`, and the preview warns about those that do not
+(`lookup_unsupported`).
 
 Lookups add CORS headers (section 7.3). They are not rate limited.
 
@@ -449,9 +451,8 @@ read with an 8 MiB limit (`Agent.Exchange`).
 | `ControlResponse` | `edge_log_ops` | log reads (12.4); only to edges reporting `access_log` |
 | `TargetState` | `unsupported` | 4.3 |
 
-`url_keys` is part of the snapshot hash (`buildMode`). `edge_log_ops` is not
-defined yet; package G adds it with its wake condition in `Service.Exchange`,
-next to `share_file_ops`.
+`url_keys` is part of the snapshot hash (`buildMode`). `edge_log_ops` has its
+wake condition in `Service.Exchange`, next to `share_file_ops`.
 
 ### 5.4 New endpoints
 
@@ -498,7 +499,10 @@ no request waits for compression.
 - **Proxy answers that are not cached are not compressed by the edge.** With
   compression on, the edge instead forwards a normalized `Accept-Encoding`
   (`br, gzip` as accepted) on uncached passthrough and relays what the origin
-  chose. Fills into the cache still ask for the plain body.
+  chose. Fills into the cache still ask for the plain body. In a service with a
+  cache policy every request for an object that may not be stored (`no-store`) is
+  such a fill, so these answers stay uncompressed; a `bypass` rule or a service
+  without a cache policy avoids that.
 
 ### 6.3 Negotiation and HTTP rules
 
@@ -1047,7 +1051,8 @@ the first protecting feature.
 - Contract **v47**. All changes are additive within `v1`.
 - Migration **14** `control_node_edge` (`node_id` primary key, `features` JSON,
   `geoip_sha256`, `log_dropped`, `reported_at`). Services need no migration.
-- Upgrades change no output, with one exception (6.4): a client that names
+- Upgrades change no output, with two exceptions. `Vary: Origin` no longer keeps
+  an answer out of the cache (7.3). And decoding (6.4): a client that names
   other codings but not `gzip` or `br` gets such a body decoded, and answers with such a body have
   `Vary: Accept-Encoding`. No file that loads today stops loading.
 - Snapshot hashes of services without new fields must not change (`omitempty`;
@@ -1237,3 +1242,5 @@ Rules that avoid conflicts:
 | 4.4 | every problem of the new spec is an error | only problems the change adds; rollbacks are not refused for the state of the edges |
 | 4.5 | prefixes match the decoded path | also spellings that origin servers read as the folder, and Windows short names |
 | 5.2 | | at most 2000 signing keys per edge; empty allow lists refused |
+| 6.2, 14 | | `no-store` answers of cached services stay plain; `Vary: Origin` answers are cached after the upgrade (found by the flow tests) |
+| 16 | | flow 18 also runs the upgrade of a whole 1.1.14 cluster (18u) |
