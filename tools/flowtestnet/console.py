@@ -291,8 +291,17 @@ class Walk:
         p.wait_for_timeout(2000)
         self.shot("draining")
         t = p.locator("main").inner_text()
-        got = edge(pd, "/hello.txt")
-        check(f"{w}: drain a server; the console and the edge agree", got[0] == 503 and re.search("drain", t, re.I) is not None, f"edge {got}")
+        # A draining edge keeps serving clients already sent to it for 10 seconds, then refuses.
+        early = edge(pd, "/hello.txt")
+        for _ in range(20):
+            got = edge(pd, "/hello.txt")
+            if got[0] == 503:
+                break
+            time.sleep(1)
+        p.wait_for_timeout(500)
+        self.shot("drained")
+        check(f"{w}: drain a server; the console and the edge agree", early[0] == 200 and got[0] == 503 and re.search("drain", t, re.I) is not None,
+              f"edge right after the drain {early}, after the 10 s window {got}")
         p.locator("main").get_by_role("button", name="Release for delivery").click()
         self.shot("release-review")
         self.press("Release for delivery")
