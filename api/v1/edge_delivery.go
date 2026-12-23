@@ -63,6 +63,19 @@ func (r *EdgeReport) validate() error {
 	return nil
 }
 
+// LookupEdgeDecides is the lookup feature behind NodeRoute.EdgeDecides. It
+// is no edge feature, so EdgeFeatureList does not have it.
+const LookupEdgeDecides EdgeFeature = "edge_decides"
+
+// LookupReport is what a lookup says about its features in every heartbeat.
+// Lookups before contract v47 send none.
+type LookupReport struct {
+	Features []EdgeFeature `json:"features"`
+}
+
+// Has reports whether r lists f.
+func (r *LookupReport) Has(f EdgeFeature) bool { return slices.Contains(r.Features, f) }
+
 // NodeURLKey names a signing key an edge fetches over the control
 // connection; the key itself is never in a snapshot.
 type NodeURLKey struct {
