@@ -205,6 +205,7 @@ type Service struct {
 // nodeState is the controller's in-memory view of one node; the
 // persisted subset lives in control_nodes.
 type nodeState struct {
+	keysOver  bool // too many signing keys, logged (urlkeys.go)
 	id        string
 	desired   uint64
 	hash      string
@@ -1290,6 +1291,7 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 			ns = &nodeState{id: n.ID, conn: apiv1.ConnUnknown, wake: make(chan struct{})}
 			s.nodes[n.ID] = ns
 		}
+		ns.noteURLKeysLocked(s, &snap, cs.urlKeys)
 		if mode, ok := inferred[n.ID]; ok && !ns.modeKnown {
 			ns.peerMode, ns.modeKnown = mode, true
 		}

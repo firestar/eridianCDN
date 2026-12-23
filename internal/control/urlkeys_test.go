@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -83,5 +84,56 @@ func TestURLKeyDelivery(t *testing.T) {
 	cs.urlKeys[k3.ID] = apiv1.NodeURLKey{ID: k3.ID, Revision: 2}
 	if _, h2 := build(cs, n); h1 == h2 {
 		t.Error("a new revision does not change the snapshot")
+	}
+}
+
+// TestURLKeyLimit: with more keys than a snapshot may hold, whole services
+// go without, always the same ones, the snapshot stays valid and the log
+// says so once.
+func TestURLKeyLimit(t *testing.T) {
+	keys := map[string]apiv1.NodeURLKey{}
+	id := func(n int) string {
+		s := fmt.Sprintf("%s_%025d0", apiv1.PrefixStoredCredential, n)
+		keys[s] = apiv1.NodeURLKey{ID: s, Revision: 1}
+		return s
+	}
+	var svcs []apiv1.NodeService
+	svc := func(n int, ids ...string) {
+		svcs = append(svcs, apiv1.NodeService{ServiceID: fmt.Sprintf("svc_%05d", n), EdgeFeatures: apiv1.EdgeFeatures{SignedURLs: &apiv1.SignedURLs{KeyIDs: ids}}})
+	}
+	svc(0, id(0)) // one key, then pairs: the last pair does not fit
+	for n := 1; n <= 1000; n++ {
+		svc(n, id(2*n), id(2*n+1))
+	}
+	svc(1001, id(1), id(2))           // one new key: fits the gap
+	svc(1002, id(3), id(9000))        // full now
+	svc(1003, id(4), id(5))           // shares its keys
+	svc(1004, id(6), "scred_deleted") // a key that is gone is another matter
+	snap := func(list []apiv1.NodeService) apiv1.ClusterSnapshot {
+		return apiv1.ClusterSnapshot{Services: list, URLKeys: urlKeyRefs(list, keys)}
+	}
+	a := snap(svcs)
+	if len(a.URLKeys) != apiv1.MaxNodeURLKeys || !slices.IsSortedFunc(a.URLKeys, func(x, y apiv1.NodeURLKey) int { return strings.Compare(x.ID, y.ID) }) {
+		t.Fatalf("%d references", len(a.URLKeys))
+	}
+	if left := servicesWithoutKeys(&a, keys); !slices.Equal(left, []string{"svc_01000", "svc_01002"}) {
+		t.Errorf("left out %v", left)
+	}
+	back := slices.Clone(svcs)
+	slices.Reverse(back)
+	if b := snap(back); !slices.Equal(a.URLKeys, b.URLKeys) {
+		t.Error("the choice depends on the order of the services")
+	}
+	var logs bytes.Buffer
+	s := &Service{log: slog.New(slog.NewTextHandler(&logs, nil))}
+	ns, few := &nodeState{id: "node_x"}, snap(svcs[:5])
+	for i, c := range []struct {
+		snap *apiv1.ClusterSnapshot
+		want int
+	}{{&few, 0}, {&a, 1}, {&a, 1}, {&few, 1}, {&a, 2}} {
+		ns.noteURLKeysLocked(s, c.snap, keys)
+		if n := strings.Count(logs.String(), "too many signing keys"); n != c.want {
+			t.Errorf("step %d: logged %d times, want %d", i, n, c.want)
+		}
 	}
 }

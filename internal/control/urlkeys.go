@@ -35,25 +35,72 @@ func readURLKeys(r *store.ReadTx) (map[string]apiv1.NodeURLKey, error) {
 // urlKeyRefs lists the signing keys a node's delivered services use, in ID
 // order. They are part of the snapshot hash, so a new revision of a key
 // reaches the edges.
+//
+// An edge rejects a snapshot with more than MaxNodeURLKeys of them, and with
+// it every change of its other services. Saving a service checks the limit,
+// but moving servers between groups and sites can pass it: then services are
+// left out whole, the later ones in ID order, and answer 503 there
+// (servicesWithoutKeys).
 func urlKeyRefs(services []apiv1.NodeService, keys map[string]apiv1.NodeURLKey) []apiv1.NodeURLKey {
 	var out []apiv1.NodeURLKey
 	seen := map[string]bool{}
+	signed := make([]*apiv1.NodeService, 0, len(services))
 	for i := range services {
-		if services[i].SignedURLs == nil {
-			continue
+		if services[i].SignedURLs != nil {
+			signed = append(signed, &services[i])
 		}
-		for _, id := range services[i].SignedURLs.KeyIDs {
-			if k, ok := keys[id]; ok && !seen[id] {
-				seen[id] = true
-				out = append(out, k)
+	}
+	slices.SortStableFunc(signed, func(a, b *apiv1.NodeService) int { return strings.Compare(a.ServiceID, b.ServiceID) })
+	for _, sv := range signed {
+		var add []apiv1.NodeURLKey
+		for _, id := range sv.SignedURLs.KeyIDs {
+			if k, ok := keys[id]; ok && !seen[id] && !slices.Contains(add, k) {
+				add = append(add, k)
 			}
 		}
+		if len(out)+len(add) > apiv1.MaxNodeURLKeys {
+			continue
+		}
+		for _, k := range add {
+			seen[k.ID] = true
+		}
+		out = append(out, add...)
 	}
 	slices.SortFunc(out, func(a, b apiv1.NodeURLKey) int { return strings.Compare(a.ID, b.ID) })
-	if len(out) > apiv1.MaxNodeURLKeys {
-		out = out[:apiv1.MaxNodeURLKeys] // services without their key answer 503
+	return out
+}
+
+// servicesWithoutKeys lists the services of snap whose signing keys
+// urlKeyRefs left out, given the stored keys.
+func servicesWithoutKeys(snap *apiv1.ClusterSnapshot, keys map[string]apiv1.NodeURLKey) []string {
+	if len(snap.URLKeys) < apiv1.MaxNodeURLKeys-apiv1.MaxURLKeys+1 {
+		return nil // there was room for every service
+	}
+	have := make(map[string]bool, len(snap.URLKeys))
+	for _, k := range snap.URLKeys {
+		have[k.ID] = true
+	}
+	var out []string
+	for i := range snap.Services {
+		sv := &snap.Services[i]
+		if sv.SignedURLs != nil && slices.ContainsFunc(sv.SignedURLs.KeyIDs, func(id string) bool { return keys[id].ID != "" && !have[id] }) {
+			out = append(out, sv.ServiceID)
+		}
 	}
 	return out
+}
+
+// noteURLKeysLocked logs a node that got too many signing keys: once, until
+// it fits again. Held edges have no keys and are not over the limit.
+func (ns *nodeState) noteURLKeysLocked(s *Service, snap *apiv1.ClusterSnapshot, keys map[string]apiv1.NodeURLKey) {
+	left := servicesWithoutKeys(snap, keys)
+	if over := len(left) > 0; over != ns.keysOver {
+		ns.keysOver = over
+		if over {
+			s.log.Error("too many signing keys for one server; it cannot serve all its services with signed URLs", "node_id", ns.id,
+				"limit", apiv1.MaxNodeURLKeys, "services", len(left), "first", left[0])
+		}
+	}
 }
 
 // allowedURLKeys are the references in node id's current snapshot (only
