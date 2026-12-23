@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -93,7 +94,10 @@ type Server struct {
 	// (a client reached this listener).
 	OnListen func(net.Addr)
 	OnAccept func()
-	bound atomic.Value // net.Addr
+	// OnClose, when set, is called once when the listening socket is closed:
+	// new connections are refused, in-flight requests may still drain.
+	OnClose func()
+	bound   atomic.Value // net.Addr
 }
 
 // Name implements lifecycle.Service.
@@ -114,6 +118,9 @@ func (s *Server) Run(ctx context.Context) error {
 		return err
 	}
 	s.bound.Store(ln.Addr())
+	if s.OnClose != nil {
+		ln = &closeHook{Listener: ln, fn: s.OnClose}
+	}
 	if s.OnAccept != nil {
 		ln = acceptHook{ln, s.OnAccept}
 	}
@@ -167,6 +174,22 @@ func (s *Server) Run(ctx context.Context) error {
 		err = serr
 	}
 	return err
+}
+
+// closeHook calls fn once the listener is closed.
+type closeHook struct {
+	net.Listener
+	fn   func()
+	once sync.Once
+	err  error
+}
+
+func (l *closeHook) Close() error {
+	l.once.Do(func() {
+		l.err = l.Listener.Close()
+		l.fn()
+	})
+	return l.err
 }
 
 // acceptHook calls fn for every accepted connection.

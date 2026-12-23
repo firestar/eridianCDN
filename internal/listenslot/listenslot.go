@@ -27,9 +27,9 @@ import (
 // OnShutdown.
 func HTTP(tmpl *httpapi.Server) *Slot {
 	s := &Slot{Label: tmpl.Label, Log: tmpl.Logger}
-	s.New = func(addr string, bound func(net.Addr), seen func()) func(ctx context.Context) error {
+	s.New = func(addr string, bound func(net.Addr), seen, closed func()) func(ctx context.Context) error {
 		srv := &httpapi.Server{Label: tmpl.Label, Addr: addr, Handler: tmpl.Handler, Logger: tmpl.Logger,
-			Drain: tmpl.Drain, TLSConfig: tmpl.TLSConfig, AllowPlain: tmpl.AllowPlain, OnAccept: seen,
+			Drain: tmpl.Drain, TLSConfig: tmpl.TLSConfig, AllowPlain: tmpl.AllowPlain, OnAccept: seen, OnClose: closed,
 			OnListen: func(a net.Addr) {
 				if tmpl.Health != nil {
 					tmpl.Health.Set(apiv1.HealthOK)
@@ -108,8 +108,12 @@ func (s *Service) Run(ctx context.Context) error {
 // Factory returns a runner serving on addr until its context ends. The
 // runner must call bound once the address is bound and seen whenever a
 // client connected (or sent a request); it returns the bind error at
-// once when the address cannot be bound.
-type Factory func(addr string, bound func(net.Addr), seen func()) func(ctx context.Context) error
+// once when the address cannot be bound. It should call closed as soon as
+// it stopped accepting new clients, before draining: Remove waits for it.
+type Factory func(addr string, bound func(net.Addr), seen, closed func()) func(ctx context.Context) error
+
+// removeWait bounds how long Remove waits for the address to close.
+const removeWait = 2 * time.Second
 
 // Slot is one logical listener.
 type Slot struct {
@@ -136,6 +140,7 @@ type inst struct {
 	bound  net.Addr
 	seen   time.Time
 	cancel context.CancelFunc
+	closed chan struct{} // no longer accepting (may still drain)
 	done   chan struct{}
 }
 
@@ -211,7 +216,7 @@ func (s *Slot) Add(addr string) (net.Addr, error) {
 		return in.bound, nil
 	}
 	ctx, cancel := context.WithCancel(s.base)
-	in := &inst{addr: addr, cancel: cancel, done: make(chan struct{})}
+	in := &inst{addr: addr, cancel: cancel, closed: make(chan struct{}), done: make(chan struct{})}
 	s.insts[addr] = in
 	s.mu.Unlock()
 	boundc := make(chan net.Addr, 1)
@@ -228,7 +233,7 @@ func (s *Slot) Add(addr string) (net.Addr, error) {
 		s.mu.Lock()
 		in.seen = time.Now()
 		s.mu.Unlock()
-	})
+	}, sync.OnceFunc(func() { close(in.closed) }))
 	go func() {
 		defer close(in.done)
 		err := run(ctx)
@@ -278,7 +283,8 @@ func (s *Slot) Add(addr string) (net.Addr, error) {
 }
 
 // Remove closes addr (no-op when not open). It returns once the address
-// stopped accepting; in-flight requests drain in the background.
+// stopped accepting; in-flight requests drain in the background, so a
+// handler may remove the listener that serves it.
 func (s *Slot) Remove(addr string) {
 	s.mu.Lock()
 	in, ok := s.insts[addr]
@@ -286,8 +292,17 @@ func (s *Slot) Remove(addr string) {
 		delete(s.insts, addr)
 	}
 	s.mu.Unlock()
-	if ok {
-		in.cancel()
+	if !ok {
+		return
+	}
+	in.cancel()
+	t := time.NewTimer(removeWait)
+	defer t.Stop()
+	select {
+	case <-in.closed:
+	case <-in.done:
+	case <-t.C:
+		s.log().Warn("removed listener is still closing", "listener", s.Label, "addr", addr, "waited", removeWait.String())
 	}
 }
 
