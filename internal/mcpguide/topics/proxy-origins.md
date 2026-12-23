@@ -51,11 +51,16 @@ The cache is in `<data_dir>/edge/cache`, bounded by `edge.cache_max_bytes`
 
 - An endpoint fails on a connection error, a timeout, a 5xx answer or a body it
   breaks off. `health_check.unhealthy_threshold` failures in a row (default 3)
-  take it out of use while others work.
+  take it out of use while others work. Only a whole body clears broken ones; an
+  endpoint that answers checks but keeps breaking off bodies comes back more
+  slowly each time.
 - While an edge downloads an object for the cache, it asks the next endpoint
   when one breaks off or sends nothing for `timeout_seconds` (at least 10 s).
 - An object that is not cached is streamed. If the origin breaks off then, the
-  client's download fails too; it never looks complete.
+  client's download fails too; it never looks complete. The same happens after
+  10 minutes without data from the origin.
+- When the origin starts to answer `no-store` or `private` for a cached object,
+  the edge drops its copy; `stale_if_error_seconds` does not serve it.
 - Objects over `cache.max_object_bytes` are streamed, not cached. Ranges and
   resumed downloads of them need an origin that supports range requests.
 - An encoded slash (`%2F`) in a path reaches an upstream origin unchanged and is
