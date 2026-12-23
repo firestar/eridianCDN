@@ -234,6 +234,7 @@ func (p *Proxy) negativePut(key negKey, svc *apiv1.NodeService, reqPath string, 
 		stored: now, ttl: ttl, size: int64(negOverhead + len(reqPath) + len(key.key) + len(key.host))}
 	if !object {
 		e.header = pick(resp.Header, negativeHeaders())
+		mergeSecurity(e.header, resp.Header)
 		for k, vs := range e.header {
 			for _, v := range vs {
 				e.size += int64(len(k) + len(v))
@@ -330,6 +331,7 @@ func (p *Proxy) serveNegative(w http.ResponseWriter, r *http.Request, st *reqSta
 		notFound(w) // as relay does
 		return true
 	}
+	st.relayed = true // the origin's answer, as in relay
 	h.Set("X-Content-Type-Options", "nosniff")
 	if st.edge.relayDecoded(w, r, st, &http.Response{StatusCode: e.status, Header: e.header.Clone(),
 		Body: io.NopCloser(bytes.NewReader(e.body)), ContentLength: int64(len(e.body))}) {

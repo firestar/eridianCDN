@@ -25,10 +25,9 @@ type compiledRule struct {
 	redirect *ruleRedirect // nil: none
 	bypass   bool          // cache mode bypass
 	ttl      time.Duration // cache mode ttl; 0: not set
-	// headers are the rule's header changes (nil: none), for the headers
-	// step, which applies them after the service's own (section 7.1).
-	// Validated, names canonical, never changed.
-	headers *apiv1.HeaderEdits
+	// headers are the rule's header changes (nil: none), which the headers
+	// step applies after the service's own (section 7.1).
+	headers *headerEdits
 }
 
 type ruleRedirect struct {
@@ -50,7 +49,11 @@ func compileRules(sv *apiv1.NodeService) ([]compiledRule, error) {
 func compileRuleList(rules []apiv1.PathRule) ([]compiledRule, error) {
 	var out []compiledRule
 	for i, r := range rules {
-		c := compiledRule{index: i, name: r.Name, match: r.Match, headers: r.Headers}
+		c := compiledRule{index: i, name: r.Name, match: r.Match}
+		if r.Headers != nil {
+			h := compileEdits(r.Headers)
+			c.headers = &h
+		}
 		if r.Cache != nil {
 			c.bypass = r.Cache.Mode == apiv1.PathCacheBypass
 			c.ttl = secs(r.Cache.TTLSeconds)

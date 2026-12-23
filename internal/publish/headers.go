@@ -99,9 +99,13 @@ func compileHeaders(sv *apiv1.NodeService) (*headerPlan, error) {
 	return p, nil
 }
 
-// ruleEdits are the header changes of the matched path rule (package F
-// returns compileEdits of the rule's headers here).
-func ruleEdits(rule *compiledRule) *headerEdits { return nil }
+// ruleEdits are the header changes of the matched path rule (nil: none).
+func ruleEdits(rule *compiledRule) *headerEdits {
+	if rule == nil {
+		return nil
+	}
+	return rule.headers
+}
 
 // wrapHeaders is step 19: it returns w, or a hookWriter that changes the
 // headers when the status is written. It sits below every other writer
