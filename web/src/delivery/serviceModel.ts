@@ -299,14 +299,28 @@ export function ttlText(seconds: number): string {
 }
 
 export type StatusTone = "good" | "warn" | "bad" | "muted";
+/**
+ * The targets that can serve. A placement by site or group also selects
+ * servers without the edge role (the lookups of a targeted site, state
+ * "not_edge"); they never serve, so no count or status includes them.
+ */
+export function edgeTargets<T extends { state: string }>(targets: readonly T[]): T[] {
+  return targets.filter((t) => t.state !== "not_edge");
+}
+
+/** "Ready edges" of a resolution: how many serve, out of the edge-role servers the placement selects. */
+export function readyEdges(res: { serving: number; targets: readonly { state: string }[] }): { serving: number; total: number } {
+  return { serving: res.serving, total: edgeTargets(res.targets).length };
+}
 
 /** Service state from where it is served (undefined: not resolved yet). */
-export function serviceStatus(res: { serving: number; targets: unknown[]; suspended?: string } | undefined): { text: string; tone: StatusTone } {
+export function serviceStatus(res: { serving: number; targets: readonly { state: string }[]; suspended?: string } | undefined): { text: string; tone: StatusTone } {
   if (!res) return { text: "Checking", tone: "muted" };
   if (res.suspended) return { text: "Suspended", tone: "bad" };
-  if (res.targets.length === 0) return { text: "No targets", tone: "warn" };
-  if (res.serving === 0) return { text: "Not serving", tone: "bad" };
-  if (res.serving < res.targets.length) return { text: "Partly serving", tone: "warn" };
+  const { serving, total } = readyEdges(res);
+  if (total === 0) return { text: "No targets", tone: "warn" };
+  if (serving === 0) return { text: "Not serving", tone: "bad" };
+  if (serving < total) return { text: "Partly serving", tone: "warn" };
   return { text: "Serving", tone: "good" };
 }
 

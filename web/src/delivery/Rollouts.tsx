@@ -233,7 +233,8 @@ function DraftPanel({
           draft={d}
           disabled={busy || !pv.valid || !!pv.stale}
           labels={labels}
-          targets={pv.targets.map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
+          // Edges only: a lookup in a targeted site is selected but never receives the service.
+          targets={pv.targets.filter((t) => t.after !== "not_edge").map((t) => ({ value: t.node_id, label: t.name, hint: labels.siteName(t.site_id) }))}
           onStart={(strategy) =>
             act(async () => {
               const ro = await delivery.startRollout(d, strategy);

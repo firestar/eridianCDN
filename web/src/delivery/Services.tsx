@@ -24,10 +24,12 @@ import { RolloutCard } from "./Rollouts";
 import { ServiceBasics, ServiceOriginFields, ServicePlacementFields, ServiceTlsFields, useEdges, type SectionProps } from "./ServiceForm";
 import {
   DELIVERY,
+  edgeTargets,
   emptyForm,
   listenerText,
   missing,
   originSummary,
+  readyEdges,
   rolloutsHref,
   serviceHref,
   serviceStatus,
@@ -129,7 +131,9 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
       cell: (s) => {
         const r = res[s.id];
         if (!r) return <span className="muted">—</span>;
-        return <span className={r.serving < r.targets.length || r.serving === 0 ? "tone-warn dl-strong" : "tone-good dl-strong"}>{`${r.serving}/${r.targets.length}`}</span>;
+        // Edges only: lookups in a targeted site are selected but never serve.
+        const { serving, total } = readyEdges(r);
+        return <span className={serving < total || serving === 0 ? "tone-warn dl-strong" : "tone-good dl-strong"}>{`${serving}/${total}`}</span>;
       },
     },
     ...(hasRates
@@ -540,6 +544,7 @@ export function ServiceDetail({
   const zonesHref = serviceHref(s.id, "zones");
   const rate = data.rates[s.id] ?? res?.rate;
   const st = serviceStatus(res ?? undefined);
+  const ready = res ? readyEdges(res) : null;
   const https = s.listeners.includes("https");
   const o = s.origin;
   const hc = o.health_check;
@@ -587,9 +592,9 @@ export function ServiceDetail({
           <Kpi label="Status" value={st.text} tone={st.tone} sub={res?.suspended ? `Customer suspended (${res.suspended})` : `Revision ${s.revision}`} />
           <Kpi
             label="Ready edges"
-            value={res ? `${res.serving} / ${res.targets.length}` : "—"}
-            tone={res && res.serving < res.targets.length ? "warn" : undefined}
-            sub={res ? `${res.targets.length - res.serving} not serving` : "Resolving targets"}
+            value={ready ? `${ready.serving} / ${ready.total}` : "—"}
+            tone={ready && ready.serving < ready.total ? "warn" : undefined}
+            sub={ready ? `${ready.total - ready.serving} not serving` : "Resolving targets"}
           />
           <Kpi label="Requests" value={rate ? `${formatRps(rate.rps)} RPS` : "—"} sub={rate ? `Last ${Math.round(rate.window_seconds / 60)} min` : "No usage reported"} />
           <Kpi label="Egress" value={rate ? formatRate(rate.egress_bps) : "—"} sub={rate ? `Last ${Math.round(rate.window_seconds / 60)} min` : "No usage reported"} />
@@ -726,7 +731,7 @@ function CacheSyncCard({ s, res, canRead }: { s: DeliveryService; res: ServiceRe
   usePoll(() => void load(), 30_000, canRead);
 
   // Targets without the edge role (lookups in a targeted site) never serve.
-  const edges = (res?.targets ?? []).filter((x) => x.state !== "not_edge");
+  const edges = edgeTargets(res?.targets ?? []);
   const t = syncTotals(
     sum,
     edges.map((x) => x.node_id),
@@ -798,7 +803,7 @@ function CacheShareCard({ s, res, canRead }: { s: DeliveryService; res: ServiceR
   usePoll(() => void load(), 30_000, canRead);
 
   // Targets without the edge role (lookups in a targeted site) never serve.
-  const edges = (res?.targets ?? []).filter((x) => x.state !== "not_edge");
+  const edges = edgeTargets(res?.targets ?? []);
   const t = shareTotals(
     sum,
     edges.map((x) => x.node_id),
@@ -867,18 +872,20 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (res?.targets ?? [])
-      .filter((t) => filter === "all" || (filter === "serving") === (t.state === "serving"))
+      .filter((t) => filter === "all" || (filter === "serving" ? t.state === "serving" : t.state !== "serving" && t.state !== "not_edge"))
       .filter((t) => !needle || t.name.toLowerCase().includes(needle) || (targetStateText[t.state] ?? t.state).toLowerCase().includes(needle))
       .sort((a, b) => Number(a.state === "serving") - Number(b.state === "serving") || a.name.localeCompare(b.name));
   }, [res, filter, q]);
   const total = res?.targets.length ?? 0;
-  const blocked = total - (res?.serving ?? 0);
+  // Blocked counts edges only: a server without the edge role is listed, but it was never going to serve.
+  const edges = edgeTargets(res?.targets ?? []).length;
+  const blocked = edges - (res?.serving ?? 0);
   const shown = rows.slice(0, 200);
   return (
     <Card
       title="Target readiness"
       level={3}
-      meta={res ? `${total} server${total === 1 ? "" : "s"}` : undefined}
+      meta={res ? `${edges} edge${edges === 1 ? "" : "s"}${total > edges ? ` · ${total - edges} without the edge role` : ""}` : undefined}
       flush
       actions={
         res ? (
@@ -925,7 +932,9 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
               {
                 id: "state",
                 header: "Readiness",
-                cell: (t) => <StatusBadge tone={t.state === "serving" ? "good" : t.state === "excluded" ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>,
+                cell: (t) => (
+                  <StatusBadge tone={t.state === "serving" ? "good" : t.state === "excluded" || t.state === "not_edge" ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>
+                ),
               },
               { id: "delivered", header: "Delivered", optional: true, cell: (t) => (t.delivered ? "Yes" : "No") },
               { id: "path", header: s.origin.kind === "proxy" ? "Origin" : "Share folder", optional: true, cell: (t) => <span className="mono small">{t.path ?? "—"}</span> },
