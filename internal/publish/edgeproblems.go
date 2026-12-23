@@ -286,6 +286,10 @@ func (s *Service) checkEdgeChange(r *store.ReadTx, sv *apiv1.Service, ignore fun
 	probs = append(probs, keys...)
 	for _, p := range probs {
 		if p.Severity == apiv1.SeverityError && !ignore(p.Details["reason"]) {
+			if p.Details["reason"] == reasonDatabase {
+				// Only stored services and drafts make edges load it.
+				p.Message += "; save this change as a draft, which makes them load it, and publish the draft when they have"
+			}
 			return &apiv1.Error{Code: p.Code, Field: p.Field, Message: p.Message, Details: p.Details}
 		}
 	}

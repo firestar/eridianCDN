@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"strings"
 	"testing"
 
 	apiv1 "eridian/api/v1"
@@ -52,7 +53,12 @@ func TestOnlyAddedProblemsRefuse(t *testing.T) {
 		t.Errorf("adding an address: %v", err)
 	}
 	// A server without the database that the change adds is a new problem.
-	wantRefusal(t, put(func(r *apiv1.ServiceRequest) { r.Targets.NodeIDs = n }), "access.deny_countries", "country_database_loading")
+	// A refused write does not start the loading, so the error says what does.
+	err = put(func(r *apiv1.ServiceRequest) { r.Targets.NodeIDs = n })
+	wantRefusal(t, err, "access.deny_countries", "country_database_loading")
+	if err != nil && !strings.Contains(err.Error(), "save this change as a draft") {
+		t.Errorf("no way out named: %v", err)
+	}
 
 	// Every edge old: the description still changes; one more protection
 	// that they lack does not.

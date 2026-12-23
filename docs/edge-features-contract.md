@@ -832,7 +832,9 @@ uses the address of the QUIC connection.
   with country rules selects the edge. The preview is an error ("3 servers are
   still loading the country database") until heartbeats report it. A direct
   `PUT` that adds country rules, or a server that is still loading, is
-  refused with the same reason. Other changes of the service are not (4.4).
+  refused with the same reason. The error says to save the change as a draft,
+  since a refused write never starts the loading. Other changes of the service
+  are not refused (4.4).
 - **Without a database: fail closed.** The edge answers 503, not 403, and
   reports "not serving", so lookups choose another edge. An old database stays
   in use when a new one cannot be fetched. An address that is not in the
