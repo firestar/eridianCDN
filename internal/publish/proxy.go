@@ -908,7 +908,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		}
 		ttl, ok := freshness(svc.Cache, merged, now)
 		if !ok {
-			p.cache.remove(key)
+			p.notCacheable(&f, now)
 			return fillResult{follow: true}
 		}
 		merged.Del("Date")
@@ -933,6 +933,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		}
 		ttl, ok := freshness(svc.Cache, merged, now)
 		if !ok {
+			p.notCacheable(&f, now)
 			return fillResult{follow: true}
 		}
 		merged.Del("Date")
@@ -961,7 +962,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{resp: resp, ep: ep}
 	}
 	if !ok {
-		p.uncached.add(key, uncachedMark{mark: mark, path: f.reqPath}, now)
+		p.notCacheable(&f, now)
 		return fillResult{resp: resp, ep: ep}
 	}
 	cw, err := p.cache.begin()
