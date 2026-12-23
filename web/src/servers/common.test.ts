@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionInfo, addServerLink, ago, inventoryLink, nodeStatus, normFingerprint, parseQuery, queryString, type Sel } from "./common";
+import { actionInfo, addServerLink, ago, deliveryActionText, drainNote, inventoryLink, nodeStatus, normFingerprint, parseQuery, queryString, type Sel } from "./common";
 
 const node = (over: Partial<Sel> = {}): Sel => ({
   id: "node_x",
@@ -45,6 +45,30 @@ describe("server status", () => {
   });
 });
 
+describe("delivery state wording", () => {
+  it("says what drain, hold and maintenance do to requests", () => {
+    expect(deliveryActionText.drain).toBe(
+      "Lookups stop choosing this server at once. It keeps serving clients already sent to it for 10 seconds, then refuses new requests. Downloads in progress finish. Shares keep syncing.",
+    );
+    expect(deliveryActionText.hold).toBe(
+      "The server refuses new requests at once and stays out of delivery until released. Clients that were just sent to it can get an error; drain first to avoid that. Downloads in progress finish. Shares keep syncing.",
+    );
+    expect(deliveryActionText.maintenance).toBe(
+      "Lookups stop choosing this server at once. It keeps serving clients already sent to it for 10 seconds, then refuses new requests until maintenance ends. Downloads in progress finish. Its alerts are muted.",
+    );
+    expect(deliveryActionText.bulkDrain).toBe(
+      "Lookups stop choosing these servers at once. They keep serving clients already sent to them for 10 seconds, then refuse new requests. Downloads in progress finish. Shares keep syncing.",
+    );
+  });
+
+  it("does not present the drain window's own request as a stuck download", () => {
+    expect(drainNote(true, 0)).toBe("Drained: no requests in flight. Safe to hold.");
+    const idle = drainNote(false, 1);
+    expect(idle).toContain("1 request in flight");
+    expect(idle).toContain("reports at least 1 in flight even when idle");
+    expect(drainNote(false, 1200)).toContain(`${(1200).toLocaleString()} requests in flight`);
+  });
+});
 
 describe("bulk action eligibility", () => {
   it("previews the server's rules", () => {

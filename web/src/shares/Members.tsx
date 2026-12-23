@@ -193,6 +193,14 @@ export function Members({ ctx }: { ctx: ShareCtx }) {
                   const st = m.status?.state ?? "pending";
                   const lost = info.get(m.node_id)?.lost;
                   const on = selected.has(m.node_id);
+                  const badges = (
+                    <span className="badges">
+                      {m.paused ? <StatusBadge tone="warn">Member paused</StatusBadge> : null}
+                      <StatusBadge tone={memberTone(st)}>{memberStateText[st]}</StatusBadge>
+                      {lost ? <StatusBadge tone="bad">Not placing: {lost.replace("_", " ")}</StatusBadge> : null}
+                      {m.status?.writable === false ? <StatusBadge tone="bad">Not writable for the service</StatusBadge> : null}
+                    </span>
+                  );
                   return (
                     <tr key={m.node_id} aria-selected={edit ? on : undefined}>
                       {edit ? (
@@ -205,15 +213,12 @@ export function Members({ ctx }: { ctx: ShareCtx }) {
                           {name}
                         </a>
                         <span className="sh-sub">{m.os}</span>
+                        {/* Phones: the pinned actions cover the Status column, so the state also sits under the name. */}
+                        <span className="sh-phone-status">{badges}</span>
                       </td>
                       <td className="col-opt">{info.get(m.node_id)?.site ?? "—"}</td>
-                      <td>
-                        <span className="badges">
-                          {m.paused ? <StatusBadge tone="warn">Member paused</StatusBadge> : null}
-                          <StatusBadge tone={memberTone(st)}>{memberStateText[st]}</StatusBadge>
-                          {lost ? <StatusBadge tone="bad">Not placing: {lost.replace("_", " ")}</StatusBadge> : null}
-                          {m.status?.writable === false ? <StatusBadge tone="bad">Not writable for the service</StatusBadge> : null}
-                        </span>
+                      <td className="sh-status-col">
+                        {badges}
                         {m.status?.message ? <span className="sh-sub">{m.status.message}</span> : null}
                         {m.status?.writable === false ? (
                           <span className="sh-sub" role="note">

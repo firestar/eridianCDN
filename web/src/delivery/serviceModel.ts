@@ -300,12 +300,19 @@ export function ttlText(seconds: number): string {
 
 export type StatusTone = "good" | "warn" | "bad" | "muted";
 /**
- * The targets that can serve. A placement by site or group also selects
- * servers without the edge role (the lookups of a targeted site, state
- * "not_edge"); they never serve, so no count or status includes them.
+ * A target that was never meant to serve: a server without the edge role
+ * (the lookups of a targeted site, "not_edge") or one the placement
+ * excludes on purpose ("excluded"). No count or status includes them.
+ * Held, draining, offline and other blocked edges are meant to serve and
+ * do count.
  */
+export function neverServes(state: string | undefined): boolean {
+  return state === "not_edge" || state === "excluded";
+}
+
+/** The targets that are meant to serve (see neverServes). */
 export function edgeTargets<T extends { state: string }>(targets: readonly T[]): T[] {
-  return targets.filter((t) => t.state !== "not_edge");
+  return targets.filter((t) => !neverServes(t.state));
 }
 
 /** "Ready edges" of a resolution: how many serve, out of the edge-role servers the placement selects. */

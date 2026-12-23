@@ -24,7 +24,7 @@ import { roleText } from "../shares/model";
 import { Card, DataTable, Dialog, Meter, PageHeader, ReviewDialog, StatusBadge, type Column, type ReviewChange, type Tone } from "../ui";
 import { AgentSettingsPanel } from "./AgentSettings";
 import { NodeSettingsPanel } from "./NodeSettings";
-import { ago, canEdit, inventoryLink, NodeStatusBadges, nodeStatus, normFingerprint, SERVERS, usePoll, when, type Labels } from "./common";
+import { ago, canEdit, deliveryActionText, drainNote, inventoryLink, NodeStatusBadges, nodeStatus, normFingerprint, SERVERS, usePoll, when, type Labels } from "./common";
 import { osName } from "./Inventory";
 import { Pairs, usageTone } from "./parts";
 import { NodeReachPanel } from "./Reach";
@@ -388,7 +388,7 @@ function ActDialog({ act, d, busy, error, run, onClose }: { act: Act; d: Detail;
     drain: {
       title: `Drain ${n.name}`,
       confirm: "Drain server",
-      text: "New lookups stop selecting this server; requests in flight finish. Shares keep syncing.",
+      text: deliveryActionText.drain,
       reason: true,
       done: "Draining: lookups stop selecting this server.",
       fn: () => api.setDelivery(n.id, n.revision, "draining", r),
@@ -396,7 +396,7 @@ function ActDialog({ act, d, busy, error, run, onClose }: { act: Act; d: Detail;
     hold: {
       title: `Hold delivery on ${n.name}`,
       confirm: "Hold delivery",
-      text: "The server stops serving at once and stays out of delivery until released. Shares keep syncing.",
+      text: deliveryActionText.hold,
       reason: true,
       done: "Delivery held.",
       fn: () => api.setDelivery(n.id, n.revision, "held", r),
@@ -404,9 +404,7 @@ function ActDialog({ act, d, busy, error, run, onClose }: { act: Act; d: Detail;
     maintenance: {
       title: n.maintenance ? `End maintenance on ${n.name}` : `Start maintenance on ${n.name}`,
       confirm: n.maintenance ? "End maintenance" : "Start maintenance",
-      text: n.maintenance
-        ? "The server returns to its delivery state and alerts resume."
-        : "The server is taken out of delivery and its alerts are muted until maintenance ends.",
+      text: n.maintenance ? "The server returns to its delivery state and alerts resume." : deliveryActionText.maintenance,
       reason: true,
       done: n.maintenance ? "Maintenance ended." : "Maintenance started.",
       fn: () => api.setMaintenance(n.id, n.revision, !n.maintenance, r),
@@ -584,9 +582,7 @@ function Delivery({ d, labels, edit, busy, open }: { d: Detail; labels: Labels; 
         </>
       }
     >
-      {n.delivery === "draining" ? (
-        <p className="muted">{d.health.drained ? "Drained: no requests in flight. Safe to hold." : `${d.health.in_flight} requests in flight.`}</p>
-      ) : null}
+      {n.delivery === "draining" ? <p className="muted">{drainNote(d.health.drained, d.health.in_flight)}</p> : null}
       {n.membership === "approved" && n.delivery === "held" ? <p className="muted">Delivery is disabled. Release the server to let eligible services use it.</p> : null}
       {d.services.length === 0 ? (
         <p className="muted">No service selects this server. Publication is explicit: a service must target its site, a group or the server itself.</p>

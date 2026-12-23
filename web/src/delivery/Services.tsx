@@ -28,6 +28,7 @@ import {
   emptyForm,
   listenerText,
   missing,
+  neverServes,
   nameServiceInMessage,
   originSummary,
   proxyCacheOff,
@@ -113,6 +114,7 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
       rowHeader: true,
       cell: (s) => {
         const to = serviceHref(s.id);
+        const st = serviceStatus(res[s.id]);
         return (
           <div className="dl-svc">
             <a className="dl-svc-link" href={to} onClick={linkHandler(to)}>
@@ -122,6 +124,10 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
               {s.name} · r{s.revision} · {s.origin.kind === "proxy" ? "Proxy" : "Share"}
               {s.domains.length > 1 ? ` · +${s.domains.length - 1} domain${s.domains.length === 2 ? "" : "s"}` : ""}
             </small>
+            {/* Narrow screens drop the Status column (the pinned actions would cover it): the status sits here instead. */}
+            <span className="dl-svc-status">
+              <StatusBadge tone={st.tone}>{st.text}</StatusBadge>
+            </span>
           </div>
         );
       },
@@ -170,6 +176,7 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
     {
       id: "status",
       header: "Status",
+      optional: true,
       cell: (s) => {
         const st = serviceStatus(res[s.id]);
         return <StatusBadge tone={st.tone}>{st.text}</StatusBadge>;
@@ -773,7 +780,7 @@ function CacheSyncCard({ s, res, canRead }: { s: DeliveryService; res: ServiceRe
   }, [s.id, canRead]);
   usePoll(() => void load(), 30_000, canRead);
 
-  // Targets without the edge role (lookups in a targeted site) never serve.
+  // Lookups in a targeted site and excluded servers never serve.
   const edges = edgeTargets(res?.targets ?? []);
   const t = syncTotals(
     sum,
@@ -845,7 +852,7 @@ function CacheShareCard({ s, res, canRead }: { s: DeliveryService; res: ServiceR
   }, [s.id, canRead]);
   usePoll(() => void load(), 30_000, canRead);
 
-  // Targets without the edge role (lookups in a targeted site) never serve.
+  // Lookups in a targeted site and excluded servers never serve.
   const edges = edgeTargets(res?.targets ?? []);
   const t = shareTotals(
     sum,
@@ -915,12 +922,12 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return (res?.targets ?? [])
-      .filter((t) => filter === "all" || (filter === "serving" ? t.state === "serving" : t.state !== "serving" && t.state !== "not_edge"))
+      .filter((t) => filter === "all" || (filter === "serving" ? t.state === "serving" : t.state !== "serving" && !neverServes(t.state)))
       .filter((t) => !needle || t.name.toLowerCase().includes(needle) || (targetStateText[t.state] ?? t.state).toLowerCase().includes(needle))
       .sort((a, b) => Number(a.state === "serving") - Number(b.state === "serving") || a.name.localeCompare(b.name));
   }, [res, filter, q]);
   const total = res?.targets.length ?? 0;
-  // Blocked counts edges only: a server without the edge role is listed, but it was never going to serve.
+  // Blocked counts edges meant to serve: a lookup or an excluded server is listed, but it was never going to serve.
   const edges = edgeTargets(res?.targets ?? []).length;
   const blocked = edges - (res?.serving ?? 0);
   const shown = rows.slice(0, 200);
@@ -928,7 +935,7 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
     <Card
       title="Target readiness"
       level={3}
-      meta={res ? `${edges} edge${edges === 1 ? "" : "s"}${total > edges ? ` · ${total - edges} without the edge role` : ""}` : undefined}
+      meta={res ? `${edges} edge${edges === 1 ? "" : "s"}${total > edges ? ` · ${total - edges} not counted (excluded or no edge role)` : ""}` : undefined}
       flush
       actions={
         res ? (
@@ -976,7 +983,7 @@ function Readiness({ s, res, failed }: { s: DeliveryService; res: ServiceResolut
                 id: "state",
                 header: "Readiness",
                 cell: (t) => (
-                  <StatusBadge tone={t.state === "serving" ? "good" : t.state === "excluded" || t.state === "not_edge" ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>
+                  <StatusBadge tone={t.state === "serving" ? "good" : neverServes(t.state) ? "muted" : "warn"}>{targetStateText[t.state] ?? t.state}</StatusBadge>
                 ),
               },
               { id: "delivered", header: "Delivered", optional: true, cell: (t) => (t.delivered ? "Yes" : "No") },
