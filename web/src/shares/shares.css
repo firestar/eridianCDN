@@ -360,6 +360,23 @@ button.sh-why:focus-visible {
   .sh-row-actions.sh-wrap {
     justify-content: flex-start;
   }
+  /* Phones: a table scrolls sideways, so its actions column stays pinned to
+     the right edge with the buttons stacked. A row's actions are on screen
+     without scrolling (as in the delivery tables). */
+  .table td:has(> .sh-row-actions:not(.sh-wrap)) {
+    position: sticky;
+    right: 0;
+    background: var(--panel);
+  }
+  .table tbody tr:has(input:checked) td:has(> .sh-row-actions:not(.sh-wrap)),
+  .table tbody tr[aria-selected="true"] td:has(> .sh-row-actions:not(.sh-wrap)) {
+    background: linear-gradient(var(--row-selected), var(--row-selected)), var(--panel);
+  }
+  .sh-row-actions:not(.sh-wrap) {
+    display: grid;
+    grid-template-columns: max-content;
+    justify-content: end;
+  }
   .sh-across .sh-filters {
     grid-template-columns: minmax(0, 1fr);
   }
