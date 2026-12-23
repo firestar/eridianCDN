@@ -88,7 +88,7 @@ Steps run in this order. A step answers and stops, or passes on.
 | 8 | gate, plus: unknown `requires`, keys or country database missing | 503 | `gate()` (P0) |
 | 9 | IP and country rules | 403 | `access.go` (E) |
 | 10 | rate limit | 429 | `ratelimit.go` (E) |
-| 11 | in-flight and usage counters | | `edge.go` (exists) |
+| 11 | in-flight counter; usage is counted by the step that answers, or after step 15 | | `edge.go` (exists) |
 | 12 | HTTP to HTTPS redirect | 308 | `edge.go` (exists) |
 | 13 | CORS preflight | 204 | `cors.go` (B) |
 | 14 | service prefix redirect `/p` to `/p/` | 308 | `edge.go` (exists) |
@@ -103,8 +103,10 @@ Steps run in this order. A step answers and stops, or passes on.
 Why this order:
 
 - ACME is before every rule, so certificates renew behind any deny list.
-- Refused requests (9, 10) are not counted as customer usage, as with gates
-  today. An attack must not use up a customer's quota.
+- Refused requests (403 and 405 of steps 4 to 9 and 15, 429, and 503 without
+  keys) count neither as customer usage nor in the edge's request telemetry,
+  as with gates today. An attack must not use up a customer's quota. What is
+  answered before the signature check (steps 12 to 14) does count.
 - The signature is checked before path rules, so a redirect rule reveals
   nothing. Steps 12 to 14 reveal only configuration.
 - Headers come last so that CORS, HSTS and custom headers are also on
