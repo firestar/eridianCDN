@@ -180,12 +180,35 @@ func purged(svc *apiv1.NodeService, m *cacheMeta) bool {
 	if m.Mark < svc.PurgeFloor || m.Mark > svc.PurgeSeq {
 		return true
 	}
+	var forms []string
 	for i := range svc.Purges {
-		if svc.Purges[i].Seq > m.Mark && svc.Purges[i].Matches(m.Path) {
+		if svc.Purges[i].Seq <= m.Mark {
+			continue
+		}
+		if forms == nil {
+			forms = purgeForms(svc, m.Path)
+		}
+		if slices.ContainsFunc(forms, svc.Purges[i].Matches) {
 			return true
 		}
 	}
 	return false
+}
+
+// purgeForms lists the request paths that share the entry filled by
+// reqPath: a directory and its index document are one entry.
+func purgeForms(svc *apiv1.NodeService, reqPath string) []string {
+	forms := []string{reqPath}
+	if svc.IndexDocument == "" {
+		return forms
+	}
+	if strings.HasSuffix(reqPath, "/") {
+		return append(forms, reqPath+svc.IndexDocument)
+	}
+	if dir, ok := strings.CutSuffix(reqPath, svc.IndexDocument); ok && strings.HasSuffix(dir, "/") {
+		forms = append(forms, dir)
+	}
+	return forms
 }
 
 type cacheControl map[string]string
