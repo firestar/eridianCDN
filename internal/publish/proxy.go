@@ -570,7 +570,9 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, key, status 
 
 // relay copies an uncached origin answer to the client. Object-storage
 // errors are not relayed verbatim: missing or forbidden keys are 404,
-// other non-success answers 502.
+// other non-success answers 502. When the origin breaks off mid-body, the
+// client's response is aborted (connection closed or stream reset) so it
+// never looks complete.
 func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Response, ep apiv1.OriginEndpoint) {
 	defer resp.Body.Close()
 	if ep.Kind == apiv1.EndpointObject {
@@ -597,9 +599,30 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Respons
 	p.bypass.Add(1)
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(resp.StatusCode)
-	if r.Method != http.MethodHead {
-		io.Copy(w, resp.Body)
+	if r.Method == http.MethodHead {
+		return
 	}
+	body := &readErrors{Reader: resp.Body}
+	io.Copy(w, body)
+	if body.err != nil && r.Context().Err() == nil {
+		p.log().Warn("origin broke off an uncached answer", "endpoint", ep.Name, "err", body.err)
+		panic(http.ErrAbortHandler) // deferred accounting runs; servers do not log it
+	}
+}
+
+// readErrors remembers a read error other than io.EOF, which tells an
+// origin that broke off from a client (or disk) that stopped taking data.
+type readErrors struct {
+	io.Reader
+	err error
+}
+
+func (e *readErrors) Read(b []byte) (int, error) {
+	n, err := e.Reader.Read(b)
+	if err != nil && err != io.EOF {
+		e.err = err
+	}
+	return n, err
 }
 
 // passthrough fetches and relays without the cache (range and conditional
@@ -661,12 +684,17 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 		p.fmu.Unlock()
 		close(f.done)
 	}()
-	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fillTimeout)
+	fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	timeout := time.AfterFunc(fillTimeout, cancel)
 	res := p.fetchAndStore(fctx, svc, key, reqPath, objPath, q, hdr, shared)
 	if res.resp != nil {
-		// The caller relays and closes the body; the timeout ends with it.
+		// The caller relays and closes the body. It is this client's stream
+		// now: it ends with the client, not with the fill timeout.
+		timeout.Stop()
+		context.AfterFunc(ctx, cancel)
 		res.resp.Body = &cancelBody{ReadCloser: res.resp.Body, cancel: cancel}
 	} else {
+		timeout.Stop()
 		cancel()
 	}
 	f.stored, f.err, f.status = res.stored, res.err, res.status
@@ -855,7 +883,9 @@ func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q 
 	p.bg.Add(1)
 	go func() {
 		defer p.bg.Done()
-		res := p.fill(context.Background(), &svc, key, reqPath, objPath, q, hdr, shared)
+		ctx, cancel := context.WithTimeout(context.Background(), fillTimeout)
+		defer cancel()
+		res := p.fill(ctx, &svc, key, reqPath, objPath, q, hdr, shared)
 		if res.resp != nil {
 			io.Copy(io.Discard, io.LimitReader(res.resp.Body, 64<<10))
 			res.resp.Body.Close()
