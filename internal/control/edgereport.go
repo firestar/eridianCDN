@@ -39,8 +39,12 @@ func (s *Service) observeEdgeLocked(ns *nodeState, hb *apiv1.Heartbeat) {
 			s.edgeDirty.Store(true)
 		}
 	}
+	// Counters and another version of a loaded database change nothing that
+	// a rebuild reads.
+	if ns.edge == nil || !slices.Equal(ns.edge.Features, rep.Features) || (ns.edge.GeoIPSHA256 == "") != (rep.GeoIPSHA256 == "") {
+		s.edgeGen++
+	}
 	ns.edge, ns.edgeUnsaved = &rep, true
-	s.edgeGen++
 }
 
 // EdgeReport returns node id's last edge report (known false: never heard
