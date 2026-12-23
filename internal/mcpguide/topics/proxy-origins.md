@@ -5,7 +5,7 @@ category: feature
 summary: Services that proxy upstream HTTP or S3-compatible object storage through edges with a disk cache, origin network restrictions and credential references.
 keywords: proxy, origin, upstream, object storage, s3, bucket, sigv4, credential_ref, cache, purge, private network, cidr
 related: cache-sync-and-share, edge.allow_origin_networks, settings.origins.allow_networks, settings.origins.credentials, edge.origin_credentials, edge.cache_max_bytes, publishing
-sources: docs/architecture.md, internal/config/config.go, internal/publish/originnet.go, internal/mcpdelivery/proxy_draft.go, internal/mcpfleet/credentials.go
+sources: docs/architecture.md, internal/config/config.go, internal/publish/originnet.go, internal/publish/proxy.go, internal/mcpdelivery/proxy_draft.go, internal/mcpfleet/credentials.go
 ---
 A proxy service fetches files from an origin and caches them on the edges. Any
 selected edge can serve it, also one without the agent role.
@@ -38,9 +38,28 @@ the user, confirm. Every edge drops the entries and fetches them again, so a
 large purge loads the origin. `eridian_delivery_service` with `purges: true`
 shows earlier purges.
 
+A directory (`/docs/`) and its index document (`/docs/index.html`) are one
+entry; purging either clears it. Paths may be given decoded or as in a URL
+(`/a b.txt` or `/a%20b.txt`). Requests made after the purge arrived never get
+a download that began before it.
+
 The cache is in `<data_dir>/edge/cache`, bounded by `edge.cache_max_bytes`
 (default 10 GiB). To let edges reuse each other's fetches, see
 `cache-sync-and-share`.
+
+## Failing origins and large files
+
+- An endpoint fails on a connection error, a timeout, a 5xx answer or a body it
+  breaks off. `health_check.unhealthy_threshold` failures in a row (default 3)
+  take it out of use while others work.
+- While an edge downloads an object for the cache, it asks the next endpoint
+  when one breaks off or sends nothing for `timeout_seconds` (at least 10 s).
+- An object that is not cached is streamed. If the origin breaks off then, the
+  client's download fails too; it never looks complete.
+- Objects over `cache.max_object_bytes` are streamed, not cached. Ranges and
+  resumed downloads of them need an origin that supports range requests.
+- An encoded slash (`%2F`) in a path reaches an upstream origin unchanged and is
+  a different object than `/`. In object storage both are the same key.
 
 ## Rules
 

@@ -47,5 +47,6 @@ and stop in reverse, each fully stopped before the next (bounded by
 ## Resilience
 
 Lookups and edges keep serving through a controller outage for the service's
-`policy_ttl_seconds` (default 3600 s), then answer `503`. Node indexes are
-caches: delete them to rescan.
+`policy_ttl_seconds` (default 3600 s) after the last contact, then answer `503`.
+A node restarted during the outage remembers that contact and goes on. Node
+indexes are caches: delete them to rescan.

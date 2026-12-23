@@ -466,6 +466,18 @@ The next request is heartbeat, acknowledgment and poll at once.
   without one (`unknown` before the first). After a controller restart,
   nodes that were online get 60s from the restart before they are flagged.
   Heartbeat details are flushed every 30s; transitions are written at once.
+- Last contact (`control/contact.go`): `last_contact.json` next to the
+  snapshot keeps the time of the last response that confirmed the held
+  snapshot, so a restarted edge or lookup counts `policy_ttl_seconds` from
+  there. Written atomically at most every 20 s, plus once per new snapshot
+  and at a clean stop; after a crash it is less than 20 s behind the real
+  last contact, which can only end the lifetime earlier.
+  It counts only for the same node ID, cluster CA pin and snapshot bytes
+  (sha256). A time in the future is not trusted, and the age is at least the
+  host uptime passed since the contact, so setting the clock back does not
+  extend the lifetime; after a reboot with the clock set back as well, only
+  the time the host was off can be missed. Missing, corrupt or not matching:
+  the snapshot's `generated_at` counts, and one in the future is stale.
 - Agent loop: waits for an approved identity with a certificate; capped,
   jittered backoff 1s→10s forever (a longer cap let reconnects
   after a restart or healed partition run past the 60s stale grace); ≥1s between requests unless
@@ -483,7 +495,8 @@ The next request is heartbeat, acknowledgment and poll at once.
   `draining` only from `active`); `GET /api/v1/nodes/{id}/health`,
   `GET /api/v1/node-health?connectivity=&after=&limit=`.
   `eligible` = approved ∧ active ∧ ¬maintenance ∧ online ∧ status≠failing;
-  `drained` = draining and the node reported `in_flight` 0.
+  `drained` = draining, applied by the node, and the node reported
+  `in_flight` 0; during the drain grace (below) it reports at least 1.
 - Audit: `node.online|stale|offline|agent_restarted|status_changed|
   snapshot_rejected|drained` (actor node or system `control`),
   `node.assignment_changed|maintenance_changed|delivery_changed`,
@@ -1339,10 +1352,24 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
   on HTTPS must equal SNI, else 421) and longest path prefix (`/p` → 308
   `/p/`). Gates in order: method GET/HEAD (405), node approved, not in
   maintenance, delivery `active` (held/draining → 503 + Retry-After), last
-  controller contact (`Agent.Status().LastContact`, else snapshot
-  `generated_at`) younger than `policy_ttl_seconds` (default 3600, 60s–7d;
+  controller contact (`Agent.Status().LastContact`, kept across restarts;
+  when unknown, snapshot `generated_at`) younger than `policy_ttl_seconds` (default 3600, 60s–7d;
   stale → 503), local share folder accepted by `shares.Node` (active or
   paused; else 503). An edge without the agent role serves nothing.
+- Taking an edge out (`control/drain.go`, `Agent.InDrainGrace` ->
+  `Edge.Grace`): when a drain or maintenance arrives, `ServiceStatus` says
+  not serving at once, but new requests are still served for 10 s
+  (`DefaultDrainGrace`), because lookups may already have sent clients here.
+  A lookup knows from its own snapshot in about 1 s; one that lost the
+  controller from the status probe within 6.5 s (5 s ±10% on a 1 s tick)
+  plus the round trip; the rest is for clients following a redirect. The
+  grace runs once from the arrival, needs a node that was serving and
+  connected in this process (a node restarted while drained refuses at
+  once), and does not extend the policy lifetime. **Hold is an immediate
+  stop**: new requests get 503 as soon as it arrives, also from clients a
+  lookup just redirected; so are revocation and suspension (403). To take
+  an edge out without failed requests, drain first, then hold. Requests in
+  progress always finish.
 - Files: request rest must be a canonical portable path; served through
   `os.Root` at `<member folder>/<origin path>` (no `..`, no escapes);
   every component must not be a symlink (links refused, fail closed);
@@ -1469,16 +1496,26 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   services stored before 26b and registry edits followed by restart.
 - Requests forwarded: GET/HEAD only; `cache.key_headers`, X-Forwarded-For
   (client IP, not appended), -Host, -Proto (upstream only); Range/If-*
-  only on uncached passthrough. Never Authorization/Cookie. Responses:
+  only on uncached passthrough. Paths (`proxy_path.go`) are checked fully
+  decoded (no empty, `.` or `..` segments, backslash or control character,
+  however encoded) and re-encoded strictly, so equivalent encodings are one
+  path; only an encoded slash (`%2F`) is kept for upstream endpoints, as
+  its own path and cache entry. Object keys have plain slashes. Never Authorization/Cookie. Responses:
   header allowlist (no Set-Cookie, no x-amz-*); object 403/404 → 404,
   other object errors → 502.
 - Fallback/health (`health.go`): request order = healthy endpoints in
   configured order, then down ones as last resort. Connection error,
   timeout (`timeout_seconds`, connect → headers) or 5xx fails over and
-  counts a failure; `unhealthy_threshold` consecutive failures mark down,
+  counts a failure. Success counts when the body ended, not at the headers:
+  a body the origin breaks off is a failure, a client that leaves neither.
+  HEAD, 304, empty answers and probes do not reset body failures of an
+  endpoint that is up. A cache fill also fails over on a broken body and
+  when no byte arrives for `timeout_seconds` (at least 10 s); once an
+  uncached answer is being streamed, a broken body aborts the client's
+  response (connection closed or stream reset). `unhealthy_threshold` consecutive failures mark down,
   `healthy_threshold` successes mark up. With `health_check.path`,
   `Proxy.Run` (service `edge.origins`) probes each endpoint every
-  `interval_seconds` (2xx/3xx healthy); without it a down endpoint gets one
+  `interval_seconds` (2xx/3xx with a whole body healthy); without it a down endpoint gets one
   half-open request per interval. All failed → 502 (504 on timeout) with
   Retry-After, unless a stale entry may be served.
 - Cache (`cache.go`, `<data_dir>/edge/cache`, `edge.cache_max_bytes`
@@ -1495,6 +1532,12 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   (single flight per key, detached from the client, 10 min cap), then serve
   from disk with `http.ServeContent` (Range, If-Range, If-None-Match, HEAD).
   Unknown-length bodies over the limit are spilled and streamed uncached.
+  Objects that turn out too large or not cacheable (`proxy_large.go`): a
+  range request is sent to the origin as the client made it (206, 416 and
+  If-Range are the origin's answers), a matching If-None-Match or
+  If-Modified-Since answers 304. Too large objects are remembered for 10
+  minutes and skip the fill, until purged, seen within the limit or the
+  limit changes; not cacheable ones do so for range requests only.
   Expired: conditional GET (ETag/Last-Modified) → 304 refresh
   (`X-Cache: REVALIDATED`); within `stale_while_revalidate_seconds` serve
   STALE + one background refresh; on origin failure within
@@ -1507,7 +1550,11 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   service; last 64 retained, older fold into `floor`; `all` sets floor =
   seq−1. Entry with mark m (purge seq at fetch) is invalid if m < floor,
   m > seq (controller state went back) or a retained purge > m matches its
-  request path — no clock dependence. Lookups drop entries lazily; Run
+  request path — no clock dependence. `/dir/` and `/dir/<index_document>`
+  are one entry and either purges it (also synced and shared copies).
+  Purge paths may be decoded or percent-encoded; `%2F` and `/` count as
+  equal. A request that knows of a purge does not join a fill that began
+  before it: it starts a new one that later requests share. Lookups drop entries lazily; Run
   sweeps disk on purge-seq change and every 30 s (also entries of services
   no longer delivered). Partitioned edges stop serving at policy TTL.
   Deleting a service deletes its `service_cache`.
@@ -1661,8 +1708,8 @@ of the share serves its first miss from its local copy: `X-Cache: HIT`,
   adds `@q-<first 12 hex of its SHA-256>` before the extension (suffix
   when there is none, dotfiles included); key header values add
   `@h-<12 hex>` likewise. Paths with `.`/`..`/empty segments, `.eridian*`
-  names or not portable as share paths (`apiv1.ValidatePath`) are not
-  written. Symbolic links on the way are refused for reads and writes.
+  names, an encoded slash or not portable as share paths
+  (`apiv1.ValidatePath`) are not written. Symbolic links on the way are refused for reads and writes.
   Services sharing one share should use distinct path prefixes: equal
   request paths of two services map to one file
   (each key's metadata and the SHA-256 check keep answers correct; the

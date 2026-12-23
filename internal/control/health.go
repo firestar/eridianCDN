@@ -70,7 +70,8 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	switch {
 	case n.Delivery != apiv1.DeliveryDraining:
 		ns.drained = false
-	case hb.InFlight == 0 && !ns.drained:
+	case hb.InFlight == 0 && !ns.drained && ns.snap != nil && ns.snap.Node.Delivery == apiv1.DeliveryDraining && hb.AppliedRevision == ns.desired:
+		// Only a node that has applied the drain can have finished it.
 		ns.drained = true
 		evs = append(evs, nodeEvent("node.drained", actor, n.ID, nil))
 	}

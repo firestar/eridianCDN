@@ -41,17 +41,23 @@ const RetryAfter = "30"
 // comes only from the node's accepted share folders, confined to each
 // service's origin folder (os.Root: no "..", no symlink escapes). Nothing
 // is served unless the node is approved, its delivery is active and not
-// in maintenance, and its last controller contact is younger than the
-// service's policy TTL.
+// in maintenance (a drain or maintenance takes effect for new requests
+// after a short grace, see Grace), and its last controller contact is
+// younger than the service's policy TTL.
 type Edge struct {
 	Snapshots Snapshots
 	// Shares resolves share folders; nil serves nothing (an edge without
 	// the agent role has no replicas).
 	Shares LocalShares
-	// LastContact is the last controller response (control.Agent.Status);
-	// zero falls back to the snapshot's generated_at (e.g. right after a
-	// restart, before the first response).
+	// LastContact is the last controller response, kept across restarts
+	// (control.Agent.Status); zero (unknown) falls back to the snapshot's
+	// generated_at, which is not trusted when it is in the future.
 	LastContact func() time.Time
+	// Grace reports that a drain or maintenance has only just arrived
+	// (control.Agent.InDrainGrace): new requests are still served, because
+	// lookups may have sent clients here before they knew, while
+	// ServiceStatus already says not serving. nil: refuse at once.
+	Grace func() bool
 	// Proxy serves proxy-origin services (card 26); nil: they answer 503.
 	Proxy *Proxy
 	// HTTPSPort is the port redirect_http sends clients to (card 27); 0 or
@@ -179,12 +185,15 @@ func unavailable(w http.ResponseWriter, msg string) {
 // gate applies the delivery gates to sv on this node: approved, not in
 // maintenance, delivery active, controller contact within the policy TTL,
 // share folder active or paused. It returns the folder, or why sv is not
-// served ("" = served). Suspension is checked by callers first.
-func (e *Edge) gate(snap *apiv1.ClusterSnapshot, sv *apiv1.NodeService) (apiv1.NodeShare, string) {
+// served ("" = served). Suspension is checked by callers first. grace
+// lets a drain or maintenance that has only just arrived pass (Edge.Grace);
+// hold, approval and the policy TTL never wait.
+func (e *Edge) gate(snap *apiv1.ClusterSnapshot, sv *apiv1.NodeService, grace bool) (apiv1.NodeShare, string) {
 	n := snap.Node
 	switch {
 	case n.Membership != apiv1.MembershipApproved:
 		return apiv1.NodeShare{}, "this node is not approved"
+	case grace && !n.Serving() && n.Delivery != apiv1.DeliveryHeld && e.Grace != nil && e.Grace():
 	case n.Maintenance:
 		return apiv1.NodeShare{}, "this node is in maintenance"
 	case n.Delivery == apiv1.DeliveryHeld:
@@ -192,14 +201,16 @@ func (e *Edge) gate(snap *apiv1.ClusterSnapshot, sv *apiv1.NodeService) (apiv1.N
 	case n.Delivery != apiv1.DeliveryActive:
 		return apiv1.NodeShare{}, "this node is draining"
 	}
-	fresh := time.Time{}
+	now, fresh := e.now(), time.Time{}
 	if e.LastContact != nil {
 		fresh = e.LastContact()
 	}
+	future := false
 	if fresh.IsZero() {
 		fresh = snap.GeneratedAt
+		future = fresh.After(now)
 	}
-	if e.now().Sub(fresh) > time.Duration(sv.PolicyTTLSeconds)*time.Second {
+	if future || now.Sub(fresh) > time.Duration(sv.PolicyTTLSeconds)*time.Second {
 		return apiv1.NodeShare{}, "publication policy is stale: no controller contact within the policy lifetime"
 	}
 	if sv.OriginKind == apiv1.OriginProxy {
@@ -235,7 +246,7 @@ func (e *Edge) ServiceStatus(id string) (bool, string) {
 		if sv.Suspended != "" {
 			return false, "this service is suspended"
 		}
-		_, reason := e.gate(&snap, sv)
+		_, reason := e.gate(&snap, sv, false)
 		return reason == "", reason
 	}
 	return false, "service is not delivered to this node"
@@ -317,7 +328,7 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 			Details: map[string]string{"reason": string(rt.svc.Suspended)}}})
 		return
 	}
-	sh, reason := e.gate(&snap, &rt.svc)
+	sh, reason := e.gate(&snap, &rt.svc, true)
 	if reason != "" {
 		unavailable(w, reason)
 		return

@@ -473,15 +473,28 @@ func (c *cluster) flowRouting() {
 	check("8.3", "zone redirect keeps the escaped path and query", strings.HasSuffix(loc, ".cdn.flow.test/a%20b/file%20one.txt?x=1&y=%2Fz") && h.ok() && h.edge.body == "spaces\n" &&
 		m.status == 307 && strings.HasSuffix(m.h.Get("Location"), ".media.flow.test/p%2Fq/r%20s?a=%26&b="), "307 %s; proxy zone %d %s", loc, m.status, m.h.Get("Location"))
 
-	// Drain, hold, maintenance: clients follow redirects throughout.
+	// Drain, hold, maintenance: clients follow redirects throughout. After a
+	// drain or maintenance the edge serves new requests for another 10 s
+	// (control.DefaultDrainGrace), so these run past its end. Hold is
+	// documented as an immediate stop: clients that already have a redirect
+	// to the edge are refused, and 8.5a checks that nothing else fails.
+	var stopped time.Duration // hold sent -> the edge refuses
 	for i, x := range []struct {
 		name     string
 		off, on  func()
 		inFlight bool
+		watch    time.Duration
 	}{
-		{"drain", func() { c.delivery(s1, apiv1.DeliveryDraining) }, func() { c.delivery(s1, apiv1.DeliveryActive) }, true},
-		{"hold", func() { c.delivery(s1, apiv1.DeliveryHeld) }, func() { c.delivery(s1, apiv1.DeliveryActive) }, false},
-		{"maintenance", func() { c.maintenance(s1, true) }, func() { c.maintenance(s1, false) }, false},
+		{"drain", func() { c.delivery(s1, apiv1.DeliveryDraining) }, func() { c.delivery(s1, apiv1.DeliveryActive) }, true, 12 * time.Second},
+		{"hold", func() {
+			t0 := time.Now()
+			c.delivery(s1, apiv1.DeliveryHeld)
+			waitFor(10*time.Second, func() bool {
+				return do(request{addr: s1.http, host: "www.flow.test", path: "/index.html"}).status == 503
+			})
+			stopped = time.Since(t0).Round(time.Millisecond)
+		}, func() { c.delivery(s1, apiv1.DeliveryActive) }, false, 8 * time.Second},
+		{"maintenance", func() { c.maintenance(s1, true) }, func() { c.maintenance(s1, false) }, false, 12 * time.Second},
 	} {
 		id := fmt.Sprintf("8.%d", 4+i)
 		var slow chan string
@@ -491,16 +504,35 @@ func (c *cluster) flowRouting() {
 			go func() { slow <- slowDownload(s1, "sfo-edge-01.cdn.flow.test", started) }()
 			<-started
 		}
-		total, failed, last, after := c.watch(s1, webHost, "/index.html", 8*time.Second, 100*time.Millisecond, x.off)
+		total, failed, last, after := c.watch(s1, webHost, "/index.html", x.watch, 100*time.Millisecond, x.off)
 		m, bad := c.spread(webHost, "/index.html", 6)
 		direct := do(request{addr: s1.http, host: "www.flow.test", path: "/index.html"})
 		check(id, x.name+": lookups stop choosing the edge, the rest of the site serves", only(m, s2.name) && len(bad) == 0 && last < 5*time.Second,
 			"last redirect to it +%s, then %s", last, names(m))
-		check(id+"a", x.name+": no client request fails while it takes effect", len(failed) == 0, "clients 100 ms from the edge: %d requests, %d redirects to it after the change, %d failed%s", total, after, len(failed), first(failed))
+		if x.name == "hold" {
+			other := slices.DeleteFunc(slices.Clone(failed), func(f string) bool {
+				return strings.Contains(f, s1.name+" 503") && strings.Contains(f, "delivery is held")
+			})
+			check(id+"a", "hold: the edge stops at once; only clients already redirected to it are refused", stopped < 2*time.Second && len(other) == 0,
+				"refuses %s after the change; clients 100 ms from the edge: %d requests, %d redirects to it after the change, %d refused by it, %d other failures%s", stopped, total, after, len(failed)-len(other), len(other), first(other))
+		} else {
+			check(id+"a", x.name+": no client request fails while it takes effect", len(failed) == 0, "clients 100 ms from the edge: %d requests, %d redirects to it after the change, %d failed%s", total, after, len(failed), first(failed))
+		}
 		check(id+"b", x.name+": the edge itself refuses new requests with 503 and Retry-After", direct.status == 503 && direct.h.Get("Retry-After") != "", "%s Retry-After %q", direct, direct.h.Get("Retry-After"))
 		if x.inFlight {
 			res := <-slow
 			check(id+"c", "drain: a download in progress completes", res == "", "48 MiB slow download%s", first(nonEmpty(res)))
+		}
+		if x.name == "drain" {
+			s1.kill()
+			c.start(&s1.proc)
+			codes := map[int]int{}
+			for t0 := time.Now(); time.Since(t0) < 4*time.Second; time.Sleep(20 * time.Millisecond) {
+				if r := do(request{addr: s1.http, host: "www.flow.test", path: "/index.html"}); r.err == nil {
+					codes[r.status]++
+				}
+			}
+			check(id+"e", "drained edge restarted: refuses from its first answer", len(codes) == 1 && codes[503] > 0, "answers by status %v", codes)
 		}
 		x.on()
 		took, state, ok := c.untilOnly(60*time.Second, webHost, "/index.html", s1.name, s2.name)
@@ -584,7 +616,8 @@ func nonEmpty(s string) []string {
 	return []string{s}
 }
 
-// slowDownload reads the 48 MiB file over about 10 s.
+// slowDownload reads the 48 MiB file over about 15 s, so a drain's grace
+// ends while it runs.
 func slowDownload(n *node, host string, started chan struct{}) string {
 	tr := &http.Transport{ReadBufferSize: 4 << 10}
 	defer tr.CloseIdleConnections()
@@ -612,7 +645,7 @@ func slowDownload(n *node, host string, started chan struct{}) string {
 		if err != nil {
 			return fmt.Sprintf("%d of %d bytes: %v", total, bigSize, err)
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(75 * time.Millisecond)
 	}
 }
 
@@ -703,8 +736,10 @@ func (c *cluster) flowOutage() {
 	check("9.4", "lookup restarted during the outage keeps answering within the policy lifetime", served(l1, r) && served(c.lookups()[1], other),
 		"restarted sfo-lookup-01 %s; sfo-lookup-02, not restarted, %d", r, other.status)
 
-	// The nodes that were not restarted serve until the lifetime ends.
-	watch := []*node{s2, lax, c.byName["fra-edge-01"], c.lookups()[1]}
+	// Every node serves until its lifetime ends. The restarted ones count
+	// from the saved contact, never from the restart.
+	restarted := map[*node]bool{s1: true, l1: true}
+	watch := []*node{s1, s2, lax, c.byName["fra-edge-01"], l1, c.lookups()[1]}
 	ended := map[string]time.Duration{}
 	refusal := map[string]response{}
 	var bad []string
@@ -727,8 +762,13 @@ func (c *cluster) flowOutage() {
 	for _, n := range watch {
 		d, r := ended[n.name], refusal[n.name]
 		ev = append(ev, fmt.Sprintf("%s +%s", n.name, d.Round(time.Second)))
-		// The last contact was up to one 25 s heartbeat before the kill.
-		if d < ttl-27*time.Second || d > ttl+3*time.Second {
+		// The last contact was up to one 25 s heartbeat before the kill; a
+		// saved one may be 20 s older (control.contactEvery).
+		early := 27 * time.Second
+		if restarted[n] {
+			early += 20 * time.Second
+		}
+		if d < ttl-early || d > ttl+3*time.Second {
 			bad = append(bad, fmt.Sprintf("%s stopped at %s", n.name, d))
 		}
 		if r.status != 503 || r.h.Get("Retry-After") == "" || !strings.Contains(r.body, "stale") {

@@ -18,7 +18,7 @@ An edge checks in this order:
 | Status | Cause | Fix |
 | --- | --- | --- |
 | `405` | method other than GET/HEAD | use GET or HEAD |
-| `503` | server not approved, in maintenance, held or draining (with Retry-After) | `eridian_fleet_action`: approve, `maintenance_off` or release |
+| `503` | server not approved, held, or in maintenance or draining for more than 10 s (with Retry-After) | `eridian_fleet_action`: approve, `maintenance_off` or release |
 | `503` | no controller contact within the service's `policy_ttl_seconds` (default 3600 s) | restore the control connection: `eridian_reach` shows who dials whom and the last error |
 | `503` | local share folder not accepted (missing, unavailable, rejected) | fix the folder on this server; `eridian_share_get` shows the reason |
 | `421` | HTTPS request whose Host differs from the TLS SNI name | request the name used for the TLS connection |

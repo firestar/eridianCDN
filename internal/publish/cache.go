@@ -35,7 +35,7 @@ type diskCache struct {
 type cacheMeta struct {
 	Key       string      `json:"key"`
 	ServiceID string      `json:"service_id"`
-	Path      string      `json:"path"` // request path (purge matching)
+	Path      string      `json:"path"` // request path (purge matching; see slashMark)
 	Body      string      `json:"body"` // body file name
 	Size      int64       `json:"size"`
 	Header    http.Header `json:"header"`
@@ -278,12 +278,13 @@ func (c *diskCache) writeMetaLocked(m cacheMeta) error {
 	return os.Rename(tmp, filepath.Join(c.shard(m.Key), m.Key+metaSuffix))
 }
 
-// update rewrites key's metadata (after a 304 revalidation).
-func (c *diskCache) update(key string, fn func(*cacheMeta)) bool {
+// update rewrites key's metadata (after a 304 revalidation of the entry
+// with body file body); false when the entry is gone or was replaced.
+func (c *diskCache) update(key, body string, fn func(*cacheMeta)) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.idx[key]
-	if !ok {
+	if !ok || e.meta.Body != body {
 		return false
 	}
 	m := e.meta
