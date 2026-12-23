@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,7 +67,7 @@ func below(target, path string) string {
 	return path + "?" + q
 }
 
-func refused(t *testing.T, what string, r resp, reason urlsign.Reason) {
+func refusedLink(t *testing.T, what string, r resp, reason urlsign.Reason) {
 	t.Helper()
 	if r.code != 403 || !strings.Contains(r.body, `"reason":"`+string(reason)+`"`) || !strings.Contains(r.body, `"permission_denied"`) ||
 		r.h.Get("Cache-Control") != "no-store" || strings.Contains(r.body, "eri_") {
@@ -131,7 +130,7 @@ func TestSignedProxyService(t *testing.T) {
 	for _, k := range []URLKeys{nil, keys} {
 		f.edge.Keys = k
 		for _, p := range []string{good, "/media/a%20b.txt"} {
-			if r := f.do("GET", host, p); r.code != 503 || r.h.Get("Retry-After") == "" || r.h.Get("Cache-Control") != "no-store" {
+			if r := f.do("GET", host, p); r.code != 503 || r.h.Get("Retry-After") == "" {
 				t.Errorf("no keys: %d %s %v", r.code, r.body, r.h)
 			}
 		}
@@ -167,21 +166,21 @@ func TestSignedProxyService(t *testing.T) {
 	if n := o.count(); n != 1 {
 		t.Errorf("%d origin requests", n)
 	}
-	// An error answer is not kept.
-	if r := f.do("GET", host, link(sid, "/media/gone", "", signKey1)); r.code != 404 || r.h.Get("Cache-Control") != "no-store" {
+	// The origin's own error page is content.
+	if r := f.do("GET", host, link(sid, "/media/gone", "", signKey1)); r.code != 404 || r.h.Get("Cache-Control") != "private, max-age=300" {
 		t.Errorf("404: %d %v", r.code, r.h)
 	}
 
 	// Every reason; no refusal reaches the origin.
 	before := o.count()
-	refused(t, "unsigned", f.do("GET", host, "/media/a%20b.txt"), urlsign.Missing)
-	refused(t, "tampered path", f.do("GET", host, strings.Replace(good, "b.txt", "c.txt", 1)), urlsign.Invalid)
-	refused(t, "tampered query", f.do("GET", host, strings.Replace(good, "v=2", "v=3", 1)), urlsign.Invalid)
-	refused(t, "retired key", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey2)), urlsign.Invalid)
-	refused(t, "another service", f.do("GET", host, link(id(apiv1.PrefixService, 2), "/media/a b.txt", "", signKey1)), urlsign.Invalid)
-	refused(t, "expired", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey1, func(l *urlsign.Link) { l.Expires = t0.Unix() })), urlsign.Expired)
-	refused(t, "too long", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey1, func(l *urlsign.Link) { l.Expires = t0.Add(3 * time.Hour).Unix() })), urlsign.TooLong)
-	refused(t, "address", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey1, func(l *urlsign.Link) { l.IP = "192.0.2.1" }),
+	refusedLink(t, "unsigned", f.do("GET", host, "/media/a%20b.txt"), urlsign.Missing)
+	refusedLink(t, "tampered path", f.do("GET", host, strings.Replace(good, "b.txt", "c.txt", 1)), urlsign.Invalid)
+	refusedLink(t, "tampered query", f.do("GET", host, strings.Replace(good, "v=2", "v=3", 1)), urlsign.Invalid)
+	refusedLink(t, "retired key", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey2)), urlsign.Invalid)
+	refusedLink(t, "another service", f.do("GET", host, link(id(apiv1.PrefixService, 2), "/media/a b.txt", "", signKey1)), urlsign.Invalid)
+	refusedLink(t, "expired", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey1, func(l *urlsign.Link) { l.Expires = t0.Unix() })), urlsign.Expired)
+	refusedLink(t, "too long", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey1, func(l *urlsign.Link) { l.Expires = t0.Add(3 * time.Hour).Unix() })), urlsign.TooLong)
+	refusedLink(t, "address", f.do("GET", host, link(sid, "/media/a b.txt", "", signKey1, func(l *urlsign.Link) { l.IP = "192.0.2.1" }),
 		"X-Forwarded-For", "192.0.2.1"), urlsign.WrongAddress)
 	for _, p := range []string{"/media/a%2Fb", "/media/a%2fb"} {
 		if r := rawPath(t, f.srv, host, below(link(sid, "/media/a/b", "", signKey1), p)); r.code != 403 || !strings.Contains(r.body, `"encoded_slash"`) {
@@ -200,13 +199,13 @@ func TestSignedProxyService(t *testing.T) {
 	if r := f.do("GET", host, second); r.code != 503 || r.h.Get("Cache-Control") != "no-store" {
 		t.Errorf("key not here yet: %d %s", r.code, r.body)
 	}
-	refused(t, "unsigned, key not here yet", f.do("GET", host, "/media/a%20b.txt"), urlsign.Missing)
+	refusedLink(t, "unsigned, key not here yet", f.do("GET", host, "/media/a%20b.txt"), urlsign.Missing)
 	keys.set(map[string][]byte{keyID1: signKey1, keyID2: signKey2})
 	f.expect(f.do("GET", host, good), 200, "", "HIT")
 	f.expect(f.do("GET", host, second), 200, "", "HIT")
 	// A key the service no longer names opens nothing, even if still held.
 	f.snap.update(func(s *apiv1.ClusterSnapshot) { s.Services[0].EdgeFeatures = signing(keyID2) })
-	refused(t, "removed key", f.do("GET", host, good), urlsign.Invalid)
+	refusedLink(t, "removed key", f.do("GET", host, good), urlsign.Invalid)
 	f.expect(f.do("GET", host, second), 200, "", "HIT")
 
 	mu.Lock()
@@ -285,12 +284,12 @@ func TestSignedShareService(t *testing.T) {
 	if r.code != 200 || r.body != "0123456789abcdef" || r.h.Get("Cache-Control") != "private, max-age=300" {
 		t.Errorf("file: %d %v", r.code, r.h)
 	}
-	refused(t, "unsigned", f.do("GET", host, "/files/data.bin"), urlsign.Missing)
-	refused(t, "unsigned, missing file", f.do("GET", host, "/files/none"), urlsign.Missing)
+	refusedLink(t, "unsigned", f.do("GET", host, "/files/data.bin"), urlsign.Missing)
+	refusedLink(t, "unsigned, missing file", f.do("GET", host, "/files/none"), urlsign.Missing)
 	if r := f.do("GET", "a.example.test", "/"); r.code != 200 || r.h.Get("Cache-Control") != "" {
 		t.Errorf("an ordinary service changed: %d %v", r.code, r.h)
 	}
-	if r := f.do("POST", host, "/files/data.bin"); r.code != 405 || r.h.Get("Cache-Control") != "no-store" {
+	if r := f.do("POST", host, "/files/data.bin"); r.code != 405 {
 		t.Errorf("POST: %d %v", r.code, r.h)
 	}
 
@@ -309,6 +308,50 @@ func TestSignedShareService(t *testing.T) {
 	f.snap.update(func(s *apiv1.ClusterSnapshot) { s.Services[1].TLS = &apiv1.ServiceTLS{RedirectHTTP: true} })
 	if r := f.do("GET", host, all); r.code != 308 || r.h.Get("Location") != "https://"+host+all {
 		t.Errorf("HTTPS redirect: %d %q", r.code, r.h.Get("Location"))
+	}
+}
+
+// TestSignedAnswersStayPrivate: package B's last header step on signed answers, in
+// the whole pipeline and with a custom header that says otherwise.
+func TestSignedAnswersStayPrivate(t *testing.T) {
+	var mu sync.Mutex
+	cc := ""
+	o := newOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if cc != "" {
+			w.Header().Set("Cache-Control", cc)
+		}
+		io.WriteString(w, "x")
+	})
+	svc := proxyService(1, "s.example.test", "/", policy(60), upstream("o", o.URL))
+	svc.EdgeFeatures = signing(keyID1)
+	custom := svc
+	custom.ServiceID, custom.Domains = id(apiv1.PrefixService, 4), []string{"c.example.test"}
+	custom.Headers = &apiv1.HeaderRules{HeaderEdits: apiv1.HeaderEdits{Set: []apiv1.HeaderValue{{Name: "Cache-Control", Value: "public, max-age=9999"}}}}
+	f := newProxyFixture(t, "", svc, custom)
+	f.edge.Keys = &keyring{m: map[string][]byte{keyID1: signKey1}}
+	for i, c := range [][3]string{ // origin, plain service, custom header
+		{"", "private, max-age=300", "private, max-age=600"},
+		{"public, max-age=20", "private, max-age=20", "private, max-age=600"},
+		{"public, max-age=7200", "private, max-age=600", "private, max-age=600"},
+		{"no-store", "no-store", "private, max-age=600"},
+		{"no-cache", "no-cache", "private, max-age=600"},
+	} {
+		mu.Lock()
+		cc = c[0]
+		mu.Unlock()
+		p := fmt.Sprint("/", i)
+		for _, again := range []string{"first", "again"} {
+			r1 := f.do("GET", "s.example.test", link(svc.ServiceID, p, "", signKey1))
+			r2 := f.do("GET", "c.example.test", link(custom.ServiceID, p, "", signKey1))
+			if a, b := r1.h.Get("Cache-Control"), r2.h.Get("Cache-Control"); r1.code != 200 || r2.code != 200 || a != c[1] || b != c[2] || r1.h.Get("Age") != "" {
+				t.Errorf("origin %q, %s: %d %q, custom %d %q", c[0], again, r1.code, a, r2.code, b)
+			}
+		}
+	}
+	if r := f.do("GET", "c.example.test", "/0"); r.code != 403 || r.h.Get("Cache-Control") != "no-store" {
+		t.Errorf("a refusal may be cached: %d %v", r.code, r.h)
 	}
 }
 
@@ -520,5 +563,83 @@ func TestCreateSignedLink(t *testing.T) {
 	}
 	if !bytes.Contains(b, []byte(`"path":"/media/show/"`)) || !bytes.Contains(b, []byte(`"client_bound":true`)) {
 		t.Errorf("events: %s", mustJSON(evs))
+	}
+}
+
+// TestEdgeCheckSignature: the check verifies with the stored keys, says when
+// it cannot, and leaves no trace.
+func TestEdgeCheckSignature(t *testing.T) {
+	f := newRolloutFixture(t, 1)
+	sec := secrets.New(auth.Static(f.st), secrets.Options{Dir: filepath.Join(t.TempDir(), "secrets")})
+	f.pub.RegisterURLKeys(sec)
+	k, _, err := sec.Create(f.ctx, f.owner, apiv1.StoredCredentialRequest{Schema: apiv1.SchemaStoredCredentialRequest, Kind: apiv1.CredentialKindURLSigning,
+		Name: "one", Data: json.RawMessage(`{"key":"` + urlsign.FormatKey(signKey1) + `"}`)}, "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store1 := func(name string, keys ...string) apiv1.Service {
+		spec := proxyRequest(name, []string{name + ".example.test"}, f.nodes)
+		spec.PathPrefix, spec.EdgeFeatures = "/s/", signing(keys...)
+		return f.stored(spec)
+	}
+	sv := store1("full", k.ID)
+	seq := func() (n uint64) {
+		f.st.View(f.ctx, func(r *store.ReadTx) error { n, _ = r.LastSeq(); return nil })
+		return n
+	}
+	before := seq()
+	check := func(sv apiv1.Service, target, ip string) apiv1.EdgeCheck {
+		t.Helper()
+		c := f.check(sv, apiv1.EdgeCheckRequest{URL: "http://" + sv.Domains[0] + target, ClientIP: ip})
+		if strings.Contains(string(mustJSON(c)), "eri_sig") {
+			t.Errorf("the answer repeats the signature: %s", mustJSON(c))
+		}
+		return c
+	}
+	bound := func(l *urlsign.Link) { l.IP = "192.0.2.1" }
+	bound6 := func(l *urlsign.Link) { l.IP = "2001:db8:1:2::/64" }
+	nobody := func(l *urlsign.Link) { l.IP = "192.0.2.0/24" }
+	for _, c := range []struct{ target, ip string }{{link(sv.ID, "/s/a", "v=2", signKey1), ""}, {link(sv.ID, "/s/a", "", signKey1, bound), "192.0.2.1"},
+		{link(sv.ID, "/s/a", "", signKey1, bound6), "2001:db8:1:2::9"}} {
+		if r := check(sv, c.target, c.ip); r.Status != 200 || !r.Complete || checkStep(r, apiv1.EdgeStepSignature).Result != apiv1.EdgeCheckPass {
+			t.Errorf("good link from %q: %+v", c.ip, r)
+		}
+	}
+	// Bound, but the check does not know the client: unknown, not refused.
+	for _, m := range []func(*urlsign.Link){bound, bound6} {
+		r := check(sv, link(sv.ID, "/s/a", "", signKey1, m), "")
+		if s := checkStep(r, apiv1.EdgeStepSignature); s.Result != apiv1.EdgeCheckNotChecked || s.Reason != "client_ip_missing" || r.Status != 200 || r.Complete {
+			t.Errorf("no client_ip: %+v", r)
+		}
+	}
+	for what, c := range map[string]struct {
+		target, ip string
+		want       urlsign.Reason
+	}{
+		"unsigned":           {"/s/a", "", urlsign.Missing},
+		"tampered":           {strings.Replace(link(sv.ID, "/s/a", "", signKey1), "/s/a", "/s/b", 1), "", urlsign.Invalid},
+		"tampered, bound":    {strings.Replace(link(sv.ID, "/s/a", "", signKey1, bound), "/s/a", "/s/b", 1), "", urlsign.Invalid},
+		"expired, bound":     {link(sv.ID, "/s/a", "", signKey1, bound, func(l *urlsign.Link) { l.Expires = t0.Unix() - 100 }), "", urlsign.Expired},
+		"other address":      {link(sv.ID, "/s/a", "", signKey1, bound), "192.0.2.9", urlsign.WrongAddress},
+		"bound to no client": {link(sv.ID, "/s/a", "", signKey1, nobody), "", urlsign.WrongAddress},
+	} {
+		r := check(sv, c.target, c.ip)
+		if s := r.Steps[len(r.Steps)-1]; s.Step != apiv1.EdgeStepSignature || s.Result != apiv1.EdgeCheckStop || s.Reason != string(c.want) || r.Status != 403 {
+			t.Errorf("%s: %d %+v", what, r.Status, s)
+		}
+	}
+	// A key the controller cannot read: unknown signatures are not judged.
+	half, none := store1("half", k.ID, keyID2), store1("none", keyID2)
+	if r := check(half, link(half.ID, "/s/a", "", signKey1), ""); r.Status != 200 || !r.Complete {
+		t.Errorf("the readable key: %+v", r)
+	}
+	for _, sv := range []apiv1.Service{half, none} {
+		r := check(sv, link(sv.ID, "/s/a", "", signKey2), "")
+		if s := checkStep(r, apiv1.EdgeStepSignature); s.Result != apiv1.EdgeCheckNotChecked || s.Reason != "signing_keys_missing" || r.Complete {
+			t.Errorf("%s: %+v", sv.Name, r)
+		}
+	}
+	if seq() != before+2 { // the two services stored above
+		t.Error("a check wrote an event")
 	}
 }

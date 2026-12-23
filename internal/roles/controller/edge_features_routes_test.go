@@ -116,7 +116,8 @@ func TestEdgeFeatureRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	signed.Access = &apiv1.AccessRules{DenyIPs: []string{"192.0.2.7/24"}}
-	owner.do("PUT", "/api/v1/services/"+sv.ID, signed, rev(3)).expectReason(t, 422, apiv1.CodeFailedPrecondition, "feature_not_built")
+	bare := &apiCall{t: t, base: serve(publish.Options{BuiltFeatures: []apiv1.EdgeFeature{apiv1.FeatureGuardedPrefixes}}), cookie: owner.cookie, csrf: owner.csrf}
+	bare.do("PUT", "/api/v1/services/"+sv.ID, signed, rev(3)).expectReason(t, 422, apiv1.CodeFailedPrecondition, "feature_not_built")
 	owner.do("PUT", "/api/v1/services/"+sv.ID, with(req, map[string]any{"signed_urls": map[string]any{}}), rev(3)).expectErr(t, 400, apiv1.CodeInvalidArgument)
 	r = full.do("PUT", "/api/v1/services/"+sv.ID, signed, rev(3))
 	if sv = service(r, 200); sv.SignedURLs == nil || sv.SignedURLs.MaxLifetimeSeconds != apiv1.DefaultSignedLifetime || !slices.Equal(sv.Access.DenyIPs, []string{"192.0.2.0/24"}) {

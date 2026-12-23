@@ -166,9 +166,7 @@ func Build(in Inputs) *Plan {
 
 // edgeDecides reports whether only the edge may say what is at a path of
 // sv (contract v47, section 4.6).
-func edgeDecides(sv *apiv1.Service) bool {
-	return len(sv.Protections()) > 0 || slices.ContainsFunc(sv.Rules, func(r apiv1.PathRule) bool { return r.Redirect != nil })
-}
+func edgeDecides(sv *apiv1.Service) bool { return publish.EdgeDecides(sv) }
 
 // routeSites lists a global route's sites: those of its edges, then those
 // of its lookups (a lookup ranks the others from its own site when a

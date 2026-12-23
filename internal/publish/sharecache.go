@@ -394,7 +394,7 @@ func (s *shareCache) load(svc *apiv1.NodeService, c *shareCopy, hdr http.Header,
 	if now := s.p.now(); storedAt.After(now) {
 		storedAt = now
 	}
-	meta := cacheMeta{Key: c.meta.Key, ServiceID: svc.ServiceID, Path: c.meta.Path, Header: pick(hdr, storedHeaders),
+	meta := cacheMeta{Key: c.meta.Key, ServiceID: svc.ServiceID, Path: c.meta.Path, Header: keptHeaders(hdr),
 		StoredAt: storedAt, FreshTill: fresh, Mark: mark, FromShare: true}
 	if err := cw.commit(meta); err != nil {
 		return err
@@ -431,7 +431,7 @@ func (s *shareCache) refreshed(svc *apiv1.NodeService, c *shareCopy, hdr http.He
 		return
 	}
 	m := c.meta
-	m.Header = pick(hdr, storedHeaders)
+	m.Header = keptHeaders(hdr)
 	m.ETag, m.LastModified = hdr.Get("Etag"), hdr.Get("Last-Modified")
 	m.StoredAt, m.ExpiresAt, m.PurgeMark = storedAt.UTC(), fresh.UTC(), mark
 	s.enqueue(shareJob{kind: shareJobRewrite, svc: *svc, meta: m})

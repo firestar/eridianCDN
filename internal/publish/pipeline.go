@@ -35,6 +35,9 @@ type reqState struct {
 	rule            *compiledRule // nil: none matched
 	reason          string        // why the request was refused, for the log
 	rec             *logRecord    // nil: logging off
+	// relayed: the answer comes from the origin, also when it is an error,
+	// and not from the edge. Set before its status is written.
+	relayed bool
 
 	client netip.Addr // see clientAddr
 }
@@ -72,6 +75,13 @@ func compileEdge(sv *apiv1.NodeService, warn func(error)) (*edgeRules, error) {
 	er := &edgeRules{}
 	for _, p := range sv.GuardedPrefixes {
 		er.guards = append(er.guards, foldPath(p))
+	}
+	// A protection that is named but not there was lost on the way.
+	for _, f := range sv.Requires {
+		if f == apiv1.FeatureSignedURLs && sv.SignedURLs == nil || f == apiv1.FeatureAccessRules && !sv.Access.IPs() ||
+			f == apiv1.FeatureCountryRules && !sv.Access.Countries() || f == apiv1.FeatureGuardedPrefixes && len(sv.GuardedPrefixes) == 0 {
+			return nil, errors.New("requires " + string(f) + " without its settings")
+		}
 	}
 	var err error
 	if er.signing, err = compileSigning(sv); err != nil {

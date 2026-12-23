@@ -341,15 +341,34 @@ func CheckService(r *store.ReadTx, sv *apiv1.Service) error {
 	return checkUse(&c, sv)
 }
 
-func checkName(r *store.ReadTx, c *apiv1.Certificate) error {
-	return listAll(r, apiv1.ResourceCertificate, func(res store.Resource) error {
-		o, err := decodeCert(res)
-		if err == nil && o.ID != c.ID && strings.EqualFold(o.Name, c.Name) {
+// checkName returns the check that refuses a name another certificate
+// already uses. The refusal names that certificate (message and detail
+// certificate_id) only to a caller of ctx who may read it, as
+// publish.checkConflicts does. A call without a principal is the controller
+// itself and reads everything.
+func checkName(ctx context.Context) func(*store.ReadTx, *apiv1.Certificate) error {
+	if _, ok := auth.PrincipalFrom(ctx); !ok {
+		return nameCheck(func(string) bool { return true })
+	}
+	return nameCheck(auth.ScopeFrom(ctx).Has)
+}
+
+// nameCheck is checkName for a caller described by may (customer ID of a
+// certificate, "" = unowned -> whether the caller may read it).
+func nameCheck(may func(customerID string) bool) func(*store.ReadTx, *apiv1.Certificate) error {
+	return func(r *store.ReadTx, c *apiv1.Certificate) error {
+		return listAll(r, apiv1.ResourceCertificate, func(res store.Resource) error {
+			o, err := decodeCert(res)
+			if err != nil || o.ID == c.ID || !strings.EqualFold(o.Name, c.Name) {
+				return err
+			}
+			if !may(o.CustomerID) {
+				return apiv1.Errorf(apiv1.CodeAlreadyExists, "certificate name %q is already used by another certificate", c.Name).WithField("name")
+			}
 			return apiv1.Errorf(apiv1.CodeAlreadyExists, "certificate name %q is already used by %s", c.Name, o.ID).
 				WithField("name").WithDetail("certificate_id", o.ID)
-		}
-		return err
-	})
+		})
+	}
 }
 
 // CreateCertificate adds a managed certificate (issued in the background)
@@ -385,7 +404,7 @@ func (s *Service) CreateCertificate(ctx context.Context, actor apiv1.Actor, req 
 		return apiv1.Certificate{}, err
 	}
 	err = st.Update(ctx, func(tx *store.Tx) error {
-		if err := checkName(&tx.ReadTx, &c); err != nil {
+		if err := checkName(ctx)(&tx.ReadTx, &c); err != nil {
 			return err
 		}
 		if err := tenancy.CheckDomains(&tx.ReadTx, c.CustomerID, c.Domains); err != nil {
@@ -517,7 +536,7 @@ func (s *Service) mutate(ctx context.Context, actor apiv1.Actor, id string, expe
 		// nothing the checks depend on; skipping them lets the issuer record
 		// a failure (and back off) even when the owner lost a domain claim.
 		if !bookkeeping(c, stored(cur)) {
-			if err := checkName(&tx.ReadTx, &c); err != nil {
+			if err := checkName(ctx)(&tx.ReadTx, &c); err != nil {
 				return err
 			}
 			if err := tenancy.CheckDomains(&tx.ReadTx, c.CustomerID, c.Domains); err != nil {

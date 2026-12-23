@@ -124,6 +124,8 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 	s.nodeGeoIPRoutes(mux, na, from)
 	// Share file uploads and deletes (contract v45).
 	s.nodeShareFileRoutes(mux, na, from)
+	// Reading edges' access logs (contract v47).
+	s.nodeEdgeLogRoutes(mux, na, from)
 }
 
 // ResolvePeerAddress fills in the host of a bare ":port" peer address

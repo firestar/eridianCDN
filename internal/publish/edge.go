@@ -72,11 +72,15 @@ type Edge struct {
 	// Keys holds the signing keys of services with signed URLs and Countries
 	// the country database for country rules (contract v47); nil: none, and
 	// such services answer 503.
-	Keys      URLKeys
+	Keys URLKeys
+	// Logs writes the access logs of services that have them on (contract
+	// v47); nil: none are written.
+	Logs      *AccessLogs
 	Countries CountryDB
 	Now       func() time.Time
 	Log       *slog.Logger
 
+	limits   rateLimiter // ratelimit.go
 	inFlight atomic.Int64
 	// livePort overrides HTTPSPort/AltSvc's port when set (card ST3
 	// edge.public_https_port, applied live).
@@ -477,7 +481,7 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, st *reqState, f
 			}
 		}
 	}
-	base := folder
+	base, origin := folder, rt.svc.OriginPath
 	if rt.svc.OriginPath != "" {
 		base = filepath.Join(folder, filepath.FromSlash(rt.svc.OriginPath))
 	}
@@ -489,7 +493,8 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, st *reqState, f
 			unavailable(w, "content is not available on this node")
 			return
 		}
-		ok := plainPath(fr, rt.svc.OriginPath)
+		var ok bool
+		origin, ok = realNames(fr, rt.svc.OriginPath)
 		fr.Close()
 		if !ok {
 			notFound(w)
@@ -507,15 +512,18 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, st *reqState, f
 		return
 	}
 	defer root.Close()
-	shareRel := path.Join(rt.svc.OriginPath, rel)
 	name := "."
 	if rel != "" {
-		name = filepath.FromSlash(rel)
-		if !plainPath(root, rel) {
+		// From here on rel has the names of the files themselves (Windows),
+		// for the exclusions.
+		var ok bool
+		if rel, ok = realNames(root, rel); !ok {
 			notFound(w)
 			return
 		}
+		name = filepath.FromSlash(rel)
 	}
+	shareRel := path.Join(origin, rel)
 	f, err := root.Open(name)
 	if err != nil {
 		notFound(w)
@@ -545,12 +553,12 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, st *reqState, f
 			return
 		}
 		f.Close()
-		idx := path.Join(rel, rt.svc.IndexDocument)
-		shareRel = path.Join(shareRel, rt.svc.IndexDocument)
-		if !plainPath(root, idx) {
+		idx, ok := realNames(root, path.Join(rel, rt.svc.IndexDocument))
+		if !ok {
 			notFound(w)
 			return
 		}
+		shareRel = path.Join(origin, idx)
 		if f, err = root.Open(filepath.FromSlash(idx)); err != nil {
 			notFound(w)
 			return

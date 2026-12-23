@@ -35,11 +35,12 @@ func readRequest(w http.ResponseWriter, r *http.Request, want, specPath string, 
 	// fail validation for a reason that the right name would remove.
 	var unknown []string
 	if apiv1.Decode(body, want, &struct{}{}) == nil {
-		unknown = apiv1.UnknownFields(body, v)
+		unknown = apiv1.AllUnknownFields(body, v)
 	}
 	if err := apiv1.CheckMisnamed(unknown, specPath); err != nil {
 		return nil, err
 	}
+	unknown = apiv1.LimitUnknownFields(unknown)
 	if err := apiv1.Decode(body, want, v); err != nil {
 		return nil, err
 	}

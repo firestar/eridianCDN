@@ -313,8 +313,8 @@ func TestPreviewUnsupportedEdges(t *testing.T) {
 	pv := f.preview(f.draft("", spec))
 	var fields []string
 	for _, p := range pv.Problems {
-		if p.Details["reason"] == "signed_over_http" {
-			continue // TestSigningPreview
+		if r := p.Details["reason"]; r == "signed_over_http" || r == "client_address" { // notes about these settings, not about servers
+			continue
 		}
 		if p.Severity != apiv1.SeverityWarning || p.Details["reason"] != "unsupported" || !strings.Contains(p.Message, "nn") {
 			t.Errorf("problem %+v", p)
