@@ -94,7 +94,9 @@ func (c *aliasCache) get(target string, qtype uint16, setTTL uint32) ([]netip.Ad
 	var busy chan struct{}
 	switch {
 	case e.busy != nil:
-		busy = e.busy
+		// Only the query that started the lookup waits for it: the others
+		// fail at once, so a slow or hanging resolver cannot hold every
+		// UDP worker of the socket (all domains would stop answering).
 	case now.Before(e.retryAt):
 	default:
 		busy = make(chan struct{})

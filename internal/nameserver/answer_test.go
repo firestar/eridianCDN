@@ -1,6 +1,7 @@
 package nameserver
 
 import (
+	"context"
 	"net"
 	"net/netip"
 	"strings"
@@ -388,6 +389,32 @@ func TestAliasCacheStaleAndExpiry(t *testing.T) {
 		a, ok := get()
 		return ok && len(a) == 0
 	})
+}
+
+// TestAliasHangingResolverHoldsOneWorker: while a lookup hangs, only the
+// query that started it waits; others fail at once instead of tying up
+// every UDP worker.
+func TestAliasHangingResolverHoldsOneWorker(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	started := make(chan struct{}, 1)
+	c := newAliasCache(func(ctx context.Context, network, host string) ([]netip.Addr, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil, ctx.Err()
+	}, time.Now)
+	go c.get("slow.example.net.", dns.TypeA, 60)
+	<-started
+	t0 := time.Now()
+	if a, ok := c.get("slow.example.net.", dns.TypeA, 60); ok {
+		t.Fatalf("answer without data: %v", a)
+	}
+	if d := time.Since(t0); d > aliasWait/2 {
+		t.Fatalf("second query waited %v for the lookup in flight", d)
+	}
 }
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
