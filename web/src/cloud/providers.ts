@@ -293,7 +293,7 @@ export function shownProviders(items: CloudProviderInfo[] | null, withAccounts: 
   return [...new Set([...base, ...withAccounts])].sort((a, b) => providerOrder(a) - providerOrder(b));
 }
 
-/** OVHcloud subsidiaries (the OVHcloud account's country); US accounts authenticate at OVHcloud US. */
+/** OVHcloud subsidiaries (the OVHcloud account's country; same IDs as api/v1 OVHSubsidiaries); US accounts authenticate at OVHcloud US. */
 export const OVH_SUBSIDIARIES: { value: string; label: string }[] = [
   ["FR", "France"],
   ["DE", "Germany"],
@@ -308,6 +308,7 @@ export const OVH_SUBSIDIARIES: { value: string; label: string }[] = [
   ["LT", "Lithuania"],
   ["CZ", "Czechia"],
   ["MA", "Morocco"],
+  ["EU", "Europe (other)"],
   ["SN", "Senegal"],
   ["TN", "Tunisia"],
   ["CA", "Canada (English)"],
