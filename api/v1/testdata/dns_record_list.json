@@ -1,0 +1,68 @@
+{
+  "schema": "eridian.dns_record_list/v1",
+  "domain_id": "dnsd_54000000000000000000000054",
+  "domain": "example.com",
+  "backend": "provider",
+  "revision": 2,
+  "items": [
+    {
+      "name": "@",
+      "type": "MX",
+      "ttl": 3600,
+      "values": [
+        "10 mail.example.com"
+      ],
+      "version": "cf:1a2b"
+    },
+    {
+      "name": "_acme-challenge.www",
+      "type": "TXT",
+      "ttl": 60,
+      "values": [
+        "token"
+      ],
+      "owner": "acme",
+      "owner_ref": "crt_14000000000000000000000014",
+      "version": "cf:9f9f"
+    },
+    {
+      "name": "cdn",
+      "type": "A",
+      "values": [
+        "192.0.2.10",
+        "192.0.2.11"
+      ],
+      "owner": "zone",
+      "owner_ref": "zone_10000000000000000000000010",
+      "proxied": false,
+      "version": "cf:3c4d"
+    },
+    {
+      "name": "www",
+      "type": "CNAME",
+      "values": [
+        "example.com"
+      ],
+      "proxied": true,
+      "version": "cf:5e6f"
+    },
+    {
+      "name": "old",
+      "type": "HINFO",
+      "values": [
+        "PC Linux"
+      ],
+      "read_only": true,
+      "read_only_reason": "HINFO records cannot be edited here"
+    }
+  ],
+  "read_at": "2026-12-18T10:30:00Z",
+  "warnings": [
+    {
+      "code": "unsupported_type",
+      "name": "old",
+      "type": "HINFO",
+      "message": "HINFO is shown read-only"
+    }
+  ]
+}

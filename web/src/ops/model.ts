@@ -151,14 +151,21 @@ export const OUTCOMES: Record<Outcome, { label: string; tone: Tone }> = {
 export const ALERT_KINDS: Record<AlertKind, string> = {
   zone_dns_conflict: "DNS conflict",
   zone_dns_error: "DNS provider error",
+  dns_nameserver_down: "Nameserver not serving",
+  dns_delegation: "DNS delegation problem",
+  dns_provider_error: "DNS provider domain unreadable",
+  dns_copy_stale: "Nameserver copy out of date",
+  dns_nameserver_address: "Nameserver address changed",
   access_log_dropped: "Access log lines dropped",
   geoip_missing: "Country and location database missing",
   geoip_stale: "Country and location database out of date",
 };
 export const conditionLabel = (c: Condition | AlertKind) => CONDITIONS.find((x) => x.value === c)?.label ?? ALERT_KINDS[c as AlertKind] ?? c;
 /** What raised an alert without a rule, in words. */
-const BUILTIN_SOURCES: Record<Exclude<AlertSource, "rule">, string> = { heartbeat: "Heartbeat", zone_dns: "Zone DNS records", access_log: "Access logs", geoip: "IP geolocation database" };
-export const builtinSource = (s: AlertSource) => BUILTIN_SOURCES[s as Exclude<AlertSource, "rule">] ?? "Heartbeat";
+const BUILTIN_SOURCES: Record<Exclude<AlertSource, "rule">, string> = { heartbeat: "Heartbeat", zone_dns: "Zone DNS records", access_log: "Access logs", geoip: "IP geolocation database", dns: "DNS hosting" };
+/** Alert sources the API filters by (GET /api/v1/alerts?source=). */
+export const ALERT_SOURCES: AlertSource[] = ["heartbeat", "rule", "zone_dns", "access_log", "geoip", "dns"];
+export const builtinSource = (s: AlertSource) => BUILTIN_SOURCES[s as Exclude<AlertSource, "rule">] ?? s;
 /** A service's page with its access log open (Delivery reads tool=log). */
 export const serviceLogHref = (serviceId: string) => `/delivery?service=${encodeURIComponent(serviceId)}&tool=log#services`;
 /** The DNS records view of the zone a zone_dns alert is about; "" for other alerts. */
@@ -394,7 +401,7 @@ export function alertQueryOf(search: string): AlertQuery & { alert: string } {
     state: state === null ? "open" : state === "open" || state === "resolved" ? state : "",
     node: p.get("node") ?? "",
     rule: p.get("rule") ?? "",
-    source: ["heartbeat", "rule", "zone_dns", "access_log", "geoip"].includes(source) ? (source as AlertSource) : "",
+    source: (ALERT_SOURCES as string[]).includes(source) ? (source as AlertSource) : "",
     alert: p.get("alert") ?? "",
   };
 }

@@ -68,7 +68,7 @@ func TestAPICredentialLifecycle(t *testing.T) {
 		cr.Hint != sec.Token[len(sec.Token)-4:] || cr.State != apiv1.APICredentialActive {
 		t.Fatalf("secret: %+v", sec)
 	}
-	wantRead := []string{"audit.read", "team.read", "cluster.read", "customer.read", "service.read"}
+	wantRead := []string{"audit.read", "team.read", "cluster.read", "customer.read", "service.read", "dns.read"}
 	if !slices.Equal(cr.Permissions, wantRead) || !slices.Equal(cr.EffectivePermissions, wantRead) {
 		t.Fatalf("default grants %v / %v", cr.Permissions, cr.EffectivePermissions)
 	}

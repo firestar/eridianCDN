@@ -7,6 +7,7 @@ package mcpmodules
 
 import (
 	"eridian/internal/mcpdelivery"
+	"eridian/internal/mcpdns"
 	"eridian/internal/mcpfleet"
 	"eridian/internal/mcpguide"
 	"eridian/internal/mcpserver"
@@ -17,6 +18,7 @@ import (
 var modules = []mcpserver.Module{
 	mcpfleet.Tools,    // card MCP6: fleet, shares, replication, telemetry, alerts, jobs
 	mcpdelivery.Tools, // card MCP7: services, publish, zones, route tests, customers, cloud
+	mcpdns.Tools,      // card D7: DNS domains, records, history, import/export, delegation, nameservers
 	mcpguide.Tools,    // card MCP8: eridian_help, eridian_config_check, eridian://guide resources
 }
 

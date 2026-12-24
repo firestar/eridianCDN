@@ -160,6 +160,10 @@ var Schemas = []string{
 	SchemaMCPGrant,
 	SchemaGeoIPStatus, SchemaGeoIPRefresh,
 	SchemaMCPGrant,
+	// DNS editor and nameservers (contract v48, dns.go).
+	SchemaDNSDomain, SchemaDNSDomainRequest, SchemaDNSRecordList, SchemaDNSChangeSet, SchemaDNSChangePreview,
+	SchemaDNSChangeResult, SchemaDNSHistoryEntry, SchemaDNSImportRequest, SchemaDNSDelegation,
+	SchemaDNSDomainStatus, SchemaDNSNameserverList, SchemaNameserverZone,
 }
 
 // Validator is implemented by documents that can check their own invariants.

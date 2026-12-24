@@ -84,6 +84,13 @@ type Provider struct {
 	FirewallExisting map[string][]string
 	// FirewallErr fails FirewallPlan.
 	FirewallErr error
+	// NameserverErr fails NameserverFirewall (card D5); FixedAddresses
+	// marks instance IDs whose public address is fixed (Elastic IP and
+	// the like).
+	NameserverErr  error
+	FixedAddresses map[string]bool
+	nameserverOpen map[string]bool // instance ID -> UDP/TCP 53 open
+	nameserverLog  []string        // "open <id>" / "close <id>"
 	// NoConsole makes HostKeys fail as for a provider whose console
 	// cannot be read.
 	NoConsole bool

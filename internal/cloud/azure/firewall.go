@@ -26,7 +26,13 @@ const NSGNamePattern = "mrd-<token>-nsg"
 // FirewallPlan returns the rules of the per-server NSG Create deploys for
 // req: exactly securityRules, so it needs no provider call.
 func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req cloud.FirewallRequest) (apiv1.CloudFirewallPlan, error) {
-	return firewallPlan(req.Roles, req.OS, req.Control, req.Web), nil
+	plan := firewallPlan(req.Roles, req.OS, req.Control, req.Web)
+	if req.Nameserver {
+		// Card D5: added to the NSG once the server's nameserver is on.
+		plan.Entries = append(plan.Entries, nameserverPlan()...)
+		plan.MarkPublic()
+	}
+	return plan, nil
 }
 
 func firewallPlan(roles []apiv1.Role, os string, ctl cloud.ControlAccess, web bool) apiv1.CloudFirewallPlan {

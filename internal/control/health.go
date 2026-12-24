@@ -104,6 +104,7 @@ func (s *Service) observeLocked(n apiv1.NodeIdentity, hb apiv1.Heartbeat, now ti
 	ns.shareFiles = hb.HasCapability(apiv1.CapabilityShareFiles)
 	ns.shareReads = hb.HasCapability(apiv1.CapabilityShareFileRead)
 	s.observeEdgeLocked(ns, &hb)
+	s.observeNameserverLocked(ns, &hb) // contract v48 (dns.go)
 	if slices.Contains(hb.Roles, apiv1.RoleLookup) {
 		ns.lookup = &apiv1.LookupReport{} // one before v47 has no features
 		if hb.Lookup != nil {

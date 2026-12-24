@@ -444,6 +444,137 @@ func TestMCPEndToEnd(t *testing.T) {
 	rec.step("confirmation", "suspension preview changed nothing and issued a code; forged and argument-changed codes refused (field confirm); "+
 		"the code applied once; reuse refused; resume refused for lack of customer.manage (permission_denied); resumed in the console API")
 
+	// DNS tools (contract v48, card D7) over stdio against the real
+	// controller: a hosted domain, a change set with preview and
+	// confirmation, paging, export then import as a no-op, history and
+	// undo preview, the guide topics, delete after confirmation. No DNS
+	// query leaves the host (the delegation and move checks are covered by
+	// internal/mcpdns with a fake DNS).
+	dnsCred := createCred(owner, "dns agent", 1, "dns.read", "dns.edit")
+	dnsStdio := stdio("claude-desktop-stdio.json", writeCredFile("dns.credential", dnsCred.Token))
+	dnsNames := toolNamesOf(t, dnsStdio)
+	for _, want := range []string{"eridian_dns_domains", "eridian_dns_domain_change", "eridian_dns_records", "eridian_dns_changes",
+		"eridian_dns_history", "eridian_dns_import", "eridian_dns_zonefile", "eridian_dns_delegation", "eridian_dns_delegation_check", "eridian_dns_nameservers"} {
+		if !slices.Contains(dnsNames, want) {
+			t.Fatalf("dns stdio tools lack %s: %v", want, dnsNames)
+		}
+	}
+	if slices.Contains(dnsNames, "eridian_dns_nameserver_change") || slices.Contains(names, "eridian_dns_records") {
+		t.Fatal("DNS tools listed without their grants")
+	}
+	type dnsChange struct {
+		Applied      bool `json:"applied"`
+		Confirmation *struct {
+			Code string `json:"code"`
+		} `json:"confirmation"`
+		Result json.RawMessage `json:"result"`
+		Next   string          `json:"next"`
+	}
+	dnsCall := func(name string, args map[string]any) dnsChange {
+		t.Helper()
+		var c dnsChange // fresh: a decode keeps fields absent from the answer
+		mustTool(t, dnsStdio, name, args, &c)
+		return c
+	}
+	dc := dnsCall("eridian_dns_domain_change", map[string]any{"action": "create", "fields": map[string]any{"name": "dns-e2e.example.test", "backend": "eridian"}})
+	var dom apiv1.DNSDomain
+	if !dc.Applied || json.Unmarshal(dc.Result, &dom) != nil || dom.ID == "" {
+		t.Fatalf("dns domain create: %+v", dc)
+	}
+	var sets []map[string]any
+	for i := range 60 {
+		sets = append(sets, map[string]any{"op": "upsert", "name": fmt.Sprintf("h%02d", i), "type": "A", "values": []string{fmt.Sprintf("192.0.2.%d", i+1)}})
+	}
+	sets = append(sets, map[string]any{"op": "upsert", "name": "@", "type": "TXT", "values": []string{"v=spf1 -all"}})
+	chg := map[string]any{"domain": "dns-e2e.example.test", "changes": sets, "comment": "e2e"}
+	dc = dnsCall("eridian_dns_changes", chg)
+	if dc.Applied || dc.Confirmation == nil {
+		t.Fatalf("dns change preview: %+v", dc)
+	}
+	var recs struct {
+		Items []apiv1.DNSRecordSet `json:"items"`
+		Total int                  `json:"total"`
+	}
+	mustTool(t, dnsStdio, "eridian_dns_records", map[string]any{"domain": dom.ID, "type": "A"}, &recs)
+	if recs.Total != 0 {
+		t.Fatalf("dns preview wrote records: %+v", recs)
+	}
+	dc = dnsCall("eridian_dns_changes", withArg(chg, "confirm", dc.Confirmation.Code))
+	if !dc.Applied || !strings.Contains(dc.Next, "history entry 1") {
+		t.Fatalf("dns change apply: %+v", dc)
+	}
+	var page struct {
+		Items   []apiv1.DNSRecordSet `json:"items"`
+		Total   int                  `json:"total"`
+		HasMore bool                 `json:"has_more"`
+		Notice  string               `json:"notice"`
+	}
+	mustTool(t, dnsStdio, "eridian_dns_records", map[string]any{"domain": dom.ID, "limit": 20}, &page)
+	if len(page.Items) != 20 || !page.HasMore || page.Total < 61 || page.Notice == "" {
+		t.Fatalf("dns records page: %d of %d, more %v", len(page.Items), page.Total, page.HasMore)
+	}
+	var zf struct {
+		Text       string `json:"text"`
+		NextOffset int    `json:"next_offset"`
+	}
+	mustTool(t, dnsStdio, "eridian_dns_zonefile", map[string]any{"domain": dom.ID, "max_bytes": 2097152}, &zf)
+	if zf.NextOffset != 0 || !strings.Contains(zf.Text, "h59") {
+		t.Fatalf("dns export: %d bytes, next %d", len(zf.Text), zf.NextOffset)
+	}
+	dc = dnsCall("eridian_dns_import", map[string]any{"domain": dom.ID, "source": "zonefile", "content": zf.Text})
+	if dc.Applied || dc.Confirmation != nil {
+		t.Fatalf("re-importing the export changed something: applied %v, next %q", dc.Applied, dc.Next)
+	}
+	var hist struct {
+		Items []apiv1.DNSHistoryEntry `json:"items"`
+		Undo  *apiv1.DNSChangePreview `json:"undo"`
+	}
+	mustTool(t, dnsStdio, "eridian_dns_history", map[string]any{"domain": dom.ID}, &hist)
+	if len(hist.Items) != 1 || hist.Items[0].Seq != 1 {
+		t.Fatalf("dns history: %+v", hist.Items)
+	}
+	mustTool(t, dnsStdio, "eridian_dns_history", map[string]any{"domain": dom.ID, "action": "undo_preview", "seq": 1}, &hist)
+	if hist.Undo == nil || hist.Undo.ChangeSet == nil || len(hist.Undo.ChangeSet.Changes) != 61 {
+		t.Fatalf("dns undo preview: %+v", hist.Undo)
+	}
+	var dhelp struct {
+		Found  bool `json:"found"`
+		Search *struct {
+			Hits []struct {
+				ID string `json:"id"`
+			} `json:"hits"`
+		} `json:"search"`
+	}
+	mustTool(t, dnsStdio, "eridian_help", map[string]any{"topic": "dns-hosting"}, &dhelp)
+	if !dhelp.Found {
+		t.Fatal("guide topic dns-hosting not found")
+	}
+	mustTool(t, dnsStdio, "eridian_help", map[string]any{"query": "port 53 address already in use systemd-resolved"}, &dhelp)
+	if dhelp.Search == nil || len(dhelp.Search.Hits) == 0 || !slices.ContainsFunc(dhelp.Search.Hits, func(h struct {
+		ID string `json:"id"`
+	}) bool {
+		return h.ID == "troubleshoot-dns"
+	}) {
+		t.Fatalf("guide search for port 53: %+v", dhelp.Search)
+	}
+	del := map[string]any{"action": "delete", "domain": dom.ID}
+	dc = dnsCall("eridian_dns_domain_change", del)
+	if dc.Applied || dc.Confirmation == nil {
+		t.Fatalf("dns delete preview: %+v", dc)
+	}
+	dc = dnsCall("eridian_dns_domain_change", withArg(del, "confirm", dc.Confirmation.Code))
+	var doms struct {
+		Items []apiv1.DNSDomain `json:"items"`
+	}
+	mustTool(t, dnsStdio, "eridian_dns_domains", map[string]any{}, &doms)
+	if !dc.Applied || len(doms.Items) != 0 {
+		t.Fatalf("dns delete: %+v, left %+v", dc, doms.Items)
+	}
+	rec.step("dns", "credential with dns.read+dns.edit over stdio: %d tools, nameserver switch hidden (no cluster.edit); hosted domain %s created; "+
+		"61-set change previewed (nothing written), confirmed as history entry 1; records paged 20 of %d; export re-imported as a no-op; "+
+		"undo preview reverses 61 sets; guide topic dns-hosting and search -> troubleshoot-dns; delete applied only with its code",
+		len(dnsNames), dom.ID, page.Total)
+
 	// ---- 4. Restricted users and customer isolation over stdio ------------
 	opACred := createCred(opA, "acme agent", 7, "customer.read", "customer.edit", "service.read")
 	viewerCred := createCred(viewerA, "acme viewer", 1)

@@ -2,7 +2,7 @@
 // policy. permissions = internal/cloud/aws RequiredPermissions (checked by
 // guides.test.ts against permissions.json).
 
-import type { ProviderGuide } from "./types";
+import type { OptionalPermission, ProviderGuide } from "./types";
 
 export const AWS_PERMISSIONS = [
   "ec2:DescribeRegions",
@@ -26,13 +26,26 @@ export const AWS_PERMISSIONS = [
   "pricing:GetProducts",
 ];
 
+// Optional (permissions.json "optional" = internal/cloud/aws
+// NameserverPermissions, card D5): attaches the managed group
+// eridian-nodes-dns to a server's network interface while its nameserver
+// switch is on. The access check does not look for it.
+export const AWS_OPTIONAL_PERMISSIONS: OptionalPermission[] = [
+  { permission: "ec2:ModifyNetworkInterfaceAttribute", neededFor: "needed for nameserver servers" },
+];
+
 const POLICY_NAME = "eridian-provisioner";
 
-export const awsPolicy = (actions: string[] = AWS_PERMISSIONS) =>
+export const awsPolicy = (actions: string[] = AWS_PERMISSIONS, optional: OptionalPermission[] = AWS_OPTIONAL_PERMISSIONS) =>
   JSON.stringify(
     {
       Version: "2012-10-17",
-      Statement: [{ Sid: "EridianProvisioning", Effect: "Allow", Action: actions, Resource: "*" }],
+      Statement: [
+        { Sid: "EridianProvisioning", Effect: "Allow", Action: actions, Resource: "*" },
+        ...(optional.length
+          ? [{ Sid: "EridianNameserver", Effect: "Allow", Action: optional.map((o) => o.permission), Resource: "*" }]
+          : []),
+      ],
     },
     null,
     2,
@@ -62,6 +75,7 @@ export const aws: ProviderGuide = {
     "Prefer the command line? Save the policy as eridian-provisioner.json and run the \"AWS CLI script\" below instead of steps 1–4.",
   ],
   permissions: AWS_PERMISSIONS,
+  optionalPermissions: AWS_OPTIONAL_PERMISSIONS,
   copyBlocks: [
     {
       id: "aws-policy",
@@ -79,6 +93,7 @@ export const aws: ProviderGuide = {
     "Subnets are listed as public (internet gateway route: servers get a public IPv4 address, billed by AWS per hour) or private. The controller dials new servers, so a private subnet works only if the controller routes to it (VPN or Direct Connect); the cost review warns about it.",
     "sts:GetCallerIdentity, used to show which AWS account the keys reach, needs no permission and is not in the policy.",
     "Prices come from the AWS Price List API, which runs only in us-east-1 (whatever region you provision in). A service control policy that denies us-east-1 also blocks pricing; exempt pricing:GetProducts there.",
+    "Nameserver servers (optional): while a server's nameserver switch is on, Eridian adds the security group eridian-nodes-dns (UDP and TCP 53 from 0.0.0.0/0 and ::/0) to its network interface and removes it when the switch is turned off; this needs ec2:ModifyNetworkInterfaceAttribute (statement EridianNameserver in the policy). No server will answer DNS? Delete that statement; the access check does not need it.",
     "Official images (Ubuntu, Debian, Amazon Linux, Windows Server) are found through AWS's public SSM parameters (ssm:GetParameters); RHEL, Rocky, AlmaLinux and SUSE through their publishers' AMI owner IDs.",
     "AWS Marketplace AMIs launch only after this AWS account subscribes to the product in AWS Marketplace; without it provisioning stops with a clear error and nothing is billed.",
     "Boot disks are encrypted gp3 volumes. If the account's default EBS encryption uses a customer-managed KMS key, the key policy must let this IAM user use it (kms:CreateGrant, kms:Decrypt, kms:GenerateDataKeyWithoutPlaintext, kms:ReEncrypt*, kms:DescribeKey), or instances fail to start.",

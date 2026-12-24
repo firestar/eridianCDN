@@ -31,14 +31,18 @@ type guidePermissions struct {
 
 type provList struct {
 	Permissions []string `json:"permissions"`
-	Services    []string `json:"services,omitempty"`
+	// Optional are permissions only some features need (D5 gap 2: AWS
+	// nameserver servers); the access check does not look for them and the
+	// guide shows them as optional.
+	Optional []string `json:"optional,omitempty"`
+	Services []string `json:"services,omitempty"`
 }
 
 func TestGuidePermissionsFixture(t *testing.T) {
 	want := guidePermissions{
 		Comment: "Generated from the adapters' RequiredPermissions (go test ./internal/cloud -run TestGuidePermissionsFixture -args -update-guides). Do not edit by hand.",
 		Provider: map[string]provList{
-			"aws":   {Permissions: aws.RequiredPermissions()},
+			"aws":   {Permissions: aws.RequiredPermissions(), Optional: aws.NameserverPermissions()},
 			"azure": {Permissions: azure.RequiredPermissions()},
 			"gcp":   {Permissions: gcp.RequiredPermissions(), Services: gcp.RequiredServices()},
 		},
@@ -64,7 +68,7 @@ func TestGuidePermissionsFixture(t *testing.T) {
 	}
 	for p, l := range want.Provider {
 		seen := map[string]bool{}
-		for _, x := range l.Permissions {
+		for _, x := range append(append([]string(nil), l.Permissions...), l.Optional...) {
 			if seen[x] {
 				t.Errorf("%s lists %s twice", p, x)
 			}

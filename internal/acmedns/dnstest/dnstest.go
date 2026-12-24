@@ -18,13 +18,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -65,21 +63,33 @@ type Server struct {
 
 	googleKey *rsa.PrivateKey
 
-	mu      sync.Mutex
-	recs    map[string][]rec // fqdn (no dot) -> TXT values
-	addrs   map[string][]rec // "<type> <fqdn>" -> A/AAAA values (managed zone DNS, v41)
-	failing bool
-	n       int
-	calls   map[string]int
-	changes map[string]int // route53 change id -> polls left
+	mu         sync.Mutex
+	recs       map[string][]rec // fqdn (no dot) -> TXT values
+	addrs      map[string][]rec // "<type> <fqdn>" -> A/AAAA values (managed zone DNS, v41)
+	other      map[string][]rec // "<type> <fqdn>" -> every other type (CNAME, MX, NS, SRV, CAA, SOA, ...)
+	feat       map[string]Feature
+	failing    bool
+	rateLimit  int
+	denyWrites bool
+	pending    *pendingChange
+	page       int  // SetPageSize
+	refuseAXFR bool // RefuseTransfers
+	axfrSign   TransferSigning
+	n          int
+	calls      map[string]int
+	changes    map[string]int // route53 change id -> polls left
 }
 
 type rec struct {
-	id      string
-	value   string
-	ttl     int
-	at      time.Time
-	comment string
+	id       string
+	value    string
+	ttl      int
+	at       time.Time
+	comment  string
+	tags     []string
+	proxied  bool
+	settings map[string]bool
+	mod      int
 }
 
 // TB is what the mock needs of a test (testing.TB satisfies it; browser
@@ -103,13 +113,17 @@ func NewOn(t TB, dnsAddr, httpAddr string, zones ...string) *Server {
 	}
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	kd, _ := x509.MarshalPKCS8PrivateKey(key)
-	s := &Server{t: t, Zones: zones, recs: map[string][]rec{}, addrs: map[string][]rec{}, calls: map[string]int{}, changes: map[string]int{},
+	s := &Server{t: t, Zones: zones, recs: map[string][]rec{}, addrs: map[string][]rec{}, other: map[string][]rec{}, feat: map[string]Feature{},
+		calls: map[string]int{}, changes: map[string]int{},
 		CloudflareToken: "cf-test-token-0123456789", AWSKeyID: "AKIATESTKEY000000001", AWSSecret: "aws-test-secret/abc+def",
 		AzureTenant: "00000000-0000-0000-0000-0000000000aa", AzureClient: "00000000-0000-0000-0000-0000000000bb", AzureSecret: "azure-secret~1",
 		AzureSub: "00000000-0000-0000-0000-0000000000cc", AzureRG: "dns-rg", GoogleProject: "dns-proj",
 		TSIGName: "acme-update.", TSIGSecret: []byte("0123456789abcdef0123456789abcdef"), googleKey: key}
 	s.GoogleSA, _ = json.Marshal(map[string]string{"type": "service_account", "project_id": s.GoogleProject,
 		"client_email": "acme@dns-proj.iam.gserviceaccount.com", "private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}))})
+	for _, z := range zones {
+		s.seedZone(z)
+	}
 	if httpAddr == "" {
 		s.srv = httptest.NewServer(http.HandlerFunc(s.serveHTTP))
 	} else {
@@ -391,8 +405,10 @@ func (s *Server) serveTCP() {
 			if _, err := io.ReadFull(c, msg); err != nil {
 				return
 			}
-			if out := s.handleDNS(msg); out != nil {
-				c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(out))), out...))
+			for _, out := range s.handleTCP(msg) {
+				if _, err := c.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(out))), out...)); err != nil {
+					return
+				}
 			}
 		}()
 	}
@@ -412,148 +428,15 @@ func reply(h dnsmessage.Header, q []dnsmessage.Question, rc dnsmessage.RCode, an
 	return out
 }
 
-func (s *Server) handleDNS(msg []byte) []byte {
-	var p dnsmessage.Parser
-	h, err := p.Start(msg)
-	if err != nil {
-		return nil
-	}
-	qs, err := p.AllQuestions()
-	if err != nil || len(qs) != 1 {
-		return reply(h, nil, dnsmessage.RCodeFormatError, nil)
-	}
-	s.mu.Lock()
-	failing := s.failing
-	s.mu.Unlock()
-	if failing {
-		return reply(h, qs, dnsmessage.RCodeServerFailure, nil)
-	}
-	if h.OpCode == 5 {
-		return s.handleUpdate(msg, h, qs, &p)
-	}
-	q := qs[0]
-	name := norm(q.Name.String())
-	if !s.inZone(name) {
-		return reply(h, qs, dnsmessage.RCodeRefused, nil)
-	}
-	s.mu.Lock()
-	vals := s.visible(name)
-	v4, v6 := s.addrValues(name, "A", true), s.addrValues(name, "AAAA", true)
-	s.count("dns.query")
-	s.mu.Unlock()
-	return reply(h, qs, dnsmessage.RCodeSuccess, func(b *dnsmessage.Builder) {
-		hdr := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: 60}
-		switch q.Type {
-		case dnsmessage.TypeTXT:
-			for _, v := range vals {
-				_ = b.TXTResource(hdr, dnsmessage.TXTResource{TXT: []string{v}})
-			}
-		case dnsmessage.TypeA:
-			for _, v := range v4 {
-				if ip, err := netip.ParseAddr(v); err == nil && ip.Is4() {
-					_ = b.AResource(hdr, dnsmessage.AResource{A: ip.As4()})
-				}
-			}
-		case dnsmessage.TypeAAAA:
-			for _, v := range v6 {
-				if ip, err := netip.ParseAddr(v); err == nil && ip.Is6() {
-					_ = b.AAAAResource(hdr, dnsmessage.AAAAResource{AAAA: ip.As16()})
-				}
-			}
-		}
-	})
-}
-
-// handleUpdate applies an RFC 2136 update after verifying its TSIG: TXT
-// adds and value deletes (DNS-01), and A/AAAA RRset deletes (class ANY),
-// value deletes (class NONE) and adds (managed zone DNS).
-func (s *Server) handleUpdate(msg []byte, h dnsmessage.Header, qs []dnsmessage.Question, p *dnsmessage.Parser) []byte {
-	if !s.verifyTSIG(msg) {
-		s.mu.Lock()
-		s.count("rfc2136.badsig")
-		s.mu.Unlock()
-		return reply(h, qs, 9, nil) // NOTAUTH
-	}
-	zone := norm(qs[0].Name.String())
-	if !slices.Contains(s.Zones, zone) {
-		return reply(h, qs, 10, nil) // NOTZONE
-	}
-	_ = p.SkipAllAnswers()
-	type op struct {
-		del, delSet bool
-		typ         string // "" TXT, else A/AAAA
-		name, value string
-		ttl         int
-	}
-	var ops []op
-	for {
-		ah, err := p.AuthorityHeader()
-		if err != nil {
-			break
-		}
-		n := norm(ah.Name.String())
-		if n != zone && !strings.HasSuffix(n, "."+zone) {
-			return reply(h, qs, 10, nil)
-		}
-		switch {
-		case ah.Type == dnsmessage.TypeTXT:
-			r, err := p.TXTResource()
-			if err != nil {
-				return reply(h, qs, dnsmessage.RCodeFormatError, nil)
-			}
-			ops = append(ops, op{del: ah.Class == 254, name: n, value: strings.Join(r.TXT, ""), ttl: int(ah.TTL)})
-		case ah.Type == dnsmessage.TypeA || ah.Type == dnsmessage.TypeAAAA:
-			typ := "A"
-			if ah.Type == dnsmessage.TypeAAAA {
-				typ = "AAAA"
-			}
-			if ah.Class == 255 { // delete the RRset (no RDATA)
-				_ = p.SkipAuthority()
-				ops = append(ops, op{delSet: true, typ: typ, name: n})
-				continue
-			}
-			var v string
-			if typ == "A" {
-				r, err := p.AResource()
-				if err != nil {
-					return reply(h, qs, dnsmessage.RCodeFormatError, nil)
-				}
-				v = netip.AddrFrom4(r.A).String()
-			} else {
-				r, err := p.AAAAResource()
-				if err != nil {
-					return reply(h, qs, dnsmessage.RCodeFormatError, nil)
-				}
-				v = netip.AddrFrom16(r.AAAA).String()
-			}
-			ops = append(ops, op{del: ah.Class == 254, typ: typ, name: n, value: v, ttl: int(ah.TTL)})
-		default:
-			_ = p.SkipAuthority()
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.count("rfc2136.update")
-	for _, o := range ops {
-		switch {
-		case o.typ == "" && o.del:
-			s.remove(o.name, o.value)
-		case o.typ == "":
-			s.add(o.name, o.value, o.ttl)
-		case o.delSet:
-			delete(s.addrs, akey(o.name, o.typ))
-		case o.del:
-			k := akey(o.name, o.typ)
-			s.addrs[k] = slices.DeleteFunc(s.addrs[k], func(r rec) bool { return r.value == o.value })
-		default:
-			s.addrAdd(o.name, o.typ, o.value, o.ttl, "")
-		}
-	}
-	return reply(h, qs, dnsmessage.RCodeSuccess, nil)
-}
-
 // verifyTSIG finds the trailing TSIG record and checks its MAC.
 func (s *Server) verifyTSIG(msg []byte) bool {
+	_, _, ok := s.requestTSIG(msg)
+	return ok
+}
+
+// requestTSIG verifies msg's trailing TSIG and returns its MAC and
+// algorithm (the reply is signed over the MAC, RFC 8945 5.3).
+func (s *Server) requestTSIG(msg []byte) ([]byte, string, bool) {
 	kn := acmedns.NameWire(s.TSIGName)
 	for start := 12; start+len(kn)+10 <= len(msg); start++ {
 		if string(msg[start:start+len(kn)]) != string(kn) {
@@ -582,15 +465,15 @@ func (s *Server) verifyTSIG(msg []byte) bool {
 		macLen := int(binary.BigEndian.Uint16(rd[i+8:]))
 		mac := rd[i+10 : i+10+macLen]
 		if d := time.Since(time.Unix(int64(ts), 0)); d > time.Duration(fudge)*time.Second || d < -time.Duration(fudge)*time.Second {
-			return false
+			return nil, "", false
 		}
 		orig := append([]byte(nil), msg[:start]...)
 		binary.BigEndian.PutUint16(orig[10:12], binary.BigEndian.Uint16(orig[10:12])-1)
 		want, err := acmedns.TSIGMAC(s.TSIGSecret, orig, acmedns.TSIGVariables{KeyName: s.TSIGName, Algorithm: strings.Join(alg, ".") + ".",
 			TimeSigned: ts, Fudge: fudge})
-		return err == nil && string(want) == string(mac)
+		return mac, strings.Join(alg, ".") + ".", err == nil && string(want) == string(mac)
 	}
-	return false
+	return nil, "", false
 }
 
 // ---- HTTP APIs ----
@@ -606,6 +489,9 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Path
+	if s.rateLimited(w, p) {
+		return
+	}
 	switch {
 	case strings.HasPrefix(p, "/cf/"):
 		s.cloudflare(w, r, strings.TrimPrefix(p, "/cf"), body)
@@ -630,255 +516,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// -- Cloudflare --
-
-func (s *Server) cloudflare(w http.ResponseWriter, r *http.Request, p string, body []byte) {
-	cfErr := func(status, code int, msg string) {
-		writeJSON(w, status, map[string]any{"success": false, "errors": []any{map[string]any{"code": code, "message": msg}}, "result": nil})
-	}
-	ok := func(v any) { writeJSON(w, 200, map[string]any{"success": true, "errors": []any{}, "result": v}) }
-	if r.Header.Get("Authorization") != "Bearer "+s.CloudflareToken {
-		cfErr(403, 10000, "Authentication error")
-		return
-	}
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	switch {
-	case p == "/user/tokens/verify":
-		if s.CloudflareAccountToken {
-			// Like Cloudflare for account-owned tokens (cfat_...).
-			cfErr(401, 1000, "Invalid API Token")
-			return
-		}
-		ok(map[string]any{"id": "tok1", "status": "active"})
-	case p == "/zones":
-		var out []any
-		for _, z := range s.Zones {
-			if z == r.URL.Query().Get("name") {
-				out = append(out, map[string]any{"id": "cfzone-" + z, "name": z})
-			}
-		}
-		ok(out)
-	case len(parts) >= 3 && parts[0] == "zones" && parts[2] == "dns_records":
-		zone := strings.TrimPrefix(parts[1], "cfzone-")
-		if !slices.Contains(s.Zones, zone) {
-			cfErr(404, 7003, "Could not route to /zones/"+parts[1])
-			return
-		}
-		switch {
-		case r.Method == http.MethodGet:
-			name := norm(r.URL.Query().Get("name"))
-			var out []any
-			if typ := r.URL.Query().Get("type"); isAddr(typ) {
-				for _, x := range s.addrs[akey(name, typ)] {
-					out = append(out, map[string]any{"id": x.id, "type": typ, "name": name, "content": x.value, "ttl": x.ttl,
-						"proxied": false, "comment": x.comment})
-				}
-				ok(out)
-				return
-			}
-			for _, x := range s.recs[name] {
-				out = append(out, map[string]any{"id": x.id, "type": "TXT", "name": name, "content": `"` + x.value + `"`, "ttl": x.ttl})
-			}
-			ok(out)
-		case r.Method == http.MethodPost:
-			var in struct {
-				Type, Name, Content, Comment string
-				TTL                          int
-				Proxied                      *bool
-			}
-			_ = json.Unmarshal(body, &in)
-			n := norm(in.Name)
-			if (in.Type != "TXT" && !isAddr(in.Type)) || (n != zone && !strings.HasSuffix(n, "."+zone)) {
-				cfErr(400, 9000, "DNS name is invalid")
-				return
-			}
-			s.count("cf.create")
-			if isAddr(in.Type) {
-				if in.Proxied != nil && *in.Proxied {
-					cfErr(400, 9004, "managed records must not be proxied")
-					return
-				}
-				ok(map[string]any{"id": s.addrAdd(n, in.Type, in.Content, in.TTL, in.Comment)})
-				return
-			}
-			ok(map[string]any{"id": s.add(n, in.Content, in.TTL)})
-		case r.Method == http.MethodDelete && len(parts) == 4:
-			if s.addrRemoveID(parts[3]) {
-				s.count("cf.delete")
-				ok(map[string]any{"id": parts[3]})
-				return
-			}
-			for n, rs := range s.recs {
-				for _, x := range rs {
-					if x.id == parts[3] {
-						s.remove(n, x.value)
-						s.count("cf.delete")
-						ok(map[string]any{"id": x.id})
-						return
-					}
-				}
-			}
-			cfErr(404, 81044, "Record does not exist.")
-		}
-	default:
-		cfErr(404, 7000, "No route for that URI")
-	}
-}
-
-// -- Route 53 --
-
-type r53Set struct {
-	XMLName xml.Name `xml:"ResourceRecordSet"`
-	Name    string   `xml:"Name"`
-	Type    string   `xml:"Type"`
-	TTL     int      `xml:"TTL"`
-	Values  []string `xml:"ResourceRecords>ResourceRecord>Value"`
-}
-
-func (s *Server) route53(w http.ResponseWriter, r *http.Request, p string, body []byte) {
-	xmlErr := func(status int, code, msg string) {
-		w.WriteHeader(status)
-		fmt.Fprintf(w, `<ErrorResponse><Error><Code>%s</Code><Message>%s</Message></Error></ErrorResponse>`, code, msg)
-	}
-	// Verify SigV4 by recomputing it over the request as received.
-	chk, _ := http.NewRequest(r.Method, "http://"+r.Host+r.URL.RequestURI(), nil)
-	for k, vs := range r.Header {
-		if strings.EqualFold(k, "content-type") || strings.HasPrefix(strings.ToLower(k), "x-amz-") {
-			chk.Header[k] = vs
-		}
-	}
-	if !strings.Contains(r.Header.Get("Authorization"), "Credential="+s.AWSKeyID+"/") ||
-		r.Header.Get("Authorization") != acmedns.SigV4(chk, body, s.AWSKeyID, s.AWSSecret, "us-east-1", "route53") {
-		xmlErr(403, "SignatureDoesNotMatch", "The request signature we calculated does not match the signature you provided.")
-		return
-	}
-	zoneID := func(z string) string { return "Z" + strings.ToUpper(strings.ReplaceAll(z, ".", "")) }
-	byID := func(id string) string {
-		for _, z := range s.Zones {
-			if zoneID(z) == id {
-				return z
-			}
-		}
-		return ""
-	}
-	parts := strings.Split(strings.Trim(p, "/"), "/")
-	switch {
-	case p == "/hostedzone" && r.Method == http.MethodGet:
-		fmt.Fprint(w, `<ListHostedZonesResponse><HostedZones></HostedZones><IsTruncated>false</IsTruncated><MaxItems>1</MaxItems></ListHostedZonesResponse>`)
-	case p == "/hostedzonesbyname":
-		var b strings.Builder
-		for _, z := range s.Zones {
-			if z >= norm(r.URL.Query().Get("dnsname")) {
-				fmt.Fprintf(&b, `<HostedZone><Id>/hostedzone/%s</Id><Name>%s.</Name><Config><PrivateZone>false</PrivateZone></Config></HostedZone>`, zoneID(z), z)
-			}
-		}
-		fmt.Fprintf(w, `<ListHostedZonesByNameResponse><HostedZones>%s</HostedZones></ListHostedZonesByNameResponse>`, b.String())
-	case len(parts) == 2 && parts[0] == "hostedzone":
-		z := byID(parts[1])
-		if z == "" {
-			xmlErr(404, "NoSuchHostedZone", "No hosted zone found with ID: "+parts[1])
-			return
-		}
-		fmt.Fprintf(w, `<GetHostedZoneResponse><HostedZone><Id>/hostedzone/%s</Id><Name>%s.</Name></HostedZone></GetHostedZoneResponse>`, parts[1], z)
-	case len(parts) == 3 && parts[0] == "hostedzone" && parts[2] == "rrset" && r.Method == http.MethodGet:
-		name := norm(r.URL.Query().Get("name"))
-		if typ := r.URL.Query().Get("type"); isAddr(typ) {
-			out := `<ListResourceRecordSetsResponse><ResourceRecordSets>`
-			if vs := s.addrValues(name, typ, false); len(vs) > 0 {
-				b, _ := xml.Marshal(r53Set{Name: name + ".", Type: typ, TTL: s.addrTTL(name, typ), Values: vs})
-				out += string(b)
-			}
-			fmt.Fprint(w, out+`</ResourceRecordSets><IsTruncated>false</IsTruncated></ListResourceRecordSetsResponse>`)
-			return
-		}
-		out := `<ListResourceRecordSetsResponse><ResourceRecordSets>`
-		if rs := s.recs[name]; len(rs) > 0 {
-			set := r53Set{Name: name + ".", Type: "TXT", TTL: rs[0].ttl}
-			for _, x := range rs {
-				set.Values = append(set.Values, `"`+x.value+`"`)
-			}
-			b, _ := xml.Marshal(set)
-			out += string(b)
-		}
-		fmt.Fprint(w, out+`</ResourceRecordSets><IsTruncated>false</IsTruncated></ListResourceRecordSetsResponse>`)
-	case len(parts) == 3 && parts[0] == "hostedzone" && parts[2] == "rrset" && r.Method == http.MethodPost:
-		z := byID(parts[1])
-		var req struct {
-			Changes []struct {
-				Action string `xml:"Action"`
-				Set    r53Set `xml:"ResourceRecordSet"`
-			} `xml:"ChangeBatch>Changes>Change"`
-		}
-		if z == "" || xml.Unmarshal(body, &req) != nil || len(req.Changes) == 0 {
-			xmlErr(400, "InvalidInput", "bad change batch")
-			return
-		}
-		for _, c := range req.Changes {
-			n := norm(c.Set.Name)
-			if n != z && !strings.HasSuffix(n, "."+z) {
-				xmlErr(400, "InvalidChangeBatch", "name outside zone")
-				return
-			}
-			if isAddr(c.Set.Type) {
-				switch c.Action {
-				case "UPSERT":
-					s.addrReplace(n, c.Set.Type, c.Set.Values, c.Set.TTL, "")
-				case "DELETE":
-					if !slices.Equal(s.addrValues(n, c.Set.Type, true), slices.Sorted(slices.Values(c.Set.Values))) {
-						xmlErr(400, "InvalidChangeBatch", "Tried to delete resource record set but the values provided do not match the current values")
-						return
-					}
-					delete(s.addrs, akey(n, c.Set.Type))
-				}
-				continue
-			}
-			var vals []string
-			for _, v := range c.Set.Values {
-				vals = append(vals, strings.Trim(v, `"`))
-			}
-			switch c.Action {
-			case "UPSERT":
-				keep := s.recs[n]
-				s.recs[n] = nil
-				for _, v := range vals {
-					s.add(n, v, c.Set.TTL)
-				}
-				for i := range s.recs[n] { // unchanged values keep their time
-					for _, k := range keep {
-						if k.value == s.recs[n][i].value {
-							s.recs[n][i].at = k.at
-						}
-					}
-				}
-			case "DELETE":
-				var have []string
-				for _, x := range s.recs[n] {
-					have = append(have, x.value)
-				}
-				if !slices.Equal(have, vals) {
-					xmlErr(400, "InvalidChangeBatch", "Tried to delete resource record set but the values provided do not match the current values")
-					return
-				}
-				delete(s.recs, n)
-			}
-		}
-		s.count("r53.change")
-		s.n++
-		id := fmt.Sprintf("C%04d", s.n)
-		s.changes[id] = 1
-		fmt.Fprintf(w, `<ChangeResourceRecordSetsResponse><ChangeInfo><Id>/change/%s</Id><Status>PENDING</Status></ChangeInfo></ChangeResourceRecordSetsResponse>`, id)
-	case len(parts) == 2 && parts[0] == "change":
-		st := "INSYNC"
-		if s.changes[parts[1]] > 0 {
-			s.changes[parts[1]]--
-			st = "PENDING"
-		}
-		fmt.Fprintf(w, `<GetChangeResponse><ChangeInfo><Id>/change/%s</Id><Status>%s</Status></ChangeInfo></GetChangeResponse>`, parts[1], st)
-	default:
-		xmlErr(404, "NotFound", p)
-	}
-}
-
 // -- Azure --
 
 func (s *Server) azureToken(w http.ResponseWriter, r *http.Request, body []byte) {
@@ -888,135 +525,6 @@ func (s *Server) azureToken(w http.ResponseWriter, r *http.Request, body []byte)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"access_token": "az-access-" + s.AzureClient, "expires_in": 3600, "token_type": "Bearer"})
-}
-
-func (s *Server) azure(w http.ResponseWriter, r *http.Request, p string, body []byte) {
-	if r.Header.Get("Authorization") != "Bearer az-access-"+s.AzureClient {
-		writeJSON(w, 401, map[string]any{"error": map[string]string{"code": "InvalidAuthenticationToken", "message": "The access token is invalid."}})
-		return
-	}
-	if r.URL.Query().Get("api-version") == "" {
-		writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "MissingApiVersionParameter", "message": "api-version required"}})
-		return
-	}
-	prefix := "/subscriptions/" + s.AzureSub + "/resourceGroups/" + s.AzureRG + "/providers/Microsoft.Network/dnsZones/"
-	rest, ok := strings.CutPrefix(p, prefix)
-	notFound := func() {
-		writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "ResourceNotFound", "message": "not found: " + p}})
-	}
-	if !ok {
-		notFound()
-		return
-	}
-	parts := strings.Split(rest, "/")
-	zone := parts[0]
-	if !slices.Contains(s.Zones, zone) {
-		notFound()
-		return
-	}
-	if len(parts) == 1 {
-		writeJSON(w, 200, map[string]any{"id": prefix + zone, "name": zone})
-		return
-	}
-	if len(parts) != 3 || (parts[1] != "TXT" && !isAddr(parts[1])) {
-		notFound()
-		return
-	}
-	name := zone
-	if parts[2] != "@" {
-		name = parts[2] + "." + zone
-	}
-	if isAddr(parts[1]) {
-		s.azureAddr(w, r, parts[1], name, body, notFound)
-		return
-	}
-	switch r.Method {
-	case http.MethodGet:
-		rs := s.recs[name]
-		if len(rs) == 0 {
-			notFound()
-			return
-		}
-		var txt []any
-		for _, x := range rs {
-			txt = append(txt, map[string]any{"value": []string{x.value}})
-		}
-		writeJSON(w, 200, map[string]any{"properties": map[string]any{"TTL": rs[0].ttl, "TXTRecords": txt}})
-	case http.MethodPut:
-		var in struct {
-			Properties struct {
-				TTL        int `json:"TTL"`
-				TXTRecords []struct {
-					Value []string `json:"value"`
-				} `json:"TXTRecords"`
-			} `json:"properties"`
-		}
-		if json.Unmarshal(body, &in) != nil {
-			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "BadRequest", "message": "bad body"}})
-			return
-		}
-		keep := s.recs[name]
-		s.recs[name] = nil
-		for _, t := range in.Properties.TXTRecords {
-			s.add(name, strings.Join(t.Value, ""), in.Properties.TTL)
-		}
-		for i := range s.recs[name] {
-			for _, k := range keep {
-				if k.value == s.recs[name][i].value {
-					s.recs[name][i].at = k.at
-				}
-			}
-		}
-		s.count("azure.put")
-		writeJSON(w, 200, map[string]any{"name": parts[2]})
-	case http.MethodDelete:
-		delete(s.recs, name)
-		s.count("azure.delete")
-		w.WriteHeader(200)
-	}
-}
-
-// azureAddr serves an A or AAAA record set.
-func (s *Server) azureAddr(w http.ResponseWriter, r *http.Request, typ, name string, body []byte, notFound func()) {
-	field, key := "ARecords", "ipv4Address"
-	if typ == "AAAA" {
-		field, key = "AAAARecords", "ipv6Address"
-	}
-	switch r.Method {
-	case http.MethodGet:
-		vs := s.addrValues(name, typ, false)
-		if len(vs) == 0 {
-			notFound()
-			return
-		}
-		var recs []any
-		for _, v := range vs {
-			recs = append(recs, map[string]string{key: v})
-		}
-		writeJSON(w, 200, map[string]any{"properties": map[string]any{"TTL": s.addrTTL(name, typ), field: recs}})
-	case http.MethodPut:
-		var in struct {
-			Properties map[string]json.RawMessage `json:"properties"`
-		}
-		var ttl int
-		var recs []map[string]string
-		if json.Unmarshal(body, &in) != nil || json.Unmarshal(in.Properties["TTL"], &ttl) != nil ||
-			json.Unmarshal(in.Properties[field], &recs) != nil || len(recs) == 0 {
-			writeJSON(w, 400, map[string]any{"error": map[string]string{"code": "BadRequest", "message": "bad body"}})
-			return
-		}
-		var vs []string
-		for _, rc := range recs {
-			vs = append(vs, rc[key])
-		}
-		s.addrReplace(name, typ, vs, ttl, "")
-		s.count("azure.put")
-		writeJSON(w, 200, map[string]any{"name": name})
-	case http.MethodDelete:
-		delete(s.addrs, akey(name, typ))
-		s.count("azure.delete")
-		w.WriteHeader(200)
-	}
 }
 
 // -- Google --
@@ -1047,132 +555,4 @@ func (s *Server) googleToken(w http.ResponseWriter, r *http.Request, body []byte
 		return
 	}
 	writeJSON(w, 200, map[string]any{"access_token": "g-access-1", "expires_in": 3600, "token_type": "Bearer"})
-}
-
-// gChange is one record set in a Cloud DNS change.
-type gChange struct {
-	Name    string   `json:"name"`
-	Type    string   `json:"type"`
-	TTL     int      `json:"ttl"`
-	RRDatas []string `json:"rrdatas"`
-}
-
-func (s *Server) google(w http.ResponseWriter, r *http.Request, p string, body []byte) {
-	gErr := func(status int, msg string) {
-		writeJSON(w, status, map[string]any{"error": map[string]any{"code": status, "message": msg, "status": http.StatusText(status)}})
-	}
-	if r.Header.Get("Authorization") != "Bearer g-access-1" {
-		gErr(401, "Request had invalid authentication credentials.")
-		return
-	}
-	prefix := "/projects/" + s.GoogleProject + "/managedZones"
-	rest, ok := strings.CutPrefix(p, prefix)
-	if !ok {
-		gErr(403, "The caller does not have permission")
-		return
-	}
-	mz := func(z string) string { return "mz-" + strings.ReplaceAll(z, ".", "-") }
-	zoneOf := func(id string) string {
-		for _, z := range s.Zones {
-			if mz(z) == id {
-				return z
-			}
-		}
-		return ""
-	}
-	parts := strings.Split(strings.Trim(rest, "/"), "/")
-	switch {
-	case rest == "" && r.Method == http.MethodGet:
-		var out []any
-		for _, z := range s.Zones {
-			if z+"." == r.URL.Query().Get("dnsName") {
-				out = append(out, map[string]any{"name": mz(z), "dnsName": z + ".", "visibility": "public"})
-			}
-		}
-		writeJSON(w, 200, map[string]any{"managedZones": out})
-	case len(parts) == 2 && parts[1] == "rrsets":
-		name := norm(r.URL.Query().Get("name"))
-		var out []any
-		if typ := r.URL.Query().Get("type"); isAddr(typ) {
-			if vs := s.addrValues(name, typ, false); len(vs) > 0 {
-				out = append(out, map[string]any{"name": name + ".", "type": typ, "ttl": s.addrTTL(name, typ), "rrdatas": vs})
-			}
-			writeJSON(w, 200, map[string]any{"rrsets": out})
-			return
-		}
-		if rs := s.recs[name]; len(rs) > 0 {
-			var d []string
-			for _, x := range rs {
-				d = append(d, `"`+x.value+`"`)
-			}
-			out = append(out, map[string]any{"name": name + ".", "type": "TXT", "ttl": rs[0].ttl, "rrdatas": d})
-		}
-		writeJSON(w, 200, map[string]any{"rrsets": out})
-	case len(parts) == 2 && parts[1] == "changes" && r.Method == http.MethodPost:
-		z := zoneOf(parts[0])
-		var in struct {
-			Additions, Deletions []gChange
-		}
-		if z == "" || json.Unmarshal(body, &in) != nil {
-			gErr(400, "bad change")
-			return
-		}
-		for _, d := range in.Deletions {
-			n := norm(d.Name)
-			var have []string
-			if isAddr(d.Type) {
-				have = s.addrValues(n, d.Type, false)
-			} else {
-				for _, x := range s.recs[n] {
-					have = append(have, `"`+x.value+`"`)
-				}
-			}
-			if !slices.Equal(have, d.RRDatas) {
-				gErr(412, "The resource record set to delete does not match the existing one")
-				return
-			}
-		}
-		for _, a := range in.Additions {
-			if !isAddr(a.Type) {
-				continue
-			}
-			deleted := slices.ContainsFunc(in.Deletions, func(d gChange) bool {
-				return norm(d.Name) == norm(a.Name) && d.Type == a.Type
-			})
-			if !deleted && len(s.addrValues(a.Name, a.Type, false)) > 0 {
-				gErr(409, "The resource record set already exists")
-				return
-			}
-		}
-		keep := map[string][]rec{}
-		for _, d := range in.Deletions {
-			if isAddr(d.Type) {
-				delete(s.addrs, akey(d.Name, d.Type))
-				continue
-			}
-			keep[norm(d.Name)] = s.recs[norm(d.Name)]
-			delete(s.recs, norm(d.Name))
-		}
-		for _, a := range in.Additions {
-			n := norm(a.Name)
-			if isAddr(a.Type) {
-				s.addrReplace(n, a.Type, a.RRDatas, a.TTL, "")
-				continue
-			}
-			for _, v := range a.RRDatas {
-				s.add(n, strings.Trim(v, `"`), a.TTL)
-			}
-			for i := range s.recs[n] {
-				for _, k := range keep[n] {
-					if k.value == s.recs[n][i].value {
-						s.recs[n][i].at = k.at
-					}
-				}
-			}
-		}
-		s.count("google.change")
-		writeJSON(w, 200, map[string]any{"id": "1", "status": "pending"})
-	default:
-		gErr(404, "not found")
-	}
 }

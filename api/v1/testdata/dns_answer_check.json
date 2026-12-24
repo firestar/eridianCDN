@@ -1,0 +1,42 @@
+{
+  "schema": "eridian.dns_answer_check/v1",
+  "domain_id": "dnsd_54000000000000000000000054",
+  "domain": "example.com",
+  "name": "www",
+  "type": "A",
+  "checked_at": "2026-12-18T10:30:00Z",
+  "expected": [
+    "192.0.2.1"
+  ],
+  "servers": [
+    {
+      "name": "ns1.example.com",
+      "node_id": "node_04000000000000000000000004",
+      "node_name": "eu-01",
+      "address": "192.0.2.53",
+      "state": "match",
+      "values": [
+        "192.0.2.1"
+      ],
+      "millis": 12
+    },
+    {
+      "name": "ns2.example.com",
+      "node_id": "node_08000000000000000000000008",
+      "node_name": "us-01",
+      "address": "198.51.100.53",
+      "state": "different",
+      "values": [
+        "192.0.2.9"
+      ],
+      "millis": 80
+    },
+    {
+      "name": "ns3.example.com",
+      "node_id": "node_0c00000000000000000000000c",
+      "node_name": "office",
+      "state": "unreachable",
+      "error": "no public address"
+    }
+  ]
+}

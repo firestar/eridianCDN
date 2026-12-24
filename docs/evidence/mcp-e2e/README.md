@@ -28,6 +28,7 @@ in the browser: set `ERIDIAN_E2E_API_URL`, `ERIDIAN_E2E_CREDENTIAL_FILE`
 | Guide | search "connect claude with an api credential" → `mcp-stdio-setup`, `mcp-remote-setup`; tool pages report availability/missing permission; key `controller.mcp.enabled`; setup resources readable |
 | Config accuracy | `eridian_config_check` of the running controller's file: valid, `controller.mcp.enabled` = file/true, `access_token_ttl` default 1h; `docs/examples/mcp/controller.json` valid; MCP without `public_url` invalid with the same key `config validate` reports |
 | Confirmation | Preview changes nothing; forged and argument-changed codes refused (`field=confirm`); code applies once; reuse refused; another credential's code refused; stdio code refused on the remote endpoint |
+| DNS (1.3.0, card D7) | Credential with `dns.read` + `dns.edit` over stdio: DNS tools listed, nameserver switch hidden (no `cluster.edit`); hosted domain created; a 61-set change set previewed (nothing written) and applied with its code as history entry 1; records paged 20 at a time; zone file export re-imported as a no-op; undo preview reverses 61 sets; guide topic `dns-hosting` and search for port 53 → `troubleshoot-dns`; delete applied only with its code. No DNS query leaves the host |
 | Restricted users | Acme-scoped operator/viewer see only Acme; reading or suspending Bravo refused; infrastructure tools hidden (calling one: unknown tool); viewer has no write tools |
 | Demotion | Operator demoted to viewer: a code issued before the demotion is refused by the controller (`permission_denied`); identity drops `customer.edit` and warns; tool list follows |
 | Revocation | Credential revoked in the console API: the running stdio server's next call is `unauthenticated`; `eridian_status` explains |
@@ -37,7 +38,7 @@ in the browser: set `ERIDIAN_E2E_API_URL`, `ERIDIAN_E2E_CREDENTIAL_FILE`
 | Audit/redaction | `api_credential.created/revoked`, `mcp.client_registered`, `mcp.grant_created/revoked` events present; 16 secrets (password, invitation tokens, credentials, access/refresh tokens, confirmation codes) absent from event log, controller log and every stdio stderr |
 | Shutdown | SIGTERM with an open remote MCP session: exit 0 in 9 ms |
 
-Run time about 2.3 s.
+Run time about 3.6 s (2.3 s before the DNS step).
 
 ## Browser (packaged console, `go run ./tools/mcpfixture`, desktop 1280×720 and mobile 375×812)
 

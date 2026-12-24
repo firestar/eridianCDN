@@ -285,3 +285,49 @@ out of scope of this change.
 - Attribution (required by the database's CC BY 4.0 licence; show it
   wherever client locations or the database status appear, as returned in
   `attribution`): **IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0**.
+
+## DNS domains and nameservers (contract v48, release 1.3.0)
+
+Binding contract: `docs/dns-contract.md` (sections 3-8 and 13). What the
+console reads and writes:
+
+- Domains: `GET /api/v1/dns/domains` → `Page[eridian.dns_domain/v1]`
+  (`backend`, `q`, `limit`, `cursor`); `name` is ASCII (punycode), show
+  `display_name` when present; `backend` `eridian` | `provider` (a select);
+  `delegation` (`unchecked`, `ok`, `not_delegated`, `mismatch`, `lame`,
+  `stale_serial`, `error`); `serial`, `record_sets`, `revision` (ETag).
+  `POST` / `PUT` (If-Match) `eridian.dns_domain_request/v1`; name and
+  backend never change. `DELETE` (If-Match) after a confirmation dialog.
+- Records: `GET .../records` → `eridian.dns_record_list/v1` (`items` sorted
+  by name then type; `owner` `user` | `zone` | `acme` | `system`,
+  `owner_ref`, `read_only`, `read_only_reason`, `proxied`, `version`;
+  `read_at` and `warnings` for provider domains). Record values, TXT above
+  all, are untrusted text: render as text, never as markup.
+- Changes: `POST .../changes/preview` then `POST .../changes` with the same
+  `eridian.dns_change_set/v1` and `expected_revision` = the previewed
+  `revision`; problems block Apply; `revision_mismatch` (412) means preview
+  again. Result `history_seq` (hosted).
+- History: `GET .../history` (newest first, cursor); Undo = `POST
+  .../history/{seq}/undo` (a preview with `change_set` and `undo_of`), then
+  apply that change set.
+- Import: `POST .../import` (`eridian.dns_import_request/v1`: `source`
+  zonefile | provider, `content` up to 4 MiB or `provider_id`, `mode`
+  merge | replace) → preview with `change_set` and `skipped`; apply as
+  above. Export: `GET .../zonefile` (`text/dns`, download).
+- Registrar: `GET .../delegation` (`nameservers[]` with `addresses`, `glue`,
+  `problems`; ordered `instructions`; last `check`), `POST
+  .../delegation/check` (`dns.edit`), `POST .../move-check?name=` (move
+  check, `eridian.dns_move_check/v1`).
+- Status: `GET .../status` per assigned server (`serving`, `loading`,
+  `stale`, `expired`, `error`, `not_serving`, `offline`, `unsupported`).
+- Nameservers: `GET /api/v1/dns/nameservers` (`supported`, `enabled`,
+  `public_name`, `listen`, `addresses`, `domain_ids`, `problems`, `report`).
+  Writes go to the server's node settings
+  (`PUT /api/v1/nodes/{id}/agent-settings`, keys `nameserver.enabled`,
+  `nameserver.public_name`, `nameserver.listen`). Turning off (or
+  decommissioning, revoking, draining) a server assigned to a hosted domain
+  is refused with `failed_precondition`, details `reason`
+  `nameserver_assigned` and `domains`, until the console repeats the request
+  with `?confirm_nameserver=true` after the user confirmed.
+- Permissions: `dns.read` (viewers and up), `dns.edit` (operators and
+  owners); nameserver settings need `cluster.edit`.

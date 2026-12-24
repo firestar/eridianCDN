@@ -28,6 +28,7 @@ import { ago, canEdit, deliveryActionText, drainNote, inventoryLink, NodeStatusB
 import { osName } from "./Inventory";
 import { Pairs, usageTone } from "./parts";
 import { NodeReachPanel } from "./Reach";
+import { ServerNameserverCard } from "../dns/Nameservers";
 
 const targetText: Record<TargetState, string> = {
   serving: "Serving",
@@ -234,6 +235,7 @@ export function NodeDetail({
             edit={edit && live}
             version={`${n.revision}:${d.health.desired_revision}:${d.health.applied_revision}:${d.health.connectivity}`}
           />
+          {n.membership === "approved" && can(session, "dns.read") ? <ServerNameserverCard nodeId={n.id} canEdit={can(session, "dns.edit")} /> : null}
           <Shares d={d} labels={labels} />
           {d.shares.length ? <NodeCatchup nodeId={n.id} /> : null}
           <NodeActionsPanel nodeId={n.id} />

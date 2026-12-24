@@ -61,6 +61,12 @@ const (
 	// default grant of a credential. Customer-scopable: a customer's
 	// operator reads the logs of its own services only.
 	PermServiceLogRead Permission = "service_log.read"
+	// PermDNSRead / PermDNSEdit read and change DNS domains, their record
+	// sets and nameservers (contract v48). Owners and operators hold both,
+	// viewers dns.read. Not customer-scopable; API credentials and MCP
+	// grants treat them like cluster.read / cluster.edit.
+	PermDNSRead Permission = "dns.read"
+	PermDNSEdit Permission = "dns.edit"
 )
 
 // AllPermissions lists every permission, for effective-permission reports.
@@ -68,6 +74,7 @@ var AllPermissions = []Permission{
 	PermAuditRead, PermTeamRead, PermTeamManage, PermClusterRead, PermClusterEdit,
 	PermCustomerRead, PermCustomerEdit, PermCustomerManage, PermServiceRead, PermServiceEdit,
 	PermSetupManage, PermCredentialSecretWrite, PermShareContentRead, PermServiceLogRead,
+	PermDNSRead, PermDNSEdit,
 }
 
 // rolePermissions grants permissions to non-owner roles. Owners hold every
@@ -77,11 +84,11 @@ var rolePermissions = map[apiv1.UserRole]map[Permission]bool{
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
 		PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
 		PermServiceRead: true, PermServiceEdit: true, PermCredentialSecretWrite: true,
-		PermShareContentRead: true, PermServiceLogRead: true,
+		PermShareContentRead: true, PermServiceLogRead: true, PermDNSRead: true, PermDNSEdit: true,
 	},
 	apiv1.UserViewer: {
 		PermAuditRead: true, PermTeamRead: true, PermClusterRead: true,
-		PermCustomerRead: true, PermServiceRead: true,
+		PermCustomerRead: true, PermServiceRead: true, PermDNSRead: true,
 	},
 }
 

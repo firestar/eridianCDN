@@ -20,8 +20,12 @@ import {
   FAMILIES,
   familiesOf,
   foundParts,
+  keptAtPrevious,
   previewChange,
   previewRecords,
+  notInSyncRecords,
+  previousProviderName,
+  previousRecords,
   providerChoices,
   providerLabel,
   recordWhy,
@@ -126,7 +130,14 @@ export function ZoneDnsCell({ zone, status, error }: { zone: ZoneRoute; status: 
 
 // ---- records view of one zone ----
 
-const kindTitle: Record<string, string> = { cloudflare: "Cloudflare", route53: "Route 53", azure_dns: "Azure DNS", google_dns: "Google Cloud DNS", rfc2136: "RFC 2136" };
+const kindTitle: Record<string, string> = {
+  cloudflare: "Cloudflare",
+  route53: "Route 53",
+  azure_dns: "Azure DNS",
+  google_dns: "Google Cloud DNS",
+  rfc2136: "RFC 2136",
+  eridian: "Eridian nameservers",
+};
 
 function Values({ values, empty }: { values: readonly string[]; empty: string }) {
   if (values.length === 0) return <span className="muted small">{empty}</span>;
@@ -201,8 +212,20 @@ export function ZoneDnsView({
   };
   const sync = () => act("sync", (next) => `Checked ${next.records.length} DNS record${next.records.length === 1 ? "" : "s"} of ${zone.hostname}`, () => zoneDns.sync(zone.id));
   const adopt = (r: ZoneDnsRecord) => act(`${r.name} ${r.type}`, () => `Took over ${r.name}`, () => zoneDns.adopt(zone.id, r.name, r.type));
+  const removePrevious = () =>
+    act(
+      "previous",
+      (next) => {
+        const left = previousRecords(next).length;
+        return left ? `${left} record${left === 1 ? "" : "s"} could not be removed at the previous provider` : "Removed the records at the previous provider";
+      },
+      () => zoneDns.removePrevious(zone.id),
+    );
 
   const dns = zone.dns ?? null;
+  const kept = previousRecords(st);
+  const keptAt = kept.map(previousProviderName).find(Boolean) ?? "";
+  const refused = notInSyncRecords(opError);
   const badge = dnsBadge(dns, st);
   const columns: Column<ZoneDnsRecord>[] = [
     { id: "name", header: "Record", rowHeader: true, cell: (r) => <span className="mono zd-name">{r.name}</span> },
@@ -228,7 +251,15 @@ export function ZoneDnsView({
           </span>
         ),
     },
-    { id: "state", header: "Status", cell: (r) => <StatusBadge tone={stateInfo[r.state].tone}>{stateInfo[r.state].label}</StatusBadge> },
+    {
+      id: "state",
+      header: "Status",
+      cell: (r) => {
+        // Kept at the previous provider: waits for the operator, not a pass.
+        const s = keptAtPrevious(r) && r.state === "removing" ? { label: "Kept", tone: "warn" as const } : stateInfo[r.state];
+        return <StatusBadge tone={s.tone}>{s.label}</StatusBadge>;
+      },
+    },
     {
       id: "why",
       header: "Why",
@@ -278,6 +309,16 @@ export function ZoneDnsView({
               <button type="button" disabled={!!busy} onClick={() => void sync()}>
                 {busy === "sync" ? "Syncing…" : "Sync now"}
               </button>
+            ) : null}
+            {kept.length ? (
+              <ConfirmButton
+                label={busy === "previous" ? "Removing…" : "Remove records at previous provider"}
+                name="Remove records at previous provider"
+                confirmLabel="Remove them"
+                message={`Remove the ${kept.length} record${kept.length === 1 ? "" : "s"} Eridian kept at ${keptAt || "the previous DNS provider"} (${kept.map((r) => `${r.name} ${r.type}`).join(", ")})? Do this once the domain's delegation points at the new provider: resolvers still asking the previous one get no answer for these names. The controller refuses while a new record is not in sync.`}
+                disabled={!!busy}
+                onConfirm={() => void removePrevious()}
+              />
             ) : null}
             <button type="button" onClick={onEdit}>
               Edit DNS settings
@@ -335,7 +376,21 @@ export function ZoneDnsView({
             {error.message}
           </p>
         ) : null}
-        <InlineError error={opError} />
+        {refused ? (
+          <div className="form-error" role="alert">
+            <p>
+              Not removed: the zone's records at its new DNS provider are not in sync yet, and removing the previous ones now could leave resolvers without an answer.
+              Sync now, or take over a conflicting record, and try again once these are in sync:
+            </p>
+            <ul className="mono small">
+              {refused.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <InlineError error={opError} />
+        )}
         {!dns && st && st.records.length === 0 ? (
           <p className="muted zd-note">
             Point <span className="mono">{zone.hostname}</span> at the lookup servers and each edge name under <span className="mono">{zone.edge_domain}</span> at its
@@ -352,7 +407,7 @@ export function ZoneDnsView({
         <DataTable
           caption={`DNS records of ${zone.hostname}`}
           rows={st.records}
-          rowKey={(r) => `${r.name} ${r.type}`}
+          rowKey={(r) => `${r.name} ${r.type}${r.role === "stale" ? " stale" : ""}`}
           columns={columns}
           empty={
             <div className="ui-card-body">

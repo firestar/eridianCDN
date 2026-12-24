@@ -88,7 +88,7 @@ func NodeSettingKeys() []SettingKey {
 		}
 		return k
 	}
-	return []SettingKey{
+	return append([]SettingKey{
 		node(SettingKey{Key: NodeKeyTransferCap, Section: "agents", Title: "Transfer cap (MiB/s)",
 			Help: "Replication download cap per server; set per group or server.", Type: SettingInt, Min: i64(1), Max: i64(10000)}),
 		node(SettingKey{Key: NodeKeyReportInterval, Section: "agents", Title: "Report interval (s)",
@@ -142,7 +142,9 @@ func NodeSettingKeys() []SettingKey {
 		node(SettingKey{Key: NodeKeyListenTrial, Section: SettingsSectionListeners, Title: "Listener trial (s)",
 			Help: "How long a server keeps a new listener without a client before it reverts to the old address.",
 			Type: SettingInt, Default: json.RawMessage(`120`), Min: i64(MinListenTrialSeconds), Max: i64(MaxListenTrialSeconds)}),
-	}
+		// Contract v48 (card D2): the nameserver. Never delivered in
+		// node_settings (NodeResolution.Delivery strips them).
+	}, NameserverSettingKeys()...)
 }
 
 // NodeSettingSections are the node sections added to the console.
@@ -151,6 +153,7 @@ func NodeSettingSections() []SettingSection {
 		{ID: SettingsSectionEdge, Title: "Edge", Description: "Per-server edge settings; cluster default, group defaults and server overrides."},
 		{ID: SettingsSectionNode, Title: "Servers", Description: "Logging and shutdown of every server; cluster default, group defaults and server overrides."},
 		{ID: SettingsSectionListeners, Title: "Listeners", Description: "Listener addresses of each server, applied as a trial with automatic revert."},
+		NameserverSettingSection(),
 	}
 }
 
@@ -168,6 +171,9 @@ func NodeValueKeys() map[string]SettingKey {
 
 // CheckNodeValue validates and canonicalizes one node value.
 func CheckNodeValue(key string, raw json.RawMessage) (json.RawMessage, error) {
+	if IsNameserverKey(key) {
+		return CheckNameserverValue(key, raw)
+	}
 	k, ok := NodeValueKeys()[key]
 	if !ok {
 		return nil, Errorf(CodeInvalidArgument, "unknown node setting %q", key).WithField("values." + key)
@@ -309,12 +315,21 @@ type NodeResolution struct {
 	ValueSources map[string]AgentSource
 }
 
-// Delivery is what the node gets (nil when nothing is set).
+// Delivery is what the node gets in node_settings (nil when nothing is
+// set). Nameserver keys never travel there (contract v48 section 7.1: a
+// 1.2.x node refuses a snapshot with a key it does not know); they go in
+// ClusterSnapshot.nameserver.
 func (r NodeResolution) Delivery() *NodeSettingsDelivery {
-	if len(r.Values) == 0 {
+	values := map[string]json.RawMessage{}
+	for k, v := range r.Values {
+		if !IsNameserverKey(k) {
+			values[k] = v
+		}
+	}
+	if len(values) == 0 {
 		return nil
 	}
-	return &NodeSettingsDelivery{Values: cloneRaw(r.Values)}
+	return &NodeSettingsDelivery{Values: values}
 }
 
 // ResolveNode resolves a node from its own record (nil: none), its groups

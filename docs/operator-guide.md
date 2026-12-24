@@ -50,7 +50,9 @@ Check: `eridian version`, `eridian config validate`, `systemctl status eridian`,
 
 ## 3. Ports
 
-All defaults are unprivileged; the service runs with no capabilities.
+All defaults except the nameserver's are unprivileged. On Linux the service's
+only capability is `CAP_NET_BIND_SERVICE` (1.3.0), used by the nameserver for
+port 53.
 
 | Port | Role / config key | Protocol | Open to |
 | --- | --- | --- | --- |
@@ -62,8 +64,9 @@ All defaults are unprivileged; the service runs with no capabilities.
 | 7402 | `lookup.listen` | HTTP (zone requests, redirects) | clients; not needed on a server that is also an edge (it answers zone names on the edge ports too) |
 | 7403 | `edge.listen` | HTTP content | clients |
 | user choice | `edge.tls_listen`, `edge.quic_listen` (UDP) | HTTPS, HTTP/3 | clients |
+| 53 | node setting `nameserver.listen` (default `:53`, only while `nameserver.enabled`; section 5a) | DNS over UDP and TCP | the internet (resolvers) |
 
-Clients expect 80 and 443. Because the service cannot bind privileged ports,
+Clients expect 80 and 443. The content listeners keep their high ports:
 forward them at the firewall, for example 80→7403 and 443→`tls_listen`, and set
 `edge.public_https_port` to `443` so redirects and `Alt-Svc` carry the public port.
 Listeners must not overlap (`config validate` reports clashes).
@@ -483,6 +486,134 @@ Certificates (console Delivery → certificates; contract in architecture.md
 - The console is plain HTTP. Put it behind a TLS reverse proxy or an SSH tunnel and
   set the public URL (**Settings › Listen addresses**) to the `https://` address so the session cookie
   is sent with `Secure` and the `__Host-` prefix.
+
+## 5a. Hosting DNS on your own servers (1.3.0)
+
+Eridian keeps DNS domains in two ways, chosen when the domain is created and
+never changed afterwards:
+
+- **Hosted** (backend `eridian`): servers you choose answer as the domain's
+  authoritative nameservers. Records live in the controller, every change has
+  a history entry and can be undone, and each nameserver keeps the last good
+  copy on disk, so it keeps answering while the controller is away.
+- **At a DNS provider** (backend `provider`): Cloudflare, Route 53, Azure DNS,
+  Google Cloud DNS or RFC 2136 stay authoritative; Eridian reads and writes
+  the records through the provider's API (the DNS providers of section 5).
+
+Console **DNS**; API `/api/v1/dns/...` (`dns.read`, `dns.edit`); MCP
+`eridian_dns_*` (guide topics `dns-hosting`, `dns-editor`,
+`troubleshoot-dns`).
+
+**What hosted DNS does not do (1.3.0).** Read this before moving a domain:
+
+- No DNSSEC signing. A domain with DS records at the registrar must have them
+  removed before it is delegated to Eridian, or validating resolvers fail for
+  the whole domain. Keep signed domains at a provider that signs.
+- No secondaries and no zone transfers: AXFR/IXFR are refused, NOTIFY is not
+  sent. Eridian's own servers are the only nameservers of a hosted domain.
+- No location-aware answers: every server gives the same answer. Nearest-site
+  routing is done by the lookups (global zones), not by DNS.
+- No DDoS protection beyond a per-client rate limit (200 answers a second per
+  /24 or /56, then truncated answers and drops). Never recursive.
+- At least two nameservers with fixed public IP addresses on port 53; up to
+  13 per domain. Glue needs addresses, not host names.
+
+**Start with a subdomain.** Delegate for example `cdn.example.com` (an NS
+record set at your current DNS provider pointing at the Eridian
+nameservers). The parent domain, its mail and its DNSSEC stay where they are,
+and undoing it is deleting that NS record set.
+
+### Prepare the nameservers
+
+1. Run 1.3.0 or later on at least two servers with fixed public addresses.
+   **DNS › Nameservers** (MCP `eridian_dns_nameservers`) shows each server's
+   support, settings, addresses and problems.
+2. Per server, turn on **Nameserver** (`nameserver.enabled`) and set
+   **Nameserver name** (`nameserver.public_name`, e.g. `ns1.example.com`, a
+   server value only). MCP: `eridian_dns_nameserver_change` actions `enable`
+   and `set_public_name`. Groups and the cluster default can switch it too
+   (Settings, `eridian_settings_set`), but the name is per server.
+3. Open UDP and TCP 53 from anywhere to each server. Cloud servers Eridian
+   creates with the nameserver planned get the rule; the Windows installer
+   adds Windows Firewall rules; elsewhere:
+   `firewall-cmd --permanent --add-port=53/udp --add-port=53/tcp && firewall-cmd --reload`,
+   `ufw allow 53/udp && ufw allow 53/tcp`, or the nftables equivalent, plus
+   the router or security group in front.
+4. The address used for glue and checks is the server's reachability entry
+   with role **Nameserver (DNS)** (`dns`), public part `IP:53`; without it,
+   the public host of its other roles.
+5. If the server runs systemd-resolved (most desktop and many server
+   distributions), its stub holds 127.0.0.53:53 and binding `:53` fails
+   ("address already in use"). Set **Nameserver listener**
+   (`nameserver.listen`) to the public address, such as `203.0.113.5:53`
+   (behind NAT: the private address the public one forwards to), or set
+   `DNSStubListener=no` in `/etc/systemd/resolved.conf` and restart
+   systemd-resolved.
+6. Wait until the server shows listening and no problems. The controller's
+   port check asks each server over UDP and TCP from the controller's
+   network.
+
+### Create the domain
+
+**DNS › New domain**: name, backend **Eridian nameservers**, the servers (in
+NS order), default TTL, SOA under Advanced. MCP `eridian_dns_domain_change`
+action `create`. Then add records in the editor (staged changes, preview,
+Apply) or import a zone file or the zone at your provider (**Import**; MCP
+`eridian_dns_import`). Every change is previewed first and applies against
+the revision you saw; a set someone changed meanwhile is refused as "changed
+since". **History** undoes an entry (preview, then apply).
+
+The apex SOA and NS and the addresses of nameserver names inside the domain
+are derived (owner "system"); records of managed zones and DNS-01 challenges
+are owned by them and read-only in the editor.
+
+### Delegate at the registrar
+
+**DNS › domain › Registrar** (MCP `eridian_dns_delegation`) lists what to
+enter, in order:
+
+1. If DNSSEC is on, remove the DS records at the registrar and wait for
+   their TTL.
+2. For nameserver names inside the domain, register glue (host records)
+   with the addresses shown.
+3. Set the domain's nameservers to exactly the names shown.
+4. Wait for the parent's TTL (often one to two days), then **Check** (MCP
+   `eridian_dns_delegation_check`). `ok`: the parent lists exactly these
+   servers and each answers authoritatively with the current serial.
+
+The controller checks again every 6 hours and 10 minutes after a nameserver
+change. Alerts: `dns_delegation` (mismatch, lame or stale serial for an
+hour), `dns_nameserver_down` (an assigned server has not served the current
+serial for 5 minutes), `dns_copy_stale`, `dns_nameserver_address` (a
+nameserver's address changed; update the glue). Checks run from the
+controller's network, so the internet may differ until caches expire.
+
+### Move a domain to Eridian, and back
+
+A domain's backend never changes; moving is a new domain plus an import.
+
+1. Create the hosted domain while the provider still serves the name.
+2. Import from the provider or a zone file. Warnings say what to fix:
+   Cloudflare **proxied** records import their real origin address (it
+   becomes public), a flattened apex CNAME becomes ALIAS, DS records at the
+   parent must go first.
+3. Run the **move check** (MCP `eridian_dns_delegation_check` action
+   `move_check`, with extra names the provider has): it compares, set by
+   set, what the current nameservers answer with what Eridian answers. Fix
+   every difference until it says ready.
+4. Switch the nameservers at the registrar. Leave the old provider's zone
+   unchanged until the check is `ok` and the old NS TTL has passed.
+
+Moving back: export the zone file (**Export**, MCP `eridian_dns_zonefile`),
+load it at the provider (replace ALIAS lines with the provider's own alias
+or flattening, or plain A/AAAA), switch the registrar back, remove the glue
+for Eridian's names, and delete the hosted domain only after the parent's
+TTL has passed: its nameservers stop answering at once.
+
+Upgrade order: controller first, then the nameservers. A server on 1.2.x
+cannot be chosen as a nameserver; a server downgraded to 1.2.x stops serving
+(status "unsupported"). The 1.3.0 controller database cannot be opened by
+1.2.x: keep the pre-upgrade backup.
 
 ## 6. Storage
 

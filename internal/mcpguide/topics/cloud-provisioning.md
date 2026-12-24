@@ -3,7 +3,7 @@ id: cloud-provisioning
 title: Cloud accounts and provisioning
 category: feature
 summary: Provision AWS, Azure or GCP servers the private controller dials over SSH/WinRM, installs and enrolls over their control listener, with mandatory cost review and cleanup.
-keywords: cloud, aws, azure, gcp, provision, instance, cost, estimate, billing, credentials, egress, ssh, winrm, host key, enroll_timeout, reach_timeout, packages
+keywords: cloud, aws, azure, gcp, provision, instance, cost, estimate, billing, credentials, egress, ssh, winrm, host key, enroll_timeout, reach_timeout, packages, permissions, nameserver
 related: controller.cloud, controller.cloud.credentials, controller.cloud.packages, controller.cloud.enroll_timeout, control_listener, workflow-enroll-node
 sources: docs/operator-guide.md, internal/config/cloud.go, docs/architecture.md
 ---
@@ -22,6 +22,12 @@ user has not seen and accepted.
    stored credential's `scred_…` ID): preview, ask, `confirm`. The controller
    checks the access first and connects nothing when the check fails; the error
    names missing permissions. Connecting costs nothing.
+
+Optional permission: AWS `ec2:ModifyNetworkInterfaceAttribute` is needed for
+nameserver servers (it adds the security group `eridian-nodes-dns`, UDP and
+TCP 53, to a server while its nameserver switch is on). The access check does
+not look for it; without it the nameserver shows a `permission_denied` problem
+naming the action. Azure and GCP need nothing extra.
 
 **Create servers over MCP:**
 

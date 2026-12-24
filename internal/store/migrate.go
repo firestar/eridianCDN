@@ -41,7 +41,90 @@ var migrations = []migration{
 	{12, "control_origin_imports", schemaV12OriginImports},
 	{13, "dns_managed_records", schemaV13DNSManagedRecords},
 	{14, "control_node_edge", schemaV14NodeEdge},
+	{15, "dns_hosted", schemaV15DNS},
 }
+
+// schemaV15DNS holds the DNS editor and nameservers (contract v48,
+// docs/dns-contract.md section 9). Domains themselves are revisioned
+// resources (kind dns_domain, ID dnsd_...) in resources; this migration
+// adds what they need beside that:
+//   - resources_dns_domain_name: one live domain per name.
+//   - dns_records: the record sets of hosted domains (backend eridian;
+//     provider domains keep theirs at the provider). name is relative
+//     ("@" for the apex), record_values a JSON array of canonical values,
+//     owner user|zone|acme with owner_ref the zone or certificate, version
+//     apiv1.HostedVersion of the set. The apex SOA and NS are derived,
+//     never stored.
+//   - dns_history: one row per change of a hosted domain (seq from 1 per
+//     domain); items is the JSON []apiv1.DNSChangeItem with before and
+//     after.
+//   - dns_zone_content: the current apiv1.NameserverZone bytes per hosted
+//     domain, so its digest stays the same until the content changes;
+//     nameservers fetch exactly these bytes.
+//   - dns_node_reports: each server's last nameserver report (features
+//     JSON array, report the apiv1.NameserverReport JSON), so a restarted
+//     controller never takes a server without the nameserver for one
+//     that has it.
+//   - dns_delegation_checks: the last delegation check per domain
+//     (result the apiv1.DNSDelegationCheck JSON).
+//
+// Like migration 14, it also keeps builds before v48 from opening the
+// database (newer schema), so a downgrade cannot drop hosted domains.
+const schemaV15DNS = `
+CREATE UNIQUE INDEX resources_dns_domain_name ON resources (json_extract(data, '$.name'))
+	WHERE kind = 'dns_domain' AND deleted = 0;
+
+CREATE TABLE dns_records (
+	domain_id     TEXT    NOT NULL,
+	name          TEXT    NOT NULL,
+	type          TEXT    NOT NULL,
+	ttl           INTEGER NOT NULL DEFAULT 0 CHECK (ttl >= 0),
+	record_values TEXT    NOT NULL DEFAULT '[]',
+	owner         TEXT    NOT NULL DEFAULT 'user' CHECK (owner IN ('user', 'zone', 'acme')),
+	owner_ref     TEXT    NOT NULL DEFAULT '',
+	version       TEXT    NOT NULL,
+	updated_at    INTEGER NOT NULL,
+	PRIMARY KEY (domain_id, name, type)
+) WITHOUT ROWID;
+CREATE INDEX dns_records_owner ON dns_records (owner, owner_ref);
+
+CREATE TABLE dns_history (
+	domain_id  TEXT    NOT NULL,
+	seq        INTEGER NOT NULL CHECK (seq >= 1),
+	at         INTEGER NOT NULL,
+	actor_kind TEXT    NOT NULL,
+	actor_id   TEXT    NOT NULL,
+	kind       TEXT    NOT NULL,
+	comment    TEXT    NOT NULL DEFAULT '',
+	revision   INTEGER NOT NULL,
+	serial     INTEGER NOT NULL,
+	undo_of    INTEGER NOT NULL DEFAULT 0,
+	items      TEXT    NOT NULL DEFAULT '[]',
+	PRIMARY KEY (domain_id, seq)
+) WITHOUT ROWID;
+
+CREATE TABLE dns_zone_content (
+	domain_id    TEXT    PRIMARY KEY,
+	serial       INTEGER NOT NULL,
+	sha256       TEXT    NOT NULL,
+	content      BLOB    NOT NULL,
+	generated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE dns_node_reports (
+	node_id     TEXT    PRIMARY KEY,
+	features    TEXT    NOT NULL DEFAULT '[]',
+	report      TEXT    NOT NULL DEFAULT '{}',
+	reported_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE dns_delegation_checks (
+	domain_id  TEXT    PRIMARY KEY,
+	state      TEXT    NOT NULL,
+	result     TEXT    NOT NULL DEFAULT '{}',
+	checked_at INTEGER NOT NULL
+) WITHOUT ROWID;
+`
 
 // schemaV14NodeEdge holds internal/control's last edge feature report per
 // node (contract v47): features is a JSON array of names. It also marks the

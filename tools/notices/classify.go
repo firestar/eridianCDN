@@ -18,6 +18,9 @@ var licencePhrases = []struct{ id, phrase string }{
 	{"CC-BY-4.0", "creative commons attribution 4.0 international"},
 	{"Zlib", "this software is provided 'as-is', without any express or implied warranty"},
 	{"LicenseRef-Public-Domain", "dedicated to the public domain"},
+	// A copyright notice pointing at a BSD licence file next to it
+	// (github.com/miekg/dns COPYRIGHT; the Go authors' file header).
+	{"BSD-3-Clause", "governed by a bsd-style license that can be found in the license file"},
 	{"LicenseRef-Go-Patent-Grant", "additional ip rights grant (patents)"},
 	// Copyleft.
 	{"AGPL", "gnu affero general public license"},

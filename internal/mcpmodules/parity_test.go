@@ -30,8 +30,27 @@ import (
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
 	// IP geolocation database of global zones (contract v44)
-	"GET /api/v1/geoip":          "eridian_geoip",
-	"POST /api/v1/geoip/refresh": "eridian_geoip_refresh",
+	// DNS domains and nameservers (contract v48, card D7: internal/mcpdns)
+	"GET /api/v1/dns/domains":                          "eridian_dns_domains",
+	"GET /api/v1/dns/domains/{id}":                     "eridian_dns_domains",
+	"GET /api/v1/dns/domains/{id}/status":              "eridian_dns_domains",
+	"POST /api/v1/dns/domains":                         "eridian_dns_domain_change",
+	"PUT /api/v1/dns/domains/{id}":                     "eridian_dns_domain_change",
+	"DELETE /api/v1/dns/domains/{id}":                  "eridian_dns_domain_change",
+	"GET /api/v1/dns/domains/{id}/records":             "eridian_dns_records",
+	"GET /api/v1/dns/domains/{id}/answers":             "eridian_dns_records", // action answers (card D6 follow-up)
+	"POST /api/v1/dns/domains/{id}/changes/preview":    "eridian_dns_changes",
+	"POST /api/v1/dns/domains/{id}/changes":            "eridian_dns_changes",
+	"GET /api/v1/dns/domains/{id}/history":             "eridian_dns_history",
+	"POST /api/v1/dns/domains/{id}/history/{seq}/undo": "eridian_dns_history",
+	"POST /api/v1/dns/domains/{id}/import":             "eridian_dns_import",
+	"GET /api/v1/dns/domains/{id}/zonefile":            "eridian_dns_zonefile",
+	"GET /api/v1/dns/domains/{id}/delegation":          "eridian_dns_delegation",
+	"POST /api/v1/dns/domains/{id}/delegation/check":   "eridian_dns_delegation_check",
+	"POST /api/v1/dns/domains/{id}/move-check":         "eridian_dns_delegation_check", // action move_check
+	"GET /api/v1/dns/nameservers":                      "eridian_dns_nameservers",
+	"GET /api/v1/geoip":                                "eridian_geoip",
+	"POST /api/v1/geoip/refresh":                       "eridian_geoip_refresh",
 	// managed zone DNS records (v41, 1.1.4 W1)
 	"GET /api/v1/zones/{id}/dns":        "eridian_zone_dns",
 	"POST /api/v1/zones/{id}/dns/sync":  "eridian_zone_dns_change",

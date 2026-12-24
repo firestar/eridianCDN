@@ -1,0 +1,31 @@
+{
+  "checks": [
+    {
+      "id": "19.70",
+      "name": "1.2.1 cluster: Cloudflare-managed zone records written through the stock binary (HTTPS to the mock via a proxy)",
+      "status": "PASS",
+      "evidence": "provider test 200 {\"schema\":\"eridian.dns_provider/v1\",\"id\":\"dnsp_4n9gn0tv5v0q5j8m23cnssa2yc\",\"name\":\"cloudflare\",\"kind\":\"cloudflare\",\"auth; 8 writes; records 10; in sync 6 of 6 ",
+      "at_seconds": 7.816004473
+    },
+    {
+      "id": "19.71",
+      "name": "controller upgraded to this build: no DNS record changed, nothing written to Cloudflare, zones still in sync",
+      "status": "PASS",
+      "evidence": "10 records same true; writes 8 -\u003e 8; in sync 6 of 6 ",
+      "at_seconds": 178.270211103
+    },
+    {
+      "id": "19.72",
+      "name": "servers upgraded too: still no record change or write; every server can be a nameserver, none is one; no DNS domain appears",
+      "status": "PASS",
+      "evidence": "records same true; writes 8 -\u003e 8; in sync 6 of 6 ; domains 0; open alerts []",
+      "at_seconds": 242.816040044
+    }
+  ],
+  "completed": true,
+  "failed": 0,
+  "passed": 3,
+  "seconds": 247.215359919,
+  "skipped": 0,
+  "started": "2026-12-24T10:18:48.355372894Z"
+}

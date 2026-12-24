@@ -393,6 +393,12 @@ func (s *Service) check(w world, t target, next apiv1.AgentSettings) (apiv1.Agen
 	if (t.group || cluster) && next.DefaultsGroupID != "" {
 		errs = append(errs, apiv1.TransportProblem{Field: "defaults_group_id", Message: "applies to servers only"})
 	}
+	// nameserver.public_name names one server: a group or the cluster
+	// default would give every server the same name (contract v48 7.1).
+	if _, ok := next.Values[apiv1.NodeKeyNameserverPublicName]; ok && (t.group || cluster) {
+		errs = append(errs, apiv1.TransportProblem{Field: "values." + apiv1.NodeKeyNameserverPublicName,
+			Message: "is set per server only: set it on each server's own settings, not on a group or the cluster default"})
+	}
 	if !t.group && !cluster && next.DefaultsGroupID != "" && !memberOf(n, next.DefaultsGroupID) {
 		errs = append(errs, apiv1.TransportProblem{Field: "defaults_group_id", Message: "the server is not in this group"})
 	}
@@ -571,6 +577,13 @@ func (s *Service) change(ctx context.Context, actor apiv1.Actor, id string, grou
 type storedRec struct {
 	apiv1.AgentSettings
 	History []apiv1.AgentSettings `json:"history,omitempty"`
+}
+
+// ReadHistory returns the earlier versions of group or node id's record
+// (or NodeDefaultsID's), newest first: the nameserver removal guard
+// (dnshost.Options.AgentSettingsHistory) resolves rollbacks with it.
+func ReadHistory(r *store.ReadTx, id string) ([]apiv1.AgentSettings, error) {
+	return readHistory(r, id)
 }
 
 // readHistory returns id's earlier versions (none while never written).

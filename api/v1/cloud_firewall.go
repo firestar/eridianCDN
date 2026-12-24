@@ -62,7 +62,8 @@ type CloudFirewallEntry struct {
 	// rule names).
 	Rule   string              `json:"rule,omitempty"`
 	Action CloudFirewallAction `json:"action"`
-	// Protocol is "tcp".
+	// Protocol is "tcp" or (v48, nameservers) "udp". Plans recorded
+	// before v48 carry "tcp" only; "" reads as tcp.
 	Protocol string `json:"protocol"`
 	Ports    []int  `json:"ports"`
 	// Sources are the allowed source ranges: CIDRs, or "*" (Azure: any
@@ -93,6 +94,18 @@ const (
 	FirewallPurposeController = "controller"
 	FirewallPurposeWeb        = "web"
 )
+
+// Firewall rule protocols (CloudFirewallEntry.Protocol). UDP is new in
+// v48: a server whose nameserver switch (node setting
+// nameserver.enabled) is on gets UDP 53 and TCP 53 from anywhere, as two
+// entries of purpose role; every other rule stays TCP.
+const (
+	FirewallTCP = "tcp"
+	FirewallUDP = "udp"
+)
+
+// NameserverPort is the port resolvers ask nameservers on (UDP and TCP).
+const NameserverPort = 53
 
 // CloudFirewallPlan is the inbound firewall of a request.
 type CloudFirewallPlan struct {
@@ -149,6 +162,9 @@ func (p *CloudFirewallPlan) Validate() error {
 	for i, e := range p.Entries {
 		if e.Name == "" || !e.Kind.Valid() || !e.Action.Valid() {
 			return Errorf(CodeInvalidArgument, "firewall.entries[%d]: name, kind and action required", i).WithField("firewall.entries")
+		}
+		if e.Protocol != "" && e.Protocol != FirewallTCP && e.Protocol != FirewallUDP {
+			return Errorf(CodeInvalidArgument, "firewall.entries[%d]: protocol must be tcp or udp", i).WithField("firewall.entries")
 		}
 		if len(e.Ports) == 0 {
 			return Errorf(CodeInvalidArgument, "firewall.entries[%d]: ports required", i).WithField("firewall.entries")

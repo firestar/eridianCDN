@@ -20,6 +20,9 @@
         "ec2:TerminateInstances",
         "ssm:GetParameters",
         "pricing:GetProducts"
+      ],
+      "optional": [
+        "ec2:ModifyNetworkInterfaceAttribute"
       ]
     },
     "azure": {

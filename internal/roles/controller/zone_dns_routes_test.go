@@ -155,8 +155,16 @@ func TestZoneDNSRoutes(t *testing.T) {
 	}
 	owner.do("POST", "/api/v1/zones/"+z.ID+"/dns/adopt", apiv1.ZoneDNSAdopt{Schema: apiv1.SchemaZoneDNSAdopt, Name: "sfo-edge-01.cdn.example.test", Type: "TXT"},
 		nil).expectErr(t, 400, apiv1.CodeInvalidArgument)
-	if r = owner.do("POST", "/api/v1/zones/"+z.ID+"/dns/adopt", apiv1.ZoneDNSAdopt{Schema: apiv1.SchemaZoneDNSAdopt, Name: "sfo-edge-01.cdn.example.test", Type: "A"},
-		nil); r.status != 200 || apiv1.Decode([]byte(r.body), apiv1.SchemaZoneDNSStatus, &zs) != nil || zs.InSync != 2 || zs.Conflicts != 0 {
+	// Card D8 F3 residual: a provider of another kind than eridian keeps
+	// adopt on cluster.edit alone (an API credential without dns.edit).
+	cr := owner.do("POST", "/api/v1/me/api-credentials", apiv1.APICredentialRequest{Schema: apiv1.SchemaAPICredentialRequest, Name: "cluster agent",
+		Permissions: []string{"cluster.read", "cluster.edit"}, Password: "correct horse battery"}, nil)
+	var cs apiv1.APICredentialSecret
+	if err := apiv1.Decode([]byte(cr.body), apiv1.SchemaAPICredentialSecret, &cs); err != nil {
+		t.Fatalf("credential: %d %s", cr.status, cr.body)
+	}
+	if r = anon.do("POST", "/api/v1/zones/"+z.ID+"/dns/adopt", apiv1.ZoneDNSAdopt{Schema: apiv1.SchemaZoneDNSAdopt, Name: "sfo-edge-01.cdn.example.test", Type: "A"},
+		map[string]string{"Authorization": "Bearer " + cs.Token}); r.status != 200 || apiv1.Decode([]byte(r.body), apiv1.SchemaZoneDNSStatus, &zs) != nil || zs.InSync != 2 || zs.Conflicts != 0 {
 		t.Fatalf("adopt: %d %s", r.status, r.body)
 	}
 	if got := dns.Address("sfo-edge-01.cdn.example.test", "A"); !slices.Equal(got, []string{"192.0.2.11"}) {

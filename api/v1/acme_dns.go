@@ -73,13 +73,35 @@ const (
 	DNSRFC2136    DNSProviderKind = "rfc2136"    // RFC 2136 dynamic update with TSIG
 )
 
+// DNSEridian (contract v48) is the provider kind of domains hosted on
+// Eridian nameservers (dns.go): records are written into the controller's
+// own store, so it has no credential, no settings and no nameservers of
+// its own; its zones must be hosted domains (backend eridian), checked by
+// the controller. It is not in DNSProviderKinds (the kinds with an API and
+// a credential) and Valid is false for it.
+const DNSEridian DNSProviderKind = "eridian"
+
+// DNSEridianBuilt says whether this build can use DNSEridian providers.
+// Card D4 turned it on with the adapter (internal/acmedns/eridian.go);
+// before, requests with the kind were refused so a half-finished build
+// could not appear to manage records. A variable so tests can turn it
+// off.
+var DNSEridianBuilt = true
+
 // DNSProviderKinds lists the kinds in display order.
 func DNSProviderKinds() []DNSProviderKind {
 	return []DNSProviderKind{DNSCloudflare, DNSRoute53, DNSAzure, DNSGoogle, DNSRFC2136}
 }
 
-// Valid reports whether k is a known kind.
+// Valid reports whether k is a known kind with an API and a credential
+// (not DNSEridian; see Known).
 func (k DNSProviderKind) Valid() bool { return slices.Contains(DNSProviderKinds(), k) }
+
+// Known reports whether this build accepts providers of kind k.
+func (k DNSProviderKind) Known() bool { return k.Valid() || (k == DNSEridian && DNSEridianBuilt) }
+
+// NeedsCredential reports whether providers of kind k have an auth_ref.
+func (k DNSProviderKind) NeedsCredential() bool { return k != DNSEridian }
 
 // CredentialKind is the stored credential kind holding k's secret.
 func (k DNSProviderKind) CredentialKind() string { return "dns." + string(k) }
@@ -218,11 +240,22 @@ func (r *DNSProviderRequest) Validate() error {
 	if err := validateShareName(r.Name); err != nil {
 		return err
 	}
-	if !r.Kind.Valid() {
+	switch {
+	case r.Kind == DNSEridian && !DNSEridianBuilt:
+		return NewError(CodeFailedPrecondition, "this build cannot use DNS providers of kind eridian yet").WithField("kind")
+	case r.Kind == DNSEridian:
+		if r.AuthRef != "" {
+			return NewError(CodeInvalidArgument, "kind eridian has no credential: leave auth_ref empty").WithField("auth_ref")
+		}
+		if len(r.Nameservers) > 0 {
+			return NewError(CodeInvalidArgument, "kind eridian asks the domain's own nameservers: leave nameservers empty").WithField("nameservers")
+		}
+	case !r.Kind.Valid():
 		return Errorf(CodeInvalidArgument, "kind must be one of cloudflare, route53, azure_dns, google_dns, rfc2136, got %q", r.Kind).WithField("kind")
-	}
-	if err := ValidateID(r.AuthRef, PrefixStoredCredential); err != nil {
-		return NewError(CodeInvalidArgument, "auth_ref must be a stored credential ID (scred_...) of kind "+r.Kind.CredentialKind()).WithField("auth_ref")
+	default:
+		if err := ValidateID(r.AuthRef, PrefixStoredCredential); err != nil {
+			return NewError(CodeInvalidArgument, "auth_ref must be a stored credential ID (scred_...) of kind "+r.Kind.CredentialKind()).WithField("auth_ref")
+		}
 	}
 	if len(r.Zones) == 0 || len(r.Zones) > MaxDNSProviderZones {
 		return Errorf(CodeInvalidArgument, "1-%d zones required", MaxDNSProviderZones).WithField("zones")
@@ -565,10 +598,20 @@ func DNSKinds() DNSProviderKindList {
 			Required: []string{"server", "tsig_key_name"},
 			Help:     "TSIG key allowed to update TXT records under _acme-challenge in the zones; the controller sends updates over TCP to the primary."},
 	}}
+	if DNSEridianBuilt {
+		l.Kinds = append(l.Kinds, DNSProviderKindInfo{Kind: DNSEridian, Title: "Eridian nameservers (hosted domains)", Settings: []string{}, Required: []string{},
+			Help: "Domains hosted on Eridian nameservers (DNS > Domains, backend eridian): records are written into the controller's own store, " +
+				"so there is no credential. Zones must be hosted domains; DNS-01 waits until every assigned nameserver answers the record."})
+	}
 	for i := range l.Kinds {
 		k := &l.Kinds[i]
-		k.CredentialKind = k.Kind.CredentialKind()
 		k.CredentialFields = slices.Clone(DNSCredentialFields[k.Kind])
+		if k.CredentialFields == nil {
+			k.CredentialFields = []string{}
+		}
+		if k.Kind.NeedsCredential() {
+			k.CredentialKind = k.Kind.CredentialKind()
+		}
 	}
 	return l
 }

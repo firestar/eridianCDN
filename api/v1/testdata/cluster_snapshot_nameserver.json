@@ -1,0 +1,59 @@
+{
+  "schema": "eridian.cluster_snapshot/v1",
+  "node_id": "node_04000000000000000000000004",
+  "revision": 8,
+  "generated_at": "2026-12-18T10:30:00Z",
+  "node": {
+    "schema": "eridian.node/v1",
+    "id": "node_04000000000000000000000004",
+    "name": "sfo-edge-01",
+    "hostname": "sfo-edge-01.example.internal",
+    "fingerprint": "sha256:abababababababababababababababababababababababababababababababab",
+    "platform": {
+      "os": "linux",
+      "arch": "amd64"
+    },
+    "roles": [
+      "agent",
+      "edge"
+    ],
+    "site_id": "site_08000000000000000000000008",
+    "group_ids": [
+      "grp_0c00000000000000000000000c"
+    ],
+    "membership": "approved",
+    "delivery": "active",
+    "maintenance": false,
+    "version": "0.1.0",
+    "enrolled_at": "2026-12-18T10:30:00Z",
+    "revision": 5
+  },
+  "site": {
+    "schema": "eridian.site/v1",
+    "id": "site_08000000000000000000000008",
+    "name": "San Francisco",
+    "description": "SFO rack 2",
+    "revision": 3
+  },
+  "groups": [
+    {
+      "schema": "eridian.group/v1",
+      "id": "grp_0c00000000000000000000000c",
+      "name": "edge-west",
+      "revision": 1
+    }
+  ],
+  "nameserver": {
+    "listen": ":53",
+    "public_name": "ns1.example.com",
+    "domains": [
+      {
+        "id": "dnsd_50000000000000000000000050",
+        "name": "example.com",
+        "serial": 2026122401,
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "size": 1200
+      }
+    ]
+  }
+}

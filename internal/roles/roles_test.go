@@ -32,9 +32,11 @@ func TestBuildOrderAndPrepare(t *testing.T) {
 	want := []string{"controller.store", "controller.auth", "controller.enroll", "controller.telemetry", "controller.link_policy", "controller.control", "controller.settings",
 		"controller.listen", "controller.reach_dialer", "controller.reach", // card PD1: controller-dialed nodes
 		"controller.tenancy", "controller.remote_enroll", // card ST5: listen settings load before the listeners bind
-		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.zone_dns", "controller.geoip", "controller.mcp",
+		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.zone_dns", "controller.geoip", "controller.dns", "controller.dnsports", "controller.mcp",
 		"controller.api", "controller.nodes",
-		"node.enroll", "node.control", "node.geoip", "agent.inventory", "agent.shares", "agent.reverse", "agent.transfer", "agent.actions", "agent.settings", "agent.peer", "lookup.routing", "lookup.http", "edge.access_logs", "edge.origins",
+		"node.enroll", "node.control", "node.geoip",
+		"node.nameserver", // contract v48 (card D1): every node process; idle until the snapshot switches it on
+		"agent.inventory", "agent.shares", "agent.reverse", "agent.transfer", "agent.actions", "agent.settings", "agent.peer", "lookup.routing", "lookup.http", "edge.access_logs", "edge.origins",
 		"edge.cache_sync", // v42: agent+edge with a peer listener
 		"edge.http",
 		"edge.https",    // card PD6: idle without edge.tls_listen until the console sets listen.edge_tls

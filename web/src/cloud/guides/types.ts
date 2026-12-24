@@ -25,9 +25,21 @@ export interface ProviderGuide {
   steps: string[];
   /** Full permission (action) names, exactly the adapter's list. */
   permissions: string[];
+  /**
+   * Permissions only some features need (permissions.json "optional"); the
+   * access check does not look for them. Shown as optional with what needs them.
+   */
+  optionalPermissions?: OptionalPermission[];
   /** APIs or services to enable first (GCP). */
   services?: string[];
   /** Policy/role documents and CLI scripts, in the order shown. */
   copyBlocks: CopyBlock[];
   notes: string[];
+}
+
+/** One optional permission and the feature that needs it. */
+export interface OptionalPermission {
+  permission: string;
+  /** Short reason, such as "needed for nameserver servers". */
+  neededFor: string;
 }

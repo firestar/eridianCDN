@@ -387,7 +387,7 @@ func (m *Server) arm(w http.ResponseWriter, r *http.Request, path string, body [
 		}
 		m.deploymentRoute(w, r, g[2], g[3] != "", body)
 	case resRe.MatchString(lp):
-		m.resource(w, r, lp, resRe.FindStringSubmatch(lp)[2], q)
+		m.resource(w, r, lp, resRe.FindStringSubmatch(lp)[2], q, body)
 	case r.Method == http.MethodGet && opRe.MatchString(lp):
 		m.operation(w, opRe.FindStringSubmatch(lp)[1])
 	default:
@@ -658,7 +658,7 @@ func (m *Server) deploymentRoute(w http.ResponseWriter, r *http.Request, name st
 
 // ---- resources and asynchronous deletes ----
 
-func (m *Server) resource(w http.ResponseWriter, r *http.Request, lp, kind string, q url.Values) {
+func (m *Server) resource(w http.ResponseWriter, r *http.Request, lp, kind string, q url.Values, reqBody []byte) {
 	m.Mu.Lock()
 	op := r.Method + " " + kind
 	m.Calls[op]++
@@ -688,13 +688,41 @@ func (m *Server) resource(w http.ResponseWriter, r *http.Request, lp, kind strin
 				"instanceView":   map[string]any{"statuses": []any{map[string]any{"code": "ProvisioningState/succeeded"}, map[string]any{"code": "PowerState/running"}}}}})
 		case "publicipaddresses":
 			name, _ := res["name"].(string)
-			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"ipAddress": m.PublicIP(name)}})
+			alloc := "Static"
+			if props, ok := res["properties"].(map[string]any); ok {
+				if a, ok := props["publicIPAllocationMethod"].(string); ok && a != "" {
+					alloc = a
+				}
+			}
+			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"ipAddress": m.PublicIP(name), "publicIPAllocationMethod": alloc}})
 		case "networkinterfaces":
 			writeJSON(w, 200, map[string]any{"name": res["name"], "properties": map[string]any{"ipConfigurations": []any{
 				map[string]any{"properties": map[string]any{"privateIPAddress": "10.10.1.4"}}}}})
 		default:
 			writeJSON(w, 200, res)
 		}
+	case http.MethodPut:
+		// Card D5: an existing network security group is written back
+		// whole (its security rules change).
+		if !ok || kind != "networksecuritygroups" {
+			m.Mu.Unlock()
+			armErr(w, 405, "MethodNotAllowed", "no", "")
+			return
+		}
+		var body map[string]any
+		if err := json.Unmarshal(reqBody, &body); err != nil {
+			m.Mu.Unlock()
+			armErr(w, 400, "InvalidRequestContent", "bad body", "")
+			return
+		}
+		next := map[string]any{}
+		for k, v := range res {
+			next[k] = v
+		}
+		next["properties"] = body["properties"]
+		m.Resources[lp] = next
+		m.Mu.Unlock()
+		writeJSON(w, 200, next)
 	case http.MethodDelete:
 		if !ok {
 			m.Mu.Unlock()

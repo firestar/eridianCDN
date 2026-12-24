@@ -49,7 +49,7 @@ type ZoneSaveIn struct {
 type ZoneDNSIn struct {
 	ProviderID string `json:"provider_id,omitempty" jsonschema:"DNS provider (dnsp_..., eridian_dns_providers) whose zones cover the host name and edge domain; required to turn DNS management on"`
 	TTL        int    `json:"ttl,omitempty" jsonschema:"record TTL in seconds (default 300; 60, 300 or 3600 are typical)"`
-	Adopt      *bool  `json:"adopt,omitempty" jsonschema:"replace records that already exist with other values (default false: they are reported as conflicts and left alone)"`
+	Adopt      *bool  `json:"adopt,omitempty" jsonschema:"replace records that already exist with other values (default false: they are reported as conflicts and left alone); with a DNS provider of kind eridian this needs permission dns.edit"`
 	Families   string `json:"families,omitempty" jsonschema:"dual (default: A and AAAA when an IPv6 address is known) or ipv4 (A only)"`
 }
 

@@ -52,6 +52,11 @@ type Service struct {
 	log    *slog.Logger
 	env    env
 	tokens tokenCache
+	// challenges are the DNS-01 records being published now (records
+	// editor: owner acme, locked).
+	challenges challengeSet
+	// hosted writes into hosted domains (kind eridian, card D4).
+	hosted Hosted
 }
 
 // New returns a Service.
@@ -329,14 +334,16 @@ func zonesUsing(r *store.ReadTx, id string) ([]string, error) {
 // checkRefs validates what p references inside the write transaction:
 // the stored credential exists and has p's kind; names are unique.
 func checkRefs(r *store.ReadTx, p *apiv1.DNSProvider) error {
-	e, ok, err := secrets.Lookup(r, p.AuthRef)
-	if err != nil {
+	if !p.Kind.NeedsCredential() {
+		// Kind eridian (card D4): no credential; zones are hosted domains.
+		if err := checkHostedZones(r, p); err != nil {
+			return err
+		}
+	} else if e, ok, err := secrets.Lookup(r, p.AuthRef); err != nil {
 		return err
-	}
-	if !ok {
+	} else if !ok {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "stored credential %s does not exist", p.AuthRef).WithField("auth_ref")
-	}
-	if e.Kind != p.Kind.CredentialKind() {
+	} else if e.Kind != p.Kind.CredentialKind() {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "stored credential %s is %s; %s needs %s", p.AuthRef, e.Kind, p.Kind, p.Kind.CredentialKind()).WithField("auth_ref")
 	}
 	var dup error
@@ -569,6 +576,9 @@ func (s *Service) Test(ctx context.Context, actor apiv1.Actor, id string) (apiv1
 
 // api builds p's adapter with its stored credential.
 func (s *Service) api(ctx context.Context, p apiv1.DNSProvider) (zoneAPI, error) {
+	if p.Kind == apiv1.DNSEridian {
+		return s.eridianAPI(p) // card D4: hosted domains, no credential
+	}
 	if s.opts.Secrets == nil {
 		return nil, apiv1.NewError(apiv1.CodeFailedPrecondition, "stored credentials are not available on this controller")
 	}
@@ -615,7 +625,12 @@ func (s *Service) Present(ctx context.Context, id, domain string, values []strin
 		return err
 	}
 	name := apiv1.ACMERecordName(domain)
+	if p.Kind == apiv1.DNSEridian {
+		return s.presentHosted(ctx, p, api, z, name, values) // card D4
+	}
+	s.challenges.begin(id, name, s.challengeCert(ctx, id, name))
 	if err := api.Add(ctx, z, name, values, p.RecordTTL()); err != nil {
+		s.challenges.end(id, name)
 		return fmt.Errorf("publish TXT %s: %w", name, err)
 	}
 	s.log.Info("ACME DNS-01 record published", "provider", p.ID, "record", name, "values", len(values))
@@ -625,14 +640,18 @@ func (s *Service) Present(ctx context.Context, id, domain string, values []strin
 // CleanUp removes values from _acme-challenge.<domain> (other values
 // stay).
 func (s *Service) CleanUp(ctx context.Context, id, domain string, values []string) error {
-	_, api, z, err := s.target(ctx, id, domain)
+	p, api, z, err := s.target(ctx, id, domain)
 	if err != nil {
 		return err
 	}
 	name := apiv1.ACMERecordName(domain)
+	if p.Kind == apiv1.DNSEridian {
+		return s.cleanupHosted(ctx, api, z, name, values) // card D4
+	}
 	if err := api.Remove(ctx, z, name, values); err != nil {
 		return fmt.Errorf("remove TXT %s: %w", name, err)
 	}
+	s.challenges.end(id, name)
 	s.log.Info("ACME DNS-01 record removed", "provider", id, "record", name)
 	return nil
 }
@@ -721,6 +740,9 @@ func (s *Service) Readiness(ctx context.Context, id, domain string) []apiv1.Cert
 	})
 	if err != nil {
 		return block("dns_provider", "DNS provider "+id+" does not exist", "", "Pick a DNS provider, or add one under DNS providers.")
+	}
+	if p.Kind == apiv1.DNSEridian {
+		return s.hostedReadiness(ctx, p, domain) // card D4
 	}
 	switch {
 	case !credOK:

@@ -126,6 +126,8 @@ func (s *Service) NodeRoutes(mux *http.ServeMux, na NodeAuth, from NodeFrom) {
 	s.nodeShareFileRoutes(mux, na, from)
 	// Reading edges' access logs (contract v47).
 	s.nodeEdgeLogRoutes(mux, na, from)
+	// Hosted DNS zone content for nameservers (contract v48, dns.go).
+	s.nodeDNSRoutes(mux, na, from)
 }
 
 // ResolvePeerAddress fills in the host of a bare ":port" peer address

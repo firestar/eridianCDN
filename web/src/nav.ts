@@ -75,6 +75,23 @@ export const sections: Section[] = [
     ],
   },
   {
+    id: "dns",
+    title: "DNS",
+    path: "/dns",
+    summary: "Domains on your servers and at DNS providers: records, nameservers, registrar steps and history.",
+    icon: "M4 5h16v5H4zM4 14h16v5H4zM8 7.5h.01M8 16.5h.01M12 10v4",
+    group: "manage",
+    // Deep links go to the DNS page; the page has its own panes and tabs.
+    areas: [
+      { id: "records", title: "DNS records", keywords: ["a", "aaaa", "cname", "mx", "txt", "srv", "caa", "alias", "zone file", "import", "export"] },
+      { id: "nameservers", title: "Nameservers", keywords: ["ns", "port 53", "public name", "authoritative"] },
+      { id: "registrar", title: "Registrar and glue", keywords: ["delegation", "glue", "host records", "ds", "dnssec"] },
+      { id: "history", title: "DNS history", keywords: ["undo", "changes"] },
+      { id: "move", title: "Move a domain", keywords: ["cloudflare", "route 53", "migrate", "transfer"] },
+    ],
+    keywords: ["domains", "dns", "records", "nameserver"],
+  },
+  {
     id: "provisioning",
     title: "Provisioning",
     path: "/provisioning",

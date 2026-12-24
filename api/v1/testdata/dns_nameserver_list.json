@@ -1,0 +1,64 @@
+{
+  "schema": "eridian.dns_nameserver_list/v1",
+  "items": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "node_name": "sfo-edge-01",
+      "version": "1.3.0",
+      "supported": true,
+      "enabled": true,
+      "public_name": "ns1.example.com",
+      "listen": ":53",
+      "addresses": [
+        "192.0.2.53"
+      ],
+      "domain_ids": [
+        "dnsd_50000000000000000000000050"
+      ],
+      "report": {
+        "features": [
+          "nameserver",
+          "alias"
+        ],
+        "listening": true,
+        "listen": ":53",
+        "domains": [
+          {
+            "id": "dnsd_50000000000000000000000050",
+            "serial": 2026122401,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "state": "serving",
+            "loaded_at": "2026-12-18T10:30:00Z"
+          },
+          {
+            "id": "dnsd_58000000000000000000000058",
+            "state": "error",
+            "error": "digest mismatch"
+          }
+        ],
+        "counters": {
+          "queries": 120,
+          "noerror": 100,
+          "nxdomain": 15,
+          "refused": 5,
+          "servfail": 0,
+          "truncated": 2,
+          "tcp": 3
+        },
+        "last_error": "digest mismatch",
+        "last_error_at": "2026-12-18T10:30:00Z"
+      },
+      "reported_at": "2026-12-18T10:30:00Z"
+    },
+    {
+      "node_id": "node_0c00000000000000000000000c",
+      "node_name": "old-edge",
+      "version": "1.2.1",
+      "supported": false,
+      "enabled": false,
+      "problems": [
+        "runs 1.2.1, which has no nameserver: upgrade it first"
+      ]
+    }
+  ]
+}
