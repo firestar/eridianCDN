@@ -577,7 +577,7 @@ func (c *cluster) flowGuards() {
 		key := e.name + protoName(p)
 		if r.status == 403 {
 			refused[key] = true
-		} else if refused[key] {
+		} else if refused[key] && r.status != 503 { // 503: the edge knows the service, its key is on the way (contract 9.4)
 			leaks.want(false, "%s answered %s after it had refused", key, r)
 		}
 		if ok.status != 200 {

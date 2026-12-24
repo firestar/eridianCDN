@@ -141,6 +141,11 @@ func (c *CacheSync) Run(ctx context.Context) error {
 	c.ctx = ctx
 	c.mu.Unlock()
 	<-ctx.Done()
+	// enqueue starts workers under mu while ctx is set: none starts after
+	// this, so Wait sees them all.
+	c.mu.Lock()
+	c.ctx = nil
+	c.mu.Unlock()
 	c.wg.Wait()
 	c.mu.Lock()
 	for id, t := range c.trs {
