@@ -338,12 +338,31 @@ func TestBudgetKindsFollowBuiltFlag(t *testing.T) {
 		}
 		return out
 	}
-	if got := strings.Join(kinds(), ","); got != "cloud.aws,cloud.azure,cloud.gcp" {
-		t.Fatalf("kinds before any budget adapter is built: %s", got)
+	// The existing kinds come first, in order; a budget kind is there
+	// exactly when its adapter is built (cards B1-B5 flip their flags).
+	got := kinds()
+	if len(got) < 3 || strings.Join(got[:3], ",") != "cloud.aws,cloud.azure,cloud.gcp" {
+		t.Fatalf("existing kinds changed: %v", got)
 	}
-	restore := apiv1.OverrideCloudProviderBuilt(apiv1.CloudOVH, true)
+	for _, s := range apiv1.CloudProviderSpecs() {
+		if s.CredentialKind != "" && s.ID != apiv1.CloudAWS && s.ID != apiv1.CloudAzure && s.ID != apiv1.CloudGCP &&
+			slices.Contains(got, s.CredentialKind) != s.Built {
+			t.Errorf("kind %s registered=%v but built=%v", s.CredentialKind, !s.Built, s.Built)
+		}
+	}
+	var unbuilt apiv1.CloudProviderSpec
+	for _, s := range apiv1.CloudProviderSpecs() {
+		if !s.Built && !s.Test && s.CredentialKind != "" {
+			unbuilt = s
+			break
+		}
+	}
+	if unbuilt.ID == "" {
+		return
+	}
+	restore := apiv1.OverrideCloudProviderBuilt(unbuilt.ID, true)
 	defer restore()
-	if got := kinds(); !slices.Contains(got, apiv1.CredentialKindOVH) || slices.Contains(got, apiv1.CredentialKindHetzner) {
-		t.Fatalf("kinds with OVH built: %v", got)
+	if got := kinds(); !slices.Contains(got, unbuilt.CredentialKind) {
+		t.Fatalf("kinds with %s built: %v", unbuilt.ID, got)
 	}
 }

@@ -26,34 +26,53 @@ func TestCloudProviderRegistry(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("registry order %v, want %v", got, want)
 	}
-	// Budget adapters are not built in B0: never offered, no kind.
-	if off := OfferedCloudProviders(false); !slices.Equal(off, []CloudProvider{CloudAWS, CloudAzure, CloudGCP}) {
-		t.Fatalf("offered %v", off)
+	// A budget provider is offered, with its kind, exactly when its
+	// adapter card flipped Built (B0 built none; B1-B5 each flip one).
+	wantOffered := []CloudProvider{CloudAWS, CloudAzure, CloudGCP}
+	for _, p := range []CloudProvider{CloudHetzner, CloudDigitalOcean, CloudVultr, CloudLinode, CloudOVH} {
+		if s, _ := CloudProviderSpecOf(p); s.Built {
+			wantOffered = append(wantOffered, p)
+		}
+	}
+	if off := OfferedCloudProviders(false); !slices.Equal(off, wantOffered) {
+		t.Fatalf("offered %v, want %v", off, wantOffered)
 	}
 	if off := OfferedCloudProviders(true); off[len(off)-1] != CloudFake {
 		t.Fatalf("tests should offer fake: %v", off)
 	}
 	for _, p := range []CloudProvider{CloudHetzner, CloudDigitalOcean, CloudVultr, CloudLinode, CloudOVH} {
 		s, _ := CloudProviderSpecOf(p)
-		if s.Built || CloudCredentialKind(p) != "" || s.Caps.Windows || !s.Caps.IncludedDisk {
-			t.Errorf("%s: built=%v kind=%q windows=%v included=%v", p, s.Built, CloudCredentialKind(p), s.Caps.Windows, s.Caps.IncludedDisk)
+		if s.Caps.Windows || !s.Caps.IncludedDisk {
+			t.Errorf("%s: windows=%v included=%v", p, s.Caps.Windows, s.Caps.IncludedDisk)
 		}
-		if _, ok := CloudProviderOfKind("cloud." + string(p)); ok {
-			t.Errorf("%s: unbuilt kind resolves", p)
+		kind, resolved := CloudCredentialKind(p), false
+		if q, ok := CloudProviderOfKind("cloud." + string(p)); ok && q == p {
+			resolved = true
+		}
+		if s.Built != (kind == "cloud."+string(p)) || s.Built != resolved || (!s.Built && kind != "") {
+			t.Errorf("%s: built=%v kind=%q resolves=%v", p, s.Built, kind, resolved)
 		}
 	}
-	restore := OverrideCloudProviderBuilt(CloudHetzner, true)
-	if CloudCredentialKind(CloudHetzner) != CredentialKindHetzner || !slices.Contains(OfferedCloudProviders(false), CloudHetzner) {
-		t.Fatal("built flag not honoured")
+	// The flag is honoured (checked on a provider not built yet).
+	var unbuilt CloudProvider
+	for _, p := range []CloudProvider{CloudHetzner, CloudDigitalOcean, CloudVultr, CloudLinode, CloudOVH} {
+		if s, _ := CloudProviderSpecOf(p); !s.Built && unbuilt == "" {
+			unbuilt = p
+		}
 	}
-	if p, ok := CloudProviderOfKind(CredentialKindHetzner); !ok || p != CloudHetzner {
-		t.Fatal("kind does not resolve once built")
+	if unbuilt != "" {
+		restore := OverrideCloudProviderBuilt(unbuilt, true)
+		if CloudCredentialKind(unbuilt) != "cloud."+string(unbuilt) || !slices.Contains(OfferedCloudProviders(false), unbuilt) {
+			t.Fatal("built flag not honoured")
+		}
+		if p, ok := CloudProviderOfKind("cloud." + string(unbuilt)); !ok || p != unbuilt {
+			t.Fatal("kind does not resolve once built")
+		}
+		restore()
+		if CloudCredentialKind(unbuilt) != "" {
+			t.Fatal("restore failed")
+		}
 	}
-	restore()
-	if CloudCredentialKind(CloudHetzner) != "" {
-		t.Fatal("restore failed")
-	}
-	// Words and kinds of the existing providers are unchanged.
 	for p, w := range map[CloudProvider]string{CloudAWS: "regions", CloudAzure: "locations", CloudGCP: "zones", CloudHetzner: "locations"} {
 		if _, got := CloudRegionWords(p); got != w {
 			t.Errorf("%s: %s", p, got)

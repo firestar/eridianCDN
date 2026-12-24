@@ -1,12 +1,17 @@
 package controller
 
-// Vultr adapter wiring (card B3 owns this file). When the adapter is
-// finished, B3 adds:
-//
-//	func init() {
-//		registerCloudAdapter(apiv1.CloudVultr, func(log *slog.Logger) cloud.Provider {
-//			return vultr.New(vultr.Options{Logger: log})
-//		})
-//	}
-//
-// and sets vultrBuilt = true in api/v1/cloud_provider_vultr.go.
+import (
+	"log/slog"
+
+	apiv1 "eridian/api/v1"
+	"eridian/internal/cloud"
+	"eridian/internal/cloud/vultr"
+)
+
+// Vultr adapter wiring (card B3; the Built flag is in
+// api/v1/cloud_provider_vultr.go).
+func init() {
+	registerCloudAdapter(apiv1.CloudVultr, func(log *slog.Logger) cloud.Provider {
+		return vultr.New(vultr.Options{Logger: log})
+	})
+}
