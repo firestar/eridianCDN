@@ -136,9 +136,25 @@ func (s *Service) Nameservers(ctx context.Context) (apiv1.DNSNameserverList, err
 			if s.opts.PortProblems != nil {
 				ns.Problems = append(ns.Problems, s.opts.PortProblems(id)...)
 			}
+			// The port checks (D5) also turn the last report error into a
+			// problem: the same text is listed once.
+			ns.Problems = uniqueProblems(ns.Problems)
 			out.Items = append(out.Items, ns)
 		}
 		return nil
 	})
 	return out, err
+}
+
+// uniqueProblems drops repeated problems, keeping the first of each.
+func uniqueProblems(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := in[:0]
+	for _, p := range in {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
