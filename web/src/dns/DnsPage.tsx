@@ -12,7 +12,7 @@ import { can } from "../access";
 import { api } from "../api/client";
 import type { Session } from "../api/types";
 import { ErrorState, Loading } from "../components/States";
-import { useApi, useMedia } from "../hooks";
+import { useMedia } from "../hooks";
 import type { Section } from "../nav";
 import { linkHandler, navigate, setLeaveGuard, useLocation } from "../router";
 import { EmptyState, PageHeader, StatusBadge } from "../ui";
@@ -25,6 +25,7 @@ import { domainState, matchesDomain } from "./model";
 import { toTone } from "./parts";
 import { useDirtyDomains } from "./state";
 import type { DnsDomain, DnsNameserver } from "./types";
+import { useSticky } from "./useSticky";
 import "./dns.css";
 
 export const DNS = "/dns";
@@ -62,8 +63,10 @@ async function nodeSites(signal: AbortSignal): Promise<Record<string, string>> {
 export function DnsPage({ section, session, headingRef }: { section: Section; session: Session; headingRef: Ref<HTMLHeadingElement> }) {
   const loc = useLocation();
   const phone = useMedia(PHONE);
-  const [domains, reloadDomains] = useApi((s) => dnsApi.domains(s), []);
-  const [ns, reloadNs] = useApi((s) => dnsApi.nameservers(s), []);
+  const domains = useSticky((s) => dnsApi.domains(s), []);
+  const ns = useSticky((s) => dnsApi.nameservers(s), []);
+  const reloadDomains = domains.reload;
+  const reloadNs = ns.reload;
   const [sites, setSites] = useState<{ nodes: Record<string, string>; names: Record<string, string> }>({ nodes: {}, names: {} });
   useEffect(() => {
     const ctl = new AbortController();
@@ -89,13 +92,13 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
 
   const parts = loc.path.slice(DNS.length).split("/").filter(Boolean);
   const view = parts[0] ?? "";
-  const list = domains.state === "ready" ? domains.data : [];
+  const list = domains.data ?? [];
   const ctx: DnsContext = {
     session,
     canEdit: can(session, "dns.edit"),
     domains: list,
     reloadDomains,
-    nameservers: ns.state === "ready" ? ns.data.items : [],
+    nameservers: ns.data?.items ?? [],
     reloadNameservers: reloadNs,
     siteOf: (id) => sites.nodes[id] ?? "",
     siteName: (id) => sites.names[id] ?? "",
@@ -106,7 +109,7 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
     return (
       <div className="dns-page">
         <PageHeader ref={headingRef} title="Nameserver servers" back={{ to: DNS, label: "DNS" }} summary="Turn the nameserver on per server and give it a public name." />
-        {ns.state === "error" ? <ErrorState error={ns.error} onRetry={reloadNs} /> : ns.state === "loading" ? <Loading /> : <NameserverServers ctx={ctx} />}
+        {ns.error && !ns.data ? <ErrorState error={ns.error} onRetry={reloadNs} /> : ns.loading ? <Loading /> : <NameserverServers ctx={ctx} />}
       </div>
     );
   }
@@ -114,7 +117,7 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
     return (
       <div className="dns-page">
         <PageHeader ref={headingRef} title="Move a domain to your servers" back={{ to: DNS, label: "DNS" }} />
-        {domains.state === "error" ? <ErrorState error={domains.error} onRetry={reloadDomains} /> : <MoveWizard ctx={ctx} />}
+        {domains.error && !domains.data ? <ErrorState error={domains.error} onRetry={reloadDomains} /> : domains.loading ? <Loading /> : <MoveWizard ctx={ctx} />}
       </div>
     );
   }
@@ -144,9 +147,9 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
           </>
         }
       />
-      {domains.state === "loading" ? (
+      {domains.loading ? (
         <Loading label="Loading domains" />
-      ) : domains.state === "error" ? (
+      ) : domains.error && !domains.data ? (
         <ErrorState error={domains.error} onRetry={reloadDomains} />
       ) : list.length === 0 ? (
         <EmptyDns canEdit={ctx.canEdit} />
@@ -220,6 +223,10 @@ function DomainList({ domains, selected, dirty }: { domains: DnsDomain[]; select
   const [q, setQ] = useState("");
   const [backend, setBackend] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
+  // Keep the chosen domain in view in the (scrolling) list.
+  useEffect(() => {
+    if (selected) listRef.current?.querySelector<HTMLElement>(`[data-id="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
   const shown = useMemo(() => domains.filter((d) => matchesDomain(d, q) && (!backend || d.backend === backend)), [domains, q, backend]);
   const go = useCallback((d: DnsDomain) => navigate(domainPath(d.id)), []);
   const onKey = (e: React.KeyboardEvent<HTMLUListElement>) => {
@@ -273,9 +280,11 @@ function DomainList({ domains, selected, dirty }: { domains: DnsDomain[]; select
                 </span>
                 <span className="dns-domain-meta">
                   <span>{d.backend === "eridian" ? "Your servers" : "Provider"}</span>
-                  <span>
-                    {d.record_sets} record{d.record_sets === 1 ? "" : "s"}
-                  </span>
+                  {d.backend === "provider" && d.record_sets === 0 ? null : (
+                    <span>
+                      {d.record_sets} record{d.record_sets === 1 ? "" : "s"}
+                    </span>
+                  )}
                   <StatusBadge tone={toTone(st.tone)}>{st.text}</StatusBadge>
                 </span>
               </a>

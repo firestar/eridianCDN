@@ -2,7 +2,7 @@
 // lock reason when it cannot be edited, and "Answers right now": what each
 // nameserver answers, asked live by the controller.
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { delivery } from "../delivery/api";
 import { linkHandler } from "../router";
@@ -128,7 +128,7 @@ export function RecordPanel({
           />
         )}
       </section>
-      {!isNew && shown ? <Answers domain={domain} set={shown} staged={!!st} /> : null}
+      {!isNew && shown ? <Answers domain={domain} set={shown} staged={!!st} saved={`${base?.ttl ?? ""}|${(base ?? shown).values.join(",")}`} /> : null}
     </aside>
   );
 }
@@ -519,24 +519,39 @@ function TargetPick({ type, options, onPick }: { type: RecordType; options: Targ
 }
 
 /** What each nameserver answers now for the set (never a made-up result). */
-function Answers({ domain, set, staged }: { domain: DnsDomain; set: DnsRecordSet; staged: boolean }) {
+function Answers({ domain, set, staged, saved }: { domain: DnsDomain; set: DnsRecordSet; staged: boolean; saved: string }) {
   const [state, setState] = useState<{ kind: "checking" } | { kind: "done"; c: DnsAnswerCheck } | { kind: "error"; msg: string }>({ kind: "checking" });
   const [nonce, setNonce] = useState(0);
+  // Right after an apply the nameservers may still answer the old version:
+  // a different or missing answer is asked again a few times.
+  const tries = useRef(0);
+  useEffect(() => {
+    tries.current = 0;
+  }, [domain.id, set.name, set.type, saved]);
   useEffect(() => {
     if (set.type === "SOA") return;
     const ctl = new AbortController();
+    let again: ReturnType<typeof setTimeout> | undefined;
     setState({ kind: "checking" });
     const t = setTimeout(() => {
       dnsApi.answers(domain.id, set.name, set.type, ctl.signal).then(
-        (c) => !ctl.signal.aborted && setState({ kind: "done", c }),
+        (c) => {
+          if (ctl.signal.aborted) return;
+          setState({ kind: "done", c });
+          if (c.servers.some((s) => s.state === "different" || s.state === "missing") && tries.current < 4) {
+            tries.current++;
+            again = setTimeout(() => setNonce((n) => n + 1), 3000);
+          }
+        },
         (e: unknown) => !ctl.signal.aborted && setState({ kind: "error", msg: e instanceof Error ? e.message : String(e) }),
       );
     }, 250);
     return () => {
       clearTimeout(t);
+      if (again) clearTimeout(again);
       ctl.abort();
     };
-  }, [domain.id, set.name, set.type, nonce]);
+  }, [domain.id, set.name, set.type, saved, nonce]);
   if (set.type === "SOA") return null;
   const who = domain.backend === "eridian" ? "your nameservers" : "the provider's nameservers";
   return (

@@ -12,6 +12,7 @@ import { DNS, domainPath, type DnsContext } from "./DnsPage";
 import { useProviders } from "./ImportExport";
 import { fmtSeconds, nameserverWarnings, unsupportedReason } from "./model";
 import { Note } from "./parts";
+import { UseForZones } from "./UseForZones";
 import { MAX_TTL, MIN_TTL, type DnsBackend, type DnsDomain, type DnsSoa } from "./types";
 
 const TTLS = [60, 300, 3600, 86400];
@@ -291,6 +292,7 @@ export function DomainSettingsDialog({ ctx, domain, onClose }: { ctx: DnsContext
         <div className="dns-form">
           <TtlField value={ttl} custom={ttlCustom} onValue={setTtl} onCustom={setTtlCustom} error={errors["default_ttl"]} />
           {hosted ? <SoaFields soa={soa} onChange={setSoa} errors={errors} domain={domain.name} /> : null}
+          <UseForZones domain={domain} canEdit={ctx.canEdit} />
         </div>
       )}
       {errors[""] ? (

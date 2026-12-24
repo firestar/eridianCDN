@@ -3,6 +3,11 @@
 .dns-page {
   padding-bottom: 96px; /* room for the floating unsaved bar */
 }
+.dns-page button[aria-disabled="true"],
+.ui-dialog button[aria-disabled="true"],
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 .dns-pad {
   padding: var(--pad-card);
 }
@@ -287,19 +292,6 @@
 .dns-phone .dns-scroll {
   height: calc(100dvh - var(--top-h) - 250px);
 }
-.dns-row-name {
-  height: 50px;
-  display: flex;
-  align-items: flex-end;
-  padding: 0 14px 4px;
-  font-size: var(--fs-small);
-  font-weight: var(--fw-semi);
-  color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  border-top: 1px solid var(--line);
-}
 .dns-row {
   height: 50px;
   display: grid;
@@ -308,6 +300,17 @@
   align-items: center;
   padding: 0 14px;
   cursor: pointer;
+}
+/* Grouped by name: a divider starts each name; later sets of the name dim it. */
+.dns-row-first {
+  border-top: 1px solid var(--line);
+}
+.dns-row-more .dns-row-label {
+  color: var(--faint);
+}
+.dns-row-active {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 .dns-row:hover {
   background: var(--row-hover);

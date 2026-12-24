@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { linkHandler, navigate } from "../router";
 import { ErrorState, Loading } from "../components/States";
-import { useApi } from "../hooks";
+import { useSticky } from "./useSticky";
 import { StatusBadge } from "../ui";
 import { dnsApi } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
@@ -32,7 +32,8 @@ export function DomainView({ ctx, domain, tab, selectedKey }: { ctx: DnsContext;
   const hosted = domain.backend === "eridian";
   const tabs = hosted ? TABS : TABS.filter((t) => t.id === "records");
   const current = tabs.some((t) => t.id === tab) ? tab : "records";
-  const [records, reload] = useApi((s) => dnsApi.records(domain.id, s), [domain.id]);
+  const records = useSticky((s) => dnsApi.records(domain.id, s), [domain.id]);
+  const reload = records.reload;
   const [ws, setWs] = useWorkspace(domain.id);
   const [review, setReview] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -40,12 +41,12 @@ export function DomainView({ ctx, domain, tab, selectedKey }: { ctx: DnsContext;
   const st = domainState(domain);
   const provider = useProviderName(domain);
 
-  const sets = records.state === "ready" ? records.data.items : [];
+  const sets = useMemo(() => records.data?.items ?? [], [records.data]);
   const byKey = useMemo(() => new Map(sets.map((s) => [setKey(s), s])), [sets]);
   const shown = useMemo(() => withStaged([...sets], ws.staged), [sets, ws.staged]);
   const staged = Object.keys(ws.staged).length;
   const typing = Object.keys(ws.forms).length;
-  const revision = records.state === "ready" ? records.data.revision : domain.revision;
+  const revision = records.data?.revision ?? domain.revision;
   const proxiable = sets.some((s) => s.proxied !== undefined);
 
   const select = useCallback((key: string) => navigate(domainPath(domain.id, "records", key), { replace: !ctx.phone }), [domain.id, ctx.phone]);
@@ -95,9 +96,9 @@ export function DomainView({ ctx, domain, tab, selectedKey }: { ctx: DnsContext;
       ) : null}
 
       {current === "records" ? (
-        records.state === "loading" ? (
+        records.loading ? (
           <Loading label="Reading records" />
-        ) : records.state === "error" ? (
+        ) : records.error && !records.data ? (
           <ErrorState error={records.error} onRetry={reload} />
         ) : (
           <RecordsArea
@@ -108,7 +109,7 @@ export function DomainView({ ctx, domain, tab, selectedKey }: { ctx: DnsContext;
             selectedKey={selectedKey}
             select={select}
             proxiable={proxiable}
-            warnings={records.data.warnings?.map((w) => w.message) ?? []}
+            warnings={records.data?.warnings?.map((w) => w.message) ?? []}
             onImport={() => setImporting(true)}
           />
         )

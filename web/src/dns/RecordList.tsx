@@ -36,7 +36,6 @@ export function RecordList({
   const q = ws.q;
   const type = ws.type;
   const rows = useMemo(() => listRows(sets.filter((s) => matchesRecord(s, q.trim().toLowerCase(), domain.name, type))), [sets, q, type, domain.name]);
-  const setIdx = useMemo(() => rows.flatMap((r, i) => (r.kind === "set" ? [i] : [])), [rows]);
   const otherDomains = useMemo(
     () => (q.trim().length >= 2 ? ctx.domains.filter((d) => d.id !== domain.id && matchesDomain(d, q)).slice(0, 6) : []),
     [q, ctx.domains, domain.id],
@@ -64,24 +63,26 @@ export function RecordList({
   }, [scroll, setWs]);
 
   const win = windowRange(scroll, height, ROW, rows.length);
-  const activeRow = rows.findIndex((r) => r.kind === "set" && r.key === selectedKey);
+  // Phone: arrows move a highlight and Enter opens; desktop: arrows select.
+  const [active, setActive] = useState(selectedKey);
+  useEffect(() => setActive(selectedKey), [selectedKey]);
+  const activeRow = rows.findIndex((r) => r.key === (ctx.phone ? active : selectedKey));
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     const keys: NavKey[] = ["ArrowDown", "ArrowUp", "Home", "End", "PageDown", "PageUp"];
     if (e.key === "Enter" && activeRow >= 0) {
       e.preventDefault();
-      document.getElementById("dns-panel")?.querySelector<HTMLElement>("input,select,textarea,button")?.focus();
+      if (ctx.phone) select(rows[activeRow]!.key);
+      else document.getElementById("dns-panel")?.querySelector<HTMLElement>("input,select,textarea,button")?.focus();
       return;
     }
-    if (!keys.includes(e.key as NavKey) || setIdx.length === 0) return;
+    if (!keys.includes(e.key as NavKey) || rows.length === 0) return;
     e.preventDefault();
-    const cur = setIdx.indexOf(activeRow);
-    const next = moveActive(cur, e.key as NavKey, setIdx.length, Math.floor(height / ROW));
-    const ri = setIdx[next];
-    const r = ri !== undefined ? rows[ri] : undefined;
-    if (r && r.kind === "set") {
-      if (box.current) box.current.scrollTop = scrollToShow(ri!, box.current.scrollTop, height, ROW);
-      if (ctx.phone) navigate(domainPath(domain.id, "records", r.key), { replace: true });
+    const next = moveActive(activeRow, e.key as NavKey, rows.length, Math.floor(height / ROW));
+    const r = rows[next];
+    if (r) {
+      if (box.current) box.current.scrollTop = scrollToShow(next, box.current.scrollTop, height, ROW);
+      if (ctx.phone) setActive(r.key);
       else select(r.key);
     }
   };
@@ -132,7 +133,7 @@ export function RecordList({
         </p>
       ) : null}
       <p className="dns-count muted" aria-live="polite">
-        {setIdx.length === sets.length ? `${sets.length} record sets` : `${setIdx.length} of ${sets.length} record sets`}
+        {rows.length === sets.length ? `${sets.length} record sets` : `${rows.length} of ${sets.length} record sets`}
       </p>
       <div
         ref={box}
@@ -147,13 +148,6 @@ export function RecordList({
         <div style={{ height: win.top }} aria-hidden="true" />
         {rows.slice(win.start, win.end).map((r, j) => {
           const i = win.start + j;
-          if (r.kind === "name") {
-            return (
-              <div key={`n-${r.name}`} className="dns-row-name" role="presentation">
-                {fullName(r.name, domain.name)}
-              </div>
-            );
-          }
           const s = r.set;
           const state = stagedState(ws.staged[r.key]);
           const typed = !!ws.forms[r.key];
@@ -163,13 +157,13 @@ export function RecordList({
               id={`dns-rec-${i}`}
               role="option"
               aria-selected={r.key === selectedKey}
-              className={`dns-row${state ? ` dns-row-${state}` : ""}`}
+              className={`dns-row${state ? ` dns-row-${state}` : ""}${r.first ? " dns-row-first" : " dns-row-more"}${i === activeRow ? " dns-row-active" : ""}`}
               onClick={() => select(r.key)}
             >
               <span className="dns-type">{s.type}</span>
               <span className="dns-row-main">
                 <span className="dns-row-line">
-                  <span className="dns-row-label">{s.name === "@" ? domain.name : s.name}</span>
+                  <span className="dns-row-label">{s.name === "@" ? domain.name : fullName(s.name, domain.name)}</span>
                   {state === "new" ? <StatusBadge tone="accent">New</StatusBadge> : null}
                   {state === "changed" ? <StatusBadge tone="accent">Changed</StatusBadge> : null}
                   {state === "deleted" ? <StatusBadge tone="bad">Will be deleted</StatusBadge> : null}

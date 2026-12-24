@@ -454,20 +454,23 @@ export function matchesDomain(d: DnsDomain, q: string): boolean {
   return d.name.includes(n) || (d.display_name ?? "").toLowerCase().includes(n);
 }
 
-/** Rows of the middle list: a header per name, then its sets. */
-export type ListRow = { kind: "name"; name: string } | { kind: "set"; set: DnsRecordSet; key: string };
+/**
+ * Rows of the middle list, grouped by name: the first set of a name starts
+ * a group (a divider and the name); further sets of that name follow.
+ */
+export interface ListRow {
+  set: DnsRecordSet;
+  key: string;
+  first: boolean;
+}
 
 export function listRows(sets: readonly DnsRecordSet[]): ListRow[] {
-  const out: ListRow[] = [];
   let last: string | null = null;
-  for (const s of sets) {
-    if (s.name !== last) {
-      out.push({ kind: "name", name: s.name });
-      last = s.name;
-    }
-    out.push({ kind: "set", set: s, key: setKey(s) });
-  }
-  return out;
+  return sets.map((s) => {
+    const first = s.name !== last;
+    last = s.name;
+    return { set: s, key: setKey(s), first };
+  });
 }
 
 // ---- nameservers ----

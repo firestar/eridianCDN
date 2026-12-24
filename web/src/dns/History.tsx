@@ -1,6 +1,7 @@
 // History of a hosted domain, newest first, with undo (preview, then apply).
 
 import { useEffect, useState } from "react";
+import { api } from "../api/client";
 import { ErrorState, Loading } from "../components/States";
 import { Dialog, StatusBadge } from "../ui";
 import { dnsApi } from "./api";
@@ -26,10 +27,24 @@ export function HistoryTab({ ctx, domain, onApplied }: { ctx: DnsContext; domain
   const [error, setError] = useState<Error | null>(null);
   const [nonce, setNonce] = useState(0);
   const [undo, setUndo] = useState<DnsHistoryEntry | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    api.users().then(
+      (us) => setNames(Object.fromEntries(us.map((u) => [u.id, u.display_name || u.email]))),
+      () => undefined, // without team.read the ID stays
+    );
+  }, []);
+  const who = (h: DnsHistoryEntry) => {
+    if (h.actor_name) return h.actor_name;
+    if (typeof h.actor === "string") return h.actor;
+    if (h.actor.kind === "system") return "Eridian";
+    if (h.actor.id === ctx.session.user.id) return "You";
+    return names[h.actor.id ?? ""] ?? h.actor.id ?? "";
+  };
 
   useEffect(() => {
     const ctl = new AbortController();
-    setState("loading");
+    setState((s) => (s === "ready" ? s : "loading"));
     dnsApi.history(domain.id, undefined, ctl.signal).then(
       (p) => {
         if (ctl.signal.aborted) return;
@@ -53,7 +68,7 @@ export function HistoryTab({ ctx, domain, onApplied }: { ctx: DnsContext; domain
     }
   };
   if (error) return <ErrorState error={error as never} onRetry={() => setNonce((n) => n + 1)} />;
-  if (state === "loading") return <Loading label="Loading history" />;
+  if (state === "loading" && items.length === 0) return <Loading label="Loading history" />;
   return (
     <section className="ui-card dns-history" aria-label="History">
       {items.length === 0 ? <p className="muted dns-pad">No changes yet.</p> : null}
@@ -72,7 +87,7 @@ export function HistoryTab({ ctx, domain, onApplied }: { ctx: DnsContext; domain
                   {h.comment ? <span className="muted"> · “{h.comment}”</span> : null}
                 </span>
                 <span className="muted dns-hist-who">
-                  {h.actor_name || (typeof h.actor === "string" ? h.actor : h.actor.kind === "system" ? "Eridian" : h.actor.id)} · version {h.serial}
+                  {who(h)} · version {h.serial}
                 </span>
               </summary>
               <ul className="dns-diff-list">
@@ -169,7 +184,7 @@ function UndoDialog({ domain, entry, onClose, onApplied }: { domain: DnsDomain; 
           <p className="muted">This puts back the records as they were before the change.</p>
           {p.problems?.map((pr, i) => (
             <Note key={i} tone="bad">
-              {pr.code === "revision_mismatch" ? `Changed since: ${pr.message}. Edit the record directly instead.` : pr.message}
+              {pr.code === "revision_mismatch" ? `${pr.message}: a later change touched it, so this undo cannot put it back. Edit the record directly instead.` : pr.message}
             </Note>
           ))}
           <ul className="dns-diff-list">

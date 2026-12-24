@@ -166,7 +166,7 @@ describe("wording", () => {
 describe("lists", () => {
   it("groups by name and filters by name, value and type", () => {
     const rows = listRows([mx, www, { ...www, type: "AAAA", values: ["2001:db8::1"] }]);
-    expect(rows.map((r) => (r.kind === "name" ? `#${r.name}` : r.key))).toEqual(["#@", "@/MX", "#www", "www/A", "www/AAAA"]);
+    expect(rows.map((r) => `${r.first ? "#" : ""}${r.key}`)).toEqual(["#@/MX", "#www/A", "www/AAAA"]);
     expect(matchesRecord(www, "www.example", "example.com", "")).toBe(true);
     expect(matchesRecord(www, "192.0.2", "example.com", "")).toBe(true);
     expect(matchesRecord(www, "", "example.com", "MX")).toBe(false);

@@ -175,7 +175,9 @@ export function NameserverServers({ ctx }: { ctx: DnsContext }) {
   const [q, setQ] = useState("");
   const shown = useMemo(() => {
     const n = q.trim().toLowerCase();
-    return ctx.nameservers.filter((s) => !n || s.node_name.toLowerCase().includes(n) || (s.public_name ?? "").includes(n));
+    return ctx.nameservers
+      .filter((s) => !n || s.node_name.toLowerCase().includes(n) || (s.public_name ?? "").includes(n))
+      .sort((a, b) => Number(b.enabled && b.supported) - Number(a.enabled && a.supported) || a.node_name.localeCompare(b.node_name));
   }, [ctx.nameservers, q]);
   const on = ctx.nameservers.filter((s) => s.enabled && s.supported);
   return (
@@ -224,6 +226,7 @@ export function ServerNameserverEditor({
     setListen(server.listen && server.listen !== ":53" ? server.listen : "");
   }, [server.enabled, server.public_name, server.listen]);
   const H = heading;
+  const [allDoms, setAllDoms] = useState(false);
   const doms = (server.domain_ids ?? []).map((id) => ctx.domains.find((d) => d.id === id)).filter((d): d is DnsDomain => !!d);
   const changed = enabled !== server.enabled || name.trim() !== (server.public_name ?? "") || listen.trim() !== (server.listen && server.listen !== ":53" ? server.listen : "");
   const save = async (confirmed = false) => {
@@ -306,16 +309,28 @@ export function ServerNameserverEditor({
             <dd className="mono">{server.addresses?.join(", ") || "None: add a reach address with role Nameserver (DNS)"}</dd>
             <dt>Domains</dt>
             <dd>
-              {doms.length
-                ? doms.map((d, i) => (
+              {doms.length ? (
+                <>
+                  {(allDoms ? doms : doms.slice(0, 6)).map((d, i) => (
                     <span key={d.id}>
                       {i ? ", " : ""}
                       <a href={domainPath(d.id, "nameservers")} onClick={linkHandler(domainPath(d.id, "nameservers"))}>
                         {d.name}
                       </a>
                     </span>
-                  ))
-                : "None"}
+                  ))}
+                  {doms.length > 6 && !allDoms ? (
+                    <>
+                      {" "}
+                      <button type="button" className="link" onClick={() => setAllDoms(true)}>
+                        and {doms.length - 6} more
+                      </button>
+                    </>
+                  ) : null}
+                </>
+              ) : (
+                "None"
+              )}
             </dd>
             {r?.counters ? (
               <>

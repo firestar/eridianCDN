@@ -1,10 +1,36 @@
 // Small shared pieces of the DNS screens.
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { delivery } from "../delivery/api";
 import { linkHandler } from "../router";
 import { StatusBadge, type Tone } from "../ui";
 import { ownerHref, ownerText, type AnswerView } from "./model";
 import type { DnsRecordSet } from "./types";
+
+/** Names of zones and certificates that own records, loaded once per page. */
+let ownerNames: Promise<Record<string, string>> | null = null;
+function loadOwnerNames(): Promise<Record<string, string>> {
+  ownerNames ??= Promise.all([delivery.zones().catch(() => []), delivery.certificates().catch(() => [])]).then(([zs, cs]) => {
+    const out: Record<string, string> = {};
+    for (const z of zs) out[z.id] = z.hostname;
+    for (const c of cs) out[c.id] = c.name;
+    return out;
+  });
+  return ownerNames;
+}
+
+function useOwnerName(ref: string | undefined): string {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    if (!ref) return;
+    let live = true;
+    loadOwnerNames().then((m) => live && setName(m[ref] ?? ""));
+    return () => {
+      live = false;
+    };
+  }, [ref]);
+  return name;
+}
 
 export const toTone = (t: AnswerView["tone"]): Tone => (t === "info" ? "accent" : t);
 
@@ -36,10 +62,11 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 
 /** Who keeps a locked set, with a link to it. */
 export function OwnerBadge({ set, link = false }: { set: DnsRecordSet; link?: boolean }) {
+  const name = useOwnerName(set.owner === "zone" || set.owner === "acme" ? set.owner_ref : undefined);
   if (!set.owner || set.owner === "user") {
     return set.read_only ? <StatusBadge tone="muted">Read only</StatusBadge> : null;
   }
-  const label = `${ownerText[set.owner] ?? set.owner}${set.owner_ref && set.owner !== "system" ? ` ${shortRef(set.owner_ref)}` : ""}`;
+  const label = `${ownerText[set.owner] ?? set.owner}${set.owner_ref && set.owner !== "system" ? ` ${name || shortRef(set.owner_ref)}` : ""}`;
   const href = ownerHref(set);
   if (link && href) {
     return (

@@ -14,7 +14,8 @@ package main
 // Domains: eridian-demo.test (hosted on sfo-edge-01 and lax-edge-01,
 // delegated, glue inside the domain, every record type), big-catalog.test
 // (3000 records), 40 small client-NN.test domains, shop.test (hosted, the
-// parent does not delegate it yet) and route.test (at the Cloudflare mock,
+// parent does not delegate it yet; its third nameserver sfo-edge-02 is
+// unreachable from the controller) and route.test (at the Cloudflare mock,
 // proxied records). example.net stays at a second Cloudflare mock provider
 // for the move wizard. A registrar endpoint changes what the parent lists:
 //
@@ -32,6 +33,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -290,8 +292,13 @@ func setupNameservers(c *client, nodes []*node, listens map[string]string, next 
 		d := hosted(fmt.Sprintf("client-%02d.test", i+1), ns...)
 		apply(&d, "", []apiv1.DNSChange{up("www", apiv1.RecordA, 0, fmt.Sprintf("203.0.113.%d", 100+i))})
 	}
-	shop := hosted("shop.test", ids...)
+	shop := hosted("shop.test", append(slices.Clone(ids), nodes[1].id)...)
 	apply(&shop, "", []apiv1.DNSChange{up("@", apiv1.RecordA, 0, "203.0.113.70"), up("www", apiv1.RecordCNAME, 0, "shop.test")})
+	// sfo-edge-02 (ns3) answers on its port, but the controller cannot reach
+	// its public address: checks show it unreachable.
+	fnet.mu.Lock()
+	delete(fnet.ports, "203.0.113.12:53")
+	fnet.mu.Unlock()
 
 	// route.test at the Cloudflare mock: one proxied and one DNS-only record.
 	t := true
