@@ -21,7 +21,7 @@ $notices = Join-Path (Resolve-Path $Out).Path 'THIRD-PARTY-NOTICES.txt'
 $p = Start-Process -FilePath $exePath -ArgumentList 'licenses' -RedirectStandardOutput $notices -NoNewWindow -Wait -PassThru
 if ($p.ExitCode -ne 0 -or -not (Select-String -Quiet -SimpleMatch 'THIRD-PARTY NOTICES FOR ERIDIAN' $notices)) { throw "'$exePath licenses' printed no licence notices" }
 $msi = Join-Path $Out "Eridian-Node-$Version-x64.msi"
-wix build -arch x64 -ext WixToolset.UI.wixext -d Version=$msiVersion -d "Exe=$exePath" -d "Notices=$notices" -o $msi (Join-Path $here 'eridian.wxs')
+wix build -arch x64 -ext WixToolset.UI.wixext -d Version=$msiVersion -d "Exe=$exePath" -d "Notices=$notices" -d "License=$(Join-Path $here '..\..\LICENSE')" -o $msi (Join-Path $here 'eridian.wxs')
 if ($LASTEXITCODE -ne 0) { throw 'wix build failed' }
 $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
 "$hash  $(Split-Path -Leaf $msi)" | Out-File -Encoding ascii "$msi.sha256"

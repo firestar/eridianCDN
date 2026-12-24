@@ -66,13 +66,14 @@ func run(args []string) error {
 			"One executable runs the controller, agent, lookup and edge roles; the role is\n" +
 			"chosen at install time or in /etc/eridian/eridian.json.",
 		URL:        "https://eridian.invalid/",
-		License:    "Proprietary",
+		License:    licenses.SPDX,
 		Maintainer: "Eridian maintainers <maintainers@eridian.invalid>",
 		MTime:      time.Unix(epoch, 0).UTC(),
 		Files: []Entry{
 			{Path: "/usr/bin/eridian", Mode: 0o755, Data: exe},
 			{Path: "/usr/lib/systemd/system/eridian.service", Mode: 0o644, Data: unit},
 			{Path: "/usr/share/doc/eridian/README.md", Mode: 0o644, Data: readme, Doc: true},
+			{Path: "/usr/share/doc/eridian/" + licenses.OwnFileName, Mode: 0o644, Data: []byte(licenses.Own), License: true},
 			{Path: "/usr/share/doc/eridian/" + licenses.FileName, Mode: 0o644, Data: []byte(licenses.Notices), License: true},
 		},
 	}
@@ -117,22 +118,23 @@ func run(args []string) error {
 	return nil
 }
 
-// writeArchive writes a plain download: the executable, the README and the
-// licence notices, for Linux with the systemd unit.
+// writeArchive writes a plain download: the executable, the README, the
+// licence and the third-party notices, for Linux with the systemd unit.
 func writeArchive(format, version, arch, readmePath, out string, mtime time.Time, exe, unit []byte) error {
 	readme, err := os.ReadFile(readmePath)
 	if err != nil {
 		return err
 	}
 	notices := archiveFile{licenses.FileName, 0o644, []byte(licenses.Notices)}
+	own := archiveFile{licenses.OwnFileName, 0o644, []byte(licenses.Own)}
 	var b []byte
 	name := fmt.Sprintf("eridian-%s-linux-%s", version, arch)
 	if format == "zip" {
 		name = fmt.Sprintf("eridian-%s-windows-%s", version, arch)
-		b, err = buildZip(mtime, []archiveFile{{"eridian.exe", 0o755, exe}, {"README.md", 0o644, readme}, notices})
+		b, err = buildZip(mtime, []archiveFile{{"eridian.exe", 0o755, exe}, {"README.md", 0o644, readme}, own, notices})
 	} else {
 		b, err = buildTarGz(name, mtime, []archiveFile{{"eridian", 0o755, exe}, {"README.md", 0o644, readme},
-			{"eridian.service", 0o644, unit}, notices})
+			{"eridian.service", 0o644, unit}, own, notices})
 	}
 	if err != nil {
 		return err

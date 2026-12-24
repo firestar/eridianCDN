@@ -63,6 +63,9 @@
       <Component Id="EridianExe" Guid="*">
         <File Id="eridian_exe" Source="$(var.Exe)" Name="eridian.exe" KeyPath="yes" />
       </Component>
+      <Component Id="License" Guid="*">
+        <File Id="license" Source="$(var.License)" Name="LICENSE.txt" KeyPath="yes" />
+      </Component>
       <Component Id="ThirdPartyNotices" Guid="*">
         <File Id="third_party_notices" Source="$(var.Notices)" Name="THIRD-PARTY-NOTICES.txt" KeyPath="yes" />
       </Component>

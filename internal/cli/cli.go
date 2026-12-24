@@ -156,7 +156,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			fmt.Fprintln(a.Stderr, "eridian licenses: takes no arguments")
 			return ExitUsage
 		}
-		if _, err := io.WriteString(a.Stdout, licenses.Notices); err != nil {
+		if _, err := io.WriteString(a.Stdout, licenses.Summary+licenses.Notices); err != nil {
 			return ExitError
 		}
 		return ExitOK

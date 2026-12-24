@@ -61,7 +61,7 @@ func TestVersion(t *testing.T) {
 
 func TestLicenses(t *testing.T) {
 	code, out, _ := run(t, "licenses")
-	if code != ExitOK || out != licenses.Notices || !strings.Contains(out, "modernc.org/sqlite ") || !strings.Contains(out, "react-dom ") {
+	if code != ExitOK || out != licenses.Summary+licenses.Notices || !strings.Contains(out, "modernc.org/sqlite ") || !strings.Contains(out, "react-dom ") {
 		t.Fatalf("licenses: %d, %d bytes", code, len(out))
 	}
 	if code, _, _ := run(t, "licenses", "extra"); code != ExitUsage {

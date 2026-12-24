@@ -170,6 +170,14 @@ scripts/check.sh                                    # gofmt, vet, go test -race,
 Release candidates (reproducible builds, SBOM, signatures):
 [docs/release.md](docs/release.md).
 
+## Licence
+
+Eridian is free software under the
+[GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You
+may use, change and share it. Whoever offers a changed version to others,
+also as a service over a network, must give them its source code. It comes
+without any warranty.
+
 Third-party licences:
 [THIRD-PARTY-NOTICES.txt](internal/licenses/THIRD-PARTY-NOTICES.txt), in every
 package and printed by `eridian licenses`. After a dependency change run
