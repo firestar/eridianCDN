@@ -38,6 +38,7 @@ var mcpRoutes = map[string]string{
 	"PUT /api/v1/dns/domains/{id}":                     "eridian_dns_domain_change",
 	"DELETE /api/v1/dns/domains/{id}":                  "eridian_dns_domain_change",
 	"GET /api/v1/dns/domains/{id}/records":             "eridian_dns_records",
+	"GET /api/v1/dns/domains/{id}/answers":             "eridian_dns_records", // action answers (card D6 follow-up)
 	"POST /api/v1/dns/domains/{id}/changes/preview":    "eridian_dns_changes",
 	"POST /api/v1/dns/domains/{id}/changes":            "eridian_dns_changes",
 	"GET /api/v1/dns/domains/{id}/history":             "eridian_dns_history",
@@ -391,11 +392,7 @@ var public = map[string]string{
 
 // knownGaps: routes with no MCP tool yet. Keep it empty: a new route needs
 // a tool (mcpRoutes) or a reason not to have one (consoleOnly, public).
-var knownGaps = map[string]string{
-	// Added by card D6 for the console's "Answers right now"; follow-up card:
-	// an answers action of eridian_dns_records (internal/mcpdns, D7's module).
-	"GET /api/v1/dns/domains/{id}/answers": "D6 follow-up: eridian_dns_records answers action",
-}
+var knownGaps = map[string]string{}
 
 func servedTools() map[string]mcpserver.ToolDoc {
 	out := map[string]mcpserver.ToolDoc{}

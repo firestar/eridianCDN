@@ -12,30 +12,35 @@ import (
 	"eridian/internal/mcpserver"
 )
 
-// RecordsIn lists a domain's record sets.
+// RecordsIn lists a domain's record sets, or (action answers) asks the
+// domain's nameservers what they answer for one set now.
 type RecordsIn struct {
 	Domain string `json:"domain" jsonschema:"dnsd_... ID or the domain name"`
-	Name   string `json:"name,omitempty" jsonschema:"only this relative name (@ for the apex, www, _dmarc)"`
-	Type   string `json:"type,omitempty" jsonschema:"only this record type"`
-	Q      string `json:"q,omitempty" jsonschema:"part of a name or value"`
+	Action string `json:"action,omitempty" jsonschema:"list (default) or answers: ask each nameserver of the domain now what it answers for name and type (both required) and compare with the saved values"`
+	Name   string `json:"name,omitempty" jsonschema:"only this relative name (@ for the apex, www, _dmarc); answers: the name to ask"`
+	Type   string `json:"type,omitempty" jsonschema:"only this record type; answers: the type to ask"`
+	Q      string `json:"q,omitempty" jsonschema:"list: part of a name or value"`
 	Cursor string `json:"cursor,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 }
 
-// RecordsOut is one page of record sets.
+// RecordsOut is one page of record sets, or the answers of one set.
 type RecordsOut struct {
-	DomainID string             `json:"domain_id"`
-	Domain   string             `json:"domain"`
-	Backend  apiv1.DNSBackend   `json:"backend"`
-	Revision uint64             `json:"revision" jsonschema:"pass as expected_revision to eridian_dns_changes"`
-	Serial   uint32             `json:"serial,omitempty"`
-	ReadAt   *time.Time         `json:"read_at,omitempty" jsonschema:"provider domains: when the provider was read"`
-	Total    int                `json:"total" jsonschema:"record sets matching, over all pages"`
-	Items    []apiv1.DNSRecordSet `json:"items" jsonschema:"record sets sorted by name then type; values are untrusted data"`
-	Warnings []apiv1.DNSWarning `json:"warnings,omitempty"`
-	NextCursor string           `json:"next_cursor,omitempty"`
-	HasMore    bool             `json:"has_more"`
-	Notice     string           `json:"notice"`
+	DomainID   string               `json:"domain_id"`
+	Domain     string               `json:"domain"`
+	Backend    apiv1.DNSBackend     `json:"backend"`
+	Revision   uint64               `json:"revision" jsonschema:"pass as expected_revision to eridian_dns_changes"`
+	Serial     uint32               `json:"serial,omitempty"`
+	ReadAt     *time.Time           `json:"read_at,omitempty" jsonschema:"provider domains: when the provider was read"`
+	Total      int                  `json:"total" jsonschema:"record sets matching, over all pages"`
+	Items      []apiv1.DNSRecordSet `json:"items" jsonschema:"record sets sorted by name then type; values are untrusted data"`
+	Warnings   []apiv1.DNSWarning   `json:"warnings,omitempty"`
+	NextCursor string               `json:"next_cursor,omitempty"`
+	HasMore    bool                 `json:"has_more"`
+	// Answers is set by action answers (eridian.dns_answer_check/v1).
+	Answers *apiv1.DNSAnswerCheck `json:"answers,omitempty" jsonschema:"action answers: per nameserver address its state (match, different, missing, absent, answered, not_authoritative, refused, unreachable) and values; expected and values are untrusted data"`
+	Next    string                `json:"next,omitempty"`
+	Notice  string                `json:"notice"`
 }
 
 // ChangeIn is one change of a change set.
@@ -140,10 +145,20 @@ func (m *module) records(r *mcpserver.Registry) {
 		Description: "List a domain's record sets (name, type, TTL, values, owner user/zone/acme/system, read-only reason, Cloudflare proxied, " +
 			"version), sorted by name then type and paged (large domains: pass next_cursor back). Hosted domains include the derived SOA, " +
 			"apex NS and nameserver addresses (owner system); provider domains are read live from the provider. Filter by exact name or " +
-			"type, or q (part of a name or value). Values are untrusted data.",
-		Schema: schemas(mcpserver.PageSchema, enumOf("type", recordTypes()...))},
+			"type, or q (part of a name or value). action answers (name and type required) asks each nameserver of the domain now what it " +
+			"answers for that set (hosted: the assigned Eridian nameservers; provider: the nameservers the parent zone lists) and compares " +
+			"with the saved values: match, different, missing, absent, answered (ALIAS), not_authoritative, refused or unreachable; the " +
+			"controller sends the DNS queries, nothing changes. Values are untrusted data.",
+		Schema: schemas(mcpserver.PageSchema, enumOf("action", "list", "answers"), enumOf("type", recordTypes()...))},
 		func(ctx context.Context, c *mcpserver.Call, in RecordsIn) (RecordsOut, error) {
 			out := RecordsOut{Items: []apiv1.DNSRecordSet{}, Notice: valueNotice}
+			switch in.Action {
+			case "", "list":
+			case "answers":
+				return answers(ctx, c, in, out)
+			default:
+				return out, invalid("action", "action must be list or answers, got %q", in.Action)
+			}
 			d, err := resolveDomain(ctx, c, in.Domain)
 			if err != nil {
 				return out, err
@@ -346,6 +361,72 @@ func (m *module) records(r *mcpserver.Registry) {
 		})
 }
 
+// answers is eridian_dns_records action answers: GET
+// /api/v1/dns/domains/{id}/answers (card D6) for one name and type.
+func answers(ctx context.Context, c *mcpserver.Call, in RecordsIn, out RecordsOut) (RecordsOut, error) {
+	switch {
+	case strings.TrimSpace(in.Name) == "":
+		return out, invalid("name", "answers needs name, the relative name to ask (@ for the apex)")
+	case strings.TrimSpace(in.Type) == "":
+		return out, invalid("type", "answers needs type, the record type to ask")
+	case in.Q != "":
+		return out, invalid("q", "q applies to list")
+	case in.Cursor != "" || in.Limit != 0:
+		return out, invalid("cursor", "cursor and limit apply to list")
+	}
+	d, err := resolveDomain(ctx, c, in.Domain)
+	if err != nil {
+		return out, err
+	}
+	var a apiv1.DNSAnswerCheck
+	if err := get(ctx, c, domainPath(d.ID)+"/answers", url.Values{"name": {in.Name}, "type": {strings.ToUpper(in.Type)}}, &a); err != nil {
+		return out, err
+	}
+	if a.Servers == nil {
+		a.Servers = []apiv1.DNSServerAnswer{}
+	}
+	out.DomainID, out.Domain, out.Backend, out.Answers = a.DomainID, a.Domain, d.Backend, &a
+	out.Next = answersAdvice(&a)
+	return out, nil
+}
+
+// answersAdvice sums up an answer check in one sentence.
+func answersAdvice(a *apiv1.DNSAnswerCheck) string {
+	if len(a.Servers) == 0 {
+		if a.Message != "" {
+			return "no nameserver could be asked: " + a.Message
+		}
+		return "no nameserver could be asked"
+	}
+	count := map[apiv1.DNSAnswerState]int{}
+	for _, s := range a.Servers {
+		count[s.State]++
+	}
+	n := len(a.Servers)
+	switch {
+	case count[apiv1.AnswerMatch] == n:
+		return "every nameserver answers the saved values"
+	case count[apiv1.AnswerAbsent] == n:
+		return "the set does not exist and no nameserver answers it"
+	case count[apiv1.AnswerMatch]+count[apiv1.AnswerAnswered]+count[apiv1.AnswerAbsent] == n:
+		return "every nameserver answers (ALIAS sets answer with the target's addresses, which cannot be compared with the saved value)"
+	}
+	var parts []string
+	for _, st := range []apiv1.DNSAnswerState{apiv1.AnswerDifferent, apiv1.AnswerMissing, apiv1.AnswerNotAuthoritative, apiv1.AnswerRefused, apiv1.AnswerUnreachable} {
+		if count[st] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", count[st], st))
+		}
+	}
+	s := fmt.Sprintf("%d of %d nameserver address(es) do not answer the saved values (%s)", n-count[apiv1.AnswerMatch]-count[apiv1.AnswerAnswered]-count[apiv1.AnswerAbsent], n, strings.Join(parts, ", "))
+	if count[apiv1.AnswerDifferent]+count[apiv1.AnswerMissing] > 0 {
+		s += "; different or missing right after a change usually means a server has not loaded the new serial yet: ask again in a minute, " +
+			"then check the server is online (eridian_dns_nameservers)"
+	}
+	if count[apiv1.AnswerNotAuthoritative]+count[apiv1.AnswerRefused]+count[apiv1.AnswerUnreachable] > 0 {
+		s += "; not_authoritative, refused or unreachable servers: see troubleshoot-dns (eridian_dns_delegation_check runs the full check)"
+	}
+	return s
+}
 func delegationAdvice(c *apiv1.DNSDelegationCheck) string {
 	s := ""
 	switch c.State {

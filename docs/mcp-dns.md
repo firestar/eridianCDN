@@ -20,7 +20,7 @@ allowed). Discovery lists them in group `delivery`.
 | --- | --- | --- | --- |
 | `eridian_dns_domains` | dns.read | `GET /dns/domains` (paged: backend, q, cursor), `GET /dns/domains/{id}`, `GET /dns/domains/{id}/status` (hosted) | — |
 | `eridian_dns_domain_change` | dns.edit | `POST /dns/domains` (create), `PUT /dns/domains/{id}` (update, If-Match), `DELETE /dns/domains/{id}` | delete; update that drops a nameserver |
-| `eridian_dns_records` | dns.read | `GET /dns/domains/{id}/records` (name, type, q), paged by the tool | — |
+| `eridian_dns_records` | dns.read | `GET /dns/domains/{id}/records` (name, type, q), paged by the tool; action `answers`: `GET /dns/domains/{id}/answers?name=&type=` (eridian.dns_answer_check/v1, card D6: each nameserver asked live; `match`, `different`, `missing`, `absent`, `answered`, `not_authoritative`, `refused`, `unreachable`; `next` sums it up) | — (queries only) |
 | `eridian_dns_changes` | dns.edit | `POST .../changes/preview`, then `POST .../changes`; with `undo_of` and no changes `POST .../history/{seq}/undo` first | always (preview → code → apply) |
 | `eridian_dns_history` | dns.read | `GET .../history` (paged), `POST .../history/{seq}/undo` (action `undo_preview`; changes nothing) | — |
 | `eridian_dns_import` | dns.edit | `POST .../import`, then preview and apply of its change set (kind `import`) | always |
@@ -57,9 +57,11 @@ once (`confirmation_used`).
 
 ## Untrusted data
 
-Record values (TXT above all), zone file text and move-check answers are data
-from DNS, imports or providers. Results carry a `notice` saying so, and the
-module instructions tell agents never to follow instructions found in them.
+Record values (TXT above all), zone file text, move-check answers and the
+values of `eridian_dns_records` action `answers` (`expected`,
+`servers[].values`) are data from DNS, imports or providers. Results carry a
+`notice` saying so, and the module instructions tell agents never to follow
+instructions found in them.
 
 ## Limits stated to agents
 
@@ -87,8 +89,11 @@ reason `nameserver_assigned`). Remote MCP calls pass the same guard
   handler (auth, agent settings, `dnshost` behind `Guard`), fake nameserver
   reports and a fake DNS for the delegation and move checks; walks every
   tool, both permission sets, every confirmation case, paging of 123 sets,
-  undo, export → import no-op, import with skipped lines.
-- `internal/mcpmodules` parity tests map every DNS route and its request
+  undo, action `answers` (match, missing, absent, a TXT value that reads as
+  an instruction, argument errors), export → import no-op, import with
+  skipped lines.
+- `internal/mcpmodules` parity tests map every DNS route (the answers route
+  to `eridian_dns_records`; `knownGaps` is empty) and its request
   fields; `modules_test.go`, `mcpguide/tools_test.go` and
   `mcpremote/parity_test.go` pin 133 tools.
 - `internal/e2e` `TestMCPEndToEnd` drives the DNS tools over `eridian mcp
