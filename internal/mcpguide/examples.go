@@ -359,7 +359,8 @@ var toolCatalog = map[string]toolNotes{
 	"eridian_zone_dns": notes(relZones, ex("Managed DNS records of a zone", `{"zone_id":"zone_sfo_web"}`)),
 	"eridian_zone_dns_change": notes(relZones,
 		ex("Check and write the zone's records now", `{"zone_id":"zone_sfo_web","action":"sync"}`),
-		ex("Preview taking over a conflicting edge record", `{"zone_id":"zone_sfo_web","action":"adopt","name":"sfo-edge-01.edge.example.com","type":"A"}`)),
+		ex("Preview taking over a conflicting edge record", `{"zone_id":"zone_sfo_web","action":"adopt","name":"sfo-edge-01.edge.example.com","type":"A"}`),
+		ex("Preview removing the records kept at the previous DNS provider", `{"zone_id":"zone_sfo_web","action":"remove_previous"}`)),
 	// IP geolocation database of global zones (contract v44)
 	"eridian_geoip":         notes(relZones, ex("State and age of the geolocation database", `{}`)),
 	"eridian_geoip_refresh": notes(relZones, ex("Download the geolocation database now", `{}`)),

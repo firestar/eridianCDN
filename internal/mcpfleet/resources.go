@@ -122,9 +122,9 @@ func resources() []resource {
 			newReq:  func() request { return &apiv1.DNSProviderRequest{} },
 			fieldDocs: map[string]string{
 				"name":                     "display name, unique",
-				"auth_ref":                 "stored credential (scred_...) of kind dns.<kind> holding the API secret",
-				"zones":                    "DNS zones the provider may change, e.g. example.com",
-				"settings":                 "non-secret settings of the kind",
+				"auth_ref":                 "stored credential (scred_...) of kind dns.<kind> holding the API secret; empty for kind eridian",
+				"zones":                    "DNS zones the provider may change, e.g. example.com; kind eridian: names of hosted domains (eridian_dns_domains backend eridian)",
+				"settings":                 "non-secret settings of the kind (none for eridian)",
 				"settings.hosted_zone_id":  "route53, optional",
 				"settings.subscription_id": "azure_dns, required",
 				"settings.resource_group":  "azure_dns, required",
@@ -137,10 +137,11 @@ func resources() []resource {
 				"ttl":                      "TTL of the TXT records in seconds",
 			},
 			fieldEnums: map[string][]string{"kind": dnsKinds(), "settings.tsig_algorithm": apiv1.TSIGAlgorithms},
-			describe: "DNS providers for ACME DNS-01 (card PD5): kind (cloudflare, route53, azure_dns, google_dns, rfc2136), zones, " +
-				"non-secret settings and auth_ref, the stored credential of kind dns.<kind> holding the API secret (store it first with " +
-				"eridian_credential_change; the kinds list names each kind's fields). test signs in and finds every zone. Only outbound " +
-				"calls: provider APIs and the zone's nameservers."},
+			describe: "DNS providers for ACME DNS-01 (card PD5) and managed zone records: kind (cloudflare, route53, azure_dns, google_dns, " +
+				"rfc2136, eridian), zones, non-secret settings and auth_ref, the stored credential of kind dns.<kind> holding the API secret " +
+				"(store it first with eridian_credential_change; the kinds list names each kind's fields). Kind eridian writes into domains " +
+				"hosted on Eridian nameservers (eridian_dns_domains, backend eridian): no auth_ref, settings or nameservers; zones must be " +
+				"hosted domain names. test signs in and finds every zone. Only outbound calls: provider APIs and the zone's nameservers."},
 		{tool: "remote_enrollment", title: "remote enrollments", noun: "remote enrollment", base: "/api/v1/remote-enrollments",
 			idField: "enrollment_id", prefix: apiv1.PrefixRemoteEnroll, readPerms: readPerms, editPerms: writePerms,
 			reqSchema: apiv1.SchemaRemoteEnrollmentRequest, actions: []string{ActionCreate, "cancel", "retry"},

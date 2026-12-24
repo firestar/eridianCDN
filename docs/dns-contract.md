@@ -664,6 +664,18 @@ and adds the kind to the `DNSKinds()` catalog. With it:
 - Deleting a hosted domain an eridian provider lists stays refused; the
   error names the zone routes and certificates using it through the
   provider (details `zones`, `certificates`, `providers`).
+- Kept records are the `stale` records whose reason names "the previous DNS
+  provider" (also after a failed removal: "kept at the previous DNS provider
+  <name> (<id>); removing it failed: ..."). Console and MCP tell them from
+  ordinary stale records by that wording (D4 gaps).
+- Console (D4 gaps): the DNS provider form offers kind `eridian` without a
+  credential section (`auth_ref` "", nothing stored first) and picks its
+  zones from the hosted domains (`GET /api/v1/dns/domains?backend=eridian`,
+  searchable multi-select); the zone's DNS records view offers "Remove
+  records at previous provider" (confirm dialog) and lists the records of a
+  `not_in_sync` refusal. MCP: `eridian_dns_provider_change` accepts kind
+  `eridian` without `auth_ref`; `eridian_zone_dns_change` action
+  `remove_previous` (confirm-gated).
 
 ## 12. Port 53 (card D5)
 
