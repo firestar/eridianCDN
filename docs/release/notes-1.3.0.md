@@ -77,5 +77,10 @@ record at your current provider.
   owners). `dns.edit` changes every record of a hosted domain and of every
   zone your DNS providers list (1.2.x only wrote the managed zone address
   records and certificate challenges there). A DNS provider of kind
-  `eridian` needs `dns.edit` as well as `cluster.edit`; review API
+  `eridian` needs `dns.edit` as well as `cluster.edit`, and so does adopting
+  a record through one (zone DNS adopt, or a zone route with `dns.adopt`),
+  because it replaces a record set someone made in the hosted domain. Once
+  such a provider exists, `cluster.edit` alone can still point zone routes
+  at it (records only where no set exists yet) and `service.edit` can issue
+  certificates whose DNS-01 challenges go through it. Review API
   credentials and MCP grants before handing out `dns.edit`.

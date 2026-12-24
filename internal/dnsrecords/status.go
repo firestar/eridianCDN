@@ -8,6 +8,7 @@ import (
 	"time"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
 	"eridian/internal/store"
 )
 
@@ -180,6 +181,9 @@ func (s *Service) Adopt(ctx context.Context, actor apiv1.Actor, id string, req a
 		if z.DNS == nil {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "zone %s does not manage DNS records (set dns first)", id)
 		}
+		if err := hostedAdopt(ctx, &tx.ReadTx, z.DNS.ProviderID); err != nil {
+			return err
+		}
 		cur, err := readState(&tx.ReadTx, s.opts.Reach)
 		if err != nil {
 			return err
@@ -212,4 +216,31 @@ func (s *Service) Adopt(ctx context.Context, actor apiv1.Actor, id string, req a
 		return apiv1.ZoneDNSStatus{}, err
 	}
 	return s.Status(ctx, id)
+}
+
+// hostedAdopt (card D8 F3 residual): adopting through a DNS provider of
+// kind eridian replaces a record set in a hosted domain that a dns.edit
+// user made, so it needs dns.edit besides the route's cluster.edit.
+// Calls without a principal (controller-internal) are not checked.
+func hostedAdopt(ctx context.Context, r *store.ReadTx, providerID string) error {
+	p, ok := auth.PrincipalFrom(ctx)
+	if !ok || p == nil || p.Can(auth.PermDNSEdit) {
+		return nil
+	}
+	res, err := r.Get(apiv1.ResourceDNSProvider, providerID)
+	if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+		return nil // the pass reports the missing provider
+	}
+	if err != nil {
+		return err
+	}
+	var dp apiv1.DNSProvider
+	if err := json.Unmarshal(res.Data, &dp); err != nil {
+		return apiv1.Wrap(apiv1.CodeInternal, err, "decode dns provider")
+	}
+	if dp.Kind != apiv1.DNSEridian {
+		return nil
+	}
+	return apiv1.NewError(apiv1.CodePermissionDenied, "adopting a record through a DNS provider of kind eridian replaces a record set "+
+		"in a hosted domain: it needs permission dns.edit")
 }

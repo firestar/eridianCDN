@@ -89,16 +89,17 @@ Fixed on r16-d8 (with tests):
 |---|---|---|---|
 | F1 | Medium | Response rate limiting failed open: once a shard's prefix table was full within one second (spoofed sources from >64k /24s), every new prefix, the victim's included, got unlimited answers; each such packet also walked the 4096-entry map under the lock | `internal/nameserver/ratelimit.go`: an untracked prefix in a full table gets the empty TC reply (slip); the full table is swept at most once a second. Test in `TestRateLimit` |
 | F2 | Medium | Amplification: a UDP answer truncated to the 1232-byte cap still carried the records that fitted: a 49-byte query drew 1073 bytes (x21.9) for a large TXT set | `internal/nameserver/server.go` `finish`: truncated UDP answers carry no records (49 bytes, x1.0). `TestTruncationAndTCPRetry`, flow 19.81 |
-| F3 | Medium | Capability bypass: an API credential or MCP grant with `cluster.edit` but not `dns.edit` could create a DNS provider of kind eridian listing any hosted domain, then write zone records (with `adopt`, over user records) and DNS-01 challenges into hosted DNS | `internal/acmedns/http.go`: POST/PUT of kind eridian need `dns.edit` too. `internal/roles/controller/dns_d8_test.go` |
+| F3 | Medium | Capability bypass: an API credential or MCP grant with `cluster.edit` but not `dns.edit` could create a DNS provider of kind eridian listing any hosted domain, then write zone records (with `adopt`, over user records) and DNS-01 challenges into hosted DNS | `internal/acmedns/http.go`: POST/PUT of kind eridian need `dns.edit` too (`TestEridianProviderNeedsDNSEdit`). Residual, closed by the follow-up card (contract 21 revision 3): once a `dns.edit` user had made such a provider, `cluster.edit` alone could still take over a user set by `POST /zones/{id}/dns/adopt` or a zone with `dns.adopt`; both now need `dns.edit` when the zone's provider is kind eridian (`internal/dnsrecords/status.go` `hostedAdopt`, `internal/routing/service.go` `checkHostedAdopt`: a `cluster.edit`-only zone write is refused while `dns.adopt` is on and it changes `dns`, hostname, edge domain, scope or sites). `TestZoneAdoptHostedNeedsDNSEdit`. Stated delegation, not gated: zone records without adopt (only names with no user set) via `cluster.edit`, DNS-01 TXT via `service.edit` |
 | F4 | Low-Medium | Taking over an owned name: a user NS delegation at or above a set kept by a zone or certificate (e.g. `edge` over the zone's `sfo-edge-01.edge`) handed that name to other nameservers without touching the owned set; an owner writing below a user delegation wrote glue only | `internal/dnshost/changes.go` `makePlan`: refused both ways (`failed_precondition`, owner details) when the change set touches either. `TestChangeSetRules` |
 | F5 | Low | Zone file import (found by the new fuzz target): an owner that, made relative, still ended with the domain (`$ORIGIN eXAmple.Com` without dot, `www.example.com` without dot) was checked for apex rules before the editor's name folding turned it into `@`, so an apex NS entered the import change set (refused later with a confusing error) | `internal/dnshost/zonefile.go`: fold with `NormalizeRecordName` first. `FuzzZoneFile` corpus entry |
 | F6 | Low (build) | `internal/dnsports` tests did not compile on Windows (`procNet` is Linux-only) | test moved to `holders_linux_test.go` |
 | F7 | Nit | 8 files of the diff not gofmt-clean | formatted |
 | F8 | Test flake | `TestEridianDNS01NameserverDown` failed under full-suite load: `hostedtest.Server.Up` returned before the engine listened | `Up` waits for the listener (8x race stress: clean) |
 
-Contract: `docs/dns-contract.md` section 21, revision 2, records F1-F5;
-MCP topic `zones-routing` and the MCP e2e test say kind eridian needs
-`dns.edit`.
+Contract: `docs/dns-contract.md` section 21, revision 2, records F1-F5,
+revision 3 the F3 residual (adopt on kind eridian needs `dns.edit`); MCP
+topic `zones-routing` and the MCP e2e test say kind eridian needs
+`dns.edit`, the topic also for adopt.
 
 Reviewed without findings: no recursion and REFUSED outside served
 domains, AXFR/IXFR refused, CHAOS refused, minimal ANY, malformed and

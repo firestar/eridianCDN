@@ -919,3 +919,20 @@ ignore the new field).
     with the domain (`www.example.com` without the trailing dot) is read
     as the editor reads names (`NormalizeRecordName`: the full name), so
     the apex rules (no apex NS, SOA ignored) apply to it.
+- **Revision 3** (D8 review gap, F3 residual; no type change): when a
+  zone route's DNS provider is kind `eridian`, taking over a user set in
+  the hosted domain needs `dns.edit` besides `cluster.edit`
+  (`permission_denied`):
+  - `POST /api/v1/zones/{id}/dns/adopt` (MCP `eridian_zone_dns_change`
+    action `adopt`);
+  - creating a zone route with `dns.adopt` on, or changing one whose
+    `dns.adopt` stays on when the change touches `dns`, `hostname`,
+    `edge_domain`, `scope`, `site_id`, `site_ids` or `fallback_site_id`
+    (field `dns.adopt`). Other changes of such a zone (lookups, strategy)
+    and turning `dns.adopt` off stay `cluster.edit`.
+  Not gated (stated delegation): once a `dns.edit` user made a provider of
+  kind `eridian` for a hosted domain, `cluster.edit` may point zone routes
+  at it, which writes zone-owned sets only at names without a user set
+  (others are conflicts), and `service.edit` may issue certificates whose
+  DNS-01 TXT records go through it (`_acme-challenge`, transient). Other
+  provider kinds are unchanged (`cluster.edit` adopts).

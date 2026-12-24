@@ -47,7 +47,8 @@ func (m *module) zoneDNS(r *mcpserver.Registry) {
 		Description: "sync checks the zone's records at the DNS provider and writes what is missing or wrong now (applies at once; " +
 			"conflicts stay conflicts). adopt takes over one conflicting record (name, type): its current values are replaced by the " +
 			"wanted ones and Eridian manages it from then on; returns the found and wanted values and a confirmation code first; call " +
-			"again with confirm=<code> after the user approved. remove_previous deletes the records Eridian kept at the zone's previous " +
+			"again with confirm=<code> after the user approved; on a DNS provider of kind eridian (hosted domain) adopt also needs " +
+			"permission dns.edit (permission_denied otherwise). remove_previous deletes the records Eridian kept at the zone's previous " +
 			"DNS provider after the zone moved to another one (eridian_zone_dns role stale, reason naming the previous provider; for " +
 			"example from Cloudflare to a hosted domain): confirm-gated like adopt; do it once the domain's delegation moved; the " +
 			"controller refuses (failed_precondition, details reason not_in_sync and records) while a replacement record is not in " +

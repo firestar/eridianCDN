@@ -267,6 +267,43 @@ func checkDNS(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 	return nil
 }
 
+// checkHostedAdopt (card D8 F3 residual): a zone with dns.adopt on a DNS
+// provider of kind eridian replaces record sets in hosted domains that a
+// dns.edit user made, so creating it, or changing what its records are
+// (dns, hostname, edge domain, scope or sites) while adopt is on, needs
+// dns.edit besides cluster.edit. cur is the stored route (nil: create).
+// Calls without a principal (controller-internal) are not checked.
+func checkHostedAdopt(ctx context.Context, r *store.ReadTx, cur *apiv1.ZoneRoute, z *apiv1.ZoneRoute) error {
+	if z.DNS == nil || !z.DNS.Adopt {
+		return nil
+	}
+	p, ok := auth.PrincipalFrom(ctx)
+	if !ok || p == nil || p.Can(auth.PermDNSEdit) {
+		return nil
+	}
+	if cur != nil {
+		names := func(z *apiv1.ZoneRoute) string {
+			return string(mustJSON([]any{z.DNS, z.Hostname, z.EdgeDomain, z.Scope, z.SiteID, z.SiteIDs, z.FallbackSiteID}))
+		}
+		if names(cur) == names(z) {
+			return nil
+		}
+	}
+	res, err := r.Get(apiv1.ResourceDNSProvider, z.DNS.ProviderID)
+	if err != nil {
+		return err
+	}
+	var dp apiv1.DNSProvider
+	if err := json.Unmarshal(res.Data, &dp); err != nil {
+		return apiv1.Wrap(apiv1.CodeInternal, err, "decode dns provider")
+	}
+	if dp.Kind != apiv1.DNSEridian {
+		return nil
+	}
+	return apiv1.NewError(apiv1.CodePermissionDenied, "dns.adopt on a DNS provider of kind eridian takes over record sets in hosted domains: "+
+		"it needs permission dns.edit").WithField("dns.adopt")
+}
+
 // CreateRoute adds a zone route.
 func (s *Service) CreateRoute(ctx context.Context, actor apiv1.Actor, req apiv1.ZoneRouteRequest) (apiv1.ZoneRoute, error) {
 	st, err := s.store()
@@ -279,6 +316,9 @@ func (s *Service) CreateRoute(ctx context.Context, actor apiv1.Actor, req apiv1.
 	}
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		if err := check(&tx.ReadTx, &z); err != nil {
+			return err
+		}
+		if err := checkHostedAdopt(ctx, &tx.ReadTx, nil, &z); err != nil {
 			return err
 		}
 		_, err := tx.Create(apiv1.ResourceZone, z.ID, mustJSON(z), store.Change{Actor: actor, Summary: "zone route created",
@@ -373,6 +413,9 @@ func (s *Service) UpdateRoute(ctx context.Context, actor apiv1.Actor, id string,
 			return err
 		}
 		if err := check(&tx.ReadTx, &z); err != nil {
+			return err
+		}
+		if err := checkHostedAdopt(ctx, &tx.ReadTx, &cur, &z); err != nil {
 			return err
 		}
 		changed = true
