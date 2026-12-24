@@ -666,6 +666,16 @@ const (
 	AlertSourceRule      = "rule"      // an automation rule
 )
 
+// AlertSources lists every Alert.Source, in filter order: the values the
+// alert list's source filter (GET /api/v1/alerts?source=) and the MCP
+// alert tools accept.
+func AlertSources() []string {
+	return []string{AlertSourceHeartbeat, AlertSourceRule, AlertSourceZoneDNS, AlertSourceGeoIP, AlertSourceAccessLog, AlertSourceDNS}
+}
+
+// ValidAlertSource reports whether s is one of AlertSources.
+func ValidAlertSource(s string) bool { return slices.Contains(AlertSources(), s) }
+
 // Alert is one condition on one target (eridian.alert/v1). At most one
 // alert per key is open: repeated detections raise occurrences and
 // last_seen_at instead of new alerts or notifications (deduplication).

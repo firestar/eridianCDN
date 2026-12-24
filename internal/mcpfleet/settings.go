@@ -93,8 +93,12 @@ type SettingsChangeInput struct {
 	Values           map[string]any `json:"values" jsonschema:"keys to change; a null value resets the key (unset, inherit or built-in value)"`
 	Note             string         `json:"note,omitempty" jsonschema:"why (recorded with the new version in the history)"`
 	ExpectedRevision *uint64        `json:"expected_revision,omitempty" jsonschema:"revision the change is based on (from eridian_settings_get); default: the current one"`
-	Mode             string         `json:"mode,omitempty"`
-	Confirmation     string         `json:"confirmation,omitempty"`
+	// ConfirmNameserver (node documents) confirms turning nameserver.enabled
+	// off on servers assigned to hosted DNS domains; without it the
+	// controller refuses with reason nameserver_assigned.
+	ConfirmNameserver bool   `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow turning the nameserver off on servers assigned to hosted DNS domains (they stop answering); only after the user explicitly agrees"`
+	Mode              string `json:"mode,omitempty"`
+	Confirmation      string `json:"confirmation,omitempty"`
 }
 
 // SettingsImpact is what a change would do.
@@ -162,6 +166,7 @@ func (m *module) settings(r *mcpserver.Registry) {
 			maxLen(in, 256, "note")
 			delete(in.Properties, "mode")
 			delete(in.Properties, "confirmation")
+			delete(in.Properties, "confirm_nameserver")
 		},
 	}, func(ctx context.Context, c *mcpserver.Call, in SettingsChangeInput) (SettingsImpact, error) {
 		p, err := m.settingsPlan(ctx, c, in)
@@ -689,7 +694,8 @@ func (m *module) settingsSet(ctx context.Context, c *mcpserver.Call, in Settings
 		Document, GroupID, NodeID string
 		Values                    map[string]any
 		Note                      string
-	}{in.Document, in.GroupID, in.NodeID, in.Values, in.Note}
+		ConfirmNameserver         bool
+	}{in.Document, in.GroupID, in.NodeID, in.Values, in.Note, in.ConfirmNameserver}
 	if key.Document == "" {
 		key.Document = DocCluster
 	}
@@ -704,6 +710,9 @@ func (m *module) settingsSet(ctx context.Context, c *mcpserver.Call, in Settings
 		return R{}, err
 	}
 	s, imp := p.state, p.imp
+	if in.ConfirmNameserver && !s.ref.agent() {
+		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, "confirm_nameserver applies only to node_defaults, group and server documents").WithField("confirm_nameserver")
+	}
 	if g != nil && g.revs[s.ref.key()] != s.rev {
 		return R{}, apiv1.Errorf(apiv1.CodeRevisionMismatch, "the %s settings changed since the preview (now revision %d): preview again", s.ref.doc, s.rev)
 	}
@@ -728,7 +737,7 @@ func (m *module) settingsSet(ctx context.Context, c *mcpserver.Call, in Settings
 		return R{}, apiv1.NewError(apiv1.CodeFailedPrecondition, "settings changes need the confirmation from a preview "+
 			"of exactly this request; call with mode preview, show the diff to the user and apply only with their approval").WithField("confirmation")
 	}
-	if err := send(ctx, c, http.MethodPut, s.ref.path(), s.rev, p.body, nil); err != nil {
+	if err := sendQ(ctx, c, http.MethodPut, s.ref.path(), nameserverQuery(in.ConfirmNameserver), s.rev, p.body, nil); err != nil {
 		return R{}, err
 	}
 	res, err := loadDoc(ctx, c, s.ref)

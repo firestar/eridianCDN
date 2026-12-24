@@ -33,13 +33,18 @@ type ActionTarget struct {
 
 // FleetActionInput is one bulk node operation.
 type FleetActionInput struct {
-	Action       string         `json:"action"`
-	Nodes        []ActionTarget `json:"nodes"`
-	SiteID       string         `json:"site_id,omitempty" jsonschema:"set_site: the site (empty removes the site)"`
-	GroupID      string         `json:"group_id,omitempty" jsonschema:"add_group, remove_group: the group"`
-	Reason       string         `json:"reason,omitempty" jsonschema:"recorded in the audit log"`
-	Mode         string         `json:"mode,omitempty"`
-	Confirmation string         `json:"confirmation,omitempty"`
+	Action  string         `json:"action"`
+	Nodes   []ActionTarget `json:"nodes"`
+	SiteID  string         `json:"site_id,omitempty" jsonschema:"set_site: the site (empty removes the site)"`
+	GroupID string         `json:"group_id,omitempty" jsonschema:"add_group, remove_group: the group"`
+	Reason  string         `json:"reason,omitempty" jsonschema:"recorded in the audit log"`
+	// ConfirmNameserver confirms taking a server that is an assigned
+	// nameserver of a hosted DNS domain out of service (decommission,
+	// revoke, drain); without it the controller refuses the request with
+	// reason nameserver_assigned.
+	ConfirmNameserver bool   `json:"confirm_nameserver,omitempty" jsonschema:"revoke, drain, decommission: also take servers that are assigned nameservers of hosted DNS domains out of service (they stop answering); only after the user explicitly agrees"`
+	Mode              string `json:"mode,omitempty"`
+	Confirmation      string `json:"confirmation,omitempty"`
 }
 
 // NodeImpact is what the action does to one node.
@@ -126,11 +131,18 @@ func (m *module) fleetAction(r *mcpserver.Registry) {
 
 // fleetKey is what a fleet confirmation binds.
 type fleetKey struct {
-	Action  string
-	Nodes   []string // id|fingerprint
-	SiteID  string
-	GroupID string
-	Reason  string
+	Action            string
+	Nodes             []string // id|fingerprint
+	SiteID            string
+	GroupID           string
+	Reason            string
+	ConfirmNameserver bool
+}
+
+// nameserverRemoval: the action takes servers out of service, which the
+// controller refuses for assigned nameservers without confirm_nameserver.
+func nameserverRemoval(a apiv1.FleetActionKind) bool {
+	return a == apiv1.FleetDecommission || a == apiv1.FleetRevoke || a == apiv1.FleetDrain
 }
 
 func predict(a apiv1.FleetActionKind, n apiv1.NodeIdentity, in FleetActionInput, fp string) (change string, will bool, problem string) {
@@ -248,7 +260,10 @@ func (m *module) fleetActionTool(ctx context.Context, c *mcpserver.Call, in Flee
 	if in.GroupID != "" && a != apiv1.FleetAddGroup && a != apiv1.FleetRemoveGroup {
 		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, "group_id applies only to add_group and remove_group").WithField("group_id")
 	}
-	key := fleetKey{Action: in.Action, SiteID: in.SiteID, GroupID: in.GroupID, Reason: in.Reason}
+	if in.ConfirmNameserver && !nameserverRemoval(a) {
+		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, "confirm_nameserver applies only to revoke, drain and decommission").WithField("confirm_nameserver")
+	}
+	key := fleetKey{Action: in.Action, SiteID: in.SiteID, GroupID: in.GroupID, Reason: in.Reason, ConfirmNameserver: in.ConfirmNameserver}
 	seen := map[string]bool{}
 	for i, t := range in.Nodes {
 		f := fmt.Sprintf("nodes[%d]", i)
@@ -349,6 +364,10 @@ func (m *module) fleetActionTool(ctx context.Context, c *mcpserver.Call, in Flee
 	if imp.Refused > 0 {
 		out.Warnings = append(out.Warnings, fmt.Sprintf("%d node(s) will be refused (see problem)", imp.Refused))
 	}
+	if nameserverRemoval(a) && !in.ConfirmNameserver {
+		out.Warnings = append(out.Warnings, "servers that are assigned nameservers of hosted DNS domains are refused (reason nameserver_assigned) "+
+			"unless confirm_nameserver is true; take them out of the domains' nameservers first, or preview again with confirm_nameserver after the user agrees")
+	}
 	if a == apiv1.FleetApprove {
 		out.Warnings = append(out.Warnings, "approve only nodes whose fingerprint the user compared with `eridian node status` on the host")
 	}
@@ -384,7 +403,7 @@ func (m *module) applyFleet(ctx context.Context, c *mcpserver.Call, in FleetActi
 		return R{}, err
 	}
 	var res apiv1.FleetActionResult
-	if err := send(ctx, c, http.MethodPost, "/api/v1/fleet/actions", 0, req, &res); err != nil {
+	if err := sendQ(ctx, c, http.MethodPost, "/api/v1/fleet/actions", nameserverQuery(in.ConfirmNameserver), 0, req, &res); err != nil {
 		return R{}, err
 	}
 	imp := FleetImpact{Action: in.Action, Nodes: []NodeImpact{}}
