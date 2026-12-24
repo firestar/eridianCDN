@@ -179,6 +179,19 @@ fi
 probe=$(ls /pp/portprobe 2>/dev/null)
 if [ -n "$probe" ] && grep -q '^CapAmb:[[:space:]]*0000000000000400' $st; then
 	install -m 0755 "$probe" /usr/local/bin/eridian-portprobe
+	# Container runtimes set net.ipv4.ip_unprivileged_port_start=0 in the
+	# container's network namespace, which lets anyone bind 53; real hosts
+	# keep the kernel default 1024. Use the host default so the checks below
+	# prove the capability is what allows the bind.
+	ups=/proc/sys/net/ipv4/ip_unprivileged_port_start
+	ups_was=$(cat $ups)
+	echo 1024 >$ups || fail "cannot set $ups"
+	setpriv --reuid=eridian --regid=eridian --init-groups /usr/local/bin/eridian-portprobe hold 127.0.0.1:53 >/tmp/noprobe.out 2>&1 &
+	np=$!
+	sleep 0.5
+	if kill -0 $np 2>/dev/null; then kill $np; fail "user eridian binds 53 without the capability (ip_unprivileged_port_start=$(cat $ups))"; fi
+	grep -q 'permission denied' /tmp/noprobe.out || fail "plain eridian process: $(cat /tmp/noprobe.out)"
+	ok "without the unit, user eridian cannot bind 53 (ip_unprivileged_port_start=1024, as on real hosts)"
 	dd=/run/systemd/system/eridian.service.d
 	mkdir -p $dd
 	probe_unit() { # extra drop-in lines
@@ -189,6 +202,7 @@ if [ -n "$probe" ] && grep -q '^CapAmb:[[:space:]]*0000000000000400' $st; then
 		systemctl restart eridian
 	}
 	probe_log() { journalctl --no-pager -u eridian -o cat --since="$mark" 2>&1; }
+
 	probe_wait() { for _ in $(seq 50); do probe_log | grep -q "$1" && return 0; sleep 0.2; done; return 1; }
 	probe_unit ''
 	probe_wait '^listening udp' || { probe_log | tail -n 5; fail "probe did not bind 53 under the unit"; }
@@ -223,6 +237,7 @@ if [ -n "$probe" ] && grep -q '^CapAmb:[[:space:]]*0000000000000400' $st; then
 	ok "without the capability: clear permission error naming CAP_NET_BIND_SERVICE"
 	systemctl stop eridian
 	rm -f $dd/zz-portprobe.conf /usr/local/bin/eridian-portprobe
+	echo "$ups_was" >$ups
 	systemctl daemon-reload
 	systemctl reset-failed eridian 2>/dev/null
 	systemctl restart eridian && wait_http || fail "restart after port 53 checks"
