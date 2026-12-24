@@ -164,6 +164,7 @@ func TestRecordValues(t *testing.T) {
 		{RecordCAA, `0 issue "letsencrypt.org"`, `0 issue "letsencrypt.org"`},
 		{RecordCAA, `128 ISSUEWILD ";"`, `128 issuewild ";"`},
 		{RecordCAA, `0 iodef mailto:sec@example.com`, `0 iodef "mailto:sec@example.com"`},
+		{RecordCAA, "0\tissue\t\"letsencrypt.org\"", `0 issue "letsencrypt.org"`},
 	} {
 		got, err := NormalizeRecordValue(c.t, c.in)
 		if err != nil || got != c.want {

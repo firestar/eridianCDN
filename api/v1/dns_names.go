@@ -403,6 +403,9 @@ func ParseRecordValue(t RecordType, v string) (RecordData, error) {
 		}
 		d.Text = v
 	case RecordCAA:
+		// Tabs separate fields like spaces (zone files use both); a CAA
+		// value itself is printable ASCII, so it never holds a tab.
+		v = strings.ReplaceAll(v, "\t", " ")
 		flags, rest, _ := strings.Cut(v, " ")
 		rest = strings.TrimSpace(rest)
 		tag, val, _ := strings.Cut(rest, " ")
