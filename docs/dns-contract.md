@@ -361,10 +361,13 @@ decommission, revoke, delivery draining, fleet actions `decommission`,
 `revoke`, `drain`, and server, group or cluster agent-settings writes that
 turn `nameserver.enabled` off on a server assigned to a hosted domain are
 refused (`failed_precondition`, details `reason=nameserver_assigned`,
-`domains`) unless the request carries `?confirm_nameserver=true`. The MCP
-tools `eridian_fleet_action` and `eridian_settings_set` take
-`confirm_nameserver` (bound into the preview's confirmation) and send it.
-Rollback routes (`.../agent-settings/rollback`) are not guarded yet.
+`domains`) unless the request carries `?confirm_nameserver=true`. Rollbacks
+(`POST /api/v1/nodes/{id}/agent-settings/rollback`,
+`/api/v1/groups/{id}/agent-settings/rollback`, `/api/v1/settings/node/rollback`)
+are checked like a PUT of the version they restore (revision 0: nothing set).
+The MCP tools `eridian_fleet_action`, `eridian_settings_set` and
+`eridian_settings_rollback` take `confirm_nameserver` (bound into the
+preview's confirmation) and send it.
 **Delivery rule.** A 1.2.1 node refuses a whole snapshot whose
 `node_settings.values` has a key it does not know
 (`TestNameserverKeysBreakOldNodes`). So: card D2 appends the keys to

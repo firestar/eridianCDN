@@ -49,6 +49,15 @@ func TestNameserverRemovalGuard(t *testing.T) {
 		AgentSettings: func(*store.ReadTx) (map[string]apiv1.AgentSettings, error) {
 			return map[string]apiv1.AgentSettings{ns.ID: on}, nil
 		},
+		AgentSettingsHistory: func(_ *store.ReadTx, id string) ([]apiv1.AgentSettings, error) {
+			if id != ns.ID {
+				return nil, nil
+			}
+			r1 := on
+			r1.Revision = 1
+			return []apiv1.AgentSettings{{Schema: apiv1.SchemaAgentSettings, Revision: 2, Values: map[string]json.RawMessage{
+				apiv1.NodeKeyNameserverEnabled: json.RawMessage(`false`)}}, r1}, nil
+		},
 		Reach: func(*store.ReadTx) (map[string]apiv1.NodeReach, error) {
 			return map[string]apiv1.NodeReach{ns.ID: {Schema: apiv1.SchemaNodeReach, Scope: apiv1.ReachScopeNode, ID: ns.ID,
 				Addresses: []apiv1.ReachAddress{{Role: apiv1.ReachRoleDNS, Public: "203.0.113.1:53"}}}}, nil
@@ -60,7 +69,8 @@ func TestNameserverRemovalGuard(t *testing.T) {
 	reached := 0
 	inner := Handler(httpapi.NewHealth(apiv1.RoleController), a, func(mux *http.ServeMux) {
 		for _, p := range []string{"POST /api/v1/nodes/{id}/decommission", "POST /api/v1/nodes/{id}/revoke", "POST /api/v1/nodes/{id}/delivery",
-			"POST /api/v1/fleet/actions", "PUT /api/v1/nodes/{id}/agent-settings"} {
+			"POST /api/v1/fleet/actions", "PUT /api/v1/nodes/{id}/agent-settings", "POST /api/v1/nodes/{id}/agent-settings/rollback",
+			"POST /api/v1/settings/node/rollback"} {
 			mux.Handle(p, a.Require(auth.PermClusterEdit, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reached++
 				w.WriteHeader(http.StatusNoContent)
@@ -96,6 +106,10 @@ func TestNameserverRemovalGuard(t *testing.T) {
 		Nodes: []apiv1.FleetActionTarget{{ID: other.ID}, {ID: ns.ID}}})
 	refused("PUT", "/api/v1/nodes/"+ns.ID+"/agent-settings", apiv1.AgentSettings{Schema: apiv1.SchemaAgentSettings,
 		Values: map[string]json.RawMessage{apiv1.NodeKeyNameserverEnabled: json.RawMessage(`false`)}})
+	// Rollback to a version with nameserver.enabled false, or to nothing set
+	// (revision 0: off by default), is checked like a PUT of that version.
+	refused("POST", "/api/v1/nodes/"+ns.ID+"/agent-settings/rollback", apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: 2})
+	refused("POST", "/api/v1/nodes/"+ns.ID+"/agent-settings/rollback", apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: 0})
 	// Not guarded: other servers, holding, other settings, anonymous.
 	for _, c := range []struct {
 		method, path string
@@ -105,6 +119,10 @@ func TestNameserverRemovalGuard(t *testing.T) {
 		{"POST", "/api/v1/nodes/" + ns.ID + "/delivery", apiv1.NodeDelivery{Schema: apiv1.SchemaNodeDelivery, Delivery: apiv1.DeliveryHeld}},
 		{"POST", "/api/v1/fleet/actions", apiv1.FleetAction{Schema: apiv1.SchemaFleetAction, Action: apiv1.FleetHold, Nodes: []apiv1.FleetActionTarget{{ID: ns.ID}}}},
 		{"PUT", "/api/v1/nodes/" + ns.ID + "/agent-settings", on},
+		{"POST", "/api/v1/nodes/" + ns.ID + "/agent-settings/rollback", apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: 1}},
+		{"POST", "/api/v1/nodes/" + ns.ID + "/agent-settings/rollback", apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: 99}},
+		{"POST", "/api/v1/nodes/" + other.ID + "/agent-settings/rollback", apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: 0}},
+		{"POST", "/api/v1/settings/node/rollback", apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: 0}},
 	} {
 		if res := o.do(c.method, c.path, c.body, nil); res.status != 204 {
 			t.Errorf("%s %s: %d %s", c.method, c.path, res.status, res.body)
@@ -113,7 +131,7 @@ func TestNameserverRemovalGuard(t *testing.T) {
 	if res := anon.do("POST", "/api/v1/nodes/"+ns.ID+"/decommission", map[string]string{}, nil); res.status != 401 || strings.Contains(res.body, "example.com") {
 		t.Errorf("anonymous: %d %s", res.status, res.body)
 	}
-	if reached != 9 {
-		t.Errorf("%d requests reached the routes, want 9", reached)
+	if reached != 15 {
+		t.Errorf("%d requests reached the routes, want 15", reached)
 	}
 }

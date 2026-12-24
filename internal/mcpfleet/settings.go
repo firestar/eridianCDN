@@ -137,6 +137,11 @@ type SettingsRollbackInput struct {
 	Note         string `json:"note,omitempty"`
 	Mode         string `json:"mode,omitempty"`
 	Confirmation string `json:"confirmation,omitempty"`
+	// ConfirmNameserver (node documents) confirms restoring a version that
+	// turns nameserver.enabled off on servers assigned to hosted DNS
+	// domains; without it the controller refuses with reason
+	// nameserver_assigned.
+	ConfirmNameserver bool `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow restoring a version that turns the nameserver off on servers assigned to hosted DNS domains (they stop answering); only after the user explicitly agrees"`
 }
 
 func docSchema(in *jsonschema.Schema, docs ...string) {
@@ -191,7 +196,9 @@ func (m *module) settings(r *mcpserver.Registry) {
 		Name: "eridian_settings_rollback", Title: "Roll back settings", Group: mcpserver.GroupFleet, Permissions: writePerms,
 		Description: "Restore an earlier version of a settings document (cluster, node_defaults, group, server, transport, ops) as a new " +
 			"revision. Preview first (default): shows the diff; apply with the confirmation after the user approves. The write is " +
-			"conditional on the previewed revision, so a concurrent change is refused (revision_mismatch).",
+			"conditional on the previewed revision, so a concurrent change is refused (revision_mismatch). A node settings version that " +
+			"turns the nameserver off on servers assigned to hosted DNS domains is refused (reason nameserver_assigned) unless " +
+			"confirm_nameserver is set after the user agrees.",
 		Schema: func(in *jsonschema.Schema) { docSchema(in); modeSchema(in); maxLen(in, 256, "note") },
 	}, m.settingsRollback)
 }
@@ -817,7 +824,11 @@ func (m *module) settingsRollback(ctx context.Context, c *mcpserver.Call, in Set
 		Document, GroupID, NodeID string
 		Revision                  uint64
 		Note                      string
-	}{d.doc, d.groupID, d.nodeID, in.Revision, in.Note}
+		ConfirmNameserver         bool
+	}{d.doc, d.groupID, d.nodeID, in.Revision, in.Note, in.ConfirmNameserver}
+	if in.ConfirmNameserver && !d.agent() {
+		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, "confirm_nameserver applies only to node_defaults, group and server documents").WithField("confirm_nameserver")
+	}
 	var g *grant
 	if mode == ModeApply && in.Confirmation != "" {
 		if g, err = m.conf.redeem(c, tool, in.Confirmation, key); err != nil {
@@ -892,7 +903,7 @@ func (m *module) settingsRollback(ctx context.Context, c *mcpserver.Call, in Set
 	default: // node documents, ops
 		body = apiv1.VersionRollback{Schema: apiv1.SchemaVersionRollback, Revision: in.Revision, Note: in.Note}
 	}
-	if err := send(ctx, c, http.MethodPost, path, s.rev, body, nil); err != nil {
+	if err := sendQ(ctx, c, http.MethodPost, path, nameserverQuery(in.ConfirmNameserver), s.rev, body, nil); err != nil {
 		return R{}, err
 	}
 	res, err := loadDoc(ctx, c, d)
