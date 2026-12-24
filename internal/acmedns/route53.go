@@ -125,13 +125,21 @@ func (r *route53) change(ctx context.Context, z zoneRef, action string, set r53S
 		typ, comment = "TXT", "Eridian ACME DNS-01"
 	}
 	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ChangeResourceRecordSetsRequest xmlns="https://route53.amazonaws.com/doc/2013-04-01/">`)
-	b.WriteString(`<ChangeBatch><Comment>` + comment + `</Comment><Changes><Change><Action>` + action + `</Action><ResourceRecordSet>`)
+	b.WriteString(`<Change><Action>` + action + `</Action><ResourceRecordSet>`)
 	b.WriteString("<Name>" + xmlText(fqdn(set.Name)) + "</Name><Type>" + typ + "</Type><TTL>" + strconv.Itoa(set.TTL) + "</TTL><ResourceRecords>")
 	for _, v := range set.Values {
 		b.WriteString("<ResourceRecord><Value>" + xmlText(v) + "</Value></ResourceRecord>")
 	}
-	b.WriteString("</ResourceRecords></ResourceRecordSet></Change></Changes></ChangeBatch></ChangeResourceRecordSetsRequest>")
+	b.WriteString("</ResourceRecords></ResourceRecordSet></Change>")
+	return r.submit(ctx, z, comment, b.String())
+}
+
+// submit sends one change batch (changes: <Change> elements) and waits
+// until Route 53 reports it INSYNC.
+func (r *route53) submit(ctx context.Context, z zoneRef, comment, changes string) error {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><ChangeResourceRecordSetsRequest xmlns="https://route53.amazonaws.com/doc/2013-04-01/">`)
+	b.WriteString(`<ChangeBatch><Comment>` + xmlText(comment) + `</Comment><Changes>` + changes + `</Changes></ChangeBatch></ChangeResourceRecordSetsRequest>`)
 	var out struct {
 		ChangeInfo struct{ Id, Status string } `xml:"ChangeInfo"`
 	}
