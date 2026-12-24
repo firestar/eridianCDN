@@ -23,7 +23,7 @@ import (
 //
 //   - AWS: managed security group eridian-nodes-dns per VPC (UDP and TCP
 //     53 from 0.0.0.0/0 and ::/0, kept), added to or removed from the
-//     instance's groups (ec2:ModifyInstanceAttribute);
+//     primary network interface's groups (ec2:ModifyNetworkInterfaceAttribute);
 //   - Azure: security rules eridian-dns-udp and eridian-dns-tcp in the
 //     server's own network security group, added or deleted;
 //   - GCP: rule eridian-dns-<network> (udp:53, tcp:53, target tag
