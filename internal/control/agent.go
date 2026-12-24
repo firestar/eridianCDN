@@ -112,6 +112,9 @@ type Agent struct {
 	// apiv1.CapabilityShareFileRead and ShareFileOps must run list and
 	// stat operations. nil: none.
 	ShareFileRead ShareFileOpener
+	// NameserverReport returns the nameserver's report for the next
+	// heartbeat (contract v48, nameserver.Node.Report); nil sends none.
+	NameserverReport func() *apiv1.NameserverReport
 	// EdgeLogs reads the edge's access logs (contract v47,
 	// publish.AccessLogs); nil: operations are ignored.
 	EdgeLogs EdgeLogHandler
@@ -516,6 +519,7 @@ func (a *Agent) Exchange(ctx context.Context, wait int) (bool, error) {
 		InFlight: inFlight, WaitSeconds: min(max(wait, 0), apiv1.MaxControlWait), Shares: reports, PeerAddress: a.PeerAddress,
 		ControlListen: a.ControlListen,
 		Usage:         usage, Listeners: slices.Clone(a.Listeners), Telemetry: tel, Config: cfgRep, ListenTrials: trials, Edge: edge, Lookup: lookup,
+		Nameserver: a.nameserverReport(),
 	}
 	if a.snap != nil && a.snap.NodeID == st.NodeID {
 		hb.AppliedRevision = a.snap.Revision
