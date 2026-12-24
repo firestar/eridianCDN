@@ -1,9 +1,10 @@
 package v1
 
-// Hetzner Cloud (card B1, v49). Owned by B1: flip Built once the adapter
-// (internal/cloud/hetzner) is finished and wired in
-// internal/roles/controller/cloud_hetzner.go.
-const hetznerBuilt = false
+// Hetzner Cloud (card B1, v49): adapter internal/cloud/hetzner, wired in
+// internal/roles/controller/cloud_hetzner.go. The fixed address hint
+// follows the spec: a primary IP with auto_delete off stays when the
+// server is deleted (docs/evidence/b1-hetzner).
+const hetznerBuilt = true
 
 func init() {
 	registerCloudProvider(CloudProviderSpec{ID: CloudHetzner, Label: "Hetzner Cloud", Region: "location", Regions: "locations",
