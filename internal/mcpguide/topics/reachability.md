@@ -3,8 +3,8 @@ id: reachability
 title: "Reachability: who dials whom"
 category: feature
 summary: How servers and the controller connect (node_dials or controller_dials), advertised addresses, and internal or public edges.
-keywords: reach, reachability, controller_dials, node_dials, private controller, nat, firewall, control listener, 7405, exposure, internal, public, advertise, split horizon, peer link
-related: control_listener, controller_url, ports, workflow-enroll-node, remote-enrollment, cloud-provisioning, troubleshoot-enrollment
+keywords: reach, reachability, controller_dials, node_dials, private controller, nat, firewall, control listener, 7405, exposure, internal, public, advertise, split horizon, peer link, dns, nameserver, glue
+related: control_listener, controller_url, ports, workflow-enroll-node, remote-enrollment, cloud-provisioning, troubleshoot-enrollment, dns-hosting
 sources: api/v1/reach.go, api/v1/peerlink.go, internal/mcpfleet/reach.go, internal/mcpfleet/exposure.go, docs/architecture.md, docs/operator-guide.md
 ---
 The controller can be private: it only needs to dial out. Each server has one of
@@ -43,8 +43,12 @@ both modes. The control listener accepts only this cluster's controller.
 `eridian_reach_change` (preview, ask the user, apply) sets for a server or group:
 
 - `reach_mode` and `addresses`. `controller_dials` needs an address with role
-  `control`. Roles `peer`, `lookup_http`, `edge_http` and `edge_https` tell
-  others where to reach the server; each has a `lan` and a `public` part.
+  `control`. Roles `peer`, `lookup_http`, `edge_http`, `edge_https` and `dns`
+  tell others where to reach the server; each has a `lan` and a `public` part.
+  Role `dns` (1.3.0) is the nameserver's address: its public part must be an
+  IP address on port 53 and is what registrars get as glue and what the
+  delegation and port checks ask. Without it the public host of the other
+  roles is used. Cloud servers created with the nameserver planned get it.
 - `controller_urls`: the URLs these servers use for the controller.
 - `exposure`: `internal` or `public`.
 

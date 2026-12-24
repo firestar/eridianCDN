@@ -374,6 +374,9 @@ func (m *module) live(ctx context.Context, c *mcpserver.Call, k ConfigKey, nodeI
 		lv.Note = fmt.Sprintf("approved nodes: %d applied, %d pending, %d offline, %d failed", t.Counts.Applied, t.Counts.Pending, t.Counts.Offline, t.Counts.Failed)
 		return lv
 	}
+	if prefix == "node_settings" {
+		return m.liveNodeValue(ctx, c, k, name, nodeID, groupID, fail)
+	}
 	switch {
 	case nodeID != "":
 		var n apiv1.NodeAgentSettings
@@ -417,6 +420,47 @@ func (m *module) live(ctx context.Context, c *mcpserver.Call, k ConfigKey, nodeI
 	}
 	return &LiveValue{Available: true, Records: &n,
 		Note: fmt.Sprintf("%d group or server records set this knob; pass node_id for one server's effective value or group_id for a group's", n)}
+}
+
+// liveNodeValue reads a node settings catalog key (node_settings.<key>,
+// such as the nameserver keys) from a server's resolved values, a group's
+// record or every record.
+func (m *module) liveNodeValue(ctx context.Context, c *mcpserver.Call, k ConfigKey, key, nodeID, groupID string, fail func(error) *LiveValue) *LiveValue {
+	switch {
+	case nodeID != "":
+		var n apiv1.NodeAgentSettings
+		if err := mcpserver.Get(ctx, c.Controller, "/api/v1/nodes/"+mcpserver.PathEscape(nodeID)+"/agent-settings", nil, &n); err != nil {
+			return fail(err)
+		}
+		lv := &LiveValue{Available: true, NodeID: n.NodeID, GroupID: n.DefaultsGroup, State: string(n.State), Revision: n.Override.Revision,
+			Value: rawText(n.Values[key]), Source: string(n.ValueSources[key])}
+		if lv.Value == "" {
+			lv.Value, lv.Source = rawText(json.RawMessage(k.Default)), "default"
+		}
+		return lv
+	case groupID != "":
+		var g apiv1.GroupAgentSettings
+		if err := mcpserver.Get(ctx, c.Controller, "/api/v1/groups/"+mcpserver.PathEscape(groupID)+"/agent-settings", nil, &g); err != nil {
+			return fail(err)
+		}
+		lv := &LiveValue{Available: true, GroupID: g.GroupID, Value: rawText(g.Settings.Values[key]), Source: "group", Revision: g.Settings.Revision}
+		if lv.Value == "" {
+			lv.Source = "inherit"
+		}
+		return lv
+	}
+	var l apiv1.AgentSettingsList
+	if err := mcpserver.Get(ctx, c.Controller, "/api/v1/agent-settings", nil, &l); err != nil {
+		return fail(err)
+	}
+	n := 0
+	for _, rec := range append(slices.Clone(l.Groups), l.Nodes...) {
+		if _, ok := rec.Settings.Values[key]; ok {
+			n++
+		}
+	}
+	return &LiveValue{Available: true, Records: &n,
+		Note: fmt.Sprintf("%d group or server records set this key; pass node_id for one server's effective value or group_id for a group's", n)}
 }
 
 // fieldValue is the JSON field name of v as text ("" when absent, null or

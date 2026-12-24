@@ -30,6 +30,24 @@ import (
 // mcpRoutes maps a route to the MCP tool covering it.
 var mcpRoutes = map[string]string{
 	// IP geolocation database of global zones (contract v44)
+	// DNS domains and nameservers (contract v48, card D7: internal/mcpdns)
+	"GET /api/v1/dns/domains":                          "eridian_dns_domains",
+	"GET /api/v1/dns/domains/{id}":                     "eridian_dns_domains",
+	"GET /api/v1/dns/domains/{id}/status":              "eridian_dns_domains",
+	"POST /api/v1/dns/domains":                         "eridian_dns_domain_change",
+	"PUT /api/v1/dns/domains/{id}":                     "eridian_dns_domain_change",
+	"DELETE /api/v1/dns/domains/{id}":                  "eridian_dns_domain_change",
+	"GET /api/v1/dns/domains/{id}/records":             "eridian_dns_records",
+	"POST /api/v1/dns/domains/{id}/changes/preview":    "eridian_dns_changes",
+	"POST /api/v1/dns/domains/{id}/changes":            "eridian_dns_changes",
+	"GET /api/v1/dns/domains/{id}/history":             "eridian_dns_history",
+	"POST /api/v1/dns/domains/{id}/history/{seq}/undo": "eridian_dns_history",
+	"POST /api/v1/dns/domains/{id}/import":             "eridian_dns_import",
+	"GET /api/v1/dns/domains/{id}/zonefile":            "eridian_dns_zonefile",
+	"GET /api/v1/dns/domains/{id}/delegation":          "eridian_dns_delegation",
+	"POST /api/v1/dns/domains/{id}/delegation/check":   "eridian_dns_delegation_check",
+	"POST /api/v1/dns/domains/{id}/move-check":         "eridian_dns_delegation_check", // action move_check
+	"GET /api/v1/dns/nameservers":                      "eridian_dns_nameservers",
 	"GET /api/v1/geoip":          "eridian_geoip",
 	"POST /api/v1/geoip/refresh": "eridian_geoip_refresh",
 	// managed zone DNS records (v41, 1.1.4 W1)
@@ -373,27 +391,7 @@ var public = map[string]string{
 
 // knownGaps: routes with no MCP tool yet. Keep it empty: a new route needs
 // a tool (mcpRoutes) or a reason not to have one (consoleOnly, public).
-// The DNS routes (contract v48, card D2) get their eridian_dns_* tools in
-// card D7, which moves them to mcpRoutes.
-var knownGaps = map[string]string{
-	"GET /api/v1/dns/domains":                          "card D7: eridian_dns_domains",
-	"POST /api/v1/dns/domains":                         "card D7: eridian_dns_domain_change",
-	"GET /api/v1/dns/domains/{id}":                     "card D7: eridian_dns_domains",
-	"PUT /api/v1/dns/domains/{id}":                     "card D7: eridian_dns_domain_change",
-	"DELETE /api/v1/dns/domains/{id}":                  "card D7: eridian_dns_domain_change",
-	"GET /api/v1/dns/domains/{id}/records":             "card D7: eridian_dns_records",
-	"POST /api/v1/dns/domains/{id}/changes/preview":    "card D7: eridian_dns_changes",
-	"POST /api/v1/dns/domains/{id}/changes":            "card D7: eridian_dns_changes",
-	"GET /api/v1/dns/domains/{id}/history":             "card D7: eridian_dns_history",
-	"POST /api/v1/dns/domains/{id}/history/{seq}/undo": "card D7: eridian_dns_history",
-	"POST /api/v1/dns/domains/{id}/import":             "card D7: eridian_dns_import",
-	"GET /api/v1/dns/domains/{id}/zonefile":            "card D7: eridian_dns_zonefile",
-	"GET /api/v1/dns/domains/{id}/delegation":          "card D7: eridian_dns_delegation",
-	"POST /api/v1/dns/domains/{id}/delegation/check":   "card D7: eridian_dns_delegation",
-	"POST /api/v1/dns/domains/{id}/move-check":         "card D7: eridian_dns_delegation (move check)",
-	"GET /api/v1/dns/domains/{id}/status":              "card D7: eridian_dns_domains",
-	"GET /api/v1/dns/nameservers":                      "card D7: eridian_dns_nameservers",
-}
+var knownGaps = map[string]string{}
 
 func servedTools() map[string]mcpserver.ToolDoc {
 	out := map[string]mcpserver.ToolDoc{}

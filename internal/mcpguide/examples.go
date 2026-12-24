@@ -43,6 +43,7 @@ var (
 	relZones    = []string{"zones-routing", "troubleshoot-routing", "workflow-sfo-site"}
 	relCustomer = []string{"accounts-access", "publishing"}
 	relCloud    = []string{"cloud-provisioning", "workflow-enroll-node"}
+	relDNS      = []string{"dns-hosting", "dns-editor", "troubleshoot-dns"}
 )
 
 // toolCatalog documents every tool the transports serve
@@ -402,4 +403,44 @@ var toolCatalog = map[string]toolNotes{
 	"eridian_cloud_provision_action": notes(relCloud,
 		ex("Preview cancelling a provision", `{"provision_id":"cprv_7x2m","action":"cancel"}`),
 		ex("Preview removing the second server", `{"provision_id":"cprv_7x2m","action":"remove_server","server_index":2}`)),
+
+	// DNS (internal/mcpdns, contract v48)
+	"eridian_dns_domains": notes(relDNS,
+		ex("Hosted domains", `{"backend":"eridian"}`),
+		ex("One domain with each nameserver's state", `{"domain":"example.com"}`)),
+	"eridian_dns_domain_change": notes(relDNS,
+		ex("Host a subdomain on two Eridian nameservers", `{"action":"create","fields":{"name":"cdn.example.com","backend":"eridian","nameserver_node_ids":["node_ns1","node_ns2"],"default_ttl":300}}`),
+		ex("Edit a domain kept at a DNS provider", `{"action":"create","fields":{"name":"example.org","backend":"provider","provider_id":"dnsp_cf1"}}`),
+		ex("Preview dropping a nameserver", `{"action":"update","domain":"cdn.example.com","fields":{"nameserver_node_ids":["node_ns1","node_ns3"]},"expected_revision":7}`),
+		ex("Preview deleting a domain", `{"action":"delete","domain":"dnsd_3kq9"}`)),
+	"eridian_dns_records": notes(relDNS,
+		ex("First page of records", `{"domain":"example.com","limit":100}`),
+		ex("Every MX set", `{"domain":"example.com","type":"MX"}`),
+		ex("Sets naming an address", `{"domain":"example.com","q":"192.0.2.10"}`)),
+	"eridian_dns_changes": notes(relDNS,
+		ex("Preview adding www and changing the apex address", `{"domain":"example.com","changes":[{"op":"upsert","name":"www","type":"CNAME","values":["example.com"]},{"op":"upsert","name":"@","type":"A","ttl":300,"values":["192.0.2.10","192.0.2.11"],"version":"9f2c41aa0b7d3e15"}],"comment":"new web servers"}`),
+		ex("Apply it after the user approved", `{"domain":"example.com","changes":[{"op":"upsert","name":"www","type":"CNAME","values":["example.com"]},{"op":"upsert","name":"@","type":"A","ttl":300,"values":["192.0.2.10","192.0.2.11"],"version":"9f2c41aa0b7d3e15"}],"comment":"new web servers","confirm":"mcf1.0123abcd"}`),
+		ex("Preview deleting a TXT set", `{"domain":"example.com","changes":[{"op":"delete","name":"_old-verify","type":"TXT"}]}`),
+		ex("Preview undoing history entry 12", `{"domain":"example.com","undo_of":12}`)),
+	"eridian_dns_history": notes(relDNS,
+		ex("Latest changes", `{"domain":"example.com","limit":20}`),
+		ex("What undoing entry 12 would do", `{"domain":"example.com","action":"undo_preview","seq":12}`)),
+	"eridian_dns_import": notes(relDNS,
+		ex("Preview importing a zone file", `{"domain":"example.com","source":"zonefile","content":"$ORIGIN example.com.\n$TTL 3600\nwww IN A 192.0.2.10\n@ IN MX 10 mail.example.com.\n"}`),
+		ex("Preview copying every record from the current provider", `{"domain":"example.com","source":"provider","provider_id":"dnsp_cf1","import_mode":"merge"}`)),
+	"eridian_dns_zonefile": notes(relDNS,
+		ex("Export a domain", `{"domain":"example.com"}`),
+		ex("Next part of a large export", `{"domain":"example.com","offset":262100}`)),
+	"eridian_dns_delegation": notes(relDNS, ex("What to enter at the registrar", `{"domain":"example.com"}`)),
+	"eridian_dns_delegation_check": notes(relDNS,
+		ex("Check the delegation now", `{"domain":"example.com"}`),
+		ex("Before switching the registrar: compare answers", `{"domain":"example.com","action":"move_check","names":["mail","_dmarc"]}`)),
+	"eridian_dns_nameservers": notes(relDNS,
+		ex("Every server's nameserver state", `{}`),
+		ex("One server", `{"node_id":"node_ns1"}`)),
+	"eridian_dns_nameserver_change": notes(relDNS,
+		ex("Turn the nameserver on", `{"node_id":"node_ns1","action":"enable"}`),
+		ex("Set its public name", `{"node_id":"node_ns1","action":"set_public_name","public_name":"ns1.example.com"}`),
+		ex("Listen on the public address only (port 53 held by systemd-resolved)", `{"node_id":"node_ns1","action":"set_listen","listen":"203.0.113.5:53"}`),
+		ex("Preview turning it off", `{"node_id":"node_ns1","action":"disable"}`)),
 }

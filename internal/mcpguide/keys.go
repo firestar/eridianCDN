@@ -691,7 +691,40 @@ func configKeys() []ConfigKey {
 		{Key: "flag.--role", Scope: ScopeFlag, Type: "list", Summary: "Replaces the file's roles for run, enroll and config validate (repeatable or comma-separated).",
 			Enum: []string{"controller", "agent", "lookup", "edge"}, Precedence: "Wins over the file's roles list.", Apply: ApplyInvocation,
 			Related: []string{"roles"}, Sources: []string{srcCLI}},
-	}, controllerSettingKeys()...))
+	}, append(controllerSettingKeys(), nameserverSettingKeys()...)...))
+}
+
+// nameserverSettingKeys documents the nameserver's node settings (contract
+// v48 section 7.1) from the catalog itself. They have no configuration
+// file key and are never delivered in node_settings (the controller sends
+// them in the snapshot field nameserver), so they are listed here by name
+// as node_settings.<key>.
+func nameserverSettingKeys() []ConfigKey {
+	extra := map[string]ConfigKey{
+		apiv1.NodeKeyNameserverEnabled: {Precedence: "server record → defaults group → cluster default (node_defaults) → built-in false. " +
+			"A server assigned to a hosted domain cannot be switched off without confirming (console dialog; MCP eridian_dns_nameserver_change confirm).",
+			Interactions: "Takes effect only on servers whose build has the nameserver (1.3.0 or later, eridian_dns_nameservers supported); " +
+				"older servers ignore it. Needs UDP and TCP 53 open (troubleshoot-dns)."},
+		apiv1.NodeKeyNameserverPublicName: {Precedence: "Server records only: a group or cluster default value is refused (failed_precondition).",
+			Interactions: "Required before the server can be assigned to a domain. Names inside a hosted domain get their address records (glue) " +
+				"from the server's reach role dns, else its public address; the registrar needs the same addresses.", Example: `"ns1.example.com"`},
+		apiv1.NodeKeyNameserverListen: {Precedence: "server record → defaults group → cluster default → built-in :53.",
+			Interactions: "Resolvers only use port 53. When systemd-resolved holds 127.0.0.53:53, set the public address (such as " +
+				"203.0.113.5:53) instead of :53.", Example: `"203.0.113.5:53"`},
+	}
+	var out []ConfigKey
+	for _, k := range apiv1.NameserverSettingKeys() {
+		ck := extra[k.Key]
+		ck.Key, ck.Scope, ck.Type, ck.Summary = "node_settings."+k.Key, ScopeGroupNode, string(k.Type), k.Title+": "+k.Help
+		ck.Default, ck.Roles, ck.Apply = string(k.Default), roleNodes, ApplyLive
+		ck.ApplyNote = "Delivered in the server's next cluster snapshot (field nameserver); the nameserver binds, rebinds or stops at once, no restart."
+		ck.Availability = "Console DNS › Nameservers and server settings (section Nameserver); API /api/v1/{nodes,groups}/{id}/agent-settings and " +
+			"/api/v1/settings/node (cluster.edit); MCP eridian_dns_nameserver_change (one server) or eridian_settings_set document server, group or node_defaults."
+		ck.Related = []string{"dns-hosting", "troubleshoot-dns", "agent_settings.values"}
+		ck.Sources = []string{"api/v1/dns.go", "docs/dns-contract.md"}
+		out = append(out, ck)
+	}
+	return out
 }
 
 // listenSeeds are the file keys that only seed the stored listen
