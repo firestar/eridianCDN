@@ -326,6 +326,10 @@ func TestConsolePathUnchangedForAWSStyle(t *testing.T) {
 // Item 3: a provider's stored-credential kind exists only once its
 // adapter is built; the existing kinds keep their order.
 func TestBudgetKindsFollowBuiltFlag(t *testing.T) {
+	// The B0 state: no budget adapter built (adapter cards flip their flag).
+	for _, p := range []apiv1.CloudProvider{apiv1.CloudHetzner, apiv1.CloudDigitalOcean, apiv1.CloudVultr, apiv1.CloudLinode, apiv1.CloudOVH} {
+		defer apiv1.OverrideCloudProviderBuilt(p, false)()
+	}
 	f := newFixture(t)
 	kinds := func() []string {
 		sec := secrets.New(auth.Static(f.st), secrets.Options{Dir: filepath.Join(t.TempDir(), secrets.DirName)})

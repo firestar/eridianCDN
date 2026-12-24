@@ -1,9 +1,9 @@
 package v1
 
-// DigitalOcean (card B2, v49). Owned by B2: flip Built once the adapter
-// (internal/cloud/digitalocean) is finished and wired in
+// DigitalOcean (card B2, v49). Owned by B2. The adapter is
+// internal/cloud/digitalocean, wired in
 // internal/roles/controller/cloud_digitalocean.go.
-const digitaloceanBuilt = false
+const digitaloceanBuilt = true
 
 func init() {
 	registerCloudProvider(CloudProviderSpec{ID: CloudDigitalOcean, Label: "DigitalOcean", Region: "region", Regions: "regions",
