@@ -9,9 +9,11 @@ import (
 
 // Contract v49: one registry describes every provider.
 func TestCloudProviderRegistry(t *testing.T) {
-	// The B0 state: no budget adapter built (adapter cards flip their flag).
+	// 1.4.0 (card B7): every budget adapter is built and offered.
 	for _, p := range []CloudProvider{CloudHetzner, CloudDigitalOcean, CloudVultr, CloudLinode, CloudOVH} {
-		defer OverrideCloudProviderBuilt(p, false)()
+		if s, _ := CloudProviderSpecOf(p); !s.Built {
+			t.Errorf("%s is not built", p)
+		}
 	}
 	want := []CloudProvider{CloudAWS, CloudAzure, CloudGCP, CloudHetzner, CloudDigitalOcean, CloudVultr, CloudLinode, CloudOVH, CloudFake}
 	var got []CloudProvider

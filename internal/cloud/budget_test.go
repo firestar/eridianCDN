@@ -326,10 +326,7 @@ func TestConsolePathUnchangedForAWSStyle(t *testing.T) {
 // Item 3: a provider's stored-credential kind exists only once its
 // adapter is built; the existing kinds keep their order.
 func TestBudgetKindsFollowBuiltFlag(t *testing.T) {
-	// The B0 state: no budget adapter built (adapter cards flip their flag).
-	for _, p := range []apiv1.CloudProvider{apiv1.CloudHetzner, apiv1.CloudDigitalOcean, apiv1.CloudVultr, apiv1.CloudLinode, apiv1.CloudOVH} {
-		defer apiv1.OverrideCloudProviderBuilt(p, false)()
-	}
+	// 1.4.0 (card B7): every budget adapter is built.
 	f := newFixture(t)
 	kinds := func() []string {
 		sec := secrets.New(auth.Static(f.st), secrets.Options{Dir: filepath.Join(t.TempDir(), secrets.DirName)})
@@ -342,26 +339,16 @@ func TestBudgetKindsFollowBuiltFlag(t *testing.T) {
 		}
 		return out
 	}
-	// The existing kinds first, then one per built budget adapter.
-	want := []string{"cloud.aws", "cloud.azure", "cloud.gcp"}
-	for _, p := range []apiv1.CloudProvider{apiv1.CloudHetzner, apiv1.CloudDigitalOcean, apiv1.CloudVultr, apiv1.CloudLinode, apiv1.CloudOVH} {
-		if s, _ := apiv1.CloudProviderSpecOf(p); s.Built {
-			want = append(want, s.CredentialKind)
-		}
-	}
+	// Every existing kind plus all five budget kinds (sec.Kinds is sorted).
+	want := slices.Sorted(slices.Values([]string{"cloud.aws", "cloud.azure", "cloud.gcp",
+		apiv1.CredentialKindHetzner, apiv1.CredentialKindDigitalOcean, apiv1.CredentialKindVultr, apiv1.CredentialKindLinode, apiv1.CredentialKindOVH}))
 	if got := kinds(); !slices.Equal(got, want) {
-		t.Fatalf("kinds %v, want %v (built budget adapters only)", got, want)
+		t.Fatalf("kinds %v, want %v", got, want)
 	}
-	restoreOVH := apiv1.OverrideCloudProviderBuilt(apiv1.CloudOVH, true)
+	restoreOVH := apiv1.OverrideCloudProviderBuilt(apiv1.CloudOVH, false)
 	got := kinds()
 	restoreOVH()
-	if !slices.Contains(got, apiv1.CredentialKindOVH) {
-		t.Fatalf("kinds with OVH built: %v", got)
-	}
-	restoreHZ := apiv1.OverrideCloudProviderBuilt(apiv1.CloudHetzner, false)
-	got = kinds()
-	restoreHZ()
-	if slices.Contains(got, apiv1.CredentialKindHetzner) {
-		t.Fatalf("kinds with Hetzner unbuilt: %v", got)
+	if slices.Contains(got, apiv1.CredentialKindOVH) {
+		t.Fatalf("kinds with OVH unbuilt: %v", got)
 	}
 }
