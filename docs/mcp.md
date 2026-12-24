@@ -42,7 +42,8 @@ with `umask 077; cat > ~/.config/eridian/mcp.credential`, and grant only
 what the agent needs (the default is read-only). The `erdk1_` prefix is the
 credential format and is unchanged. `credentials.secret_write` lets the agent
 store secrets and change re-auth settings; `share_content.read` lets it read the
-contents of share files. Neither is ever granted by default.
+contents of share files; `service_log.read` lets it read access logs, which hold
+personal data of visitors. None of them is ever granted by default.
 
 Agents should start with `eridian_status`, `eridian_identity` and the guide topic
 `workflow-mcp-publish` (`eridian_help`).

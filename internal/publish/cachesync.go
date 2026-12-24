@@ -206,7 +206,7 @@ func fillShareable(pol *apiv1.CachePolicy, m *cacheMeta, f *fillInfo, now time.T
 	for _, v := range f.header.Values("Vary") {
 		for _, name := range strings.Split(v, ",") {
 			name = http.CanonicalHeaderKey(strings.TrimSpace(name))
-			if name == "" || name == "Accept-Encoding" {
+			if varyIgnored(name) {
 				continue
 			}
 			if name == "*" || !slices.Contains(pol.KeyHeaders, name) {
@@ -634,7 +634,7 @@ func (c *CacheSync) fetch(ctx context.Context, j syncJob) error {
 		cw.abort()
 		return nil // a local fill won meanwhile
 	}
-	meta := cacheMeta{Key: ann.Key, ServiceID: ann.ServiceID, Path: ann.Path, Header: pick(ann.Header, storedHeaders),
+	meta := cacheMeta{Key: ann.Key, ServiceID: ann.ServiceID, Path: ann.Path, Header: keptHeaders(ann.Header),
 		StoredAt: ann.StoredAt, FreshTill: ann.ExpiresAt, Mark: ann.PurgeMark, Synced: true}
 	if meta.StoredAt.After(now) {
 		meta.StoredAt = now

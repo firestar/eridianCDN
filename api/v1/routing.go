@@ -330,6 +330,14 @@ type NodeRoute struct {
 	// itself arrives in ClusterSnapshot.certificates. Empty: the lookup's
 	// local lookup.certificates files only.
 	CertificateID string `json:"certificate_id,omitempty"`
+	// EdgeDecides (contract v47): the service has signed URLs, access rules
+	// or a redirect rule, so for a path no edge holds the lookup picks any
+	// serving edge instead of answering 404: only the edge may say whether
+	// a file exists, and it may redirect.
+	EdgeDecides bool `json:"edge_decides,omitempty"`
+	// CORS is the service's (contract v47): the lookup answers preflights
+	// and adds the headers to its redirects.
+	CORS *CORS `json:"cors,omitempty"`
 }
 
 func (r *NodeRoute) validate() error {

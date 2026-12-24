@@ -28,6 +28,7 @@ func (s *Service) NodePlacements(ctx context.Context, id string) ([]apiv1.NodeSe
 		n        apiv1.NodeIdentity
 		services []apiv1.Service
 		members  = map[string]apiv1.ShareMember{} // by share ID
+		pol      *EdgePolicy
 	)
 	err = st.View(ctx, func(r *store.ReadTx) error {
 		res, err := r.Get(apiv1.ResourceNode, id)
@@ -48,6 +49,9 @@ func (s *Service) NodePlacements(ctx context.Context, id string) ([]apiv1.NodeSe
 			}
 			return true, nil
 		}); err != nil {
+			return err
+		}
+		if pol, _, err = s.edgePolicy(r, nil); err != nil {
 			return err
 		}
 		for _, sv := range services {
@@ -78,7 +82,7 @@ func (s *Service) NodePlacements(ctx context.Context, id string) ([]apiv1.NodeSe
 		if m, ok := members[sv.Origin.ShareID]; ok {
 			mm = map[string]apiv1.ShareMember{n.ID: m}
 		}
-		res := Resolve(sv, []apiv1.NodeIdentity{n}, mm, s.opts.Folder)
+		res := pol.Resolve(sv, []apiv1.NodeIdentity{n}, mm, s.opts.Folder)
 		if len(res.Targets) != 1 {
 			continue
 		}

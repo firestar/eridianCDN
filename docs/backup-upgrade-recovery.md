@@ -78,6 +78,29 @@ this build can restore the archive.
    (for example the disk is full), the migration does not run and the
    controller does not start.
 
+### Upgrade from 1.1.14 or earlier (contract v47, edge features)
+
+Order: **controller, lookups, edges. Then turn on protection** (signed links, IP and
+country rules).
+
+- Nothing changes by the upgrade itself: same answers and headers, caches are kept, and
+  the servers do not reload their configuration. Two exceptions. A client that names
+  other codings, but not the one the origin compressed a file with, now gets the file
+  decoded, and such files have `Vary: Accept-Encoding`. Answers with `Vary: Origin` are
+  now cached, because edges never send `Origin` to the origin.
+- Old and new servers work together meanwhile: replication, cache sync and cache to
+  share included. An old edge ignores the new settings that do not protect.
+- An old edge does not serve a protected service, nor the public service above a
+  protected folder. If you protect something before the upgrade is complete, these
+  servers drop out, and zones use the others.
+- An old lookup still sends clients to the right edges, but it shows whether a file of a
+  protected share service exists (redirect or 404).
+- Going back: an edge taken back to 1.1.14 keeps serving the rest and stops serving what
+  is protected, also while the controller is away. A controller cannot go back on the new
+  database (schema 14). **The archive from before the upgrade holds the services as they
+  were then, without the protection you added since.** Restoring it makes that content
+  public. Unpublish those services first, or hold delivery on the edges.
+
 ### Failed migration
 
 Each migration runs in its own transaction. A failure leaves the database at

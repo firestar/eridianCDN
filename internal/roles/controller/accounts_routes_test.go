@@ -48,7 +48,9 @@ func TestAccountsViewAPI(t *testing.T) {
 	decode(owner.do("POST", "/api/v1/team/invitations/preview", apiv1.TeamInvitationRequest{Schema: apiv1.SchemaTeamInvitationRequest,
 		Email: "scoped@example.com", Role: apiv1.UserOperator, Scope: apiv1.ScopeCustomers, CustomerIDs: []string{cust.ID}}, nil),
 		apiv1.SchemaEffectivePermissions, &eff)
-	if eff.Scope != apiv1.ScopeCustomers || len(eff.Granted) != 4 || !slices.Contains(eff.Denied, "cluster.read") {
+	// customer.read, customer.edit, service.read, service.edit and, since
+	// contract v47, service_log.read (logs of its own services).
+	if eff.Scope != apiv1.ScopeCustomers || len(eff.Granted) != 5 || !slices.Contains(eff.Denied, "cluster.read") {
 		t.Fatalf("invitation preview: %+v", eff)
 	}
 	owner.do("POST", "/api/v1/team/invitations/preview", apiv1.TeamInvitationRequest{Schema: apiv1.SchemaTeamInvitationRequest,

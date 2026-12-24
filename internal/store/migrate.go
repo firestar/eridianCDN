@@ -40,7 +40,23 @@ var migrations = []migration{
 	{11, "mcp_oauth", schemaV11MCPOAuth},
 	{12, "control_origin_imports", schemaV12OriginImports},
 	{13, "dns_managed_records", schemaV13DNSManagedRecords},
+	{14, "control_node_edge", schemaV14NodeEdge},
 }
+
+// schemaV14NodeEdge holds internal/control's last edge feature report per
+// node (contract v47): features is a JSON array of names. It also marks the
+// database as one that may hold services with protection: a build before
+// v47 would drop those settings and serve the content openly, so it must
+// not open this database.
+const schemaV14NodeEdge = `
+CREATE TABLE control_node_edge (
+	node_id      TEXT    PRIMARY KEY,
+	features     TEXT    NOT NULL DEFAULT '[]',
+	geoip_sha256 TEXT    NOT NULL DEFAULT '',
+	log_dropped  INTEGER NOT NULL DEFAULT 0,
+	reported_at  INTEGER NOT NULL
+) WITHOUT ROWID;
+`
 
 // schemaV13DNSManagedRecords holds internal/dnsrecords' managed zone DNS
 // records (v41): one row per zone, name and type the controller created

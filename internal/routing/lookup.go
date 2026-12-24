@@ -718,6 +718,10 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 		return
 	}
 	tr.route(rt)
+	corsHeaders(w, r, &rt.r) // contract v47, cors.go
+	if corsPreflight(w, r, &rt.r) {
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		writeStatus(w, http.StatusMethodNotAllowed, apiv1.CodeInvalidArgument, "only GET and HEAD are allowed")
@@ -749,15 +753,18 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 	if !rt.r.Proxy {
 		key, dirOK, ok = l.resolve(rt, r.URL.Path, prefix)
 	}
-	if !ok {
+	if !ok && !rt.r.EdgeDecides {
 		notFound(w, "not found")
 		return
+	}
+	if !ok {
+		key = r.URL.Path // the edge answers (contract v47)
 	}
 	if tr != nil {
 		tr.t.Key = key
 	}
 	var holders map[string]bool
-	if !rt.r.Proxy {
+	if !rt.r.Proxy && ok {
 		var err error
 		if holders, err = l.ix.holders(r.Context(), rt.r.ShareID, key); err != nil {
 			l.Log.Warn("replica index read failed", "err", err)
@@ -778,6 +785,19 @@ func (l *Lookup) answer(w http.ResponseWriter, r *http.Request, tr *traceRec) {
 		}
 	}
 	target, status, msg := l.chooseFor(t, rt, host, key, holders, dirOK, now, tr, tr.publicClient(r), order)
+	if status == http.StatusNotFound && rt.r.EdgeDecides && !rt.r.Proxy {
+		// Contract v47: the lookup must not tell which files exist, and a
+		// redirect rule needs no file. Any serving edge answers, as for a
+		// proxy route.
+		anyEdge := *rt
+		anyEdge.r.Proxy = true
+		if tr != nil {
+			tr.t.Candidates = nil
+		}
+		if e, s, m := l.chooseFor(t, &anyEdge, host, key, nil, dirOK, now, tr, tr.publicClient(r), order); s == http.StatusTemporaryRedirect {
+			target, status, msg = e, s, m
+		}
+	}
 	switch status {
 	case http.StatusNotFound:
 		notFound(w, msg)

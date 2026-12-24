@@ -35,6 +35,18 @@
     <li><a href="#release">Release for delivery</a></li>
     <li><a href="#zone">Route through a zone</a></li>
     <li><a href="#fetch">Fetch the file</a></li>
+    <li><a href="#edge">Tune and protect the service</a>
+      <ul class="toc-sub">
+        <li><a href="#edge-compression">Compression</a></li>
+        <li><a href="#edge-headers">Headers and CORS</a></li>
+        <li><a href="#edge-negative">404 and redirect caching</a></li>
+        <li><a href="#edge-signed">Signed links</a></li>
+        <li><a href="#edge-access">IP, country and rate limits</a></li>
+        <li><a href="#edge-rules">Path rules</a></li>
+        <li><a href="#edge-logs">Access logs</a></li>
+        <li><a href="#edge-upgrade">Upgrade order</a></li>
+      </ul>
+    </li>
     <li><a href="#cleanup">Clean up</a></li>
     <li><a href="#unverified">Not covered here</a></li>
   </ol>
@@ -205,11 +217,127 @@ curl -i -H 'Host: n2.cdn.example.test'  http://127.0.0.1:18423/hello.txt   # fol
 </ol></div>
 <p class="fine" data-src="internal/routing/lookup.go|no zone route for this host and path">Source: <code>internal/routing/lookup.go</code> (<code>answer</code>; routes are keyed by zone hostname).</p>
 
-<h2 id="cleanup">13. Clean up</h2>
+<h2 id="edge">13. Tune and protect the service</h2>
+<p>A service has optional settings for what its edges send and whom they answer. A new service has them in step 2 of <strong>Publish a service</strong>, under <strong>Delivery and access</strong>: the parts <strong>Delivery</strong>, <strong>Access</strong>, <strong>Path rules</strong> and <strong>Logs</strong>, each closed until you use it. A new service compresses text; everything else is off. For a published service, <strong>Edit service</strong> opens a draft with the same parts under <strong>Delivery → Rollouts</strong>: save it, read its preview, then release it. Each setting belongs to a whole service. Read <a href="#edge-upgrade">Upgrade order</a> before you turn on anything that refuses requests.</p>
+<p>The service page sums the settings up under <strong>Delivery &amp; access</strong> and marks a service with signed links, address or country rules as <em>Protected</em>. To try a request without sending it, choose <strong>Check a request</strong> there. It shows the answer a server would give, each step with its result, and the headers. It asks no server, so it does not know rate limits or whether the file exists.</p>
+<p class="fine" data-src="docs/operator-guide.md|It asks no server, so it does not know rate">Source: <code>docs/operator-guide.md</code> §4g to §4i, <code>docs/signed-links.md</code>, the console's service editor. The API field of each setting is in the <a href="reference.html#edge-settings">reference</a>.</p>
+
+<h3 id="edge-compression">Compression</h3>
+<p><strong>Delivery → Compression</strong>: Off, gzip, or gzip and Brotli. Edges compress text such as HTML, CSS, JavaScript, JSON and SVG, from 1 KiB to 8 MiB, from a share or the edge cache.</p>
+<ul>
+<li>The first request for a file gets it plain; the edge makes the compressed copy in the background. To test, ask twice, a few seconds apart.</li>
+<li>Range requests always get the plain file. Archives and files that are already compressed are never changed.</li>
+<li>The compressed copies need disk space on top of the cache limit: at most 10% of <code>edge.cache_max_bytes</code>, or 64 MiB per edge if that is more.</li>
+<li>Do not compress at your origin pages that mix secrets with text from the request, such as a search term. The size of the answers can give the secret away.</li>
+</ul>
+<p class="fine" data-src="internal/mcpguide/topics/edge-content.md|The first request of an object gets it plain">Source: guide topic <code>edge-content</code>.</p>
+
+<h3 id="edge-headers">Response headers and CORS</h3>
+<ul>
+<li><strong>Response headers</strong>: set or remove your own headers on files and redirects. Content-Type, cookies, HSTS and CORS headers cannot be changed there.</li>
+<li><strong>Security headers from the origin</strong> (proxy origins): <em>Pass them on</em> relays Content-Security-Policy, X-Frame-Options, Referrer-Policy and similar headers. Objects cached earlier do not have them until you purge.</li>
+<li><strong>HTTPS only (HSTS)</strong> needs the HTTPS listener. Browsers keep it after a rollback, so start with 1 day. To undo it, publish <em>Off: browsers forget it</em>; removing the setting does not undo it.</li>
+<li><strong>Other websites (CORS)</strong>: Off, Any website or Listed websites. Behind a zone only <em>Any website</em> works, because the lookup's redirect makes browsers send <code>Origin: null</code>; pages on the zone's own host are the exception. For a list, point the domain at the edges.</li>
+</ul>
+<div class="note warn"><strong>CORS is not access control</strong>It tells browsers what scripts of other websites may read. Anyone can still request the files directly. To keep content private, use <a href="#edge-signed">signed links</a> or <a href="#edge-access">address rules</a>.</div>
+<p class="fine" data-src="internal/mcpguide/topics/edge-content.md|CORS is not access control." data-src-2="web/src/delivery/edge/EdgeSections.tsx|Turning the setting off here does not undo it">Source: guide topic <code>edge-content</code>, <code>web/src/delivery/edge/EdgeSections.tsx</code>.</p>
+
+<h3 id="edge-negative">404 and redirect caching</h3>
+<p>For proxy services, <strong>Edge cache</strong> has two fields: <em>Keep “not found” answers (s)</em> for the origin's 404 and 410 (at most 3600 seconds), and <em>Keep permanent redirects (s)</em> for its 301 and 308 (at most 86400). Empty means not kept. The answers are kept in memory on each edge, and a purge clears them. This does not stop junk paths: each new path still reaches the origin once.</p>
+<p class="fine" data-src="internal/mcpguide/topics/edge-content.md|Proxy services only, in memory." data-src-2="web/src/delivery/edge/EdgeSections.tsx|in memory. Empty: not kept. At most 3600.">Source: guide topic <code>edge-content</code>, <code>web/src/delivery/edge/EdgeSections.tsx</code>.</p>
+
+<h3 id="edge-signed">Signed links</h3>
+<p>A service with signed links answers only requests that carry a valid signature that has not run out. Everything else gets <code>403</code>. Use it for downloads or video that your own application hands out for a limited time.</p>
+<ol>
+<li>Upgrade the controller, the lookups and the edges first (<a href="#edge-upgrade">Upgrade order</a>).</li>
+<li>In <strong>Access → Signed links</strong>, tick <strong>Serve only links signed with a key</strong> and choose <strong>Create a key</strong>. The key is shown once: copy it into your application.</li>
+<li>Choose the <em>Longest life of a link</em> (7 days by default) and publish to all servers at once.</li>
+<li>Make links: <strong>Create link</strong> on the service page, <code>eridian sign-url</code> on any machine that has the key, or your own code.</li>
+</ol>
+<pre><code>eridian sign-url --service svc_... --key-file key.txt --path "/media/file one.mp4" \
+    --expires-in 1h --base-url https://cdn.example.com</code></pre>
+<p>In an application, sign on your server; a key in a browser or an app is public. This is the tested Python sample. It needs the service ID and the key, and nothing else from Eridian. The same code for Node.js and Go, with test values, is in <code>docs/signed-links.md</code>.</p>
+<pre data-sample="internal/urlsign/samples/sign_url.py"><code>import base64, hashlib, hmac, time
+from urllib.parse import quote
+
+
+def signed_url(base, service, key_b64, path, ttl, query="", ip="", prefix=False):
+    """Signs path (not percent-encoded, with the service's path prefix).
+
+    prefix=True: path is a folder ending in "/"; the parameters then open
+    every path below it. ip: an IPv4 address, or an IPv6 /64 such as
+    "2001:db8:1:2::/64"; empty for anyone.
+    """
+    key = base64.urlsafe_b64decode(key_b64 + "=" * (-len(key_b64) % 4))
+    exp = str(int(time.time()) + ttl)
+    scope, signed_query = ("prefix", "") if prefix else ("path", query)
+    msg = "\n".join(["eridian-url-v1", service, exp, scope, path, ip, signed_query])
+    sig = base64.urlsafe_b64encode(hmac.new(key, msg.encode(), hashlib.sha256).digest())
+    params = [query] if query else []
+    params.append("eri_exp=" + exp)
+    if prefix:
+        params.append("eri_prefix=" + quote(path, safe=""))
+    if ip:
+        params.append("eri_ip=" + quote(ip, safe=""))
+    params.append("eri_sig=" + sig.rstrip(b"=").decode())
+    return base + quote(path) + "?" + "&amp;".join(params)</code></pre>
+<div class="note warn"><strong>Anyone who has a link can use it</strong>A link works for whoever holds it until it runs out, and one link cannot be taken back; removing its key ends all links of that key. Keep lifetimes short and use HTTPS. The origin itself is not protected: close it to everyone but the edges.</div>
+<ul>
+<li>To protect one folder, publish it as its own service with a longer path prefix. The service above it then refuses that folder.</li>
+<li>Edges keep keys in memory only. An edge that restarts while the controller is down answers <code>503</code> for signed services until the controller is back.</li>
+<li>To change the key, add the new one as <em>Second key</em> and publish, make it the first and publish, wait until the old links have run out, then remove the old key. A key in use cannot be replaced in place.</li>
+<li>What a refused client is told is in the <a href="reference.html#troubleshooting">troubleshooting table</a>.</li>
+</ul>
+<p class="fine" data-src="docs/signed-links.md|Anyone who has a link can use it" data-src-2="internal/cli/cli.go|make a signed URL offline">Source: <code>docs/signed-links.md</code>, <code>internal/cli/signurl.go</code>. The sample is the file <code>internal/urlsign/samples/sign_url.py</code>, which the tests run against fixed values.</p>
+
+<h3 id="edge-access">IP and country rules, rate limits</h3>
+<ul>
+<li><strong>Addresses</strong>: a blocked address is always refused. Allowed addresses alone mean “only these”; together with a country rule they are exceptions to it. Refused requests get <code>403</code>.</li>
+<li><strong>Country rules</strong>: <em>Only these countries</em> or <em>All except these countries</em>. Save them as a draft first: that makes the servers load the country database (about 130 MB each). Publish when the draft's preview shows no loading error; a server without the database answers <code>503</code>.</li>
+<li><strong>Rate limit</strong>: requests per second, 10 seconds or minute for one IPv4 address or IPv6 /64. Above it, clients get <code>429</code> with <code>Retry-After</code>.</li>
+</ul>
+<div class="note warn"><strong>Know the limits</strong>
+<ul>
+<li>The rate limit is counted on each server separately. A client that reaches three servers can make three times as many requests. This limits load; it is not DDoS protection.</li>
+<li>IP-to-country data has errors, and VPNs avoid it. It is not a legal or licensing guarantee.</li>
+<li>Servers see the address that connects to them, and <code>X-Forwarded-For</code> is never read. Behind a load balancer or proxy all visitors share its address: do not use address rules, country rules or the rate limit then.</li>
+</ul></div>
+<p class="fine" data-src="web/src/delivery/edge/EdgeSections.tsx|This limits load; it is not DDoS protection." data-src-2="internal/mcpguide/topics/edge-access.md|Country data has errors and VPNs avoid it. It is not a legal guarantee.">Source: guide topic <code>edge-access</code>, <code>docs/operator-guide.md</code> §4h, <code>web/src/delivery/edge/EdgeSections.tsx</code>.</p>
+
+<h3 id="edge-rules">Path rules</h3>
+<p><strong>Path rules</strong> are tried from top to bottom; the first rule that matches a path is used and no other. A rule matches a path that <em>starts with</em>, <em>ends with</em> or <em>is exactly</em> a text, upper and lower case counting, and then redirects, or changes caching and headers.</p>
+<ul>
+<li><em>Never cache</em> passes the cache by. <em>Keep for a set time</em> applies to objects stored from then on; purge to apply it to cached ones. The origin's <code>no-store</code> and <code>private</code> always win.</li>
+<li>Browsers can remember a permanent redirect (301, 308) for some time after you remove the rule.</li>
+<li>Path rules are not protection. To protect a folder, publish it as its own service with <a href="#edge-signed">signed links</a> or <a href="#edge-access">address rules</a>.</li>
+</ul>
+<p class="fine" data-src="internal/mcpguide/topics/edge-content.md|Path rules are not protection.">Source: guide topic <code>edge-content</code>.</p>
+
+<h3 id="edge-logs">Access logs</h3>
+<p>Access logs are off by default. With <strong>Logs → Write an access log on each server</strong>, each edge writes one line per request: time, path, status, size and cache result. Read the newest lines on the service page under <strong>Access log</strong>.</p>
+<div class="note warn"><strong>Logs hold personal data</strong>Addresses, paths and user agents of your visitors are personal data. Turn logs on only when you need them. Reading them needs the permission <code>service_log.read</code>, and every read is in the audit log.</div>
+<ul>
+<li><em>Visitor addresses</em>: Shortened (IPv4 /24, IPv6 /48; the default), Full address or Not written.</li>
+<li><em>Keep for</em> 7 days and <em>Largest size per server</em> 256 MiB by default; all logs of a server together stop at 2 GiB. A line is about 350 bytes, so a busy service keeps hours, not days.</li>
+<li>Never written: query strings, signatures, cookies, the full referer.</li>
+<li>Logs stay on the servers. There is no central copy, search or statistics, and the log of an offline server cannot be read.</li>
+<li>Logging never slows a request. A server that cannot keep up, or whose disk is nearly full, drops lines and raises an alert.</li>
+</ul>
+<p class="fine" data-src="internal/mcpguide/topics/access-logs.md|Never logged: query strings, signatures, cookies, the full referer." data-src-2="docs/operator-guide.md|of a server together stop at 2 GiB">Source: guide topic <code>access-logs</code>, <code>docs/operator-guide.md</code> §4i.</p>
+
+<h3 id="edge-upgrade">Upgrade order before you turn protection on</h3>
+<ol>
+<li>Upgrade the controller, then the lookups, then the edges.</li>
+<li>Only then turn on signed links, address or country rules. An edge that is not upgraded stops serving the protected service, and also the public service above a protected folder on the same domain. The draft's preview names these servers.</li>
+<li>Publish new protection in one stage. In a staged rollout, servers of later stages serve without it until the rollout is complete.</li>
+</ol>
+<p>Compression, headers, CORS, path rules, rate limits and logs are different: an edge that is not upgraded serves the service without the setting, and the preview names it. Taking protection away is refused until you confirm what becomes public.</p>
+<p class="fine" data-src="internal/mcpguide/topics/edge-access.md|Upgrade in this order: controller, lookups, edges." data-src-2="docs/operator-guide.md|Release new protection in one stage.">Source: guide topic <code>edge-access</code>, <code>docs/operator-guide.md</code> §4h.</p>
+<h2 id="cleanup">14. Clean up</h2>
 <p>Stop the three <code>eridian run</code> processes with Ctrl-C. They shut down gracefully. Then remove <code>$R</code>. Nothing was installed system-wide.</p>
 <p>Next: <a href="reference.html#monitoring">monitor transfers</a>, <a href="reference.html#replicas">change replicas</a>, <a href="reference.html#access">invite your team</a>, and <a href="reference.html#recovery">take a backup</a>.</p>
 
-<h2 id="unverified">14. Not covered here</h2>
+<h2 id="unverified">15. Not covered here</h2>
 <p>These come from the operator documentation and were not part of this walkthrough:</p>
 <ul>
 <li>Package install, upgrade and removal through apt, dnf or systemd.</li>
@@ -218,6 +346,7 @@ curl -i -H 'Host: n2.cdn.example.test'  http://127.0.0.1:18423/hello.txt   # fol
 <li>HTTPS listeners, managed (ACME) or imported certificates, and HTTP/3.</li>
 <li>Rebuilding the console with npm.</li>
 <li>Cloud provisioning. It creates real servers and costs money.</li>
+<li>The service settings of <a href="#edge">step 13</a>. They are described from the operator documentation and the console, not run on this tutorial's service.</li>
 </ul>
 </main>
 </div>

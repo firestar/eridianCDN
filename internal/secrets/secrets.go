@@ -59,6 +59,8 @@ type Kind struct {
 	Rotated func(ctx context.Context, actor apiv1.Actor, e apiv1.StoredCredential, chk apiv1.CredentialCheck)
 	// UsedBy counts consumer resources referencing id; delete is refused
 	UsedBy func(r *store.ReadTx, id string) (int, error)
+	// KeepInUse refuses a rotation too while UsedBy counts any.
+	KeepInUse bool
 	// Options returns the non-secret settings kept in data (v32); nil when
 	// the kind has none. Must never return secret fields.
 	Options func(data []byte) (json.RawMessage, error)
@@ -437,13 +439,21 @@ func (s *Service) Read(ctx context.Context, id, kind string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var e apiv1.StoredCredential
-	var found bool
-	if err := st.View(ctx, func(r *store.ReadTx) error {
-		var err error
-		e, found, err = Lookup(r, id)
+	var b []byte
+	err = st.View(ctx, func(r *store.ReadTx) error {
+		b, err = s.ReadTx(r, id, kind)
 		return err
-	}); err != nil {
+	})
+	return b, err
+}
+
+// ReadTx is Read for a caller that is in a read transaction already.
+func (s *Service) ReadTx(r *store.ReadTx, id, kind string) ([]byte, error) {
+	if err := s.enabled(); err != nil {
+		return nil, err
+	}
+	e, found, err := Lookup(r, id)
+	if err != nil {
 		return nil, err
 	}
 	if !found {
@@ -728,6 +738,11 @@ func (s *Service) Create(ctx context.Context, actor apiv1.Actor, req apiv1.Store
 	return e, chk, nil
 }
 
+func rotateInUse(n int) error {
+	return precondition("credential_in_use", "%d resources use this credential and would stop working; add a new one next to it and remove this one later", n).
+		WithDetail("used_by", strconv.Itoa(n))
+}
+
 // Rotate replaces an entry's secret after the new data passes the check
 // and the kind's BeforeRotate. The old secret is restored if the metadata
 // write fails.
@@ -751,6 +766,9 @@ func (s *Service) Rotate(ctx context.Context, actor apiv1.Actor, id string, expe
 	k, err := s.kind(e.Kind)
 	if err != nil {
 		return apiv1.StoredCredential{}, nil, err
+	}
+	if k.KeepInUse && e.UsedBy > 0 {
+		return apiv1.StoredCredential{}, nil, rotateInUse(e.UsedBy)
 	}
 	pt, chk, err := s.prepare(ctx, k, req.Data)
 	if err != nil {
@@ -786,6 +804,13 @@ func (s *Service) Rotate(ctx context.Context, actor apiv1.Actor, id string, expe
 		cur, err := decode(res)
 		if err != nil {
 			return err
+		}
+		if k.KeepInUse { // used since the check above
+			if n, err := s.usedBy(&tx.ReadTx, cur); err != nil {
+				return err
+			} else if n > 0 {
+				return rotateInUse(n)
+			}
 		}
 		now := tx.Now()
 		cur.RotatedAt = &now

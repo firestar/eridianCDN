@@ -29,6 +29,7 @@
     <li><a href="#settings">Settings</a></li>
     <li><a href="#private-controller">Private controller and cloud</a></li>
     <li><a href="#delivery-options">Zones, certificates and cache</a></li>
+    <li><a href="#edge-settings">Service delivery and access</a></li>
     <li><a href="#capacity">Capacity</a></li>
     <li><a href="#monitoring">Transfer monitoring</a></li>
     <li><a href="#replicas">Replica changes</a></li>
@@ -59,6 +60,8 @@
 <tr><td><code>eridian upgrade check</code></td><td>Check whether this build can run on the existing data.</td></tr>
 <tr><td><code>eridian service install|uninstall|start|stop|status|run</code></td><td>Windows service management.</td></tr>
 <tr><td><code>eridian mcp stdio</code></td><td>Serve the AI assistant tools to a local client. See <a href="mcp.html">AI assistants</a>.</td></tr>
+<tr><td><code>eridian sign-url --service ID --key-file F --path P --expires-in 1h</code></td><td>Make a <a href="index.html#edge-signed">signed link</a> offline. The key comes from a file, or from standard input with <code>--key-file -</code>, never from an argument. Options: <code>--prefix</code> (a folder and everything below it), <code>--query</code>, <code>--client-ip</code>, <code>--base-url</code>.</td></tr>
+<tr><td><code>eridian licenses</code></td><td>Print the third-party licence notices.</td></tr>
 <tr><td><code>eridian version [--json]</code></td><td>Print build information.</td></tr>
 </tbody></table></div>
 <p class="fine" data-src="internal/cli/cli.go|Exit codes: 0 ok, 1 runtime error, 2 usage error, 3 invalid configuration.">Source: <code>internal/cli/cli.go</code> usage text.</p>
@@ -85,6 +88,7 @@
 <li>Share folders are absolute and set per member in the console. They must not overlap each other and must sit outside <code>data_dir</code>. systemd lets the service write only to <code>/var/lib/eridian</code> and <code>/srv/eridian</code>; add <code>ReadWritePaths=</code> for anything else.</li>
 <li>Partial downloads only appear in the share once complete.</li>
 <li>Edge proxy cache: <code>&lt;data_dir&gt;/edge/cache</code>.</li>
+<li>Access logs, when a service has them on: <code>&lt;data_dir&gt;/edge/logs/&lt;service ID&gt;/</code> on each edge.</li>
 </ul>
 
 <h2 id="settings">Settings</h2>
@@ -126,6 +130,27 @@ sudo systemctl start eridian</code></pre>
 </tbody></table></div>
 <p class="fine" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>.</p>
 
+<h2 id="edge-settings">Service delivery and access</h2>
+<p>Optional settings of a service, in the console's service editor and as fields of the service in the API. The <a href="index.html#edge">tutorial</a> says what each one does and where it stops. Without them nothing changes; a service the console creates starts with compression on.</p>
+<div class="table-wrap"><table class="tbl">
+<thead><tr><th>Setting</th><th>API field</th><th>Values and defaults</th></tr></thead>
+<tbody>
+<tr><td>Compression</td><td><code>compression.mode</code></td><td><code>off</code>, <code>gzip</code> or <code>gzip_br</code>. Text from 1 KiB to 8 MiB.</td></tr>
+<tr><td>Response headers</td><td><code>headers.set</code>, <code>headers.remove</code></td><td>Up to 32 each.</td></tr>
+<tr><td>Security headers from the origin</td><td><code>headers.origin_security</code></td><td><code>drop</code> (default) or <code>pass</code>. Proxy origins only.</td></tr>
+<tr><td>HTTPS only (HSTS)</td><td><code>headers.hsts.max_age_seconds</code></td><td>0 to 63072000 seconds; needs the HTTPS listener. 0 makes browsers forget it.</td></tr>
+<tr><td>CORS</td><td><code>cors.origins</code></td><td>Up to 32 websites, or <code>*</code>. Not access control.</td></tr>
+<tr><td>Kept “not found” answers</td><td><code>cache.negative.not_found_ttl_seconds</code></td><td>0 (off) to 3600. Proxy services; 404 and 410.</td></tr>
+<tr><td>Kept permanent redirects</td><td><code>cache.negative.redirect_ttl_seconds</code></td><td>0 (off) to 86400. Proxy services; 301 and 308.</td></tr>
+<tr><td>Signed links</td><td><code>signed_urls.key_ids</code>, <code>signed_urls.max_lifetime_seconds</code></td><td>1 or 2 keys. Longest life of a link 60 seconds to 1 year, 7 days by default. At most 2000 different keys on one edge.</td></tr>
+<tr><td>Address rules</td><td><code>access.deny_ips</code>, <code>access.allow_ips</code></td><td>Up to 256 addresses or ranges each. Blocked addresses win.</td></tr>
+<tr><td>Country rules</td><td><code>access.allow_countries</code> or <code>access.deny_countries</code>, <code>access.unknown_country</code></td><td>Two-letter country codes; one of the two lists. Country data is not exact.</td></tr>
+<tr><td>Rate limit</td><td><code>rate_limit.requests</code>, <code>rate_limit.window_seconds</code></td><td>1 to 1000000 requests per 1, 10 or 60 seconds, for one IPv4 address or IPv6 /64. Counted on each server separately; not DDoS protection.</td></tr>
+<tr><td>Path rules</td><td><code>rules</code></td><td>Up to 50, first match wins. Each redirects, or changes caching and headers. Not protection.</td></tr>
+<tr><td>Access log</td><td><code>access_log.enabled</code>, <code>client_ip</code>, <code>retention_days</code>, <code>max_total_bytes</code></td><td>Off by default. Addresses <code>truncated</code> (default), <code>full</code> or <code>none</code>; 7 days (1 to 90); 256 MiB per service and server (16 MiB to 4 GiB). Holds personal data.</td></tr>
+</tbody></table></div>
+<p>Signing keys are stored credentials of the kind <code>edge.url_signing</code>; the console shows a key once. <strong>Check a request</strong> on the service page, or <code>POST /api/v1/services/{id}/edge-check</code>, works out what a server would answer without asking one. It does not know rate limits or whether the file exists.</p>
+<p class="fine" data-src="docs/edge-features-contract.md|| `rate_limit.window_seconds` | required | 1, 10 or 60 |" data-src-2="api/v1/edge_features.go|Protections lists the protecting features">Source: <code>docs/edge-features-contract.md</code> §5, <code>api/v1/edge_features.go</code>, <code>docs/operator-guide.md</code> §4g to §4i.</p>
 <h2 id="capacity">Capacity</h2>
 <div class="table-wrap"><table class="tbl">
 <thead><tr><th>Setting</th><th>Default</th><th>Effect</th></tr></thead>
@@ -171,6 +196,7 @@ sudo systemctl start eridian</code></pre>
 <li>Scopes: <code>infrastructure</code> is the default; owners always have it. <code>customers</code> plus a customer list limits a user to those customers' services and domains; anything else answers 404.</li>
 <li><strong>Accounts → Team members</strong>: invite people (invitations last 7 days by default). Optional TOTP MFA comes with 10 recovery codes, set up under <strong>My account</strong>. An owner can reset a member's MFA. Sign-in is throttled after 5 failures. The last active owner cannot be demoted, disabled or deleted.</li>
 <li><strong>Accounts → Customers</strong>: customers own services and domain claims. Customer changes never affect replication.</li>
+<li><code>service_log.read</code> reads the access logs of services, which hold personal data of visitors. Owners and operators have it, a customer's operator for that customer's services; viewers do not. An API credential gets it only if you grant it, and every read of log lines is in the audit log.</li>
 <li>The console speaks plain HTTP. Use an SSH tunnel, or put it behind a TLS reverse proxy and set the public URL (<strong>Settings → Listen addresses</strong>) to the <code>https://</code> address so the session cookie is marked <code>Secure</code>.</li>
 </ul>
 <p class="fine" data-src="docs/operator-guide.md|setup.manage">Source: <code>docs/operator-guide.md</code> §5, §7.</p>
@@ -212,6 +238,10 @@ sudo systemctl start eridian</code></pre>
 <tr><td>File does not arrive on a member</td><td>The share is paused or outside its schedule, the member is send-only, the file matches an exclusion, or the disk would fall below <code>min_free_bytes</code>.</td><td>Check the share state, Settings (schedule, exclusions), the member's role and Placement → Repair progress.</td></tr>
 <tr><td>Edge <code>503</code> <code>delivery is held on this node</code></td><td>The node is approved but not released.</td><td><strong>Servers → select → Release for delivery</strong>.</td></tr>
 <tr><td>Edge <code>404</code> <code>no published service for this host</code></td><td>The Host header is not one of the service's domains or <code>&lt;edge&gt;.&lt;edge domain&gt;</code>, or the service does not target this edge.</td><td>Check the service's Domains and Targets, and that the edge is a member of the share.</td></tr>
+<tr><td>Edge <code>403</code> with reason <code>signature_missing</code>, <code>signature_invalid</code>, <code>link_expired</code>, <code>link_too_long</code>, <code>link_wrong_address</code> or <code>encoded_slash</code></td><td>The service serves only <a href="index.html#edge-signed">signed links</a>: no signature; a changed link, the wrong key or another service; more than 60 seconds past its end; valid for longer than the service allows; bound to another address; or a <code>%2F</code> in the path.</td><td>Make a new link. Paste a link into <strong>Check a request</strong> on the service page to see the reason.</td></tr>
+<tr><td>Edge <code>403</code> with reason <code>address_denied</code>, <code>country_denied</code> or <code>path_protected</code></td><td>An address or country rule refused the client, or the path belongs to a protected service with a longer path prefix.</td><td>Check the service's Access part with the client's address in <strong>Check a request</strong>. Country data has errors.</td></tr>
+<tr><td>Edge <code>429</code> with <code>Retry-After</code></td><td>The client is over the service's rate limit on that server.</td><td>Wait, or raise the limit. Behind a proxy all clients share one limit: turn it off there.</td></tr>
+<tr><td>Edge <code>503</code> on a protected service</td><td>The edge has no signing keys yet (it restarted while the controller was down), has not loaded the country database, or does not know the protection because it is not upgraded.</td><td>Bring the controller back, wait for the database, or upgrade the edge. See <a href="index.html#edge-upgrade">Upgrade order</a>.</td></tr>
 <tr><td>Lookup <code>404</code> <code>no zone route for this host and path</code></td><td>The lookup routes only by <strong>zone hostname</strong>. A request carrying the published domain (for example through a CNAME from <code>files.example.test</code>) is not matched.</td><td>Send clients to the zone hostname, or make the zone hostname the name clients use. Do not CNAME a published domain to the zone hostname.</td></tr>
 <tr><td>Lookup <code>404</code> <code>not found</code></td><td>No edge in the site (or fallback site) has the path indexed.</td><td>Check the path and that replication finished (Placement tab).</td></tr>
 <tr><td>Lookup <code>503</code> <code>no edge holding this file is available</code></td><td>The file is known, but every holder is held, draining, unhealthy or excluded.</td><td>Release or repair an edge, or add a fallback site.</td></tr>

@@ -1,0 +1,259 @@
+/* Edge settings (contract v47): closed sections with a one-line summary,
+   row editors, fixed notes and the service-page tools. Tokens only. */
+.eg-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+}
+.eg-section {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  min-width: 0;
+}
+.eg-section > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.eg-section > summary::-webkit-details-marker {
+  display: none;
+}
+/* The flex summary has no marker of its own: a chevron that turns when the section is open. */
+.eg-section > summary::before {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 0 2px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+}
+.eg-section[open] > summary::before {
+  transform: rotate(45deg);
+}
+.eg-section > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.eg-title {
+  font-weight: 600;
+}
+.eg-sum {
+  flex: 1 1 14ch;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.eg-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-4);
+  padding: var(--sp-3) 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.eg-body p,
+.eg-body h5 {
+  margin: 0;
+}
+.eg-body h5 {
+  font-size: var(--fs-control);
+}
+.eg-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  min-width: 0;
+  margin: 0;
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line);
+}
+fieldset.eg-group {
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 0;
+  padding-left: 0;
+  padding-right: 0;
+  padding-bottom: 0;
+}
+fieldset.eg-group > legend {
+  padding: 0 8px 0 0;
+  font-weight: 600;
+}
+.eg-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+.eg-label {
+  font-size: var(--fs-small);
+  color: var(--muted);
+  margin-bottom: 6px !important;
+}
+.eg-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.eg-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.eg-row-header {
+  grid-template-columns: 7.5rem minmax(0, 1fr) minmax(0, 1.4fr) auto;
+}
+.eg-row > .field-error {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.eg-row input,
+.eg-row select {
+  min-width: 0;
+  width: 100%;
+}
+.eg-row-fill {
+  min-width: 0;
+}
+/* Wording the contract fixes: always readable, never a tooltip. */
+.eg-fixed {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  background: var(--warn-bg);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.eg-notes {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.eg-notes li {
+  padding: 6px 10px;
+  border: 1px solid var(--warn-line);
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  background: var(--warn-bg);
+}
+.eg-notes li.eg-note-bad {
+  border-color: var(--control-line);
+  border-left-color: var(--bad);
+  background: var(--panel-2);
+}
+.eg-wide {
+  grid-column: 1 / -1;
+}
+.eg-key {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+}
+.eg-wrap {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.eg-result {
+  margin-top: var(--sp-4);
+}
+.eg-status {
+  margin: 0;
+  font-size: var(--fs-control);
+}
+.eg-steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.eg-steps li > :first-child {
+  justify-self: start;
+}
+.eg-steps li {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  overflow-wrap: anywhere;
+}
+.eg-files {
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.eg-tail .form-actions {
+  align-self: end;
+}
+/* Log lines scroll sideways inside their box instead of breaking addresses and times. */
+.eg-log th[scope="row"],
+.eg-nodes th[scope="row"] {
+  white-space: nowrap;
+}
+/* Fits the large dialog without sideways scrolling; the request and the note wrap. On a phone the table scrolls. */
+.eg-log table {
+  min-width: 44rem;
+}
+.eg-log td {
+  white-space: nowrap;
+}
+.eg-log td.eg-wrap {
+  white-space: normal;
+  min-width: 11rem;
+}
+.eg-log {
+  max-height: 22rem;
+  overflow: auto;
+}
+.eg-unsupported {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.eg-public {
+  margin: 0;
+  padding-left: 18px;
+}
+.eg-public li + li {
+  margin-top: 6px;
+}
+@media (max-width: 640px) {
+  .eg-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .eg-row-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .eg-row-header > select {
+    grid-column: 1 / -1;
+  }
+  .eg-row-header > input,
+  .eg-row-header > .eg-row-fill {
+    grid-column: 1 / 2;
+  }
+  /* The header name gets the whole line; its value shares the next one with Remove. */
+  .eg-row-header > input:first-of-type {
+    grid-column: 1 / -1;
+  }
+  .eg-steps li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}

@@ -30,6 +30,14 @@ html{scroll-padding-top:88px}
 .toc-list a[aria-current]{color:var(--ink);font-weight:600;border-left-color:var(--ink)}
 .toc-list.num a{display:flex;gap:10px}
 .toc-list.num a::before{content:counter(toc);flex:none;width:2ch;text-align:right;font:12.5px/1.55 var(--mono);color:var(--muted);font-weight:400}
+/* Sections inside one entry (the tutorial's step 13): not numbered, indented. */
+.toc-sub{list-style:none;margin:0 0 4px;padding:0}
+.toc-list .toc-sub li{counter-increment:none}
+.toc-list .toc-sub a{padding:4px 8px 4px 36px;font-size:13.5px}
+.toc-list.num .toc-sub a::before{content:none}
+@media (max-width:900px){
+.js .toc-list .toc-sub a{padding:7px var(--gut) 7px calc(var(--gut) + 30px)}
+}
 
 /* Reading column */
 .docs h1{font-size:40px;line-height:1.1;letter-spacing:-.03em;margin:0 0 16px;max-width:var(--measure)}

@@ -2,7 +2,9 @@
 // end and prints one PASS/FAIL line per check with its evidence: publish
 // and rollout (1), cache (2), request coalescing (3), purge (4), origin
 // failure (5), large files (6), cache limits, restart and rollout traffic
-// (11), and what the product does not do (gaps, recorded as INFO).
+// (11), compression (13), response headers and CORS (14), negative cache
+// (15), path rules and the request check (16), access logs (17), and what
+// the product does not do (gaps, recorded as INFO).
 //
 // It starts tools/routefixture (a real controller and five nodes with
 // -publish -proxy), one more edge with a 16 MiB cache that it can stop,
@@ -12,9 +14,10 @@
 //	go run ./tools/flowtest -port 7600 -out .fixture/flowtest.json
 //	go run ./tools/flowtest -only 4,5 -repeat 3
 //
-// Ports used: port to port+15 (fixture), port+40 and port+41 (origins),
-// port+50 (extra edge). It exits 1 when a check fails and 2 when the lab
-// could not be set up. INFO lines are observations, never failures.
+// Ports used: port to port+15 (fixture), port+16 and port+17 (origins),
+// port+18 (extra edge). It exits 1 when a check fails and 2 when the lab
+// could not be set up. INFO lines are observations, never failures. The
+// work directory is deleted at the end, also after a failure; -keep leaves it.
 package main
 
 import (
@@ -39,7 +42,8 @@ var (
 	dir    = flag.String("dir", ".fixture/flowtest", "work directory (wiped first)")
 	base   = flag.Int("port", 7600, "first port; see the command comment for the ports used")
 	out    = flag.String("out", ".fixture/flowtest.json", "JSON result file")
-	only   = flag.String("only", "", "comma-separated flows to run: 1,2,3,4,5,6,11,gaps (default all)")
+	only   = flag.String("only", "", "comma-separated flows to run: 1,2,3,4,5,6,11,13,14,15,16,17,gaps (default all)")
+	keep   = flag.Bool("keep", false, "keep the work directory")
 	repeat = flag.Int("repeat", 1, "run the selected flows this many times on the same lab")
 )
 
@@ -91,7 +95,8 @@ type flow struct {
 }
 
 var flows = []flow{{"1", flowPublish}, {"2", flowCache}, {"3", flowCoalesce}, {"4", flowPurge},
-	{"5", flowOriginFailure}, {"6", flowLarge}, {"11", flowLimits}, {"gaps", flowGaps}}
+	{"5", flowOriginFailure}, {"6", flowLarge}, {"11", flowLimits},
+	{"13", flowCompression}, {"14", flowHeaders}, {"15", flowNegative}, {"16", flowRules}, {"17", flowLogs}, {"gaps", flowGaps}}
 
 // abort ends a flow that cannot continue; the rest of the run goes on.
 type abort struct{ msg string }
@@ -125,7 +130,7 @@ func run() (code int) {
 	go func() { <-sig; l.close(); os.Exit(2) }()
 	defer l.close()
 	if err := guard(l.start); err != nil {
-		log.Printf("lab setup failed: %v (logs in %s)", err, *dir)
+		log.Printf("lab setup failed: %v (-keep leaves the logs in %s)", err, *dir)
 		return 2
 	}
 	started := time.Now()

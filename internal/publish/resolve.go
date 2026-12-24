@@ -35,7 +35,8 @@ func Delivers(s apiv1.Service, n apiv1.NodeIdentity, member bool) bool {
 func ToNodeService(s apiv1.Service) apiv1.NodeService {
 	ns := apiv1.NodeService{ServiceID: s.ID, Name: s.Name, Revision: s.Revision, Domains: slices.Clone(s.Domains),
 		PathPrefix: s.PathPrefix, Listeners: slices.Clone(s.Listeners), ShareID: s.Origin.ShareID,
-		OriginPath: s.Origin.Path, IndexDocument: s.IndexDocument, PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID}
+		OriginPath: s.Origin.Path, IndexDocument: s.IndexDocument, PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID,
+		EdgeFeatures: s.CloneFeatures()}
 	if s.TLS != nil {
 		t := *s.TLS
 		ns.TLS = &t
@@ -50,6 +51,10 @@ func ToNodeService(s apiv1.Service) apiv1.NodeService {
 		if s.Cache != nil {
 			c := *s.Cache
 			c.QueryParams, c.KeyHeaders = slices.Clone(c.QueryParams), slices.Clone(c.KeyHeaders)
+			if c.Negative != nil {
+				n := *c.Negative
+				c.Negative = &n
+			}
 			ns.Cache = &c
 		}
 	}
@@ -90,8 +95,8 @@ func Live(nodes []apiv1.NodeIdentity) []apiv1.NodeIdentity {
 // Resolve explains the placement of s over nodes (any order; the result is
 // in node ID order): every selected node with its state. members maps node
 // ID to that node's membership of the origin share. folder may be nil
-// (folder state not checked).
-func Resolve(s apiv1.Service, nodes []apiv1.NodeIdentity, members map[string]apiv1.ShareMember, folder FolderState) apiv1.ServiceResolution {
+// (folder state not checked), as may p (edge features not checked).
+func (p *EdgePolicy) Resolve(s apiv1.Service, nodes []apiv1.NodeIdentity, members map[string]apiv1.ShareMember, folder FolderState) apiv1.ServiceResolution {
 	res := apiv1.ServiceResolution{Schema: apiv1.SchemaServiceResolution, ServiceID: s.ID, Revision: s.Revision,
 		Targets: []apiv1.ServiceTarget{}}
 	for _, n := range nodes {
@@ -114,6 +119,11 @@ func Resolve(s apiv1.Service, nodes []apiv1.NodeIdentity, members map[string]api
 			t.State = apiv1.TargetNotEdge
 		case !member && !proxy:
 			t.State = apiv1.TargetNoMember
+		default:
+			if t.Missing = p.Missing(&s, n.ID); len(t.Missing) > 0 {
+				t.State = apiv1.TargetUnsupported
+				t.Message = "this server runs a version without " + featureTexts(t.Missing) + "; upgrade it"
+			}
 		}
 		if t.State == "" {
 			t.Delivered = true

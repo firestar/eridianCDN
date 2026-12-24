@@ -94,8 +94,9 @@ func (ro Rollouts) Effective(sv apiv1.Service, nodeID string) (apiv1.Service, bo
 }
 
 // NodeServicesWith is NodeServices with each service's spec for n taken
-// from ro (card 28).
-func NodeServicesWith(services []apiv1.Service, n apiv1.NodeIdentity, shares []apiv1.NodeShare, ro Rollouts) []apiv1.NodeService {
+// from ro (card 28), without the services pol keeps from n (contract v47;
+// nil: none).
+func NodeServicesWith(services []apiv1.Service, n apiv1.NodeIdentity, shares []apiv1.NodeShare, ro Rollouts, pol *EdgePolicy) []apiv1.NodeService {
 	if n.Membership != apiv1.MembershipApproved || !slices.Contains(n.Roles, apiv1.RoleEdge) {
 		return nil
 	}
@@ -106,8 +107,8 @@ func NodeServicesWith(services []apiv1.Service, n apiv1.NodeIdentity, shares []a
 			continue
 		}
 		member := slices.ContainsFunc(shares, func(sh apiv1.NodeShare) bool { return sh.ShareID == es.Origin.ShareID })
-		if Delivers(es, n, member) {
-			out = append(out, ToNodeService(es))
+		if Delivers(es, n, member) && pol.Supports(&es, n.ID) {
+			out = append(out, pol.deliver(es))
 		}
 	}
 	return out
@@ -271,8 +272,11 @@ type verdict struct {
 
 // evaluate fills ro's node statuses and progress from the control
 // stream's acknowledgments. fresh: the desired snapshots were built after
-// ro's last write (otherwise nothing counts as applied yet).
-func evaluate(ro *apiv1.ServiceRollout, nodes map[string]apiv1.NodeIdentity, acks map[string]NodeAck, fresh bool, now time.Time) verdict {
+// ro's last write (otherwise nothing counts as applied yet). unsupported
+// says whether a node does not get the service because it lacks a
+// protecting feature (contract v47); it is asked only for nodes that
+// receive nothing.
+func evaluate(ro *apiv1.ServiceRollout, nodes map[string]apiv1.NodeIdentity, acks map[string]NodeAck, fresh bool, now time.Time, unsupported func(nodeID string) bool) verdict {
 	v := verdict{complete: true}
 	ro.Progress = apiv1.RolloutProgress{}
 	target := ro.Target()
@@ -297,6 +301,8 @@ func evaluate(ro *apiv1.ServiceRollout, nodes map[string]apiv1.NodeIdentity, ack
 			}
 			applied := fresh && has && a.AppliedKnown && a.Applied == a.Desired && (a.Desired == target || a.Desired == 0)
 			switch {
+			case applied && a.Desired == 0 && target != 0 && unsupported(rn.NodeID):
+				rn.Status = apiv1.NodeUnsupported
 			case applied:
 				rn.Status = apiv1.NodeApplied
 			case !has || a.Conn != apiv1.ConnOnline:
@@ -333,6 +339,8 @@ func evaluate(ro *apiv1.ServiceRollout, nodes map[string]apiv1.NodeIdentity, ack
 			ro.Progress.Disconnected++
 		case apiv1.NodeSkipped:
 			ro.Progress.Skipped++
+		case apiv1.NodeUnsupported:
+			ro.Progress.Unsupported++
 		}
 	}
 	return v
@@ -383,7 +391,23 @@ func (s *Service) observe(r *store.ReadTx, ro *apiv1.ServiceRollout, nodes map[s
 		built, acks = s.opts.Acks.ServiceAcks(ro.ServiceID)
 	}
 	fresh := s.opts.Acks != nil && built >= s.seqs.at(*ro, seq)
-	return evaluate(ro, nodes, acks, fresh, s.now()), nil
+	var (
+		pol  *EdgePolicy
+		sv   *apiv1.Service
+		perr error
+	)
+	v := evaluate(ro, nodes, acks, fresh, s.now(), func(nodeID string) bool {
+		if s.opts.EdgeReports == nil {
+			return false
+		}
+		if pol == nil && perr == nil {
+			if sv, perr = loadServiceOpt(r, ro.ServiceID); perr == nil {
+				pol, _, perr = s.edgePolicy(r, nil)
+			}
+		}
+		return perr == nil && sv != nil && !pol.Supports(sv, nodeID)
+	})
+	return v, perr
 }
 
 func nodeMap(nodes []apiv1.NodeIdentity) map[string]apiv1.NodeIdentity {
@@ -457,7 +481,8 @@ const (
 // ActOnRollout applies action to service id's rollout at revision expected
 // (0: any). Rollback restores the previous spec on every node at once (a
 // new service is unpublished); it re-validates that spec first.
-func (s *Service) ActOnRollout(ctx context.Context, actor apiv1.Actor, id string, expected uint64, action RolloutAction) (apiv1.ServiceRollout, error) {
+// Without AllowUnprotect a rollback that removes protection is refused.
+func (s *Service) ActOnRollout(ctx context.Context, actor apiv1.Actor, id string, expected uint64, action RolloutAction, opts ...WriteOption) (apiv1.ServiceRollout, error) {
 	if err := validID(id, apiv1.PrefixService, "id"); err != nil {
 		return apiv1.ServiceRollout{}, err
 	}
@@ -497,7 +522,7 @@ func (s *Service) ActOnRollout(ctx context.Context, actor apiv1.Actor, id string
 			}
 			ro.State, ro.Message, ro.StageStartedAt, ro.StageCompleteAt = apiv1.RolloutRunning, "", now, nil
 		case ActionRollback:
-			if err := s.rollback(ctx, tx, actor, &ro); err != nil {
+			if err := s.rollback(ctx, tx, actor, &ro, opts); err != nil {
 				return err
 			}
 			if ro.RollbackRevision == 0 {
@@ -543,7 +568,7 @@ func advance(ro *apiv1.ServiceRollout, now time.Time) {
 
 // rollback restores ro.Previous as a new service revision (or unpublishes
 // a new service) inside tx.
-func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor, ro *apiv1.ServiceRollout) error {
+func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor, ro *apiv1.ServiceRollout, opts []WriteOption) error {
 	switch ro.State {
 	case apiv1.RolloutRunning, apiv1.RolloutPaused, apiv1.RolloutCompleted:
 	default:
@@ -559,6 +584,13 @@ func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor,
 	now := tx.Now()
 	ro.State, ro.FinishedAt, ro.StageCompleteAt = apiv1.RolloutRolledBack, &now, nil
 	ro.Message = fmt.Sprintf("rolled back to revision %d by %s", ro.FromRevision, actor.ID)
+	removed, err := s.checkUnprotect(ctx, &tx.ReadTx, &cur, ro.Previous, opts)
+	if err != nil {
+		return err
+	}
+	if err := appendUnprotected(tx, actor, &cur, removed, "rollback"); err != nil {
+		return err
+	}
 	if ro.Previous == nil {
 		if _, err := tx.Delete(apiv1.ResourceService, cur.ID, cur.Revision, store.Change{Actor: actor,
 			Summary: "service unpublished (rollout rolled back)", EventData: eventData(cur)}); err != nil {
@@ -572,7 +604,7 @@ func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor,
 	if err := restored.Validate(); err != nil {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "previous spec no longer valid: %s", err.(*apiv1.Error).Message)
 	}
-	for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner} {
+	for _, check := range []func(*store.ReadTx, *apiv1.Service) error{checkRefs, checkConflicts(ctx), s.checkOwner(ctx), s.checkEdgeRollback} {
 		if err := check(&tx.ReadTx, &restored); err != nil {
 			e, _ := err.(*apiv1.Error)
 			if e == nil || e.Code == apiv1.CodeInternal || e.Code == apiv1.CodeUnavailable {
@@ -582,7 +614,7 @@ func (s *Service) rollback(ctx context.Context, tx *store.Tx, actor apiv1.Actor,
 		}
 	}
 	if _, err := tx.Update(apiv1.ResourceService, cur.ID, cur.Revision, mustJSON(restored), store.Change{Actor: actor,
-		Summary: fmt.Sprintf("service rolled back to revision %d", ro.FromRevision), EventData: eventData(restored)}); err != nil {
+		Summary: fmt.Sprintf("service rolled back to revision %d", ro.FromRevision), EventData: changeEvent(&cur, restored)}); err != nil {
 		return err
 	}
 	ro.RollbackRevision = restored.Revision

@@ -68,6 +68,25 @@ Steps (exit 1 if any check fails; manifest and notes are still written):
 
 Logs of the drills: `<outdir>/evidence/`.
 
+## Third-party licence notices
+
+`internal/licenses/THIRD-PARTY-NOTICES.txt` holds the licence texts of the Go
+modules, the Go standard library and the npm packages in a release. It is in the
+`.deb` and `.rpm` (`/usr/share/doc/eridian/`), the `.tar.gz`, the `.zip` and the
+MSI, and `eridian licenses` prints it. A test fails when it is out of date.
+
+After changing a dependency or the Go version, with `npm ci` done in `web/`:
+
+```
+go run ./tools/notices
+```
+
+It fails on a missing or unknown licence, and on a copyleft licence without an
+entry in `reviewed` (`tools/notices/collect.go`). Read the licence before adding one.
+
+Pack the plain downloads with `scripts/package-archives.sh BINDIR OUTDIR`, so that
+the `.tar.gz` and `.zip` include the notices.
+
 ## Windows (native)
 
 Windows checks run only on a native Windows 11 x64 machine, never on a hosted runner. From the candidate's exact

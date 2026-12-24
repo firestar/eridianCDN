@@ -187,6 +187,9 @@ type CachePolicy struct {
 	// Share writes fresh origin fills into a share and serves misses from
 	// the edge's local copy (v43, cacheshare.go; nil: off).
 	Share *CacheShare `json:"share,omitempty"`
+	// Negative keeps "not found" answers and redirects (contract v47; nil:
+	// off).
+	Negative *NegativeCache `json:"negative,omitempty"`
 }
 
 // IsProxy reports whether o is a proxy origin.
@@ -249,6 +252,7 @@ func normalizeCache(c *CachePolicy) *CachePolicy {
 	}
 	n.Sync = normalizeSync(c.Sync, n.MaxObjectBytes)
 	n.Share = normalizeShare(c.Share, n.MaxObjectBytes)
+	n.Negative = normalizeNegative(c.Negative)
 	return &n
 }
 
@@ -535,6 +539,9 @@ func (c *CachePolicy) Validate() error {
 			return Errorf(CodeInvalidArgument, "header %q cannot be part of the cache key", h).WithField(f)
 		}
 		seen["h:"+h] = true
+	}
+	if err := c.Negative.validate(); err != nil {
+		return err
 	}
 	if c.Sync != nil {
 		if err := c.Sync.validate(c.MaxObjectBytes); err != nil {

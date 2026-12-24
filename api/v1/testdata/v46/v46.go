@@ -1,0 +1,4439 @@
+// Package v46 is the control stream decoder of release 1.1.14 (contract
+// v46, commit 0537033): every declaration that ClusterSnapshot,
+// ControlResponse, Heartbeat, their Validate methods and Decode need, copied
+// from api/v1 without a change (comments dropped). Tests read documents of
+// newer builds with it, the way a node that was not upgraded, or was
+// downgraded, does. Never edit it.
+package v46
+
+import (
+	"bytes"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const MinTransferCapMiB, MaxTransferCapMiB = 1, 10000
+
+const MinReportInterval, MaxReportInterval = 2, MaxControlWait
+
+const MinScanInterval, MaxScanInterval = 1, 1440
+
+type AgentSettings struct {
+	Schema   string `json:"schema"`
+	Revision uint64 `json:"revision"`
+
+	TransferCapMiB *int `json:"transfer_cap_mib_per_second,omitempty"`
+
+	ReportIntervalSeconds *int `json:"report_interval_seconds,omitempty"`
+
+	ScanIntervalMinutes *int `json:"scan_interval_minutes,omitempty"`
+
+	Values map[string]json.RawMessage `json:"values,omitempty"`
+
+	Imported []string `json:"imported,omitempty"`
+
+	DefaultsGroupID string `json:"defaults_group_id,omitempty"`
+
+	Note      string     `json:"note,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	UpdatedBy string     `json:"updated_by,omitempty"`
+}
+
+type AgentField string
+
+const AgentFieldTransferCap AgentField = "transfer_cap_mib_per_second"
+
+const AgentFieldReport AgentField = "report_interval_seconds"
+
+const AgentFieldScan AgentField = "scan_interval_minutes"
+
+type agentField struct {
+	name     AgentField
+	min, max int
+	get      func(*AgentSettings) **int
+	eff      func(*AgentEffective) *int
+}
+
+var agentFields = []agentField{
+	{AgentFieldTransferCap, MinTransferCapMiB, MaxTransferCapMiB,
+		func(s *AgentSettings) **int { return &s.TransferCapMiB }, func(e *AgentEffective) *int { return &e.TransferCapMiB }},
+	{AgentFieldReport, MinReportInterval, MaxReportInterval,
+		func(s *AgentSettings) **int { return &s.ReportIntervalSeconds }, func(e *AgentEffective) *int { return &e.ReportIntervalSeconds }},
+	{AgentFieldScan, MinScanInterval, MaxScanInterval,
+		func(s *AgentSettings) **int { return &s.ScanIntervalMinutes }, func(e *AgentEffective) *int { return &e.ScanIntervalMinutes }},
+}
+
+type AgentEffective struct {
+	TransferCapMiB        int `json:"transfer_cap_mib_per_second,omitempty"`
+	ReportIntervalSeconds int `json:"report_interval_seconds,omitempty"`
+	ScanIntervalMinutes   int `json:"scan_interval_minutes,omitempty"`
+}
+
+func (e *AgentEffective) Validate() error {
+	for _, f := range agentFields {
+		if v := *f.eff(e); v != 0 && (v < f.min || v > f.max) {
+			return Errorf(CodeInvalidArgument, "must be %d-%d", f.min, f.max).WithField(string(f.name))
+		}
+	}
+	return nil
+}
+
+const MaxCacheShareTotalBytes = 1 << 40
+
+type CacheShare struct {
+	ShareID string `json:"share_id"`
+
+	MaxObjectBytes int64 `json:"max_object_bytes"`
+
+	MaxTotalBytes int64 `json:"max_total_bytes"`
+}
+
+func (c *CachePolicy) ShareOn() bool { return c != nil && c.Share != nil && c.Share.ShareID != "" }
+
+func (s *CacheShare) validate(maxObject int64) error {
+	if err := ValidateID(s.ShareID, PrefixShare); err != nil {
+		return err.(*Error).WithField("cache.share.share_id")
+	}
+	switch {
+	case s.MaxObjectBytes < 1 || s.MaxObjectBytes > maxObject:
+		return Errorf(CodeInvalidArgument, "share.max_object_bytes must be 1-%d (the policy's max_object_bytes)", maxObject).WithField("cache.share.max_object_bytes")
+	case s.MaxTotalBytes < s.MaxObjectBytes || s.MaxTotalBytes > MaxCacheShareTotalBytes:
+		return Errorf(CodeInvalidArgument, "share.max_total_bytes must be share.max_object_bytes-%d", int64(MaxCacheShareTotalBytes)).WithField("cache.share.max_total_bytes")
+	}
+	return nil
+}
+
+type NodeCacheShare struct {
+	ShareID string `json:"share_id"`
+
+	Path string `json:"path"`
+
+	Write bool `json:"write,omitempty"`
+}
+
+func validateNodeCacheShare(s *NodeService) error {
+	cs := s.CacheShare
+	if cs == nil {
+		return nil
+	}
+	switch {
+	case !s.Cache.ShareOn() || s.Cache.Share.ShareID != cs.ShareID:
+		return NewError(CodeInvalidArgument, "cache_share needs cache.share with the same share_id").WithField("cache_share.share_id")
+	case cs.Path == "" || len(cs.Path) > MaxLocalPathLen:
+		return Errorf(CodeInvalidArgument, "cache_share.path must be 1-%d bytes", MaxLocalPathLen).WithField("cache_share.path")
+	}
+	return nil
+}
+
+const CacheSyncOff CacheSyncMode = "off"
+
+const CacheSyncPush CacheSyncMode = "push"
+
+const MaxCacheSyncPeers = 64
+
+type CacheSyncMode string
+
+func (m CacheSyncMode) Valid() bool { return m == CacheSyncOff || m == CacheSyncPush }
+
+type CacheSync struct {
+	Mode CacheSyncMode `json:"mode"`
+
+	MaxObjectBytes int64 `json:"max_object_bytes"`
+
+	MinTTLSeconds int `json:"min_ttl_seconds"`
+}
+
+func (c *CachePolicy) SyncOn() bool { return c != nil && c.Sync != nil && c.Sync.Mode == CacheSyncPush }
+
+func (s *CacheSync) validate(maxObject int64) error {
+	switch {
+	case !s.Mode.Valid():
+		return Errorf(CodeInvalidArgument, "sync.mode must be off or push, got %q", s.Mode).WithField("cache.sync.mode")
+	case s.MaxObjectBytes < 1 || s.MaxObjectBytes > maxObject:
+		return Errorf(CodeInvalidArgument, "sync.max_object_bytes must be 1-%d (the policy's max_object_bytes)", maxObject).WithField("cache.sync.max_object_bytes")
+	case s.MinTTLSeconds < 1 || s.MinTTLSeconds > MaxCacheTTL:
+		return Errorf(CodeInvalidArgument, "sync.min_ttl_seconds must be 1-%d", MaxCacheTTL).WithField("cache.sync.min_ttl_seconds")
+	}
+	return nil
+}
+
+type CacheSyncPeer struct {
+	NodeID string `json:"node_id"`
+	Name   string `json:"name"`
+	SiteID string `json:"site_id,omitempty"`
+
+	Address string `json:"address,omitempty"`
+}
+
+func validateCacheSyncPeers(s *NodeService) error {
+	if len(s.CacheSyncPeers) == 0 {
+		return nil
+	}
+	if !s.Cache.SyncOn() {
+		return NewError(CodeInvalidArgument, "cache sync peers need cache.sync.mode push").WithField("cache_sync_peers")
+	}
+	if len(s.CacheSyncPeers) > MaxCacheSyncPeers {
+		return Errorf(CodeInvalidArgument, "at most %d cache sync peers", MaxCacheSyncPeers).WithField("cache_sync_peers")
+	}
+	seen := map[string]bool{}
+	for i, p := range s.CacheSyncPeers {
+		f := fmt.Sprintf("cache_sync_peers[%d]", i)
+		if err := ValidateID(p.NodeID, PrefixNode); err != nil {
+			return err.(*Error).WithField(f + ".node_id")
+		}
+		if seen[p.NodeID] {
+			return Errorf(CodeInvalidArgument, "duplicate peer %s", p.NodeID).WithField(f + ".node_id")
+		}
+		seen[p.NodeID] = true
+		if p.SiteID != "" {
+			if err := ValidateID(p.SiteID, PrefixSite); err != nil {
+				return err.(*Error).WithField(f + ".site_id")
+			}
+		}
+	}
+	return nil
+}
+
+const MaxReportedCatchupFiles = 16
+
+const MaxReportedCatchupTransfers = 16
+
+const MaxReportedCatchupSources = 32
+
+type ShareCatchup struct {
+	Files  int64 `json:"files"`
+	Bytes  int64 `json:"bytes"`
+	Chunks int64 `json:"chunks"`
+
+	StagedFiles  int64 `json:"staged_files,omitempty"`
+	StagedBytes  int64 `json:"staged_bytes,omitempty"`
+	StagedChunks int64 `json:"staged_chunks,omitempty"`
+
+	Partial bool  `json:"partial,omitempty"`
+	Scanned int64 `json:"scanned,omitempty"`
+
+	ReceivedChunks int64 `json:"received_chunks"`
+	ResumedChunks  int64 `json:"resumed_chunks,omitempty"`
+
+	SkippedVersions int64 `json:"skipped_versions,omitempty"`
+
+	Sources []CatchupSource `json:"sources,omitempty"`
+
+	Active []CatchupTransfer `json:"active,omitempty"`
+
+	Top []CatchupFile `json:"top,omitempty"`
+}
+
+type CatchupSource struct {
+	NodeID string `json:"node_id"`
+
+	Seq      uint64     `json:"seq"`
+	SyncedAt *time.Time `json:"synced_at,omitempty"`
+}
+
+type CatchupTransfer struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	Chunks int    `json:"chunks"`
+
+	ChunksDone    int       `json:"chunks_done"`
+	ResumedChunks int       `json:"resumed_chunks,omitempty"`
+	BytesDone     int64     `json:"bytes_done"`
+	From          string    `json:"from,omitempty"`
+	StartedAt     time.Time `json:"started_at"`
+}
+
+type CatchupFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+
+	Bytes        int64 `json:"bytes"`
+	Chunks       int64 `json:"chunks"`
+	StagedChunks int64 `json:"staged_chunks,omitempty"`
+}
+
+func (c *ShareCatchup) Validate(field string) error {
+	if c.Files < 0 || c.Bytes < 0 || c.Chunks < 0 || c.StagedFiles < 0 || c.StagedBytes < 0 || c.StagedChunks < 0 ||
+		c.Scanned < 0 || c.ReceivedChunks < 0 || c.ResumedChunks < 0 || c.SkippedVersions < 0 {
+		return NewError(CodeInvalidArgument, "catch-up figures must be >= 0").WithField(field)
+	}
+	if len(c.Sources) > MaxReportedCatchupSources {
+		return Errorf(CodeInvalidArgument, "at most %d sources", MaxReportedCatchupSources).WithField(field + ".sources")
+	}
+	for i, s := range c.Sources {
+		if err := ValidateID(s.NodeID, PrefixNode); err != nil {
+			return err.(*Error).WithField(fmt.Sprintf("%s.sources[%d].node_id", field, i))
+		}
+	}
+	if len(c.Active) > MaxReportedCatchupTransfers {
+		return Errorf(CodeInvalidArgument, "at most %d active transfers", MaxReportedCatchupTransfers).WithField(field + ".active")
+	}
+	for i, t := range c.Active {
+		f := fmt.Sprintf("%s.active[%d]", field, i)
+		if err := ValidatePath(t.Path); err != nil {
+			return err.(*Error).WithField(f + ".path")
+		}
+		if t.Size < 0 || t.Chunks < 0 || t.ChunksDone < 0 || t.ChunksDone > t.Chunks || t.ResumedChunks < 0 ||
+			t.ResumedChunks > t.ChunksDone || t.BytesDone < 0 || t.BytesDone > t.Size {
+			return NewError(CodeInvalidArgument, "inconsistent transfer progress").WithField(f)
+		}
+		if t.From != "" {
+			if err := ValidateID(t.From, PrefixNode); err != nil {
+				return err.(*Error).WithField(f + ".from")
+			}
+		}
+	}
+	if len(c.Top) > MaxReportedCatchupFiles {
+		return Errorf(CodeInvalidArgument, "at most %d files", MaxReportedCatchupFiles).WithField(field + ".top")
+	}
+	for i, t := range c.Top {
+		f := fmt.Sprintf("%s.top[%d]", field, i)
+		if err := ValidatePath(t.Path); err != nil {
+			return err.(*Error).WithField(f + ".path")
+		}
+		if t.Size < 0 || t.Bytes < 0 || t.Bytes > t.Size || t.Chunks < 0 || t.StagedChunks < 0 {
+			return NewError(CodeInvalidArgument, "inconsistent file figures").WithField(f)
+		}
+	}
+	return nil
+}
+
+const PrefixCertificate = "crt"
+
+const MaxCertificatePEM = 64 << 10
+
+const MaxNodeChallenges = 1000
+
+type ServiceTLS struct {
+	CertificateID string `json:"certificate_id,omitempty"`
+
+	RedirectHTTP bool `json:"redirect_http,omitempty"`
+
+	HTTP2 bool `json:"http2,omitempty"`
+
+	HTTP3 bool `json:"http3,omitempty"`
+}
+
+func (t *ServiceTLS) validate(listeners []ListenerKind) error {
+	if t == nil {
+		return nil
+	}
+	has := func(k ListenerKind) bool {
+		for _, l := range listeners {
+			if l == k {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(ListenerHTTPS) {
+		return NewError(CodeInvalidArgument, "tls options need the https listener").WithField("tls")
+	}
+	if t.RedirectHTTP && !has(ListenerHTTP) {
+		return NewError(CodeInvalidArgument, "redirect_http needs both the http and https listeners").WithField("tls.redirect_http")
+	}
+	if t.CertificateID != "" {
+		if err := ValidateID(t.CertificateID, PrefixCertificate); err != nil {
+			return err.(*Error).WithField("tls.certificate_id")
+		}
+	}
+	return nil
+}
+
+type NodeCertificate struct {
+	CertificateID  string `json:"certificate_id"`
+	Version        int    `json:"version"`
+	Fingerprint    string `json:"fingerprint"`
+	CertificatePEM string `json:"certificate_pem"`
+	PrivateKeyPEM  string `json:"private_key_pem"`
+}
+
+type NodeChallenge struct {
+	Domain           string `json:"domain"`
+	Token            string `json:"token"`
+	KeyAuthorization string `json:"key_authorization"`
+}
+
+var acmeTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+
+var certFingerprintRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func ValidACMEToken(t string) bool { return acmeTokenRe.MatchString(t) }
+
+func validateNodeTLS(certs []NodeCertificate, chals []NodeChallenge) error {
+	seen := map[string]bool{}
+	for i, c := range certs {
+		f := fmt.Sprintf("certificates[%d]", i)
+		if err := ValidateID(c.CertificateID, PrefixCertificate); err != nil {
+			return err.(*Error).WithField(f + ".certificate_id")
+		}
+		if seen[c.CertificateID] {
+			return NewError(CodeInvalidArgument, "duplicate certificate").WithField(f + ".certificate_id")
+		}
+		seen[c.CertificateID] = true
+		if c.Version < 1 || !certFingerprintRe.MatchString(c.Fingerprint) {
+			return NewError(CodeInvalidArgument, "version and fingerprint required").WithField(f + ".fingerprint")
+		}
+		if c.CertificatePEM == "" || c.PrivateKeyPEM == "" || len(c.CertificatePEM) > MaxCertificatePEM || len(c.PrivateKeyPEM) > MaxCertificatePEM {
+			return NewError(CodeInvalidArgument, "certificate and key PEM required").WithField(f + ".certificate_pem")
+		}
+	}
+	if len(chals) > MaxNodeChallenges {
+		return Errorf(CodeInvalidArgument, "at most %d challenges", MaxNodeChallenges).WithField("challenges")
+	}
+	for i, c := range chals {
+		f := fmt.Sprintf("challenges[%d]", i)
+		if err := ValidateDomain(c.Domain); err != nil {
+			return err.(*Error).WithField(f + ".domain")
+		}
+		if !ValidACMEToken(c.Token) || !strings.HasPrefix(c.KeyAuthorization, c.Token+".") || len(c.KeyAuthorization) > 512 {
+			return NewError(CodeInvalidArgument, "malformed challenge").WithField(f + ".token")
+		}
+	}
+	return nil
+}
+
+const SettingsScopeNode = "node"
+
+type SettingType string
+
+const SettingInt SettingType = "int"
+
+const SettingBool SettingType = "bool"
+
+const SettingString SettingType = "string"
+
+const SettingEnum SettingType = "enum"
+
+const SettingURL SettingType = "url"
+
+const SettingCIDRList SettingType = "cidr_list"
+
+const SettingSecretRef SettingType = "secret_ref"
+
+const SettingDuration SettingType = "duration"
+
+const SettingText SettingType = "text"
+
+const SettingStringList SettingType = "string_list"
+
+const SettingObjectList SettingType = "object_list"
+
+type SettingField struct {
+	Name     string      `json:"name"`
+	Title    string      `json:"title"`
+	Help     string      `json:"help,omitempty"`
+	Type     SettingType `json:"type"`
+	Required bool        `json:"required,omitempty"`
+	Options  []string    `json:"options,omitempty"`
+	Min      *int64      `json:"min,omitempty"`
+	Max      *int64      `json:"max,omitempty"`
+	MaxLen   int         `json:"max_len,omitempty"`
+	MaxItems int         `json:"max_items,omitempty"`
+
+	SecretKinds []string `json:"secret_kinds,omitempty"`
+}
+
+const SettingsAppliesNodes = "nodes"
+
+type SettingKey struct {
+	Key     string      `json:"key"`
+	Section string      `json:"section"`
+	Scope   string      `json:"scope"`
+	Title   string      `json:"title"`
+	Help    string      `json:"help,omitempty"`
+	Type    SettingType `json:"type"`
+
+	Default json.RawMessage `json:"default"`
+	Min     *int64          `json:"min,omitempty"`
+	Max     *int64          `json:"max,omitempty"`
+
+	Options []string `json:"options,omitempty"`
+
+	MaxItems int `json:"max_items,omitempty"`
+	MaxLen   int `json:"max_len,omitempty"`
+
+	SecretKind string `json:"secret_kind,omitempty"`
+
+	FileKey string `json:"file_key,omitempty"`
+
+	AppliesTo string `json:"applies_to"`
+
+	Fields []SettingField `json:"fields,omitempty"`
+
+	Format string `json:"format,omitempty"`
+
+	Reauth bool `json:"reauth,omitempty"`
+}
+
+func i64(v int64) *int64 { return &v }
+
+func (k SettingKey) CheckValue(raw json.RawMessage) (json.RawMessage, error) {
+	bad := func(format string, a ...any) error {
+		return Errorf(CodeInvalidArgument, format, a...).WithField("values." + k.Key)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, bad("malformed JSON value")
+	}
+	if v == nil {
+		return nil, bad("null is not a value; remove the key to use the default")
+	}
+	switch k.Type {
+	case SettingInt:
+		n, ok := v.(json.Number)
+		if !ok {
+			return nil, bad("must be an integer")
+		}
+		x, err := n.Int64()
+		if err != nil {
+			return nil, bad("must be an integer")
+		}
+		if (k.Min != nil && x < *k.Min) || (k.Max != nil && x > *k.Max) {
+			return nil, bad("must be %s", bounds(k))
+		}
+		return json.Marshal(x)
+	case SettingBool:
+		b, ok := v.(bool)
+		if !ok {
+			return nil, bad("must be true or false")
+		}
+		return json.Marshal(b)
+	case SettingString, SettingEnum, SettingURL, SettingSecretRef:
+		s, ok := v.(string)
+		if !ok {
+			return nil, bad("must be a string")
+		}
+		s = strings.TrimSpace(s)
+		switch k.Type {
+		case SettingEnum:
+			if !slices.Contains(k.Options, s) {
+				return nil, bad("must be one of %s", strings.Join(k.Options, ", "))
+			}
+		case SettingURL:
+			u, err := url.Parse(s)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return nil, bad("must be an absolute http(s) URL")
+			}
+		case SettingSecretRef:
+			if err := ValidateID(s, PrefixStoredCredential); err != nil {
+				return nil, bad("must be a stored credential ID (scred_...), never the secret itself")
+			}
+		default:
+			max := k.MaxLen
+			if max == 0 {
+				max = 256
+			}
+			if !validText(s, max) {
+				return nil, bad("must be at most %d printable characters", max)
+			}
+		}
+		return json.Marshal(s)
+	case SettingCIDRList:
+		arr, ok := v.([]any)
+		if !ok {
+			return nil, bad("must be a list of CIDR networks")
+		}
+		if k.MaxItems > 0 && len(arr) > k.MaxItems {
+			return nil, bad("at most %d networks", k.MaxItems)
+		}
+		out := make([]string, 0, len(arr))
+		for _, x := range arr {
+			s, ok := x.(string)
+			if !ok {
+				return nil, bad("must be a list of CIDR networks")
+			}
+			ps, err := ParseOriginNetworks([]string{s})
+			if err != nil {
+				return nil, bad("network %q: want CIDR such as 10.0.0.0/8", s)
+			}
+			if p := ps[0].String(); !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+		return json.Marshal(out)
+	case SettingDuration, SettingText, SettingStringList, SettingObjectList:
+		return k.checkST2(v)
+	}
+	return nil, bad("unsupported type %s", k.Type)
+}
+
+func bounds(k SettingKey) string {
+	switch {
+	case k.Min != nil && k.Max != nil:
+		return fmt.Sprintf("%d-%d", *k.Min, *k.Max)
+	case k.Min != nil:
+		return fmt.Sprintf("at least %d", *k.Min)
+	case k.Max != nil:
+		return fmt.Sprintf("at most %d", *k.Max)
+	}
+	return "an integer"
+}
+
+type NodeClusterSettings struct {
+	Revision uint64                     `json:"revision"`
+	Values   map[string]json.RawMessage `json:"values,omitempty"`
+}
+
+const SettingFormatPEM = "pem"
+
+const MaxSettingText = 64 << 10
+
+const maxSettingListItem = 2048
+
+func FormatDuration(d time.Duration) string {
+	switch {
+	case d != 0 && d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	case d != 0 && d%time.Minute == 0:
+		return fmt.Sprintf("%dm", d/time.Minute)
+	case d%time.Second == 0:
+		return fmt.Sprintf("%ds", d/time.Second)
+	}
+	return d.String()
+}
+
+func validMultiline(s string, max int) bool {
+	if len(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+func CheckPEMCertificates(s string) error {
+	rest := []byte(s)
+	n := 0
+	for {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			return fmt.Errorf("only CERTIFICATE blocks are allowed, found %s", b.Type)
+		}
+		if _, err := x509.ParseCertificate(b.Bytes); err != nil {
+			return fmt.Errorf("certificate %d does not parse", n+1)
+		}
+		n++
+	}
+	if n == 0 || len(bytes.TrimSpace(rest)) > 0 {
+		return fmt.Errorf("must be PEM CERTIFICATE blocks")
+	}
+	return nil
+}
+
+func (k SettingKey) checkST2(v any) (json.RawMessage, error) {
+	field := "values." + k.Key
+	bad := func(f, format string, a ...any) error {
+		return Errorf(CodeInvalidArgument, format, a...).WithField(f)
+	}
+	switch k.Type {
+	case SettingDuration:
+		s, ok := v.(string)
+		if !ok {
+			return nil, bad(field, "must be a duration such as 30m or 1h")
+		}
+		d, err := time.ParseDuration(strings.TrimSpace(s))
+		if err != nil {
+			return nil, bad(field, "must be a duration such as 30m or 1h")
+		}
+		if (k.Min != nil && d < time.Duration(*k.Min)*time.Second) || (k.Max != nil && d > time.Duration(*k.Max)*time.Second) {
+			return nil, bad(field, "must be between %s and %s", FormatDuration(time.Duration(*k.Min)*time.Second), FormatDuration(time.Duration(*k.Max)*time.Second))
+		}
+		return json.Marshal(FormatDuration(d))
+	case SettingText:
+		s, ok := v.(string)
+		if !ok {
+			return nil, bad(field, "must be text")
+		}
+		s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+		max := k.MaxLen
+		if max == 0 {
+			max = MaxSettingText
+		}
+		if !validMultiline(s, max) {
+			return nil, bad(field, "must be at most %d characters of text", max)
+		}
+		if k.Format == SettingFormatPEM && s != "" {
+			if err := CheckPEMCertificates(s); err != nil {
+				return nil, bad(field, "%v", err)
+			}
+		}
+		if s != "" {
+			s += "\n"
+		}
+		return json.Marshal(s)
+	case SettingStringList:
+		out, err := checkStringList(field, v, k.MaxItems, k.MaxLen)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(out)
+	case SettingObjectList:
+		arr, ok := v.([]any)
+		if !ok {
+			return nil, bad(field, "must be a list")
+		}
+		if k.MaxItems > 0 && len(arr) > k.MaxItems {
+			return nil, bad(field, "at most %d entries", k.MaxItems)
+		}
+		out := make([]map[string]any, 0, len(arr))
+		for i, x := range arr {
+			obj, ok := x.(map[string]any)
+			f := fmt.Sprintf("%s[%d]", field, i)
+			if !ok {
+				return nil, bad(f, "must be an object")
+			}
+			for name := range obj {
+				if !slices.ContainsFunc(k.Fields, func(sf SettingField) bool { return sf.Name == name }) {
+					return nil, bad(f+"."+name, "unknown field")
+				}
+			}
+			item := map[string]any{}
+			for _, sf := range k.Fields {
+				cv, set, err := sf.check(f+"."+sf.Name, obj[sf.Name])
+				if err != nil {
+					return nil, err
+				}
+				if set {
+					item[sf.Name] = cv
+				} else if sf.Required {
+					return nil, bad(f+"."+sf.Name, "required")
+				}
+			}
+			out = append(out, item)
+		}
+		return json.Marshal(out)
+	}
+	return nil, bad(field, "unsupported type %s", k.Type)
+}
+
+func checkStringList(field string, v any, maxItems, maxLen int) ([]string, error) {
+	bad := func(f, format string, a ...any) error {
+		return Errorf(CodeInvalidArgument, format, a...).WithField(f)
+	}
+	arr, ok := v.([]any)
+	if !ok {
+		return nil, bad(field, "must be a list of text values")
+	}
+	if maxItems > 0 && len(arr) > maxItems {
+		return nil, bad(field, "at most %d entries", maxItems)
+	}
+	if maxLen == 0 {
+		maxLen = maxSettingListItem
+	}
+	out := make([]string, 0, len(arr))
+	for i, x := range arr {
+		s, ok := x.(string)
+		f := fmt.Sprintf("%s[%d]", field, i)
+		if !ok {
+			return nil, bad(f, "must be text")
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || !validText(s, maxLen) {
+			return nil, bad(f, "must be 1-%d printable characters", maxLen)
+		}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (sf SettingField) check(field string, v any) (any, bool, error) {
+	bad := func(format string, a ...any) error {
+		return Errorf(CodeInvalidArgument, format, a...).WithField(field)
+	}
+	if v == nil {
+		return nil, false, nil
+	}
+	switch sf.Type {
+	case SettingString, SettingEnum, SettingSecretRef:
+		s, ok := v.(string)
+		if !ok {
+			return nil, false, bad("must be text")
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return nil, false, nil
+		}
+		max := sf.MaxLen
+		if max == 0 {
+			max = 256
+		}
+		switch {
+		case sf.Type == SettingEnum && !slices.Contains(sf.Options, s):
+			return nil, false, bad("must be one of %s", strings.Join(sf.Options, ", "))
+		case sf.Type == SettingSecretRef && ValidateID(s, PrefixStoredCredential) != nil:
+			return nil, false, bad("must be a stored credential ID (scred_...)")
+		case !validText(s, max):
+			return nil, false, bad("must be at most %d printable characters", max)
+		}
+		return s, true, nil
+	case SettingInt:
+		n, ok := v.(json.Number)
+		x, err := n.Int64()
+		if !ok || err != nil {
+			return nil, false, bad("must be an integer")
+		}
+		if (sf.Min != nil && x < *sf.Min) || (sf.Max != nil && x > *sf.Max) {
+			return nil, false, bad("out of range")
+		}
+		return x, true, nil
+	case SettingBool:
+		b, ok := v.(bool)
+		if !ok {
+			return nil, false, bad("must be true or false")
+		}
+		return b, true, nil
+	case SettingStringList:
+		out, err := checkStringList(field, v, sf.MaxItems, sf.MaxLen)
+		if err != nil {
+			return nil, false, err
+		}
+		if len(out) == 0 {
+			return nil, false, nil
+		}
+		return out, true, nil
+	}
+	return nil, false, bad("unsupported field type %s", sf.Type)
+}
+
+const MaxReportedActionResults = 64
+
+type VersionVector map[string]uint64
+
+func (v VersionVector) String() string {
+	keys := make([]string, 0, len(v))
+	for k, n := range v {
+		if n > 0 {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(k)
+		b.WriteByte(':')
+		b.WriteString(strconv.FormatUint(v[k], 10))
+	}
+	return b.String()
+}
+
+type ShareConflict struct {
+	ID         string    `json:"id"`
+	Path       string    `json:"path"`
+	CopyPath   string    `json:"copy_path"`
+	CopyHash   string    `json:"copy_hash"`
+	CopySize   int64     `json:"copy_size"`
+	WinnerHash string    `json:"winner_hash,omitempty"`
+	DetectedAt time.Time `json:"detected_at"`
+
+	Decision *VersionDecision `json:"decision,omitempty"`
+}
+
+type RetainedReason string
+
+type RetainedVersion struct {
+	ID         string         `json:"id"`
+	Path       string         `json:"path"`
+	Hash       string         `json:"hash"`
+	Size       int64          `json:"size"`
+	ModTime    time.Time      `json:"mtime"`
+	Reason     RetainedReason `json:"reason"`
+	RetainedAt time.Time      `json:"retained_at"`
+
+	Decision *VersionDecision `json:"decision,omitempty"`
+}
+
+type VersionRule string
+
+type WinnerBy string
+
+type VersionDecision struct {
+	Rule VersionRule `json:"rule"`
+
+	WinnerBy WinnerBy `json:"winner_by,omitempty"`
+
+	Local        VersionVector `json:"local,omitempty"`
+	LocalModTime *time.Time    `json:"local_mtime,omitempty"`
+	LocalDeleted bool          `json:"local_deleted,omitempty"`
+
+	Peer        VersionVector `json:"peer,omitempty"`
+	PeerNodeID  string        `json:"peer_node_id,omitempty"`
+	PeerModTime *time.Time    `json:"peer_mtime,omitempty"`
+	PeerDeleted bool          `json:"peer_deleted,omitempty"`
+
+	Result VersionVector `json:"result,omitempty"`
+	At     time.Time     `json:"at"`
+}
+
+type FileVersion struct {
+	Path    string        `json:"path"`
+	Kind    EntryKind     `json:"kind"`
+	Hash    string        `json:"hash,omitempty"`
+	Size    int64         `json:"size,omitempty"`
+	ModTime *time.Time    `json:"mtime,omitempty"`
+	Deleted bool          `json:"deleted,omitempty"`
+	Version VersionVector `json:"version"`
+
+	Decision *VersionDecision `json:"decision,omitempty"`
+}
+
+type ShareActionKind string
+
+type ConflictResolution string
+
+type ShareActionState string
+
+const ActionDone ShareActionState = "done"
+
+const ActionFailed ShareActionState = "failed"
+
+type ShareAction struct {
+	ID         string             `json:"id"`
+	Kind       ShareActionKind    `json:"kind"`
+	Path       string             `json:"path"`
+	VersionID  string             `json:"version_id,omitempty"`
+	ConflictID string             `json:"conflict_id,omitempty"`
+	Resolution ConflictResolution `json:"resolution,omitempty"`
+}
+
+type ShareActionResult struct {
+	ID      string           `json:"id"`
+	State   ShareActionState `json:"state"`
+	Message string           `json:"message,omitempty"`
+	At      time.Time        `json:"at"`
+}
+
+type EnrollmentDirection string
+
+const MaxControlWait = 60
+
+const maxChecks = 32
+
+const maxReasonLen = 256
+
+const maxMessageLen = 512
+
+type NodeStatus string
+
+const StatusOK NodeStatus = "ok"
+
+const StatusDegraded NodeStatus = "degraded"
+
+const StatusFailing NodeStatus = "failing"
+
+func (s NodeStatus) Valid() bool {
+	return s == StatusOK || s == StatusDegraded || s == StatusFailing
+}
+
+type HealthCheck struct {
+	Name    string     `json:"name"`
+	Status  NodeStatus `json:"status"`
+	Message string     `json:"message,omitempty"`
+}
+
+var checkNameRe = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
+
+var bootIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+
+func validText(s string, max int) bool {
+	if len(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validateChecks(checks []HealthCheck, field string) error {
+	if len(checks) > maxChecks {
+		return Errorf(CodeInvalidArgument, "at most %d checks", maxChecks).WithField(field)
+	}
+	seen := map[string]bool{}
+	for i, c := range checks {
+		f := fmt.Sprintf("%s[%d]", field, i)
+		if !checkNameRe.MatchString(c.Name) || seen[c.Name] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate check name %q", c.Name).WithField(f + ".name")
+		}
+		seen[c.Name] = true
+		if !c.Status.Valid() {
+			return Errorf(CodeInvalidArgument, "unknown status %q", c.Status).WithField(f + ".status")
+		}
+		if !validText(c.Message, maxMessageLen) {
+			return Errorf(CodeInvalidArgument, "message must be at most %d printable bytes", maxMessageLen).WithField(f + ".message")
+		}
+	}
+	return nil
+}
+
+type Heartbeat struct {
+	Schema string `json:"schema"`
+	NodeID string `json:"node_id"`
+
+	BootID    string    `json:"boot_id"`
+	Seq       uint64    `json:"seq"`
+	StartedAt time.Time `json:"started_at"`
+	SentAt    time.Time `json:"sent_at"`
+	Version   string    `json:"version"`
+	Roles     []Role    `json:"roles"`
+
+	AppliedRevision uint64 `json:"applied_revision"`
+
+	ApplyError string `json:"apply_error,omitempty"`
+
+	ControllerBoot string        `json:"controller_boot,omitempty"`
+	Status         NodeStatus    `json:"status"`
+	Checks         []HealthCheck `json:"checks,omitempty"`
+
+	InFlight int64 `json:"in_flight"`
+
+	WaitSeconds int `json:"wait_seconds,omitempty"`
+
+	Shares []ShareReport `json:"shares,omitempty"`
+
+	PeerAddress string `json:"peer_address,omitempty"`
+
+	Usage []ServiceUsage `json:"usage,omitempty"`
+
+	Listeners []NodeListener `json:"listeners,omitempty"`
+
+	Telemetry *TelemetryReport `json:"telemetry,omitempty"`
+
+	Capabilities []string `json:"capabilities,omitempty"`
+
+	PeerSets []PeerSetAck `json:"peer_sets,omitempty"`
+
+	ActionResults []NodeActionResult `json:"action_results,omitempty"`
+
+	Config *NodeConfigReport `json:"config,omitempty"`
+
+	ListenTrials []NodeListenTrialReport `json:"listen_trials,omitempty"`
+
+	ControlListen string `json:"control_listen,omitempty"`
+
+	ListenProbeResults []ListenProbeResult `json:"listen_probe_results,omitempty"`
+}
+
+func (h *Heartbeat) Validate() error {
+	if err := CheckSchema(h.Schema, SchemaHeartbeat); err != nil {
+		return err
+	}
+	if err := ValidateID(h.NodeID, PrefixNode); err != nil {
+		return err.(*Error).WithField("node_id")
+	}
+	if !bootIDRe.MatchString(h.BootID) {
+		return NewError(CodeInvalidArgument, "boot_id must be 8-64 characters [A-Za-z0-9_-]").WithField("boot_id")
+	}
+	if h.Seq == 0 {
+		return NewError(CodeInvalidArgument, "seq starts at 1").WithField("seq")
+	}
+	if h.StartedAt.IsZero() || h.SentAt.IsZero() {
+		return NewError(CodeInvalidArgument, "started_at and sent_at required").WithField("sent_at")
+	}
+	if h.Version == "" || !validText(h.Version, 64) {
+		return NewError(CodeInvalidArgument, "version must be 1-64 printable bytes").WithField("version")
+	}
+	if len(h.Roles) == 0 {
+		return NewError(CodeInvalidArgument, "at least one role required").WithField("roles")
+	}
+	seen := map[Role]bool{}
+	for i, r := range h.Roles {
+		if !r.Valid() || r == RoleController || seen[r] {
+			return Errorf(CodeInvalidArgument, "invalid, duplicate or non-node role %q", r).WithField(fmt.Sprintf("roles[%d]", i))
+		}
+		seen[r] = true
+	}
+	if !validText(h.ApplyError, maxMessageLen) {
+		return Errorf(CodeInvalidArgument, "apply_error must be at most %d printable bytes", maxMessageLen).WithField("apply_error")
+	}
+	if h.ControllerBoot != "" && !bootIDRe.MatchString(h.ControllerBoot) {
+		return NewError(CodeInvalidArgument, "malformed controller_boot").WithField("controller_boot")
+	}
+	if !h.Status.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown status %q", h.Status).WithField("status")
+	}
+	if err := validateChecks(h.Checks, "checks"); err != nil {
+		return err
+	}
+	if h.InFlight < 0 {
+		return NewError(CodeInvalidArgument, "in_flight must not be negative").WithField("in_flight")
+	}
+	if h.WaitSeconds < 0 || h.WaitSeconds > MaxControlWait {
+		return Errorf(CodeInvalidArgument, "wait_seconds must be 0-%d", MaxControlWait).WithField("wait_seconds")
+	}
+	if err := validateShareReports(h.Shares); err != nil {
+		return err
+	}
+	if err := validateUsageReports(h.Usage); err != nil {
+		return err
+	}
+	if h.PeerAddress != "" {
+		if err := ValidatePeerAddress(h.PeerAddress, true); err != nil {
+			return err.(*Error).WithField("peer_address")
+		}
+	}
+	if err := validateListeners(h.Listeners, "listeners", true); err != nil {
+		return err
+	}
+	if h.Telemetry != nil {
+		if err := h.Telemetry.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateCapabilities(h.Capabilities); err != nil {
+		return err
+	}
+	if err := validateNodeActionResults(h.ActionResults); err != nil {
+		return err
+	}
+	if err := validatePeerSetAcks(h.PeerSets); err != nil {
+		return err
+	}
+	if h.Config != nil {
+		if err := h.Config.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateListenProbeResults(h.ListenProbeResults); err != nil {
+		return err
+	}
+	if h.ControlListen != "" {
+		if err := ValidatePeerAddress(h.ControlListen, true); err != nil {
+			return err.(*Error).WithField("control_listen")
+		}
+	}
+	return validateListenTrials(h.ListenTrials)
+}
+
+type ControlResponse struct {
+	Schema         string    `json:"schema"`
+	NodeID         string    `json:"node_id"`
+	ControllerBoot string    `json:"controller_boot"`
+	Time           time.Time `json:"time"`
+
+	Revision uint64 `json:"revision"`
+
+	Snapshot *ClusterSnapshot `json:"snapshot,omitempty"`
+
+	HeartbeatSeconds int `json:"heartbeat_seconds"`
+
+	StaleAfterSeconds int `json:"stale_after_seconds"`
+
+	PeerSets []PeerSetUpdate `json:"peer_sets,omitempty"`
+
+	ListenProbes []ListenProbeRequest `json:"listen_probes,omitempty"`
+
+	ShareFileOps []ShareFileOp `json:"share_file_ops,omitempty"`
+}
+
+func (c *ControlResponse) Validate() error {
+	if err := CheckSchema(c.Schema, SchemaControl); err != nil {
+		return err
+	}
+	if err := ValidateID(c.NodeID, PrefixNode); err != nil {
+		return err.(*Error).WithField("node_id")
+	}
+	if !bootIDRe.MatchString(c.ControllerBoot) {
+		return NewError(CodeInvalidArgument, "malformed controller_boot").WithField("controller_boot")
+	}
+	if c.Revision == 0 {
+		return NewError(CodeInvalidArgument, "revision starts at 1").WithField("revision")
+	}
+	if c.HeartbeatSeconds < 1 || c.HeartbeatSeconds > MaxControlWait || c.StaleAfterSeconds <= c.HeartbeatSeconds {
+		return NewError(CodeInvalidArgument, "heartbeat_seconds must be 1-60 and below stale_after_seconds").WithField("heartbeat_seconds")
+	}
+	if s := c.Snapshot; s != nil {
+		if s.Revision != c.Revision || s.NodeID != c.NodeID {
+			return NewError(CodeInvalidArgument, "snapshot does not match the response revision or node").WithField("snapshot")
+		}
+		if err := s.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("snapshot." + e.Field)
+		}
+		if err := validatePeerSetUpdates(c.PeerSets); err != nil {
+			return err
+		}
+		if err := validateListenProbes(c.ListenProbes); err != nil {
+			return err
+		}
+	}
+	if err := validateShareFileOps(c.ShareFileOps); err != nil {
+		return err
+	}
+	return nil
+}
+
+type ClusterSnapshot struct {
+	Schema      string       `json:"schema"`
+	NodeID      string       `json:"node_id"`
+	Revision    uint64       `json:"revision"`
+	GeneratedAt time.Time    `json:"generated_at"`
+	Node        NodeIdentity `json:"node"`
+	Site        *Site        `json:"site,omitempty"`
+	Groups      []Group      `json:"groups"`
+
+	Shares []NodeShare `json:"shares,omitempty"`
+
+	Services []NodeService `json:"services,omitempty"`
+
+	Routes []NodeRoute `json:"routes,omitempty"`
+
+	Certificates []NodeCertificate `json:"certificates,omitempty"`
+
+	Challenges []NodeChallenge `json:"challenges,omitempty"`
+
+	Transport *TransportSettings `json:"transport,omitempty"`
+
+	Actions []NodeAction `json:"actions,omitempty"`
+
+	Agent *AgentEffective `json:"agent,omitempty"`
+
+	LinkPolicies []NodeLinkPolicy `json:"link_policies,omitempty"`
+
+	Settings *NodeClusterSettings `json:"settings,omitempty"`
+
+	NodeSettings *NodeSettingsDelivery `json:"node_settings,omitempty"`
+
+	OriginCredentials []NodeOriginCredential `json:"origin_credentials,omitempty"`
+	CredentialUploads []string               `json:"credential_uploads,omitempty"`
+
+	Controller *ControllerEndpoint `json:"controller,omitempty"`
+
+	Reach *NodeReachDelivery `json:"reach,omitempty"`
+
+	PeerLinks []PeerLink `json:"peer_links,omitempty"`
+
+	GeoIP *NodeGeoIP `json:"geoip,omitempty"`
+}
+
+func (s *ClusterSnapshot) Validate() error {
+	if err := CheckSchema(s.Schema, SchemaClusterSnapshot); err != nil {
+		return err
+	}
+	if s.Revision == 0 {
+		return NewError(CodeInvalidArgument, "revision starts at 1").WithField("revision")
+	}
+	if s.Node.ID != s.NodeID {
+		return NewError(CodeInvalidArgument, "node does not match node_id").WithField("node.id")
+	}
+	if err := s.Node.Validate(); err != nil {
+		e := err.(*Error)
+		return e.WithField("node." + e.Field)
+	}
+	if s.Site != nil {
+		if s.Site.ID != s.Node.SiteID {
+			return NewError(CodeInvalidArgument, "site does not match node.site_id").WithField("site.id")
+		}
+		if err := s.Site.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("site." + e.Field)
+		}
+	}
+	for i := range s.Groups {
+		if err := s.Groups[i].Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField(fmt.Sprintf("groups[%d].%s", i, e.Field))
+		}
+	}
+	if err := validateNodeShares(s.Shares, s.Node.Platform.OS, s.NodeID); err != nil {
+		return err
+	}
+	if err := validateNodeServices(s.Services, s.Shares); err != nil {
+		return err
+	}
+	if err := validateNodeTLS(s.Certificates, s.Challenges); err != nil {
+		return err
+	}
+	if s.Transport != nil {
+		if err := s.Transport.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("transport." + e.Field)
+		}
+	}
+	if s.Agent != nil {
+		if err := s.Agent.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("agent." + e.Field)
+		}
+	}
+	if s.NodeSettings != nil {
+		if err := s.NodeSettings.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("node_settings." + e.Field)
+		}
+	}
+	if s.Controller != nil {
+		if err := s.Controller.Validate(); err != nil {
+			return err
+		}
+	}
+	if s.Reach != nil {
+		if err := s.Reach.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := validateNodeOriginCredentials(s.OriginCredentials, s.CredentialUploads); err != nil {
+		return err
+	}
+	if err := validateNodeLinkPolicies(s.LinkPolicies, s.NodeID); err != nil {
+		return err
+	}
+	if err := validateNodeActions(s.Actions); err != nil {
+		return err
+	}
+	if err := validatePeerLinks(s.PeerLinks, s.NodeID); err != nil {
+		return err
+	}
+	if s.GeoIP != nil {
+		if err := s.GeoIP.Validate(); err != nil {
+			return err
+		}
+	}
+	return validateNodeRoutes(s.Routes)
+}
+
+type Site struct {
+	Schema      string `json:"schema"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+
+	City           string   `json:"city,omitempty"`
+	Latitude       *float64 `json:"latitude,omitempty"`
+	Longitude      *float64 `json:"longitude,omitempty"`
+	LocationSource string   `json:"location_source,omitempty"`
+
+	Exposure Exposure `json:"exposure,omitempty"`
+
+	SharesAffected int    `json:"shares_affected,omitempty"`
+	Revision       uint64 `json:"revision"`
+}
+
+func validateLocation(city string, lat, lon *float64) error {
+	if !validText(city, 128) {
+		return NewError(CodeInvalidArgument, "city must be at most 128 printable characters").WithField("city")
+	}
+	if (lat == nil) != (lon == nil) {
+		return NewError(CodeInvalidArgument, "set both latitude and longitude, or neither").WithField("latitude")
+	}
+	if lat != nil && !(*lat >= -90 && *lat <= 90) {
+		return NewError(CodeInvalidArgument, "latitude must be between -90 and 90").WithField("latitude")
+	}
+	if lon != nil && !(*lon >= -180 && *lon <= 180) {
+		return NewError(CodeInvalidArgument, "longitude must be between -180 and 180").WithField("longitude")
+	}
+	return nil
+}
+
+type Group struct {
+	Schema      string `json:"schema"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Revision    uint64 `json:"revision"`
+}
+
+func validateNamed(name, desc string) error {
+	if strings.TrimSpace(name) == "" || !validText(name, 128) {
+		return NewError(CodeInvalidArgument, "name must be 1-128 printable characters").WithField("name")
+	}
+	if !validText(desc, 1024) {
+		return NewError(CodeInvalidArgument, "description must be at most 1024 printable characters").WithField("description")
+	}
+	return nil
+}
+
+func (s *Site) Validate() error {
+	if err := CheckSchema(s.Schema, SchemaSite); err != nil {
+		return err
+	}
+	if err := ValidateID(s.ID, PrefixSite); err != nil {
+		return err.(*Error).WithField("id")
+	}
+	if err := validateLocation(s.City, s.Latitude, s.Longitude); err != nil {
+		return err
+	}
+	if err := validateExposure(s.Exposure, "exposure"); err != nil {
+		return err
+	}
+	return validateNamed(s.Name, s.Description)
+}
+
+func (g *Group) Validate() error {
+	if err := CheckSchema(g.Schema, SchemaGroup); err != nil {
+		return err
+	}
+	if err := ValidateID(g.ID, PrefixGroup); err != nil {
+		return err.(*Error).WithField("id")
+	}
+	return validateNamed(g.Name, g.Description)
+}
+
+const MaxUsageReports = 4096
+
+type SuspensionReason string
+
+const SuspendedByOperator SuspensionReason = "customer_suspended"
+
+const SuspendedOverQuota SuspensionReason = "quota_exceeded"
+
+func (r SuspensionReason) Valid() bool { return r == SuspendedByOperator || r == SuspendedOverQuota }
+
+type ServiceUsage struct {
+	ServiceID string `json:"service_id"`
+	Requests  uint64 `json:"requests"`
+	Bytes     uint64 `json:"bytes"`
+}
+
+func validateUsageReports(us []ServiceUsage) error {
+	if len(us) > MaxUsageReports {
+		return Errorf(CodeInvalidArgument, "at most %d usage reports", MaxUsageReports).WithField("usage")
+	}
+	seen := map[string]bool{}
+	for i, u := range us {
+		f := fmt.Sprintf("usage[%d].service_id", i)
+		if err := ValidateID(u.ServiceID, PrefixService); err != nil {
+			return err.(*Error).WithField(f)
+		}
+		if seen[u.ServiceID] {
+			return NewError(CodeInvalidArgument, "duplicate service").WithField(f)
+		}
+		seen[u.ServiceID] = true
+	}
+	return nil
+}
+
+type Code string
+
+const CodeInvalidArgument Code = "invalid_argument"
+
+const CodeUnsupportedSchema Code = "unsupported_schema"
+
+type Error struct {
+	Code    Code              `json:"code"`
+	Message string            `json:"message"`
+	Field   string            `json:"field,omitempty"`
+	Details map[string]string `json:"details,omitempty"`
+	cause   error
+}
+
+func NewError(code Code, msg string) *Error { return &Error{Code: code, Message: msg} }
+
+func Errorf(code Code, format string, a ...any) *Error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+func (e *Error) WithField(field string) *Error {
+	c := *e
+	c.Field = field
+	return &c
+}
+
+func (e *Error) Error() string {
+	s := string(e.Code) + ": " + e.Message
+	if e.Field != "" {
+		s += " (field " + e.Field + ")"
+	}
+	if e.cause != nil {
+		s += ": " + e.cause.Error()
+	}
+	return s
+}
+
+func (e *Error) Unwrap() error { return e.cause }
+
+type ZoneScope string
+
+const ZoneScopeSite ZoneScope = "site"
+
+const ZoneScopeGlobal ZoneScope = "global"
+
+func (s ZoneScope) Valid() bool { return s == "" || s == ZoneScopeSite || s == ZoneScopeGlobal }
+
+const MaxZoneSites = 256
+
+const MaxGeoIPBytes = 1 << 30
+
+type RouteSite struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Latitude  *float64 `json:"latitude,omitempty"`
+	Longitude *float64 `json:"longitude,omitempty"`
+}
+
+func (s RouteSite) Located() bool { return s.Latitude != nil && s.Longitude != nil }
+
+func validCoord(lat, lon float64) bool {
+	return !math.IsNaN(lat) && !math.IsNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+
+type NodeGeoIP struct {
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+	Version string `json:"version,omitempty"`
+}
+
+func (g *NodeGeoIP) Validate() error {
+	if !ValidSHA256Hex(g.SHA256) {
+		return NewError(CodeInvalidArgument, "sha256 must be 64 lowercase hex digits").WithField("geoip.sha256")
+	}
+	if g.Size <= 0 || g.Size > MaxGeoIPBytes {
+		return Errorf(CodeInvalidArgument, "size must be 1..%d bytes", MaxGeoIPBytes).WithField("geoip.size")
+	}
+	if !validText(g.Version, 64) {
+		return NewError(CodeInvalidArgument, "version too long or not printable").WithField("geoip.version")
+	}
+	return nil
+}
+
+func ValidSHA256Hex(s string) bool {
+	if len(s) != 64 || strings.ToLower(s) != s {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+const PrefixNode = "node"
+
+const PrefixSite = "site"
+
+const PrefixGroup = "grp"
+
+const PrefixShare = "share"
+
+const PrefixService = "svc"
+
+const PrefixZone = "zone"
+
+const PrefixCustomer = "cust"
+
+const idAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"
+
+const idSuffixLen = 26
+
+func ValidateID(id, prefix string) error {
+	p, suffix, ok := strings.Cut(id, "_")
+	if !ok || p != prefix {
+		return Errorf(CodeInvalidArgument, "id %q must start with %q", id, prefix+"_")
+	}
+	if len(suffix) != idSuffixLen {
+		return Errorf(CodeInvalidArgument, "id %q has malformed suffix", id)
+	}
+	for i := 0; i < len(suffix); i++ {
+		if strings.IndexByte(idAlphabet, suffix[i]) < 0 {
+			return Errorf(CodeInvalidArgument, "id %q has malformed suffix", id)
+		}
+	}
+
+	if strings.IndexByte(idAlphabet, suffix[idSuffixLen-1])&3 != 0 {
+		return Errorf(CodeInvalidArgument, "id %q has malformed suffix", id)
+	}
+	return nil
+}
+
+type EntryKind string
+
+var hashRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+var windowsReserved = map[string]bool{
+	"con": true, "prn": true, "aux": true, "nul": true,
+	"com1": true, "com2": true, "com3": true, "com4": true, "com5": true, "com6": true, "com7": true, "com8": true, "com9": true,
+	"lpt1": true, "lpt2": true, "lpt3": true, "lpt4": true, "lpt5": true, "lpt6": true, "lpt7": true, "lpt8": true, "lpt9": true,
+}
+
+func ValidatePath(p string) error {
+	if p == "" {
+		return NewError(CodeInvalidArgument, "empty path")
+	}
+	if len(p) > 4096 || !utf8.ValidString(p) {
+		return Errorf(CodeInvalidArgument, "path %q too long or not UTF-8", p)
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return Errorf(CodeInvalidArgument, "path %q is not clean and relative", p)
+		}
+		if len(seg) > 255 {
+			return Errorf(CodeInvalidArgument, "path %q has a segment over 255 bytes", p)
+		}
+		for _, r := range seg {
+			if r < 0x20 || r == 0x7f || strings.ContainsRune(`\:*?"<>|`, r) {
+				return Errorf(CodeInvalidArgument, "path %q contains forbidden character %q", p, r)
+			}
+		}
+		if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
+			return Errorf(CodeInvalidArgument, "path %q has a segment ending in dot or space", p)
+		}
+		base, _, _ := strings.Cut(strings.ToLower(seg), ".")
+		if windowsReserved[base] {
+			return Errorf(CodeInvalidArgument, "path %q uses reserved name %q", p, seg)
+		}
+	}
+	return nil
+}
+
+const PrefixLinkPolicy = "lnk"
+
+const MaxLinkPolicies = 4096
+
+const MaxLinkBytesPerSecond = 100 << 30
+
+const MaxLinkSlowMs = 60_000
+
+const MaxLinkAttempts = 20
+
+type NodeLinkPolicy struct {
+	PolicyID              string `json:"policy_id"`
+	Revision              uint64 `json:"revision"`
+	PeerID                string `json:"peer_id"`
+	Enabled               bool   `json:"enabled"`
+	ReceiveBytesPerSecond uint64 `json:"receive_bytes_per_second"`
+	SendBytesPerSecond    uint64 `json:"send_bytes_per_second"`
+	SlowMs                int    `json:"slow_ms"`
+	MaxAttempts           int    `json:"max_attempts"`
+}
+
+func validateNodeLinkPolicies(ps []NodeLinkPolicy, self string) error {
+	if len(ps) > MaxLinkPolicies {
+		return Errorf(CodeInvalidArgument, "at most %d link policies", MaxLinkPolicies).WithField("link_policies")
+	}
+	seen := make(map[string]bool, len(ps))
+	for i, p := range ps {
+		f := fmt.Sprintf("link_policies[%d]", i)
+		if err := ValidateID(p.PolicyID, PrefixLinkPolicy); err != nil {
+			return err.(*Error).WithField(f + ".policy_id")
+		}
+		if err := ValidateID(p.PeerID, PrefixNode); err != nil {
+			return err.(*Error).WithField(f + ".peer_id")
+		}
+		if p.PeerID == self || seen[p.PeerID] {
+			return NewError(CodeInvalidArgument, "peer is this node or repeated").WithField(f + ".peer_id")
+		}
+		seen[p.PeerID] = true
+		if p.ReceiveBytesPerSecond > MaxLinkBytesPerSecond || p.SendBytesPerSecond > MaxLinkBytesPerSecond {
+			return NewError(CodeInvalidArgument, "cap out of range").WithField(f + ".receive_bytes_per_second")
+		}
+		if p.SlowMs < 0 || p.SlowMs > MaxLinkSlowMs {
+			return NewError(CodeInvalidArgument, "slow_ms out of range").WithField(f + ".slow_ms")
+		}
+		if p.MaxAttempts < 0 || p.MaxAttempts > MaxLinkAttempts {
+			return NewError(CodeInvalidArgument, "max_attempts out of range").WithField(f + ".max_attempts")
+		}
+	}
+	return nil
+}
+
+const MinListenTrialSeconds = 15
+
+const MaxListenTrialSeconds = 900
+
+func ValidateListenAddress(addr string, allowZero bool) error {
+	if addr == "" {
+		return NewError(CodeInvalidArgument, "listen address required (host:port)")
+	}
+	if len(addr) > 255 {
+		return NewError(CodeInvalidArgument, "listen address too long")
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return Errorf(CodeInvalidArgument, "listen address %q must be host:port", addr)
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil || p < 0 || p > 65535 || (p == 0 && !allowZero) {
+		return Errorf(CodeInvalidArgument, "listen address %q has an invalid port", addr)
+	}
+	if host != "" && net.ParseIP(host) == nil && (len(host) > 253 || !hostnameRe.MatchString(host)) {
+		return Errorf(CodeInvalidArgument, "listen address %q has an invalid host", addr)
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsMulticast() {
+		return Errorf(CodeInvalidArgument, "listen address %q must not be multicast", addr)
+	}
+	return nil
+}
+
+const MaxListenProbes = 8
+
+const PrefixListenProbe = "lp"
+
+type ListenProbeRequest struct {
+	ID   string `json:"id"`
+	Addr string `json:"addr"`
+}
+
+type ListenProbeResult struct {
+	ID      string    `json:"id"`
+	OK      bool      `json:"ok"`
+	Message string    `json:"message,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+func validListenProbeID(id string) bool {
+	return strings.HasPrefix(id, PrefixListenProbe+"_") && len(id) <= 64 && validText(id, 64)
+}
+
+func validateListenProbes(rs []ListenProbeRequest) error {
+	if len(rs) > MaxListenProbes {
+		return Errorf(CodeInvalidArgument, "at most %d listen_probes", MaxListenProbes).WithField("listen_probes")
+	}
+	for i, r := range rs {
+		if !validListenProbeID(r.ID) {
+			return NewError(CodeInvalidArgument, "malformed probe id").WithField(fmt.Sprintf("listen_probes[%d].id", i))
+		}
+		if err := ValidatePeerAddress(r.Addr, false); err != nil {
+			return err.(*Error).WithField(fmt.Sprintf("listen_probes[%d].addr", i))
+		}
+	}
+	return nil
+}
+
+func validateListenProbeResults(rs []ListenProbeResult) error {
+	if len(rs) > MaxListenProbes {
+		return Errorf(CodeInvalidArgument, "at most %d listen_probe_results", MaxListenProbes).WithField("listen_probe_results")
+	}
+	for i, r := range rs {
+		if !validListenProbeID(r.ID) {
+			return NewError(CodeInvalidArgument, "malformed probe id").WithField(fmt.Sprintf("listen_probe_results[%d].id", i))
+		}
+		if !validText(r.Message, maxMessageLen) {
+			return NewError(CodeInvalidArgument, "probe message too long").WithField(fmt.Sprintf("listen_probe_results[%d].message", i))
+		}
+	}
+	return nil
+}
+
+type ControllerEndpoint struct {
+	URLs  []string `json:"urls,omitempty"`
+	Ports []int    `json:"ports,omitempty"`
+}
+
+func (e *ControllerEndpoint) Validate() error {
+	if len(e.URLs) > 4 || len(e.Ports) > 4 {
+		return NewError(CodeInvalidArgument, "at most 4 urls and 4 ports").WithField("controller")
+	}
+	for i, s := range e.URLs {
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme != "https" || u.Host == "" || len(s) > 512 {
+			return Errorf(CodeInvalidArgument, "controller url %q must be https", s).WithField(fmt.Sprintf("controller.urls[%d]", i))
+		}
+	}
+	for i, p := range e.Ports {
+		if p < 1 || p > 65535 {
+			return NewError(CodeInvalidArgument, "invalid port").WithField(fmt.Sprintf("controller.ports[%d]", i))
+		}
+	}
+	return nil
+}
+
+const NodeListenTrial = "trial"
+
+const NodeListenCommitted = "committed"
+
+const NodeListenReverted = "reverted"
+
+const NodeListenFailed = "failed"
+
+const NodeListenOverride = "override"
+
+type NodeListenTrialReport struct {
+	Key      string     `json:"key"`
+	From     string     `json:"from,omitempty"`
+	To       string     `json:"to"`
+	State    string     `json:"state"`
+	Message  string     `json:"message,omitempty"`
+	Deadline *time.Time `json:"deadline,omitempty"`
+	At       time.Time  `json:"at"`
+}
+
+const MaxListenTrialReports = 8
+
+func validateListenTrials(ts []NodeListenTrialReport) error {
+	if len(ts) > MaxListenTrialReports {
+		return Errorf(CodeInvalidArgument, "at most %d listen_trials", MaxListenTrialReports).WithField("listen_trials")
+	}
+	for i, t := range ts {
+		f := fmt.Sprintf("listen_trials[%d]", i)
+		if !IsNodeListenKey(t.Key) {
+			return Errorf(CodeInvalidArgument, "unknown listener key %q", t.Key).WithField(f + ".key")
+		}
+		if len(t.From) > 255 || len(t.To) > 255 || !validText(t.Message, maxMessageLen) {
+			return NewError(CodeInvalidArgument, "listener trial fields too long").WithField(f)
+		}
+		switch t.State {
+		case NodeListenTrial, NodeListenCommitted, NodeListenReverted, NodeListenFailed, NodeListenOverride:
+		default:
+			return Errorf(CodeInvalidArgument, "unknown state %q", t.State).WithField(f + ".state")
+		}
+	}
+	return nil
+}
+
+const NodeKeyListenAgent = "listen.agent"
+
+const NodeKeyListenLookup = "listen.lookup"
+
+const NodeKeyListenLookupTLS = "listen.lookup_tls"
+
+const NodeKeyListenEdge = "listen.edge"
+
+const NodeKeyListenEdgeTLS = "listen.edge_tls"
+
+const NodeKeyListenEdgeQUIC = "listen.edge_quic"
+
+const NodeKeyListenTrial = "listen.trial_seconds"
+
+var NodeListenKeys = map[string]string{
+	NodeKeyListenAgent:     "agent.listen",
+	NodeKeyListenLookup:    "lookup.listen",
+	NodeKeyListenLookupTLS: "lookup.tls_listen",
+	NodeKeyListenEdge:      "edge.listen",
+	NodeKeyListenEdgeTLS:   "edge.tls_listen",
+	NodeKeyListenEdgeQUIC:  "edge.quic_listen",
+}
+
+func IsNodeListenKey(k string) bool {
+	_, ok := NodeListenKeys[k]
+	return ok
+}
+
+type Role string
+
+const RoleController Role = "controller"
+
+const RoleAgent Role = "agent"
+
+const RoleLookup Role = "lookup"
+
+const RoleEdge Role = "edge"
+
+var AllRoles = []Role{RoleController, RoleAgent, RoleLookup, RoleEdge}
+
+func (r Role) Valid() bool {
+	for _, k := range AllRoles {
+		if r == k {
+			return true
+		}
+	}
+	return false
+}
+
+type MembershipState string
+
+const MembershipPending MembershipState = "pending"
+
+const MembershipApproved MembershipState = "approved"
+
+const MembershipRevoked MembershipState = "revoked"
+
+const MembershipDecommissioned MembershipState = "decommissioned"
+
+type DeliveryState string
+
+const DeliveryHeld DeliveryState = "held"
+
+const DeliveryActive DeliveryState = "active"
+
+const DeliveryDraining DeliveryState = "draining"
+
+type Platform struct {
+	OS   string `json:"os"`
+	Arch string `json:"arch"`
+}
+
+var supportedPlatforms = map[Platform]bool{
+	{"linux", "amd64"}:   true,
+	{"linux", "arm64"}:   true,
+	{"windows", "amd64"}: true,
+}
+
+func (p Platform) Supported() bool { return supportedPlatforms[p] }
+
+type NodeIdentity struct {
+	Schema      string          `json:"schema"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Hostname    string          `json:"hostname"`
+	Fingerprint string          `json:"fingerprint"`
+	Platform    Platform        `json:"platform"`
+	Roles       []Role          `json:"roles"`
+	SiteID      string          `json:"site_id,omitempty"`
+	GroupIDs    []string        `json:"group_ids,omitempty"`
+	Membership  MembershipState `json:"membership"`
+	Delivery    DeliveryState   `json:"delivery"`
+	Maintenance bool            `json:"maintenance"`
+	Version     string          `json:"version"`
+	EnrolledAt  time.Time       `json:"enrolled_at"`
+	Revision    uint64          `json:"revision"`
+
+	PeerAddress string `json:"peer_address,omitempty"`
+
+	Listeners []NodeListener `json:"listeners,omitempty"`
+
+	EnrollmentDirection EnrollmentDirection `json:"enrollment_direction,omitempty"`
+}
+
+var fingerprintRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+var hostnameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
+func (n *NodeIdentity) Validate() error {
+	if err := CheckSchema(n.Schema, SchemaNode); err != nil {
+		return err
+	}
+	if err := ValidateID(n.ID, PrefixNode); err != nil {
+		return err.(*Error).WithField("id")
+	}
+	if strings.TrimSpace(n.Name) == "" || len(n.Name) > 128 {
+		return NewError(CodeInvalidArgument, "name must be 1-128 characters").WithField("name")
+	}
+	if len(n.Hostname) > 253 || !hostnameRe.MatchString(n.Hostname) {
+		return Errorf(CodeInvalidArgument, "invalid hostname %q", n.Hostname).WithField("hostname")
+	}
+	if !fingerprintRe.MatchString(n.Fingerprint) {
+		return NewError(CodeInvalidArgument, "fingerprint must be sha256:<64 lowercase hex>").WithField("fingerprint")
+	}
+	if !n.Platform.Supported() {
+		return Errorf(CodeInvalidArgument, "unsupported platform %s/%s", n.Platform.OS, n.Platform.Arch).WithField("platform")
+	}
+	if len(n.Roles) == 0 {
+		return NewError(CodeInvalidArgument, "at least one role required").WithField("roles")
+	}
+	seen := map[Role]bool{}
+	for i, r := range n.Roles {
+		if !r.Valid() || seen[r] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate role %q", r).WithField(fmt.Sprintf("roles[%d]", i))
+		}
+		if r == RoleController {
+			return NewError(CodeInvalidArgument, "controller is not a node role").WithField(fmt.Sprintf("roles[%d]", i))
+		}
+		seen[r] = true
+	}
+	if n.SiteID != "" {
+		if err := ValidateID(n.SiteID, PrefixSite); err != nil {
+			return err.(*Error).WithField("site_id")
+		}
+	}
+	for i, g := range n.GroupIDs {
+		if err := ValidateID(g, PrefixGroup); err != nil {
+			return err.(*Error).WithField(fmt.Sprintf("group_ids[%d]", i))
+		}
+	}
+	switch n.Membership {
+	case MembershipPending, MembershipApproved, MembershipRevoked, MembershipDecommissioned:
+	default:
+		return Errorf(CodeInvalidArgument, "unknown membership %q", n.Membership).WithField("membership")
+	}
+	switch n.Delivery {
+	case DeliveryHeld, DeliveryActive, DeliveryDraining:
+	default:
+		return Errorf(CodeInvalidArgument, "unknown delivery %q", n.Delivery).WithField("delivery")
+	}
+	if n.Delivery != DeliveryHeld && n.Membership != MembershipApproved {
+		return NewError(CodeInvalidArgument, "only approved nodes may leave delivery hold").WithField("delivery")
+	}
+	if n.PeerAddress != "" {
+		if err := ValidatePeerAddress(n.PeerAddress, false); err != nil {
+			return err.(*Error).WithField("peer_address")
+		}
+	}
+	if err := validateListeners(n.Listeners, "listeners", false); err != nil {
+		return err
+	}
+	if n.EnrolledAt.IsZero() {
+		return NewError(CodeInvalidArgument, "enrolled_at required").WithField("enrolled_at")
+	}
+	return nil
+}
+
+const PrefixNodeAction = "nact"
+
+type NodeActionKind string
+
+const NodeRedial NodeActionKind = "redial"
+
+const NodeAlternatePath NodeActionKind = "alternate_path"
+
+const NodeThrottle NodeActionKind = "throttle"
+
+const NodeRescan NodeActionKind = "rescan"
+
+func (k NodeActionKind) Valid() bool {
+	return k == NodeRedial || k == NodeAlternatePath || k == NodeThrottle || k == NodeRescan
+}
+
+func (k NodeActionKind) PeerScoped() bool {
+	return k == NodeRedial || k == NodeAlternatePath || k == NodeThrottle
+}
+
+func (k NodeActionKind) Timed() bool { return k == NodeAlternatePath || k == NodeThrottle }
+
+const MaxNodeActions = 16
+
+const MinThrottleRate uint64 = 64 << 10
+
+const MaxThrottleRate uint64 = 10_000_000_000
+
+const MinActionDuration = 60
+
+const MaxActionDuration = 86400
+
+type NodeAction struct {
+	ID   string         `json:"id"`
+	Kind NodeActionKind `json:"kind"`
+
+	PeerNodeID string `json:"peer_node_id,omitempty"`
+
+	RateBytesPerSecond uint64 `json:"rate_bytes_per_second,omitempty"`
+
+	DurationSeconds int       `json:"duration_seconds,omitempty"`
+	Reason          string    `json:"reason,omitempty"`
+	IssuedAt        time.Time `json:"issued_at"`
+
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (a *NodeAction) Validate() error {
+	if err := ValidateID(a.ID, PrefixNodeAction); err != nil {
+		return err.(*Error).WithField("id")
+	}
+	if !a.Kind.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown node action kind %q", a.Kind).WithField("kind")
+	}
+	if a.Kind.PeerScoped() {
+		if err := ValidateID(a.PeerNodeID, PrefixNode); err != nil {
+			return err.(*Error).WithField("peer_node_id")
+		}
+	} else if a.PeerNodeID != "" {
+		return NewError(CodeInvalidArgument, "peer_node_id applies to redial, alternate_path and throttle only").WithField("peer_node_id")
+	}
+	if a.Kind == NodeThrottle {
+		if a.RateBytesPerSecond < MinThrottleRate || a.RateBytesPerSecond > MaxThrottleRate {
+			return Errorf(CodeInvalidArgument, "rate_bytes_per_second must be between %d and %d", MinThrottleRate, MaxThrottleRate).WithField("rate_bytes_per_second")
+		}
+	} else if a.RateBytesPerSecond != 0 {
+		return NewError(CodeInvalidArgument, "rate_bytes_per_second applies to throttle only").WithField("rate_bytes_per_second")
+	}
+	if a.Kind.Timed() {
+		if err := inRange("duration_seconds", a.DurationSeconds, MinActionDuration, MaxActionDuration); err != nil {
+			return err
+		}
+	} else if a.DurationSeconds != 0 {
+		return NewError(CodeInvalidArgument, "duration_seconds applies to alternate_path and throttle only").WithField("duration_seconds")
+	}
+	if !validText(a.Reason, maxReasonLen) {
+		return Errorf(CodeInvalidArgument, "reason must be at most %d printable bytes", maxReasonLen).WithField("reason")
+	}
+	if a.IssuedAt.IsZero() || !a.ExpiresAt.After(a.IssuedAt) {
+		return NewError(CodeInvalidArgument, "issued_at required and expires_at after it").WithField("expires_at")
+	}
+	return nil
+}
+
+type NodeActionResult struct {
+	ID      string           `json:"id"`
+	State   ShareActionState `json:"state"`
+	Message string           `json:"message,omitempty"`
+	At      time.Time        `json:"at"`
+}
+
+func validateNodeActions(as []NodeAction) error {
+	if len(as) > MaxNodeActions {
+		return Errorf(CodeInvalidArgument, "at most %d node actions", MaxNodeActions).WithField("actions")
+	}
+	seen := map[string]bool{}
+	for i := range as {
+		if err := as[i].Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField(fmt.Sprintf("actions[%d].%s", i, e.Field))
+		}
+		if seen[as[i].ID] {
+			return NewError(CodeInvalidArgument, "duplicate node action").WithField(fmt.Sprintf("actions[%d].id", i))
+		}
+		seen[as[i].ID] = true
+	}
+	return nil
+}
+
+func validateNodeActionResults(rs []NodeActionResult) error {
+	if len(rs) > MaxReportedActionResults {
+		return Errorf(CodeInvalidArgument, "at most %d action results", MaxReportedActionResults).WithField("action_results")
+	}
+	for i, r := range rs {
+		f := fmt.Sprintf("action_results[%d]", i)
+		if err := ValidateID(r.ID, PrefixNodeAction); err != nil {
+			return err.(*Error).WithField(f + ".id")
+		}
+		if r.State != ActionDone && r.State != ActionFailed {
+			return NewError(CodeInvalidArgument, "state must be done or failed").WithField(f + ".state")
+		}
+		if !validText(r.Message, maxMessageLen) {
+			return Errorf(CodeInvalidArgument, "message must be at most %d printable bytes", maxMessageLen).WithField(f + ".message")
+		}
+	}
+	return nil
+}
+
+const SettingsSectionEdge = "edge"
+
+const SettingsSectionNode = "node"
+
+const SettingsSectionListeners = "listeners"
+
+const MinEdgeCacheBytes = 16 << 20
+
+const MaxNodeBytesValue = 1 << 50
+
+const MaxShutdownTimeout = 600
+
+const NodeKeyAdvertise = "agent.advertise"
+
+const NodeKeyConcurrency = "agent.transfer.concurrency"
+
+const NodeKeyMinFree = "agent.transfer.min_free_bytes"
+
+const NodeKeyCapacity = "edge.capacity_bytes_per_second"
+
+const NodeKeyCacheMax = "edge.cache_max_bytes"
+
+const NodeKeyHTTPSPort = "edge.public_https_port"
+
+const NodeKeyOriginNetworks = "edge.allow_origin_networks"
+
+const NodeKeyLogLevel = "log.level"
+
+const NodeKeyLogFormat = "log.format"
+
+const NodeKeyShutdownTimeout = "shutdown_timeout_seconds"
+
+const NodeKeyTransferCap = "agent.transfer_cap_mib_per_second"
+
+const NodeKeyReportInterval = "agent.report_interval_seconds"
+
+const NodeKeyScanIntervalMins = "agent.scan_interval_minutes"
+
+var typedNodeKeys = map[string]AgentField{
+	NodeKeyTransferCap:      AgentFieldTransferCap,
+	NodeKeyReportInterval:   AgentFieldReport,
+	NodeKeyScanIntervalMins: AgentFieldScan,
+}
+
+func NodeSettingKeys() []SettingKey {
+	node := func(k SettingKey) SettingKey {
+		k.Scope, k.AppliesTo = SettingsScopeNode, SettingsAppliesNodes
+		if k.Default == nil {
+			k.Default = json.RawMessage(`null`)
+		}
+		return k
+	}
+	return []SettingKey{
+		node(SettingKey{Key: NodeKeyTransferCap, Section: "agents", Title: "Transfer cap (MiB/s)",
+			Help: "Replication download cap per server; set per group or server.", Type: SettingInt, Min: i64(1), Max: i64(10000)}),
+		node(SettingKey{Key: NodeKeyReportInterval, Section: "agents", Title: "Report interval (s)",
+			Type: SettingInt, Min: i64(2), Max: i64(60)}),
+		node(SettingKey{Key: NodeKeyScanIntervalMins, Section: "agents", Title: "Scan interval (min)",
+			Help: "Full inventory reconcile period. The configuration file value (agent.scan_interval) is a seed only.",
+			Type: SettingInt, Min: i64(1), Max: i64(1440), FileKey: "agent.scan_interval"}),
+		node(SettingKey{Key: NodeKeyConcurrency, Section: "agents", Title: "Transfer concurrency",
+			Help: "Files downloaded at once. The configuration file value is a seed only.",
+			Type: SettingInt, Default: json.RawMessage(`4`), Min: i64(1), Max: i64(64), FileKey: "agent.transfer.concurrency"}),
+		node(SettingKey{Key: NodeKeyMinFree, Section: "agents", Title: "Minimum free disk (bytes)",
+			Help: "Space a download must leave free on the share's volume.",
+			Type: SettingInt, Default: json.RawMessage(`268435456`), Min: i64(0), Max: i64(MaxNodeBytesValue), FileKey: "agent.transfer.min_free_bytes"}),
+		node(SettingKey{Key: NodeKeyAdvertise, Section: "agents", Title: "Peer advertise address",
+			Help: "host:port share peers reach this server's peer listener at. Empty: the listen address or the address the server connects from.",
+			Type: SettingString, MaxLen: 255, FileKey: "agent.advertise"}),
+		node(SettingKey{Key: NodeKeyCapacity, Section: SettingsSectionEdge, Title: "Edge capacity (bytes/s)",
+			Help: "Outbound capacity reported to lookups; utilization and round robin weights follow it.",
+			Type: SettingInt, Default: json.RawMessage(`125000000`), Min: i64(1), Max: i64(MaxNodeBytesValue), FileKey: "edge.capacity_bytes_per_second"}),
+		node(SettingKey{Key: NodeKeyCacheMax, Section: SettingsSectionEdge, Title: "Proxy cache size (bytes)",
+			Help: "Bound of the proxy cache; lowering it evicts at once.",
+			Type: SettingInt, Default: json.RawMessage(`10737418240`), Min: i64(MinEdgeCacheBytes), Max: i64(MaxNodeBytesValue), FileKey: "edge.cache_max_bytes"}),
+		node(SettingKey{Key: NodeKeyHTTPSPort, Section: SettingsSectionEdge, Title: "Public HTTPS port",
+			Help: "Port clients reach the HTTPS listener on, for redirects and Alt-Svc. Default: the listener's own port.",
+			Type: SettingInt, Min: i64(1), Max: i64(65535), FileKey: "edge.public_https_port"}),
+		node(SettingKey{Key: NodeKeyOriginNetworks, Section: SettingsSectionEdge, Title: "Allowed private origin networks",
+			Help: "Non-public networks (CIDR) this edge may connect to for proxy origins. Public addresses are always allowed.",
+			Type: SettingCIDRList, Default: json.RawMessage(`[]`), MaxItems: 64, FileKey: "edge.allow_origin_networks"}),
+		node(SettingKey{Key: NodeKeyLogLevel, Section: SettingsSectionNode, Title: "Log level",
+			Type: SettingEnum, Default: json.RawMessage(`"info"`), Options: []string{"debug", "info", "warn", "error"}, FileKey: "log.level"}),
+		node(SettingKey{Key: NodeKeyLogFormat, Section: SettingsSectionNode, Title: "Log format",
+			Type: SettingEnum, Default: json.RawMessage(`"text"`), Options: []string{"text", "json"}, FileKey: "log.format"}),
+		node(SettingKey{Key: NodeKeyShutdownTimeout, Section: SettingsSectionNode, Title: "Shutdown timeout (s)",
+			Help: "How long a stopping server waits for requests and transfers to finish.",
+			Type: SettingInt, Default: json.RawMessage(`30`), Min: i64(1), Max: i64(MaxShutdownTimeout), FileKey: "shutdown_timeout"}),
+
+		node(SettingKey{Key: NodeKeyListenAgent, Section: SettingsSectionListeners, Title: "Peer listener",
+			Help: "host:port of the agent peer listener. Applied as a trial: the old address closes once a client reached the new one.",
+			Type: SettingString, MaxLen: 255, FileKey: NodeListenKeys[NodeKeyListenAgent]}),
+		node(SettingKey{Key: NodeKeyListenLookup, Section: SettingsSectionListeners, Title: "Lookup HTTP listener",
+			Help: "host:port of the lookup zone listener (plain HTTP).", Type: SettingString, MaxLen: 255, FileKey: NodeListenKeys[NodeKeyListenLookup]}),
+		node(SettingKey{Key: NodeKeyListenLookupTLS, Section: SettingsSectionListeners, Title: "Lookup HTTPS listener",
+			Help: "host:port of the lookup HTTPS listener.", Type: SettingString, MaxLen: 255, FileKey: NodeListenKeys[NodeKeyListenLookupTLS]}),
+		node(SettingKey{Key: NodeKeyListenEdge, Section: SettingsSectionListeners, Title: "Edge HTTP listener",
+			Help: "host:port of the edge's plain HTTP content listener.", Type: SettingString, MaxLen: 255, FileKey: NodeListenKeys[NodeKeyListenEdge]}),
+		node(SettingKey{Key: NodeKeyListenEdgeTLS, Section: SettingsSectionListeners, Title: "Edge HTTPS listener",
+			Help: "host:port of the edge's HTTPS content listener.", Type: SettingString, MaxLen: 255, FileKey: NodeListenKeys[NodeKeyListenEdgeTLS]}),
+		node(SettingKey{Key: NodeKeyListenEdgeQUIC, Section: SettingsSectionListeners, Title: "Edge HTTP/3 listener",
+			Help: "UDP host:port of the edge's HTTP/3 listener.", Type: SettingString, MaxLen: 255, FileKey: NodeListenKeys[NodeKeyListenEdgeQUIC]}),
+		node(SettingKey{Key: NodeKeyListenTrial, Section: SettingsSectionListeners, Title: "Listener trial (s)",
+			Help: "How long a server keeps a new listener without a client before it reverts to the old address.",
+			Type: SettingInt, Default: json.RawMessage(`120`), Min: i64(MinListenTrialSeconds), Max: i64(MaxListenTrialSeconds)}),
+	}
+}
+
+func NodeValueKeys() map[string]SettingKey {
+	out := map[string]SettingKey{}
+	for _, k := range NodeSettingKeys() {
+		if _, typed := typedNodeKeys[k.Key]; !typed {
+			out[k.Key] = k
+		}
+	}
+	return out
+}
+
+func CheckNodeValue(key string, raw json.RawMessage) (json.RawMessage, error) {
+	k, ok := NodeValueKeys()[key]
+	if !ok {
+		return nil, Errorf(CodeInvalidArgument, "unknown node setting %q", key).WithField("values." + key)
+	}
+	c, err := k.CheckValue(raw)
+	if err != nil {
+		return nil, err
+	}
+	if key == NodeKeyAdvertise {
+		var s string
+		_ = json.Unmarshal(c, &s)
+		if err := ValidatePeerAddress(s, false); err != nil {
+			return nil, Errorf(CodeInvalidArgument, "must be host:port").WithField("values." + key)
+		}
+	}
+	if IsNodeListenKey(key) {
+		var s string
+		_ = json.Unmarshal(c, &s)
+		if err := ValidateListenAddress(s, false); err != nil {
+			return nil, Errorf(CodeInvalidArgument, "must be host:port").WithField("values." + key)
+		}
+	}
+	return c, nil
+}
+
+func NodeValuesProblems(values map[string]json.RawMessage) []TransportProblem {
+	var errs []TransportProblem
+	names := make([]string, 0, len(values))
+	for n := range values {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		c, err := CheckNodeValue(n, values[n])
+		if err != nil {
+			errs = append(errs, TransportProblem{"values." + n, err.(*Error).Message})
+			continue
+		}
+		values[n] = c
+	}
+	return errs
+}
+
+type NodeSettingsDelivery struct {
+	Values map[string]json.RawMessage `json:"values"`
+}
+
+func (d *NodeSettingsDelivery) Validate() error {
+	for _, p := range NodeValuesProblems(cloneRaw(d.Values)) {
+		return NewError(CodeInvalidArgument, p.Message).WithField(p.Field)
+	}
+	return nil
+}
+
+func (d *NodeSettingsDelivery) String(key string) (string, bool) {
+	if d == nil {
+		return "", false
+	}
+	raw, ok := d.Values[key]
+	if !ok {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func cloneRaw(m map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+type NodeConfigReport struct {
+	FileSettings map[string]json.RawMessage `json:"file_settings,omitempty"`
+
+	Roots []LegacyRoot `json:"roots,omitempty"`
+
+	CertificateFiles int      `json:"certificate_files,omitempty"`
+	CertificateNames []string `json:"certificate_names,omitempty"`
+
+	OriginCredentialNames []string `json:"origin_credential_names,omitempty"`
+}
+
+type LegacyRoot struct {
+	ShareID string `json:"share_id"`
+	Path    string `json:"path"`
+}
+
+const maxReportedRoots = 64
+
+const maxReportedCertNames = 32
+
+const maxReportedCredNames = 64
+
+func (c *NodeConfigReport) Validate() error {
+	vk := NodeValueKeys()
+	for k, v := range c.FileSettings {
+		if _, typed := typedNodeKeys[k]; typed {
+			var n int
+			if json.Unmarshal(v, &n) != nil {
+				return Errorf(CodeInvalidArgument, "file_settings.%s must be an integer", k).WithField("config.file_settings." + k)
+			}
+			continue
+		}
+		if _, ok := vk[k]; !ok {
+			return Errorf(CodeInvalidArgument, "unknown node setting %q", k).WithField("config.file_settings")
+		}
+		if len(v) > 4096 {
+			return Errorf(CodeInvalidArgument, "file_settings.%s too large", k).WithField("config.file_settings." + k)
+		}
+	}
+	if len(c.Roots) > maxReportedRoots {
+		return Errorf(CodeInvalidArgument, "at most %d roots", maxReportedRoots).WithField("config.roots")
+	}
+	for i, r := range c.Roots {
+		if ValidateID(r.ShareID, PrefixShare) != nil || !validText(r.Path, 4096) || r.Path == "" {
+			return Errorf(CodeInvalidArgument, "invalid root").WithField(fmt.Sprintf("config.roots[%d]", i))
+		}
+	}
+	if c.CertificateFiles < 0 || len(c.CertificateNames) > maxReportedCertNames {
+		return NewError(CodeInvalidArgument, "invalid certificate report").WithField("config.certificate_files")
+	}
+	for _, n := range c.CertificateNames {
+		if !validText(n, 253) {
+			return NewError(CodeInvalidArgument, "invalid certificate name").WithField("config.certificate_names")
+		}
+	}
+	if len(c.OriginCredentialNames) > maxReportedCredNames {
+		return NewError(CodeInvalidArgument, "too many origin credential names").WithField("config.origin_credential_names")
+	}
+	for _, n := range c.OriginCredentialNames {
+		if len(n) > maxCredentialRef || !credentialRefRe.MatchString(n) {
+			return NewError(CodeInvalidArgument, "invalid origin credential name").WithField("config.origin_credential_names")
+		}
+	}
+	return nil
+}
+
+func inRange(field string, v, lo, hi int) error {
+	if v < lo || v > hi {
+		return Errorf(CodeInvalidArgument, "%s must be between %d and %d", field, lo, hi).WithField(field)
+	}
+	return nil
+}
+
+type OriginKind string
+
+const OriginShare OriginKind = "share"
+
+const OriginProxy OriginKind = "proxy"
+
+type EndpointKind string
+
+const EndpointUpstream EndpointKind = "upstream"
+
+const EndpointObject EndpointKind = "object"
+
+func (k EndpointKind) Valid() bool { return k == EndpointUpstream || k == EndpointObject }
+
+const MaxOriginEndpoints = 8
+
+const MaxEndpointTimeout = 300
+
+const MinHealthInterval = 2
+
+const MaxHealthInterval = 3600
+
+const MaxHealthTimeout = 60
+
+const MaxHealthThreshold = 10
+
+const MaxCacheTTL = 30 * 24 * 3600
+
+const MaxStaleSeconds = 7 * 24 * 3600
+
+const MaxCacheQueryParams = 32
+
+const MaxCacheKeyHeaders = 8
+
+const MaxObjectBytesLimit = 64 << 30
+
+const MaxPurgePathLen = 2048
+
+const MaxRetainedPurges = 64
+
+const maxOriginURLLen = 2048
+
+const maxObjectKeyPrefix = 1024
+
+const maxHealthPath = 1024
+
+const maxCredentialRef = 64
+
+const maxEndpointName = 32
+
+const maxHostHeader = 253 + 6
+
+const maxBucketLen, minBucketLen = 63, 3
+
+type OriginEndpoint struct {
+	Name string       `json:"name"`
+	Kind EndpointKind `json:"kind"`
+
+	URL string `json:"url"`
+
+	HostHeader string `json:"host_header,omitempty"`
+
+	Bucket    string `json:"bucket,omitempty"`
+	Region    string `json:"region,omitempty"`
+	KeyPrefix string `json:"key_prefix,omitempty"`
+
+	CredentialRef string `json:"credential_ref,omitempty"`
+
+	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
+}
+
+type OriginHealthCheck struct {
+	Path               string `json:"path,omitempty"`
+	IntervalSeconds    int    `json:"interval_seconds,omitempty"`
+	TimeoutSeconds     int    `json:"timeout_seconds,omitempty"`
+	UnhealthyThreshold int    `json:"unhealthy_threshold,omitempty"`
+	HealthyThreshold   int    `json:"healthy_threshold,omitempty"`
+}
+
+type CacheQuery string
+
+const CacheQueryAll CacheQuery = "all"
+
+const CacheQueryIgnore CacheQuery = "ignore"
+
+const CacheQueryAllowlist CacheQuery = "allowlist"
+
+func (q CacheQuery) Valid() bool {
+	return q == CacheQueryAll || q == CacheQueryIgnore || q == CacheQueryAllowlist
+}
+
+type CachePolicy struct {
+	DefaultTTLSeconds int `json:"default_ttl_seconds"`
+
+	MaxTTLSeconds int `json:"max_ttl_seconds"`
+
+	OverrideOrigin bool `json:"override_origin,omitempty"`
+
+	StaleWhileRevalidateSeconds int `json:"stale_while_revalidate_seconds,omitempty"`
+
+	StaleIfErrorSeconds int `json:"stale_if_error_seconds,omitempty"`
+
+	Query       CacheQuery `json:"query"`
+	QueryParams []string   `json:"query_params,omitempty"`
+
+	KeyHeaders []string `json:"key_headers,omitempty"`
+
+	MaxObjectBytes int64 `json:"max_object_bytes"`
+
+	Sync *CacheSync `json:"sync,omitempty"`
+
+	Share *CacheShare `json:"share,omitempty"`
+}
+
+func (o *ServiceOrigin) IsProxy() bool { return o.Kind == OriginProxy }
+
+var endpointNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
+var credentialRefRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9_.-]{0,62}[a-z0-9])?$`)
+
+var bucketRe = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+
+var regionRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
+
+var queryParamRe = regexp.MustCompile(`^[A-Za-z0-9_.~\-\[\]]{1,64}$`)
+
+var headerTokenRe = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
+
+var forbiddenKeyHeaders = map[string]bool{
+	"Authorization": true, "Proxy-Authorization": true, "Cookie": true, "Set-Cookie": true,
+	"Host": true, "Connection": true, "Keep-Alive": true, "Te": true, "Trailer": true,
+	"Transfer-Encoding": true, "Upgrade": true, "Proxy-Connection": true, "Content-Length": true,
+	"Range": true, "If-Range": true, "If-None-Match": true, "If-Match": true,
+	"If-Modified-Since": true, "If-Unmodified-Since": true, "Accept-Encoding": true,
+	"X-Forwarded-For": true, "X-Forwarded-Host": true, "X-Forwarded-Proto": true, "Forwarded": true,
+}
+
+func ParseOriginNetworks(nets []string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for i, s := range nets {
+		p, err := netip.ParsePrefix(strings.TrimSpace(s))
+		if err != nil {
+			return nil, Errorf(CodeInvalidArgument, "network %q: want CIDR such as 10.0.0.0/8", s).WithField(fmt.Sprintf("[%d]", i))
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
+
+func validateEndpoint(e OriginEndpoint, f string) error {
+	if !endpointNameRe.MatchString(e.Name) || len(e.Name) > maxEndpointName {
+		return Errorf(CodeInvalidArgument, "endpoint name %q: lowercase letters, digits and '-'", e.Name).WithField(f + ".name")
+	}
+	if !e.Kind.Valid() {
+		return Errorf(CodeInvalidArgument, "endpoint kind must be upstream or object, got %q", e.Kind).WithField(f + ".kind")
+	}
+	if len(e.URL) > maxOriginURLLen {
+		return NewError(CodeInvalidArgument, "url too long").WithField(f + ".url")
+	}
+	u, err := url.Parse(e.URL)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "":
+		return Errorf(CodeInvalidArgument, "url %q must be an absolute http or https URL", e.URL).WithField(f + ".url")
+	case u.User != nil:
+		return NewError(CodeInvalidArgument, "url must not carry credentials; use credential_ref").WithField(f + ".url")
+	case u.RawQuery != "" || u.Fragment != "" || strings.Contains(e.URL, "?") || strings.Contains(e.URL, "#"):
+		return NewError(CodeInvalidArgument, "url must not have a query or fragment").WithField(f + ".url")
+	case u.Opaque != "":
+		return NewError(CodeInvalidArgument, "url must be hierarchical").WithField(f + ".url")
+	}
+	if p := u.Port(); p != "" {
+		var n int
+		if _, err := fmt.Sscanf(p, "%d", &n); err != nil || n < 1 || n > 65535 {
+			return Errorf(CodeInvalidArgument, "url port %q invalid", p).WithField(f + ".url")
+		}
+	}
+	host := u.Hostname()
+	if _, err := netip.ParseAddr(host); err != nil && (len(host) > 253 || !hostnameRe.MatchString(host)) {
+		return Errorf(CodeInvalidArgument, "url host %q is not a host name or IP address", host).WithField(f + ".url")
+	}
+	if pth := strings.Trim(u.Path, "/"); pth != "" {
+		if e.Kind == EndpointObject {
+			return NewError(CodeInvalidArgument, "object storage url must not have a path; use bucket and key_prefix").WithField(f + ".url")
+		}
+		if err := validateURLPath(pth); err != nil {
+			return err.(*Error).WithField(f + ".url")
+		}
+	}
+	if e.TimeoutSeconds < 1 || e.TimeoutSeconds > MaxEndpointTimeout {
+		return Errorf(CodeInvalidArgument, "timeout_seconds must be 1-%d", MaxEndpointTimeout).WithField(f + ".timeout_seconds")
+	}
+	switch e.Kind {
+	case EndpointUpstream:
+		if e.Bucket != "" || e.KeyPrefix != "" || e.CredentialRef != "" || e.Region != "" {
+			return NewError(CodeInvalidArgument, "bucket, region, key_prefix and credential_ref apply to object endpoints only").WithField(f)
+		}
+		if e.HostHeader != "" {
+			h := e.HostHeader
+			if hh, port, ok := strings.Cut(h, ":"); ok {
+				var n int
+				if _, err := fmt.Sscanf(port, "%d", &n); err != nil || n < 1 || n > 65535 {
+					return Errorf(CodeInvalidArgument, "host_header %q invalid", e.HostHeader).WithField(f + ".host_header")
+				}
+				h = hh
+			}
+			if len(e.HostHeader) > maxHostHeader || !hostnameRe.MatchString(h) {
+				return Errorf(CodeInvalidArgument, "host_header %q is not a host name", e.HostHeader).WithField(f + ".host_header")
+			}
+		}
+	case EndpointObject:
+		if e.HostHeader != "" {
+			return NewError(CodeInvalidArgument, "host_header applies to upstream endpoints only").WithField(f + ".host_header")
+		}
+		if len(e.Bucket) < minBucketLen || len(e.Bucket) > maxBucketLen || !bucketRe.MatchString(e.Bucket) || strings.Contains(e.Bucket, "..") {
+			return Errorf(CodeInvalidArgument, "bucket %q: 3-63 lowercase letters, digits, '.' and '-'", e.Bucket).WithField(f + ".bucket")
+		}
+		if !regionRe.MatchString(e.Region) {
+			return Errorf(CodeInvalidArgument, "region %q invalid", e.Region).WithField(f + ".region")
+		}
+		if e.KeyPrefix != "" {
+			if len(e.KeyPrefix) > maxObjectKeyPrefix {
+				return NewError(CodeInvalidArgument, "key_prefix too long").WithField(f + ".key_prefix")
+			}
+			if err := validateURLPath(e.KeyPrefix); err != nil {
+				return err.(*Error).WithField(f + ".key_prefix")
+			}
+		}
+		if e.CredentialRef != "" && (len(e.CredentialRef) > maxCredentialRef || !credentialRefRe.MatchString(e.CredentialRef)) {
+			return Errorf(CodeInvalidArgument, "credential_ref %q: lowercase letters, digits, '.', '_' and '-'", e.CredentialRef).WithField(f + ".credential_ref")
+		}
+	}
+	return nil
+}
+
+func validateURLPath(p string) error {
+	if p == "" || len(p) > MaxPurgePathLen || !utf8.ValidString(p) {
+		return Errorf(CodeInvalidArgument, "path %q empty, too long or not UTF-8", p)
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return Errorf(CodeInvalidArgument, "path %q is not clean and relative", p)
+		}
+		for _, r := range seg {
+			if r < 0x20 || r == 0x7f || r == '\\' || r == '?' || r == '#' {
+				return Errorf(CodeInvalidArgument, "path %q contains forbidden character %q", p, r)
+			}
+		}
+	}
+	return nil
+}
+
+func validateOrigin(o *ServiceOrigin) error {
+	switch o.Kind {
+	case "", OriginShare:
+		if len(o.Endpoints) > 0 || o.HealthCheck != nil {
+			return NewError(CodeInvalidArgument, "endpoints and health_check apply to proxy origins only").WithField("origin.endpoints")
+		}
+		return nil
+	case OriginProxy:
+	default:
+		return Errorf(CodeInvalidArgument, "origin kind must be share or proxy, got %q", o.Kind).WithField("origin.kind")
+	}
+	if o.ShareID != "" || o.Path != "" {
+		return NewError(CodeInvalidArgument, "proxy origins take no share_id or path").WithField("origin.share_id")
+	}
+	if len(o.Endpoints) == 0 || len(o.Endpoints) > MaxOriginEndpoints {
+		return Errorf(CodeInvalidArgument, "1-%d endpoints required", MaxOriginEndpoints).WithField("origin.endpoints")
+	}
+	seen := map[string]bool{}
+	for i, e := range o.Endpoints {
+		f := fmt.Sprintf("origin.endpoints[%d]", i)
+		if err := validateEndpoint(e, f); err != nil {
+			return err
+		}
+		if seen[e.Name] {
+			return Errorf(CodeInvalidArgument, "duplicate endpoint name %q", e.Name).WithField(f + ".name")
+		}
+		seen[e.Name] = true
+	}
+	if h := o.HealthCheck; h != nil {
+		if h.Path != "" {
+			if len(h.Path) > maxHealthPath {
+				return NewError(CodeInvalidArgument, "health_check.path too long").WithField("origin.health_check.path")
+			}
+			if err := validateURLPath(h.Path); err != nil {
+				return err.(*Error).WithField("origin.health_check.path")
+			}
+		}
+		switch {
+		case h.IntervalSeconds < MinHealthInterval || h.IntervalSeconds > MaxHealthInterval:
+			return Errorf(CodeInvalidArgument, "interval_seconds must be %d-%d", MinHealthInterval, MaxHealthInterval).WithField("origin.health_check.interval_seconds")
+		case h.TimeoutSeconds < 1 || h.TimeoutSeconds > MaxHealthTimeout || h.TimeoutSeconds > h.IntervalSeconds:
+			return Errorf(CodeInvalidArgument, "timeout_seconds must be 1-%d and at most interval_seconds", MaxHealthTimeout).WithField("origin.health_check.timeout_seconds")
+		case h.UnhealthyThreshold < 1 || h.UnhealthyThreshold > MaxHealthThreshold:
+			return Errorf(CodeInvalidArgument, "unhealthy_threshold must be 1-%d", MaxHealthThreshold).WithField("origin.health_check.unhealthy_threshold")
+		case h.HealthyThreshold < 1 || h.HealthyThreshold > MaxHealthThreshold:
+			return Errorf(CodeInvalidArgument, "healthy_threshold must be 1-%d", MaxHealthThreshold).WithField("origin.health_check.healthy_threshold")
+		}
+	}
+	return nil
+}
+
+func (c *CachePolicy) Validate() error {
+	switch {
+	case c.DefaultTTLSeconds < 0 || c.DefaultTTLSeconds > MaxCacheTTL:
+		return Errorf(CodeInvalidArgument, "default_ttl_seconds must be 0-%d", MaxCacheTTL).WithField("cache.default_ttl_seconds")
+	case c.MaxTTLSeconds < 1 || c.MaxTTLSeconds > MaxCacheTTL:
+		return Errorf(CodeInvalidArgument, "max_ttl_seconds must be 1-%d", MaxCacheTTL).WithField("cache.max_ttl_seconds")
+	case c.DefaultTTLSeconds > c.MaxTTLSeconds:
+		return NewError(CodeInvalidArgument, "default_ttl_seconds exceeds max_ttl_seconds").WithField("cache.default_ttl_seconds")
+	case c.OverrideOrigin && c.DefaultTTLSeconds == 0:
+		return NewError(CodeInvalidArgument, "override_origin needs a default_ttl_seconds").WithField("cache.default_ttl_seconds")
+	case c.StaleWhileRevalidateSeconds < 0 || c.StaleWhileRevalidateSeconds > MaxStaleSeconds:
+		return Errorf(CodeInvalidArgument, "stale_while_revalidate_seconds must be 0-%d", MaxStaleSeconds).WithField("cache.stale_while_revalidate_seconds")
+	case c.StaleIfErrorSeconds < 0 || c.StaleIfErrorSeconds > MaxStaleSeconds:
+		return Errorf(CodeInvalidArgument, "stale_if_error_seconds must be 0-%d", MaxStaleSeconds).WithField("cache.stale_if_error_seconds")
+	case !c.Query.Valid():
+		return Errorf(CodeInvalidArgument, "query must be all, ignore or allowlist, got %q", c.Query).WithField("cache.query")
+	case c.Query != CacheQueryAllowlist && len(c.QueryParams) > 0:
+		return NewError(CodeInvalidArgument, "query_params need query allowlist").WithField("cache.query_params")
+	case c.Query == CacheQueryAllowlist && (len(c.QueryParams) == 0 || len(c.QueryParams) > MaxCacheQueryParams):
+		return Errorf(CodeInvalidArgument, "allowlist needs 1-%d query_params", MaxCacheQueryParams).WithField("cache.query_params")
+	case len(c.KeyHeaders) > MaxCacheKeyHeaders:
+		return Errorf(CodeInvalidArgument, "at most %d key_headers", MaxCacheKeyHeaders).WithField("cache.key_headers")
+	case c.MaxObjectBytes < 1 || c.MaxObjectBytes > MaxObjectBytesLimit:
+		return Errorf(CodeInvalidArgument, "max_object_bytes must be 1-%d", int64(MaxObjectBytesLimit)).WithField("cache.max_object_bytes")
+	}
+	seen := map[string]bool{}
+	for i, q := range c.QueryParams {
+		if !queryParamRe.MatchString(q) || seen[q] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate query parameter %q", q).WithField(fmt.Sprintf("cache.query_params[%d]", i))
+		}
+		seen[q] = true
+	}
+	for i, h := range c.KeyHeaders {
+		f := fmt.Sprintf("cache.key_headers[%d]", i)
+		if !headerTokenRe.MatchString(h) || h != http.CanonicalHeaderKey(h) || seen["h:"+h] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate header %q", h).WithField(f)
+		}
+		if forbiddenKeyHeaders[h] {
+			return Errorf(CodeInvalidArgument, "header %q cannot be part of the cache key", h).WithField(f)
+		}
+		seen["h:"+h] = true
+	}
+	if c.Sync != nil {
+		if err := c.Sync.validate(c.MaxObjectBytes); err != nil {
+			return err
+		}
+	}
+	if c.Share != nil {
+		return c.Share.validate(c.MaxObjectBytes)
+	}
+	return nil
+}
+
+type NodePurge struct {
+	Seq      uint64   `json:"seq"`
+	Paths    []string `json:"paths,omitempty"`
+	Prefixes []string `json:"prefixes,omitempty"`
+	All      bool     `json:"all,omitempty"`
+}
+
+func validateNodeProxy(s *NodeService) error {
+	o := ServiceOrigin{Kind: s.OriginKind, ShareID: s.ShareID, Path: s.OriginPath, Endpoints: s.Endpoints, HealthCheck: s.HealthCheck}
+	if err := validateOrigin(&o); err != nil {
+		return err
+	}
+	if s.Cache != nil {
+		if !o.IsProxy() {
+			return NewError(CodeInvalidArgument, "cache applies to proxy origins only").WithField("cache")
+		}
+		if err := s.Cache.Validate(); err != nil {
+			return err
+		}
+	}
+	if len(s.Purges) > MaxRetainedPurges {
+		return NewError(CodeInvalidArgument, "too many purges").WithField("purges")
+	}
+	for i, p := range s.Purges {
+		if p.Seq <= s.PurgeFloor || p.Seq > s.PurgeSeq {
+			return NewError(CodeInvalidArgument, "purge sequence outside (purge_floor, purge_seq]").WithField(fmt.Sprintf("purges[%d].seq", i))
+		}
+	}
+	if s.PurgeFloor > s.PurgeSeq {
+		return NewError(CodeInvalidArgument, "purge_floor exceeds purge_seq").WithField("purge_floor")
+	}
+	return nil
+}
+
+const MaxNodeOriginCredentials = 256
+
+type NodeOriginCredential struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Revision uint64 `json:"revision"`
+}
+
+func validateNodeOriginCredentials(refs []NodeOriginCredential, uploads []string) error {
+	if len(refs) > MaxNodeOriginCredentials {
+		return Errorf(CodeInvalidArgument, "at most %d origin credentials", MaxNodeOriginCredentials).WithField("origin_credentials")
+	}
+	seen := map[string]bool{}
+	for i, r := range refs {
+		f := fmt.Sprintf("origin_credentials[%d]", i)
+		if ValidateID(r.ID, PrefixStoredCredential) != nil || seen[r.ID] {
+			return NewError(CodeInvalidArgument, "invalid or duplicate stored credential ID").WithField(f + ".id")
+		}
+		seen[r.ID] = true
+		if !validText(r.Name, 128) || r.Revision == 0 {
+			return NewError(CodeInvalidArgument, "invalid origin credential reference").WithField(f)
+		}
+	}
+	if len(uploads) > maxReportedCredNames {
+		return NewError(CodeInvalidArgument, "too many credential uploads").WithField("credential_uploads")
+	}
+	for i, n := range uploads {
+		if len(n) > maxCredentialRef || !credentialRefRe.MatchString(n) {
+			return NewError(CodeInvalidArgument, "invalid credential name").WithField(fmt.Sprintf("credential_uploads[%d]", i))
+		}
+	}
+	return nil
+}
+
+const MaxPeerLinks = 4096
+
+type Exposure string
+
+const ExposurePublic Exposure = "public"
+
+const ExposureInternal Exposure = "internal"
+
+func (e Exposure) Valid() bool { return e == ExposurePublic || e == ExposureInternal }
+
+func validateExposure(e Exposure, field string) error {
+	if e != "" && !e.Valid() {
+		return Errorf(CodeInvalidArgument, "exposure must be public or internal, got %q", e).WithField(field)
+	}
+	return nil
+}
+
+type LinkMode string
+
+const LinkDirect LinkMode = "direct"
+
+const LinkReverse LinkMode = "reverse"
+
+const LinkNone LinkMode = "none"
+
+func (m LinkMode) Valid() bool { return m == LinkDirect || m == LinkReverse || m == LinkNone }
+
+type PeerLink struct {
+	PeerID string `json:"peer_id"`
+
+	Pull LinkMode `json:"pull,omitempty"`
+
+	Serve LinkMode `json:"serve,omitempty"`
+
+	Address string `json:"address,omitempty"`
+
+	Reason string `json:"reason,omitempty"`
+}
+
+func (l PeerLink) ServeMode() LinkMode {
+	if l.Serve == "" {
+		return LinkDirect
+	}
+	return l.Serve
+}
+
+func validatePeerLinks(ls []PeerLink, self string) error {
+	if len(ls) > MaxPeerLinks {
+		return Errorf(CodeInvalidArgument, "at most %d peer links", MaxPeerLinks).WithField("peer_links")
+	}
+	seen := map[string]bool{}
+	for i, l := range ls {
+		f := fmt.Sprintf("peer_links[%d]", i)
+		if err := ValidateID(l.PeerID, PrefixNode); err != nil || l.PeerID == self || seen[l.PeerID] {
+			return NewError(CodeInvalidArgument, "invalid or duplicate peer").WithField(f + ".peer_id")
+		}
+		seen[l.PeerID] = true
+		if l.Pull != "" && !l.Pull.Valid() {
+			return Errorf(CodeInvalidArgument, "unknown link mode %q", l.Pull).WithField(f + ".pull")
+		}
+		if l.Serve != "" && !l.Serve.Valid() {
+			return Errorf(CodeInvalidArgument, "unknown link mode %q", l.Serve).WithField(f + ".serve")
+		}
+		if l.Address != "" {
+			if err := ValidatePeerAddress(l.Address, false); err != nil {
+				return err.(*Error).WithField(f + ".address")
+			}
+		}
+		if l.ServeMode() == LinkReverse && l.Address == "" {
+			return NewError(CodeInvalidArgument, "a reversed link needs the address to dial").WithField(f + ".address")
+		}
+		if !validText(l.Reason, 256) {
+			return NewError(CodeInvalidArgument, "reason must be at most 256 printable characters").WithField(f + ".reason")
+		}
+	}
+	return nil
+}
+
+const MaxCapabilities = 16
+
+const MaxPeerSetMembers = MaxSharePeers + 1
+
+var capabilityRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
+
+type PeerSetAck struct {
+	ShareID  string `json:"share_id"`
+	Epoch    string `json:"epoch"`
+	Revision uint64 `json:"revision"`
+	Hash     string `json:"hash"`
+}
+
+type PeerSetUpdate struct {
+	ShareID  string      `json:"share_id"`
+	Epoch    string      `json:"epoch"`
+	Revision uint64      `json:"revision"`
+	Hash     string      `json:"hash"`
+	Full     bool        `json:"full,omitempty"`
+	Peers    []SharePeer `json:"peers,omitempty"`
+	Removed  []string    `json:"removed,omitempty"`
+}
+
+func validateCapabilities(cs []string) error {
+	if len(cs) > MaxCapabilities {
+		return Errorf(CodeInvalidArgument, "at most %d capabilities", MaxCapabilities).WithField("capabilities")
+	}
+	for i, c := range cs {
+
+		if !capabilityRe.MatchString(c) || slices.Contains(cs[:i], c) {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate capability %q", c).WithField(fmt.Sprintf("capabilities[%d]", i))
+		}
+	}
+	return nil
+}
+
+func validatePeerSetAcks(acks []PeerSetAck) error {
+	if len(acks) > MaxNodeShares {
+		return Errorf(CodeInvalidArgument, "at most %d peer sets", MaxNodeShares).WithField("peer_sets")
+	}
+	seen := map[string]bool{}
+	for i, a := range acks {
+		f := fmt.Sprintf("peer_sets[%d]", i)
+		if err := ValidateID(a.ShareID, PrefixShare); err != nil || seen[a.ShareID] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate share id %q", a.ShareID).WithField(f + ".share_id")
+		}
+		seen[a.ShareID] = true
+		if a.Epoch != "" && !bootIDRe.MatchString(a.Epoch) {
+			return NewError(CodeInvalidArgument, "malformed epoch").WithField(f + ".epoch")
+		}
+		if a.Hash != "" && !hashRe.MatchString(a.Hash) {
+			return NewError(CodeInvalidArgument, "hash must be sha256:<64 lowercase hex>").WithField(f + ".hash")
+		}
+	}
+	return nil
+}
+
+func (u *PeerSetUpdate) Validate() error {
+	if err := ValidateID(u.ShareID, PrefixShare); err != nil {
+		return err.(*Error).WithField("share_id")
+	}
+	if !bootIDRe.MatchString(u.Epoch) {
+		return NewError(CodeInvalidArgument, "malformed epoch").WithField("epoch")
+	}
+	if u.Revision == 0 {
+		return NewError(CodeInvalidArgument, "revision starts at 1").WithField("revision")
+	}
+	if !hashRe.MatchString(u.Hash) {
+		return NewError(CodeInvalidArgument, "hash must be sha256:<64 lowercase hex>").WithField("hash")
+	}
+	if len(u.Peers) > MaxPeerSetMembers || len(u.Removed) > MaxPeerSetMembers {
+		return Errorf(CodeInvalidArgument, "at most %d peers per peer set", MaxPeerSetMembers).WithField("peers")
+	}
+	if u.Full && len(u.Removed) > 0 {
+		return NewError(CodeInvalidArgument, "a full peer set removes nothing").WithField("removed")
+	}
+	seen := map[string]bool{}
+	for i, p := range u.Peers {
+		f := fmt.Sprintf("peers[%d]", i)
+		if err := ValidateID(p.NodeID, PrefixNode); err != nil || seen[p.NodeID] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate node id %q", p.NodeID).WithField(f + ".node_id")
+		}
+		seen[p.NodeID] = true
+		if !p.Role.Valid() {
+			return Errorf(CodeInvalidArgument, "unknown role %q", p.Role).WithField(f + ".role")
+		}
+		if p.Address != "" {
+			if err := ValidatePeerAddress(p.Address, false); err != nil {
+				return err.(*Error).WithField(f + ".address")
+			}
+		}
+	}
+	for i, id := range u.Removed {
+		if err := ValidateID(id, PrefixNode); err != nil || seen[id] {
+			return Errorf(CodeInvalidArgument, "invalid, duplicate or re-added node id %q", id).WithField(fmt.Sprintf("removed[%d]", i))
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func validatePeerSetUpdates(us []PeerSetUpdate) error {
+	if len(us) > MaxNodeShares {
+		return Errorf(CodeInvalidArgument, "at most %d peer sets", MaxNodeShares).WithField("peer_sets")
+	}
+	seen := map[string]bool{}
+	for i := range us {
+		if err := us[i].Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField(fmt.Sprintf("peer_sets[%d].%s", i, e.Field))
+		}
+		if seen[us[i].ShareID] {
+			return Errorf(CodeInvalidArgument, "duplicate share id %q", us[i].ShareID).WithField(fmt.Sprintf("peer_sets[%d].share_id", i))
+		}
+		seen[us[i].ShareID] = true
+	}
+	return nil
+}
+
+const MaxPlacementCopies = 16
+
+const MaxPlacementFilters = 64
+
+type SharePlacement struct {
+	Copies int `json:"copies"`
+
+	SiteIDs []string `json:"site_ids,omitempty"`
+
+	GroupIDs []string `json:"group_ids,omitempty"`
+}
+
+func (p *SharePlacement) Validate() error {
+	if p.Copies < 0 || p.Copies > MaxPlacementCopies {
+		return Errorf(CodeInvalidArgument, "copies must be 0 (full replication) to %d", MaxPlacementCopies).WithField("copies")
+	}
+	check := func(ids []string, prefix, field string) error {
+		if len(ids) > MaxPlacementFilters {
+			return Errorf(CodeInvalidArgument, "at most %d entries", MaxPlacementFilters).WithField(field)
+		}
+		seen := map[string]bool{}
+		for i, id := range ids {
+			if err := ValidateID(id, prefix); err != nil || seen[id] {
+				return Errorf(CodeInvalidArgument, "invalid or duplicate id %q", id).WithField(fmt.Sprintf("%s[%d]", field, i))
+			}
+			seen[id] = true
+		}
+		return nil
+	}
+	if err := check(p.SiteIDs, PrefixSite, "site_ids"); err != nil {
+		return err
+	}
+	return check(p.GroupIDs, PrefixGroup, "group_ids")
+}
+
+type ReachMode string
+
+const ReachNodeDials ReachMode = "node_dials"
+
+const ReachControllerDials ReachMode = "controller_dials"
+
+func (m ReachMode) Valid() bool { return m == ReachNodeDials || m == ReachControllerDials }
+
+type NodeReachDelivery struct {
+	Mode ReachMode `json:"mode"`
+}
+
+func (d *NodeReachDelivery) Validate() error {
+	if !d.Mode.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown reach mode %q", d.Mode).WithField("reach.mode")
+	}
+	return nil
+}
+
+const MaxNodeListeners = 8
+
+type NodeListenerKind string
+
+const NodeListenerLookupHTTP NodeListenerKind = "lookup_http"
+
+const NodeListenerEdgeHTTP NodeListenerKind = "edge_http"
+
+const NodeListenerEdgeHTTPS NodeListenerKind = "edge_https"
+
+func (k NodeListenerKind) Valid() bool {
+	return k == NodeListenerLookupHTTP || k == NodeListenerEdgeHTTP || k == NodeListenerEdgeHTTPS
+}
+
+type NodeListener struct {
+	Kind    NodeListenerKind `json:"kind"`
+	Address string           `json:"address"`
+}
+
+func validateListeners(ls []NodeListener, field string, allowEmptyHost bool) error {
+	if len(ls) > MaxNodeListeners {
+		return Errorf(CodeInvalidArgument, "at most %d listeners", MaxNodeListeners).WithField(field)
+	}
+	seen := map[NodeListenerKind]bool{}
+	for i, l := range ls {
+		f := fmt.Sprintf("%s[%d]", field, i)
+		if !l.Kind.Valid() || seen[l.Kind] {
+			return Errorf(CodeInvalidArgument, "unknown or duplicate listener kind %q", l.Kind).WithField(f + ".kind")
+		}
+		seen[l.Kind] = true
+		if err := ValidatePeerAddress(l.Address, allowEmptyHost); err != nil {
+			return err.(*Error).WithField(f + ".address")
+		}
+	}
+	return nil
+}
+
+const MaxZoneLookups = 16
+
+const MaxRouteEdges = 1000
+
+const MaxNodeRoutes = 1000
+
+const MaxEdgeHosts = 64
+
+type RoutingStrategy string
+
+const StrategyLeastUtilization RoutingStrategy = "least_utilization"
+
+const StrategyLeastConnections RoutingStrategy = "least_connections"
+
+const StrategyWeightedRoundRobin RoutingStrategy = "weighted_round_robin"
+
+const StrategyConsistentHash RoutingStrategy = "consistent_hash"
+
+var RoutingStrategies = []RoutingStrategy{StrategyLeastUtilization, StrategyLeastConnections,
+	StrategyWeightedRoundRobin, StrategyConsistentHash}
+
+func (s RoutingStrategy) Valid() bool {
+	for _, k := range RoutingStrategies {
+		if s == k {
+			return true
+		}
+	}
+	return false
+}
+
+type RouteEdge struct {
+	NodeID string `json:"node_id"`
+	SiteID string `json:"site_id"`
+
+	Host string `json:"host"`
+
+	Address string `json:"address,omitempty"`
+
+	State TargetState `json:"state"`
+
+	Internal bool `json:"internal,omitempty"`
+}
+
+type NodeRoute struct {
+	RouteID  string `json:"route_id"`
+	Revision uint64 `json:"revision"`
+	Hostname string `json:"hostname"`
+
+	Scope           ZoneScope       `json:"scope,omitempty"`
+	Sites           []RouteSite     `json:"sites,omitempty"`
+	SiteID          string          `json:"site_id"`
+	FallbackSiteID  string          `json:"fallback_site_id,omitempty"`
+	Strategy        RoutingStrategy `json:"strategy"`
+	ServiceID       string          `json:"service_id"`
+	ServiceRevision uint64          `json:"service_revision"`
+	PathPrefix      string          `json:"path_prefix"`
+	Listeners       []ListenerKind  `json:"listeners"`
+	ShareID         string          `json:"share_id"`
+
+	Proxy         bool   `json:"proxy,omitempty"`
+	OriginPath    string `json:"origin_path,omitempty"`
+	IndexDocument string `json:"index_document,omitempty"`
+
+	Exclusions       []string         `json:"exclusions,omitempty"`
+	PolicyTTLSeconds int              `json:"policy_ttl_seconds"`
+	Suspended        SuspensionReason `json:"suspended,omitempty"`
+	Edges            []RouteEdge      `json:"edges"`
+
+	CertificateID string `json:"certificate_id,omitempty"`
+}
+
+func (r *NodeRoute) validate() error {
+	if err := ValidateID(r.RouteID, PrefixZone); err != nil {
+		return err.(*Error).WithField("route_id")
+	}
+	if r.Revision == 0 || r.ServiceRevision == 0 {
+		return NewError(CodeInvalidArgument, "revision starts at 1").WithField("revision")
+	}
+	if err := ValidateDomain(r.Hostname); err != nil {
+		return err.(*Error).WithField("hostname")
+	}
+	global := r.Scope == ZoneScopeGlobal
+	sites := map[string]bool{}
+	switch {
+	case !r.Scope.Valid():
+		return Errorf(CodeInvalidArgument, "unknown scope %q", r.Scope).WithField("scope")
+	case global:
+		if r.SiteID != "" || r.FallbackSiteID != "" {
+			return NewError(CodeInvalidArgument, "a global route has no site or fallback site").WithField("site_id")
+		}
+		if len(r.Sites) > MaxZoneSites {
+			return Errorf(CodeInvalidArgument, "at most %d sites", MaxZoneSites).WithField("sites")
+		}
+		for i, s := range r.Sites {
+			f := fmt.Sprintf("sites[%d]", i)
+			if err := ValidateID(s.ID, PrefixSite); err != nil || sites[s.ID] {
+				return NewError(CodeInvalidArgument, "invalid or duplicate site").WithField(f + ".id")
+			}
+			sites[s.ID] = true
+			if (s.Latitude == nil) != (s.Longitude == nil) || (s.Located() && !validCoord(*s.Latitude, *s.Longitude)) {
+				return NewError(CodeInvalidArgument, "invalid site location").WithField(f + ".latitude")
+			}
+			if !validText(s.Name, 256) {
+				return NewError(CodeInvalidArgument, "site name too long or not printable").WithField(f + ".name")
+			}
+		}
+	default:
+		if err := ValidateID(r.SiteID, PrefixSite); err != nil {
+			return err.(*Error).WithField("site_id")
+		}
+		if len(r.Sites) > 0 {
+			return NewError(CodeInvalidArgument, "sites are for global routes").WithField("sites")
+		}
+		if r.FallbackSiteID != "" {
+			if err := ValidateID(r.FallbackSiteID, PrefixSite); err != nil || r.FallbackSiteID == r.SiteID {
+				return NewError(CodeInvalidArgument, "invalid fallback site").WithField("fallback_site_id")
+			}
+		}
+	}
+	if !r.Strategy.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown strategy %q", r.Strategy).WithField("strategy")
+	}
+	if err := ValidateID(r.ServiceID, PrefixService); err != nil {
+		return err.(*Error).WithField("service_id")
+	}
+	if r.Suspended != "" && !r.Suspended.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown suspension %q", r.Suspended).WithField("suspended")
+	}
+
+	if r.Proxy && (r.ShareID != "" || r.OriginPath != "" || len(r.Exclusions) > 0) {
+		return NewError(CodeInvalidArgument, "a proxy route has no share, origin path or exclusions").WithField("share_id")
+	}
+	if err := validateBinding("route", []string{r.Hostname}, r.PathPrefix, r.Listeners, r.ShareID, r.OriginPath, r.IndexDocument, r.PolicyTTLSeconds, r.Proxy); err != nil {
+		return err
+	}
+	if _, err := CompileExclusions(r.Exclusions); err != nil {
+		return Errorf(CodeInvalidArgument, "invalid exclusions: %v", err).WithField("exclusions")
+	}
+	if r.CertificateID != "" {
+		if err := ValidateID(r.CertificateID, PrefixCertificate); err != nil {
+			return err.(*Error).WithField("certificate_id")
+		}
+	}
+	if len(r.Edges) > MaxRouteEdges {
+		return Errorf(CodeInvalidArgument, "at most %d edges", MaxRouteEdges).WithField("edges")
+	}
+	seen := map[string]bool{}
+	for i, e := range r.Edges {
+		f := fmt.Sprintf("edges[%d]", i)
+		if err := ValidateID(e.NodeID, PrefixNode); err != nil || seen[e.NodeID] {
+			return NewError(CodeInvalidArgument, "invalid or duplicate node").WithField(f + ".node_id")
+		}
+		seen[e.NodeID] = true
+		if global && !sites[e.SiteID] {
+			return NewError(CodeInvalidArgument, "edge is outside the route's sites").WithField(f + ".site_id")
+		}
+		if !global && e.SiteID != r.SiteID && (r.FallbackSiteID == "" || e.SiteID != r.FallbackSiteID) {
+			return NewError(CodeInvalidArgument, "edge is outside the route's site and fallback site").WithField(f + ".site_id")
+		}
+		if err := ValidateDomain(e.Host); err != nil || e.Host == r.Hostname {
+			return NewError(CodeInvalidArgument, "invalid edge host").WithField(f + ".host")
+		}
+		if e.Address != "" {
+			if err := ValidatePeerAddress(e.Address, false); err != nil {
+				return err.(*Error).WithField(f + ".address")
+			}
+		}
+		switch e.State {
+		case TargetServing, TargetHeld, TargetDraining, TargetMaintenance:
+		default:
+			return Errorf(CodeInvalidArgument, "unknown edge state %q", e.State).WithField(f + ".state")
+		}
+	}
+	return nil
+}
+
+func validateNodeRoutes(routes []NodeRoute) error {
+	if len(routes) > MaxNodeRoutes {
+		return Errorf(CodeInvalidArgument, "at most %d routes", MaxNodeRoutes).WithField("routes")
+	}
+	seen := map[string]bool{}
+	for i := range routes {
+		f := fmt.Sprintf("routes[%d]", i)
+		if err := routes[i].validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField(f + "." + e.Field)
+		}
+		if seen[routes[i].RouteID] {
+			return NewError(CodeInvalidArgument, "duplicate route").WithField(f + ".route_id")
+		}
+		seen[routes[i].RouteID] = true
+	}
+	return nil
+}
+
+func validateEdgeHosts(svc *NodeService) error {
+	if len(svc.EdgeHosts) > MaxEdgeHosts {
+		return Errorf(CodeInvalidArgument, "at most %d edge hosts", MaxEdgeHosts).WithField("edge_hosts")
+	}
+	for i, h := range svc.EdgeHosts {
+		if err := ValidateDomain(h); err != nil {
+			return err.(*Error).WithField(fmt.Sprintf("edge_hosts[%d]", i))
+		}
+	}
+	return validateIDList(svc.LookupNodeIDs, PrefixNode, "lookup_node_ids", MaxZoneLookups*MaxEdgeHosts)
+}
+
+const SchemaNode = "eridian.node/v1"
+
+const SchemaHeartbeat = "eridian.heartbeat/v1"
+
+const SchemaControl = "eridian.control/v1"
+
+const SchemaClusterSnapshot = "eridian.cluster_snapshot/v1"
+
+const SchemaSite = "eridian.site/v1"
+
+const SchemaGroup = "eridian.group/v1"
+
+type Validator interface {
+	Validate() error
+}
+
+func Decode(data []byte, want string, v any) error {
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return Errorf(CodeInvalidArgument, "malformed JSON: %v", err)
+	}
+	if err := CheckSchema(head.Schema, want); err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(v); err != nil {
+		return Errorf(CodeInvalidArgument, "decode %s: %v", want, err)
+	}
+	if val, ok := v.(Validator); ok {
+		if err := val.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func CheckSchema(got, want string) error {
+	if got == want {
+		return nil
+	}
+	if got == "" {
+		return NewError(CodeInvalidArgument, "missing schema field").WithField("schema")
+	}
+	gk, gv, _ := strings.Cut(got, "/")
+	wk, _, _ := strings.Cut(want, "/")
+	if gk != wk {
+		return Errorf(CodeInvalidArgument, "schema %q is not a %q document", got, want).WithField("schema")
+	}
+	return &Error{
+		Code:    CodeUnsupportedSchema,
+		Message: fmt.Sprintf("schema version %q is not supported; this build reads %q", gv, want),
+		Field:   "schema",
+	}
+}
+
+const MaxServiceDomains = 32
+
+const MaxPathPrefixLen = 1024
+
+const MinPolicyTTL = 60
+
+const MaxPolicyTTL = 7 * 24 * 3600
+
+type ListenerKind string
+
+const ListenerHTTP ListenerKind = "http"
+
+const ListenerHTTPS ListenerKind = "https"
+
+func (k ListenerKind) Valid() bool { return k == ListenerHTTP || k == ListenerHTTPS }
+
+type ServiceOrigin struct {
+	Kind    OriginKind `json:"kind,omitempty"`
+	ShareID string     `json:"share_id,omitempty"`
+
+	Path string `json:"path,omitempty"`
+
+	Endpoints []OriginEndpoint `json:"endpoints,omitempty"`
+
+	HealthCheck *OriginHealthCheck `json:"health_check,omitempty"`
+}
+
+type TargetState string
+
+const TargetServing TargetState = "serving"
+
+const TargetHeld TargetState = "held"
+
+const TargetDraining TargetState = "draining"
+
+const TargetMaintenance TargetState = "maintenance"
+
+type NodeService struct {
+	ServiceID        string         `json:"service_id"`
+	Name             string         `json:"name"`
+	Revision         uint64         `json:"revision"`
+	Domains          []string       `json:"domains"`
+	PathPrefix       string         `json:"path_prefix"`
+	Listeners        []ListenerKind `json:"listeners"`
+	ShareID          string         `json:"share_id"`
+	OriginPath       string         `json:"origin_path,omitempty"`
+	IndexDocument    string         `json:"index_document,omitempty"`
+	PolicyTTLSeconds int            `json:"policy_ttl_seconds"`
+
+	CustomerID string `json:"customer_id,omitempty"`
+
+	Suspended SuspensionReason `json:"suspended,omitempty"`
+
+	EdgeHosts []string `json:"edge_hosts,omitempty"`
+
+	LookupNodeIDs []string `json:"lookup_node_ids,omitempty"`
+
+	OriginKind  OriginKind         `json:"origin_kind,omitempty"`
+	Endpoints   []OriginEndpoint   `json:"endpoints,omitempty"`
+	HealthCheck *OriginHealthCheck `json:"health_check,omitempty"`
+	Cache       *CachePolicy       `json:"cache,omitempty"`
+
+	PurgeSeq   uint64      `json:"purge_seq,omitempty"`
+	PurgeFloor uint64      `json:"purge_floor,omitempty"`
+	Purges     []NodePurge `json:"purges,omitempty"`
+
+	TLS *ServiceTLS `json:"tls,omitempty"`
+
+	CacheSyncPeers []CacheSyncPeer `json:"cache_sync_peers,omitempty"`
+
+	CacheShare *NodeCacheShare `json:"cache_share,omitempty"`
+}
+
+func NormalizeDomain(d string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
+}
+
+func ValidateDomain(d string) error {
+	if d == "" || len(d) > 253 || d != NormalizeDomain(d) || !hostnameRe.MatchString(d) || net.ParseIP(d) != nil {
+		return Errorf(CodeInvalidArgument, "invalid domain %q: want a lowercase host name such as cdn.example.com", d)
+	}
+	if strings.Trim(d, "0123456789.") == "" {
+		return Errorf(CodeInvalidArgument, "invalid domain %q: numeric host names are not allowed", d)
+	}
+	return nil
+}
+
+func ValidatePathPrefix(p string) error {
+	if p == "/" {
+		return nil
+	}
+	if len(p) > MaxPathPrefixLen || len(p) < 3 || p[0] != '/' || p[len(p)-1] != '/' {
+		return Errorf(CodeInvalidArgument, "path_prefix %q must be \"/\" or start and end with \"/\"", p)
+	}
+	if err := ValidatePath(p[1 : len(p)-1]); err != nil {
+		return Errorf(CodeInvalidArgument, "path_prefix %q: %s", p, err.(*Error).Message)
+	}
+	return nil
+}
+
+func validateIDList(ids []string, prefix, field string, max int) error {
+	if len(ids) > max {
+		return Errorf(CodeInvalidArgument, "at most %d entries", max).WithField(field)
+	}
+	seen := map[string]bool{}
+	for i, id := range ids {
+		f := fmt.Sprintf("%s[%d]", field, i)
+		if err := ValidateID(id, prefix); err != nil {
+			return err.(*Error).WithField(f)
+		}
+		if seen[id] {
+			return Errorf(CodeInvalidArgument, "duplicate %s", id).WithField(f)
+		}
+		seen[id] = true
+	}
+	return nil
+}
+
+func validateBinding(name string, domains []string, prefix string, listeners []ListenerKind, shareID, origin, index string, ttl int, proxy bool) error {
+	if err := validateShareName(name); err != nil {
+		return err
+	}
+	if len(domains) == 0 || len(domains) > MaxServiceDomains {
+		return Errorf(CodeInvalidArgument, "1-%d domains required", MaxServiceDomains).WithField("domains")
+	}
+	seen := map[string]bool{}
+	for i, d := range domains {
+		f := fmt.Sprintf("domains[%d]", i)
+		if err := ValidateDomain(d); err != nil {
+			return err.(*Error).WithField(f)
+		}
+		if seen[d] {
+			return Errorf(CodeInvalidArgument, "duplicate domain %q", d).WithField(f)
+		}
+		seen[d] = true
+	}
+	if err := ValidatePathPrefix(prefix); err != nil {
+		return err.(*Error).WithField("path_prefix")
+	}
+	if len(listeners) == 0 || len(listeners) > 2 {
+		return NewError(CodeInvalidArgument, "listeners must list http and/or https").WithField("listeners")
+	}
+	seenL := map[ListenerKind]bool{}
+	for i, l := range listeners {
+		if !l.Valid() || seenL[l] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate listener %q", l).WithField(fmt.Sprintf("listeners[%d]", i))
+		}
+		seenL[l] = true
+	}
+	if !proxy {
+		if err := ValidateID(shareID, PrefixShare); err != nil {
+			return err.(*Error).WithField("origin.share_id")
+		}
+	}
+	if origin != "" {
+		if err := ValidatePath(origin); err != nil {
+			return err.(*Error).WithField("origin.path")
+		}
+	}
+	if index != "" {
+		if err := ValidatePath(index); err != nil || strings.Contains(index, "/") {
+			return Errorf(CodeInvalidArgument, "index_document %q must be a single file name", index).WithField("index_document")
+		}
+	}
+	if ttl < MinPolicyTTL || ttl > MaxPolicyTTL {
+		return Errorf(CodeInvalidArgument, "policy_ttl_seconds must be %d-%d", MinPolicyTTL, MaxPolicyTTL).WithField("policy_ttl_seconds")
+	}
+	return nil
+}
+
+func (s *NodeService) validate() error {
+	if s.CustomerID != "" {
+		if err := ValidateID(s.CustomerID, PrefixCustomer); err != nil {
+			return err.(*Error).WithField("customer_id")
+		}
+	}
+	if s.Suspended != "" && !s.Suspended.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown suspension %q", s.Suspended).WithField("suspended")
+	}
+	if s.Revision == 0 {
+		return NewError(CodeInvalidArgument, "revision starts at 1").WithField("revision")
+	}
+	if err := ValidateID(s.ServiceID, PrefixService); err != nil {
+		return err.(*Error).WithField("service_id")
+	}
+	if err := validateBinding(s.Name, s.Domains, s.PathPrefix, s.Listeners, s.ShareID, s.OriginPath, s.IndexDocument, s.PolicyTTLSeconds, s.OriginKind == OriginProxy); err != nil {
+		return err
+	}
+	if err := validateNodeProxy(s); err != nil {
+		return err
+	}
+	if err := validateCacheSyncPeers(s); err != nil {
+		return err
+	}
+	if err := validateNodeCacheShare(s); err != nil {
+		return err
+	}
+	if err := s.TLS.validate(s.Listeners); err != nil {
+		return err
+	}
+	return validateEdgeHosts(s)
+}
+
+func validateNodeServices(svcs []NodeService, shares []NodeShare) error {
+	have := map[string]bool{}
+	for _, sh := range shares {
+		have[sh.ShareID] = true
+	}
+	seen := map[string]bool{}
+	for i := range svcs {
+		f := fmt.Sprintf("services[%d]", i)
+		if err := svcs[i].validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField(f + "." + e.Field)
+		}
+		if seen[svcs[i].ServiceID] {
+			return NewError(CodeInvalidArgument, "duplicate service").WithField(f + ".service_id")
+		}
+		seen[svcs[i].ServiceID] = true
+		if svcs[i].OriginKind != OriginProxy && !have[svcs[i].ShareID] {
+			return NewError(CodeInvalidArgument, "service origin share is not a membership of this node").WithField(f + ".share_id")
+		}
+	}
+	return nil
+}
+
+const MaxNodeShares = 256
+
+const MaxExclusions = 256
+
+const MaxScheduleWindows = 32
+
+const MaxLocalPathLen = 4096
+
+const MinBandwidth uint64 = 64 << 10
+
+const MaxBandwidth uint64 = 100 << 30
+
+const MaxRetentionDays = 3650
+
+const MaxRetentionVersions = 1000
+
+const maxPatternLen = 256
+
+type ShareRole string
+
+const ShareReadWrite ShareRole = "read_write"
+
+const ShareReceiveOnly ShareRole = "receive_only"
+
+const ShareSendOnly ShareRole = "send_only"
+
+func (r ShareRole) Valid() bool {
+	return r == ShareReadWrite || r == ShareReceiveOnly || r == ShareSendOnly
+}
+
+type ScheduleMode string
+
+const ScheduleContinuous ScheduleMode = "continuous"
+
+const ScheduleManual ScheduleMode = "manual"
+
+const ScheduleWindows ScheduleMode = "windows"
+
+type ScheduleWindow struct {
+	Days  []string `json:"days,omitempty"`
+	Start string   `json:"start"`
+	End   string   `json:"end"`
+}
+
+type ShareSchedule struct {
+	Mode    ScheduleMode     `json:"mode"`
+	Windows []ScheduleWindow `json:"windows,omitempty"`
+}
+
+type ShareBandwidth struct {
+	PerTransfer uint64 `json:"per_transfer_bytes_per_second,omitempty"`
+
+	PerNode uint64 `json:"per_node_bytes_per_second,omitempty"`
+}
+
+type ShareRetention struct {
+	Days     int `json:"days"`
+	Versions int `json:"versions"`
+}
+
+type SharePolicy struct {
+	Schedule  ShareSchedule  `json:"schedule"`
+	Bandwidth ShareBandwidth `json:"bandwidth"`
+	Retention ShareRetention `json:"retention"`
+
+	Exclusions []string `json:"exclusions,omitempty"`
+
+	Placement *SharePlacement `json:"placement,omitempty"`
+}
+
+type MemberState string
+
+const MemberActive MemberState = "active"
+
+const MemberPaused MemberState = "paused"
+
+const MemberRejected MemberState = "rejected"
+
+const MemberUnavailable MemberState = "unavailable"
+
+func (s MemberState) reportable() bool {
+	return s == MemberActive || s == MemberPaused || s == MemberRejected || s == MemberUnavailable
+}
+
+type NodeShare struct {
+	ShareID        string      `json:"share_id"`
+	Name           string      `json:"name"`
+	Role           ShareRole   `json:"role"`
+	Path           string      `json:"path"`
+	Paused         bool        `json:"paused"`
+	Policy         SharePolicy `json:"policy"`
+	ShareRevision  uint64      `json:"share_revision"`
+	MemberRevision uint64      `json:"member_revision"`
+
+	Peers []SharePeer `json:"peers,omitempty"`
+
+	PeerSet bool `json:"peer_set,omitempty"`
+
+	Actions []ShareAction `json:"actions,omitempty"`
+}
+
+type ShareReport struct {
+	ShareID        string      `json:"share_id"`
+	MemberRevision uint64      `json:"member_revision"`
+	State          MemberState `json:"state"`
+	Message        string      `json:"message,omitempty"`
+
+	Files     int64  `json:"files,omitempty"`
+	Bytes     int64  `json:"bytes,omitempty"`
+	FreeBytes uint64 `json:"free_bytes,omitempty"`
+	Pending   int64  `json:"pending,omitempty"`
+	Surplus   int64  `json:"surplus,omitempty"`
+
+	Conflicts     []ShareConflict     `json:"conflicts,omitempty"`
+	ConflictCount int                 `json:"conflict_count,omitempty"`
+	Versions      []RetainedVersion   `json:"versions,omitempty"`
+	VersionCount  int                 `json:"version_count,omitempty"`
+	RetainedBytes int64               `json:"retained_bytes,omitempty"`
+	ActionResults []ShareActionResult `json:"action_results,omitempty"`
+
+	FileVersions []FileVersion `json:"file_versions,omitempty"`
+
+	ReceivedBytes *uint64 `json:"received_bytes,omitempty"`
+
+	IndexSeq uint64 `json:"index_seq,omitempty"`
+
+	Catchup *ShareCatchup `json:"catchup,omitempty"`
+
+	Writable     *bool  `json:"writable,omitempty"`
+	WritableRoot string `json:"writable_root,omitempty"`
+}
+
+var shareNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
+
+var clockRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$|^24:00$`)
+
+var weekdays = map[string]time.Weekday{"sun": time.Sunday, "mon": time.Monday, "tue": time.Tuesday,
+	"wed": time.Wednesday, "thu": time.Thursday, "fri": time.Friday, "sat": time.Saturday}
+
+func validateShareName(name string) error {
+	if !shareNameRe.MatchString(name) {
+		return NewError(CodeInvalidArgument, "name must start with a letter and use 1-64 letters, digits, '_' or '-'").WithField("name")
+	}
+	return nil
+}
+
+func clockMinutes(s string) int {
+	var h, m int
+	fmt.Sscanf(s, "%d:%d", &h, &m)
+	return h*60 + m
+}
+
+func (s *ShareSchedule) Validate() error {
+	switch s.Mode {
+	case ScheduleContinuous, ScheduleManual:
+		if len(s.Windows) > 0 {
+			return Errorf(CodeInvalidArgument, "windows are only allowed with mode %q", ScheduleWindows).WithField("windows")
+		}
+		return nil
+	case ScheduleWindows:
+	default:
+		return Errorf(CodeInvalidArgument, "unknown schedule mode %q", s.Mode).WithField("mode")
+	}
+	if len(s.Windows) == 0 || len(s.Windows) > MaxScheduleWindows {
+		return Errorf(CodeInvalidArgument, "mode %q needs 1-%d windows", ScheduleWindows, MaxScheduleWindows).WithField("windows")
+	}
+	for i, w := range s.Windows {
+		f := fmt.Sprintf("windows[%d]", i)
+		if !clockRe.MatchString(w.Start) || w.Start == "24:00" {
+			return NewError(CodeInvalidArgument, "start must be HH:MM (00:00-23:59, UTC)").WithField(f + ".start")
+		}
+		if !clockRe.MatchString(w.End) {
+			return NewError(CodeInvalidArgument, "end must be HH:MM (00:00-24:00, UTC)").WithField(f + ".end")
+		}
+		if clockMinutes(w.Start) == clockMinutes(w.End)%(24*60) {
+			return NewError(CodeInvalidArgument, "window must not be empty or a full day; use mode continuous").WithField(f + ".end")
+		}
+		seen := map[string]bool{}
+		for j, d := range w.Days {
+			if _, ok := weekdays[d]; !ok || seen[d] {
+				return Errorf(CodeInvalidArgument, "invalid or duplicate day %q (mon..sun)", d).WithField(fmt.Sprintf("%s.days[%d]", f, j))
+			}
+			seen[d] = true
+		}
+	}
+	return nil
+}
+
+func validBandwidth(v uint64) bool { return v == 0 || (v >= MinBandwidth && v <= MaxBandwidth) }
+
+func (p *SharePolicy) Validate() error {
+	if err := p.Schedule.Validate(); err != nil {
+		e := err.(*Error)
+		return e.WithField("schedule." + e.Field)
+	}
+	if !validBandwidth(p.Bandwidth.PerTransfer) {
+		return Errorf(CodeInvalidArgument, "limit must be 0 (unlimited) or %d-%d bytes/s", MinBandwidth, MaxBandwidth).
+			WithField("bandwidth.per_transfer_bytes_per_second")
+	}
+	if !validBandwidth(p.Bandwidth.PerNode) {
+		return Errorf(CodeInvalidArgument, "limit must be 0 (unlimited) or %d-%d bytes/s", MinBandwidth, MaxBandwidth).
+			WithField("bandwidth.per_node_bytes_per_second")
+	}
+	if p.Bandwidth.PerNode != 0 && p.Bandwidth.PerTransfer > p.Bandwidth.PerNode {
+		return NewError(CodeInvalidArgument, "per-transfer limit must not exceed the per-node limit").
+			WithField("bandwidth.per_transfer_bytes_per_second")
+	}
+	if p.Retention.Days < 0 || p.Retention.Days > MaxRetentionDays {
+		return Errorf(CodeInvalidArgument, "retention days must be 0-%d", MaxRetentionDays).WithField("retention.days")
+	}
+	if p.Retention.Versions < 0 || p.Retention.Versions > MaxRetentionVersions {
+		return Errorf(CodeInvalidArgument, "retention versions must be 0-%d", MaxRetentionVersions).WithField("retention.versions")
+	}
+	if len(p.Exclusions) > MaxExclusions {
+		return Errorf(CodeInvalidArgument, "at most %d exclusions", MaxExclusions).WithField("exclusions")
+	}
+	seen := map[string]bool{}
+	for i, x := range p.Exclusions {
+		if _, err := compilePattern(x); err != nil || seen[x] {
+			msg := "duplicate exclusion"
+			if err != nil {
+				msg = err.Error()
+			}
+			return NewError(CodeInvalidArgument, msg).WithField(fmt.Sprintf("exclusions[%d]", i))
+		}
+		seen[x] = true
+	}
+	if p.Placement != nil {
+		if err := p.Placement.Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField("placement." + e.Field)
+		}
+	}
+	return nil
+}
+
+func validateRolePath(role ShareRole, goos, p string, exact bool) error {
+	if !role.Valid() {
+		return Errorf(CodeInvalidArgument, "unknown role %q (read_write, receive_only, send_only)", role).WithField("role")
+	}
+	clean, err := CleanLocalPath(goos, p)
+	if err != nil {
+		return err.(*Error).WithField("path")
+	}
+	if exact && clean != p {
+		return Errorf(CodeInvalidArgument, "path is not canonical, want %q", clean).WithField("path")
+	}
+	return nil
+}
+
+func (s *NodeShare) validate(goos, self string) error {
+	if err := ValidateID(s.ShareID, PrefixShare); err != nil {
+		return err.(*Error).WithField("share_id")
+	}
+	if err := validateShareName(s.Name); err != nil {
+		return err
+	}
+	if err := validateRolePath(s.Role, goos, s.Path, true); err != nil {
+		return err
+	}
+	if s.ShareRevision == 0 || s.MemberRevision == 0 {
+		return NewError(CodeInvalidArgument, "share_revision and member_revision start at 1").WithField("member_revision")
+	}
+	if err := s.Policy.Validate(); err != nil {
+		e := err.(*Error)
+		return e.WithField("policy." + e.Field)
+	}
+	if err := validateSharePeers(s.Peers, self); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateNodeShares(shares []NodeShare, goos, self string) error {
+	if len(shares) > MaxNodeShares {
+		return Errorf(CodeInvalidArgument, "at most %d shares per node", MaxNodeShares).WithField("shares")
+	}
+	seen := map[string]bool{}
+	for i := range shares {
+		if err := shares[i].validate(goos, self); err != nil {
+			e := err.(*Error)
+			return e.WithField(fmt.Sprintf("shares[%d].%s", i, e.Field))
+		}
+		if seen[shares[i].ShareID] {
+			return NewError(CodeInvalidArgument, "duplicate share").WithField(fmt.Sprintf("shares[%d].share_id", i))
+		}
+		seen[shares[i].ShareID] = true
+	}
+	return nil
+}
+
+func validateShareReports(reports []ShareReport) error {
+	if len(reports) > MaxNodeShares {
+		return Errorf(CodeInvalidArgument, "at most %d share reports", MaxNodeShares).WithField("shares")
+	}
+	seen := map[string]bool{}
+	for i, r := range reports {
+		f := fmt.Sprintf("shares[%d]", i)
+		if err := ValidateID(r.ShareID, PrefixShare); err != nil || seen[r.ShareID] {
+			return Errorf(CodeInvalidArgument, "invalid or duplicate share id %q", r.ShareID).WithField(f + ".share_id")
+		}
+		seen[r.ShareID] = true
+		if !r.State.reportable() {
+			return Errorf(CodeInvalidArgument, "unknown state %q", r.State).WithField(f + ".state")
+		}
+		if !validText(r.Message, maxMessageLen) {
+			return Errorf(CodeInvalidArgument, "message must be at most %d printable bytes", maxMessageLen).WithField(f + ".message")
+		}
+		if r.Files < 0 || r.Bytes < 0 || r.Pending < 0 || r.Surplus < 0 {
+			return NewError(CodeInvalidArgument, "files, bytes, pending and surplus must be >= 0").WithField(f + ".files")
+		}
+		if r.Catchup != nil {
+			if err := r.Catchup.Validate(f + ".catchup"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var linuxSystemDirs = []string{"/proc", "/sys", "/dev", "/run", "/boot"}
+
+var windowsSystemDirs = []string{`\WINDOWS`}
+
+func CleanLocalPath(goos, p string) (string, error) {
+	if p == "" || len(p) > MaxLocalPathLen || !utf8.ValidString(p) {
+		return "", Errorf(CodeInvalidArgument, "path must be 1-%d bytes of UTF-8", MaxLocalPathLen)
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return "", NewError(CodeInvalidArgument, "path contains control characters")
+		}
+	}
+	switch goos {
+	case "linux":
+		return cleanLinux(p)
+	case "windows":
+		return cleanWindows(p)
+	}
+	return "", Errorf(CodeInvalidArgument, "unsupported node os %q", goos)
+}
+
+func cleanLinux(p string) (string, error) {
+	if !strings.HasPrefix(p, "/") {
+		return "", Errorf(CodeInvalidArgument, "path %q must be absolute", p)
+	}
+	if c := path.Clean(p); c != p {
+		return "", Errorf(CodeInvalidArgument, "path %q must be clean (no trailing '/', '.', '..' or '//'), want %q", p, c)
+	}
+	if p == "/" {
+		return "", NewError(CodeInvalidArgument, "path must not be the filesystem root")
+	}
+	for _, d := range linuxSystemDirs {
+		if pathWithinSep(p, d, "/") || pathWithinSep(d, p, "/") {
+			return "", Errorf(CodeInvalidArgument, "path %q overlaps system directory %s", p, d)
+		}
+	}
+	return p, nil
+}
+
+func cleanWindows(p string) (string, error) {
+	p = strings.ReplaceAll(p, "/", `\`)
+	c := p[0] | 0x20
+	if len(p) < 3 || c < 'a' || c > 'z' || p[1] != ':' || p[2] != '\\' || strings.HasPrefix(p, `\\`) {
+		return "", Errorf(CodeInvalidArgument, `path %q must be an absolute drive path like D:\Sync\share (UNC and device paths are not supported)`, p)
+	}
+	rest := p[3:]
+	if rest == "" {
+		return "", NewError(CodeInvalidArgument, "path must not be a drive root")
+	}
+	segs := strings.Split(rest, `\`)
+	for _, seg := range segs {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", Errorf(CodeInvalidArgument, `path %q must be clean (no trailing '\', '.', '..' or empty segments)`, p)
+		}
+		if len(seg) > 255 {
+			return "", Errorf(CodeInvalidArgument, "path %q has a segment over 255 bytes", p)
+		}
+		if strings.ContainsAny(seg, `<>:"|?*`) {
+			return "", Errorf(CodeInvalidArgument, `path %q contains one of <>:"|?*`, p)
+		}
+		if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
+			return "", Errorf(CodeInvalidArgument, "path %q has a segment ending in dot or space", p)
+		}
+		base, _, _ := strings.Cut(strings.ToLower(seg), ".")
+		if windowsReserved[strings.TrimRight(base, " ")] {
+			return "", Errorf(CodeInvalidArgument, "path %q uses reserved name %q", p, seg)
+		}
+	}
+	out := strings.ToUpper(p[:1]) + `:\` + strings.Join(segs, `\`)
+	up := strings.ToUpper(out[2:])
+	for _, d := range windowsSystemDirs {
+		if pathWithinSep(up, d, `\`) || pathWithinSep(d, up, `\`) {
+			return "", Errorf(CodeInvalidArgument, "path %q overlaps system directory %s", out, out[:2]+d)
+		}
+	}
+	return out, nil
+}
+
+func pathWithinSep(p, dir, sep string) bool {
+	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, sep)+sep)
+}
+
+type ExclusionSet struct {
+	pats []exclusion
+}
+
+type exclusion struct {
+	segs     []string
+	anchored bool
+	dirOnly  bool
+}
+
+func compilePattern(p string) (exclusion, error) {
+	var x exclusion
+	if p == "" || len(p) > maxPatternLen || !utf8.ValidString(p) {
+		return x, fmt.Errorf("exclusion must be 1-%d bytes of UTF-8", maxPatternLen)
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f || r == '\\' {
+			return x, fmt.Errorf("exclusion %q must not contain control characters or '\\' (use '/')", p)
+		}
+	}
+	if strings.HasSuffix(p, "/") {
+		x.dirOnly, p = true, strings.TrimSuffix(p, "/")
+	}
+	if strings.HasPrefix(p, "/") {
+		x.anchored, p = true, strings.TrimPrefix(p, "/")
+	}
+	if p == "" {
+		return x, fmt.Errorf("exclusion must name something below the share root")
+	}
+	x.segs = strings.Split(p, "/")
+	if len(x.segs) > 1 {
+		x.anchored = true
+	}
+	for _, s := range x.segs {
+		if s == "" || s == "." || s == ".." {
+			return x, fmt.Errorf("exclusion %q has an empty, '.' or '..' segment", p)
+		}
+		if s != "**" && strings.Contains(s, "**") {
+			return x, fmt.Errorf("exclusion %q: '**' must be a whole segment", p)
+		}
+		if _, err := path.Match(s, ""); err != nil {
+			return x, fmt.Errorf("exclusion %q is not a valid pattern", p)
+		}
+	}
+	return x, nil
+}
+
+func CompileExclusions(patterns []string) (*ExclusionSet, error) {
+	set := &ExclusionSet{}
+	for i, p := range patterns {
+		x, err := compilePattern(p)
+		if err != nil {
+			return nil, NewError(CodeInvalidArgument, err.Error()).WithField(fmt.Sprintf("exclusions[%d]", i))
+		}
+		set.pats = append(set.pats, x)
+	}
+	return set, nil
+}
+
+const MaxShareUploadBytes int64 = 4 << 30
+
+const MaxShareFileOps = 8
+
+const MaxShareFileListPage = 1000
+
+const PrefixShareFileOp = "sfop"
+
+type ShareFileOpKind string
+
+const ShareFileOpUpload ShareFileOpKind = "upload"
+
+const ShareFileOpDelete ShareFileOpKind = "delete"
+
+const ShareFileOpList ShareFileOpKind = "list"
+
+const ShareFileOpStat ShareFileOpKind = "stat"
+
+const ShareFileOpRead ShareFileOpKind = "read"
+
+type ShareFileOp struct {
+	ID      string          `json:"id"`
+	Kind    ShareFileOpKind `json:"kind"`
+	ShareID string          `json:"share_id"`
+	Path    string          `json:"path"`
+
+	Size int64 `json:"size,omitempty"`
+
+	ModTime *time.Time `json:"mtime,omitempty"`
+
+	NoReplace bool `json:"no_replace,omitempty"`
+
+	SHA256 string `json:"sha256,omitempty"`
+
+	Folder     string `json:"folder,omitempty"`
+	After      string `json:"after,omitempty"`
+	Limit      int    `json:"limit,omitempty"`
+	Tombstones bool   `json:"tombstones,omitempty"`
+}
+
+func (o *ShareFileOp) Validate() error {
+	if err := ValidateID(o.ID, PrefixShareFileOp); err != nil {
+		return err.(*Error).WithField("id")
+	}
+	if err := ValidateID(o.ShareID, PrefixShare); err != nil {
+		return err.(*Error).WithField("share_id")
+	}
+	if o.Kind != ShareFileOpList {
+		if err := ValidateShareFilePath(o.Path); err != nil {
+			return err.(*Error).WithField("path")
+		}
+		if o.Folder != "" || o.After != "" || o.Limit != 0 || o.Tombstones {
+			return NewError(CodeInvalidArgument, "folder, after, limit and tombstones belong to list").WithField("kind")
+		}
+	}
+	if o.SHA256 != "" && o.Kind != ShareFileOpRead {
+		return NewError(CodeInvalidArgument, "sha256 belongs to read").WithField("sha256")
+	}
+	switch o.Kind {
+	case ShareFileOpList:
+		if o.Path != "" || o.Size != 0 || o.NoReplace || o.ModTime != nil {
+			return NewError(CodeInvalidArgument, "list carries no path, size, mtime or no_replace").WithField("kind")
+		}
+		if err := ValidateShareFileList(o.Folder, o.After, o.Limit); err != nil {
+			return err
+		}
+	case ShareFileOpStat:
+		if o.Size != 0 || o.NoReplace || o.ModTime != nil {
+			return NewError(CodeInvalidArgument, "stat carries no size, mtime or no_replace").WithField("kind")
+		}
+	case ShareFileOpRead:
+		if o.Size < 0 || !ValidShareSHA256(o.SHA256) || o.NoReplace || o.ModTime != nil {
+			return NewError(CodeInvalidArgument, "read needs the file's size and sha256").WithField("kind")
+		}
+	case ShareFileOpUpload:
+		if o.Size < 0 || o.Size > MaxShareUploadBytes {
+			return Errorf(CodeInvalidArgument, "size must be 0-%d", MaxShareUploadBytes).WithField("size")
+		}
+	case ShareFileOpDelete:
+		if o.Size != 0 || o.NoReplace || o.ModTime != nil {
+			return NewError(CodeInvalidArgument, "delete carries no size, mtime or no_replace").WithField("kind")
+		}
+	default:
+		return Errorf(CodeInvalidArgument, "unknown kind %q", o.Kind).WithField("kind")
+	}
+	return nil
+}
+
+func ValidateShareFileList(folder, after string, limit int) error {
+	if folder != "" {
+		if err := ValidateShareFilePath(folder); err != nil {
+			return err.(*Error).WithField("folder")
+		}
+	}
+	if after != "" {
+		if err := ValidatePath(after); err != nil {
+			return NewError(CodeInvalidArgument, "after must be the next_cursor of a previous page").WithField("after")
+		}
+	}
+	if limit < 1 || limit > MaxShareFileListPage {
+		return Errorf(CodeInvalidArgument, "limit must be 1-%d", MaxShareFileListPage).WithField("limit")
+	}
+	return nil
+}
+
+func validateShareFileOps(ops []ShareFileOp) error {
+	if len(ops) > MaxShareFileOps {
+		return Errorf(CodeInvalidArgument, "at most %d share file operations", MaxShareFileOps).WithField("share_file_ops")
+	}
+	for i := range ops {
+		if err := ops[i].Validate(); err != nil {
+			e := err.(*Error)
+			return e.WithField(fmt.Sprintf("share_file_ops[%d].%s", i, e.Field))
+		}
+	}
+	return nil
+}
+
+var sha256HexRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+func ValidShareSHA256(s string) bool { return sha256HexRe.MatchString(s) }
+
+const shareInternalPrefix = ".eridian"
+
+func ValidateShareFilePath(p string) error {
+	if err := ValidatePath(p); err != nil {
+		return err
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if strings.HasPrefix(strings.ToLower(seg), shareInternalPrefix) {
+			return Errorf(CodeInvalidArgument, "path %q uses the reserved name %q (.eridian*)", p, seg)
+		}
+	}
+	return nil
+}
+
+const PrefixStoredCredential = "scred"
+
+const MaxTelemetryLinks = 1024
+
+type TelemetryReport struct {
+	Edge        *EdgeCounters        `json:"edge,omitempty"`
+	Cache       *CacheCounters       `json:"cache,omitempty"`
+	Replication *ReplicationCounters `json:"replication,omitempty"`
+	Disk        *DiskGauge           `json:"disk,omitempty"`
+
+	Host *HostGauge `json:"host,omitempty"`
+
+	Links []LinkCounters `json:"links,omitempty"`
+}
+
+type HostGauge struct {
+	CPURatio *float64 `json:"cpu_ratio,omitempty"`
+	MemRatio *float64 `json:"mem_ratio,omitempty"`
+}
+
+var LatencyBoundsMs = []float64{1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000}
+
+type EdgeCounters struct {
+	Requests uint64 `json:"requests"`
+	Bytes    uint64 `json:"bytes"`
+	Errors   uint64 `json:"errors"`
+
+	LatencyMicros uint64 `json:"latency_us"`
+
+	LatencyBuckets []uint64 `json:"latency_buckets,omitempty"`
+}
+
+type CacheCounters struct {
+	Hits        uint64 `json:"hits"`
+	Misses      uint64 `json:"misses"`
+	Stale       uint64 `json:"stale"`
+	Revalidated uint64 `json:"revalidated"`
+	Bypass      uint64 `json:"bypass"`
+	Entries     int64  `json:"entries"`
+	Bytes       int64  `json:"bytes"`
+
+	SyncOut     uint64 `json:"cache_sync_out,omitempty"`
+	SyncIn      uint64 `json:"cache_sync_in,omitempty"`
+	SyncDropped uint64 `json:"cache_sync_dropped,omitempty"`
+	PeerHits    uint64 `json:"peer_hits,omitempty"`
+
+	ShareWritten uint64 `json:"cache_share_written,omitempty"`
+	ShareHits    uint64 `json:"cache_share_hits,omitempty"`
+	ShareDropped uint64 `json:"cache_share_dropped,omitempty"`
+	ShareEvicted uint64 `json:"cache_share_evicted,omitempty"`
+}
+
+type ReplicationCounters struct {
+	Files         uint64 `json:"files"`
+	Bytes         uint64 `json:"bytes"`
+	Failures      uint64 `json:"failures"`
+	CorruptChunks uint64 `json:"corrupt_chunks"`
+	Active        int    `json:"active"`
+}
+
+type DiskGauge struct {
+	FreeBytes  uint64 `json:"free_bytes"`
+	TotalBytes uint64 `json:"total_bytes"`
+}
+
+type LinkCounters struct {
+	PeerID   string `json:"peer_id"`
+	Requests uint64 `json:"requests"`
+
+	Failures uint64 `json:"failures"`
+
+	Answered      uint64 `json:"answered"`
+	Bytes         uint64 `json:"bytes"`
+	LatencyMicros uint64 `json:"latency_us"`
+	LastError     string `json:"last_error,omitempty"`
+}
+
+func (t *TelemetryReport) Validate() error {
+	if len(t.Links) > MaxTelemetryLinks {
+		return Errorf(CodeInvalidArgument, "at most %d links", MaxTelemetryLinks).WithField("telemetry.links")
+	}
+	seen := map[string]bool{}
+	for i, l := range t.Links {
+		f := fmt.Sprintf("telemetry.links[%d]", i)
+		if err := ValidateID(l.PeerID, PrefixNode); err != nil {
+			return err.(*Error).WithField(f + ".peer_id")
+		}
+		if seen[l.PeerID] {
+			return NewError(CodeInvalidArgument, "duplicate peer").WithField(f + ".peer_id")
+		}
+		seen[l.PeerID] = true
+		if l.Failures > l.Requests || l.Answered > l.Requests {
+			return NewError(CodeInvalidArgument, "failures or answered exceed requests").WithField(f + ".failures")
+		}
+		if !validText(l.LastError, maxMessageLen) {
+			return Errorf(CodeInvalidArgument, "last_error must be at most %d printable bytes", maxMessageLen).WithField(f + ".last_error")
+		}
+	}
+	if d := t.Disk; d != nil && d.FreeBytes > d.TotalBytes && d.TotalBytes != 0 {
+		return NewError(CodeInvalidArgument, "free_bytes exceed total_bytes").WithField("telemetry.disk")
+	}
+	if e := t.Edge; e != nil && len(e.LatencyBuckets) > len(LatencyBoundsMs)+1 {
+		return Errorf(CodeInvalidArgument, "at most %d latency buckets", len(LatencyBoundsMs)+1).WithField("telemetry.edge.latency_buckets")
+	}
+	if h := t.Host; h != nil {
+		for f, v := range map[string]*float64{"cpu_ratio": h.CPURatio, "mem_ratio": h.MemRatio} {
+			if v != nil && !(*v >= 0 && *v <= 1) {
+				return NewError(CodeInvalidArgument, "ratio must be between 0 and 1").WithField("telemetry.host." + f)
+			}
+		}
+	}
+	return nil
+}
+
+const MaxSharePeers = 1000
+
+const maxPeerAddressLen = 261
+
+type SharePeer struct {
+	NodeID   string    `json:"node_id"`
+	Role     ShareRole `json:"role"`
+	Address  string    `json:"address,omitempty"`
+	SiteID   string    `json:"site_id,omitempty"`
+	GroupIDs []string  `json:"group_ids,omitempty"`
+
+	Lost bool `json:"lost,omitempty"`
+}
+
+func ValidatePeerAddress(addr string, allowEmptyHost bool) error {
+	if len(addr) > maxPeerAddressLen {
+		return NewError(CodeInvalidArgument, "peer address too long")
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return Errorf(CodeInvalidArgument, "peer address %q must be host:port", addr)
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return Errorf(CodeInvalidArgument, "peer address %q has an invalid port", addr)
+	}
+	switch {
+	case host == "":
+		if !allowEmptyHost {
+			return Errorf(CodeInvalidArgument, "peer address %q needs a host", addr)
+		}
+	case net.ParseIP(host) != nil:
+		if ip := net.ParseIP(host); ip.IsUnspecified() || ip.IsMulticast() {
+			return Errorf(CodeInvalidArgument, "peer address %q must not be unspecified or multicast", addr)
+		}
+	case len(host) > 253 || !hostnameRe.MatchString(host) || strings.HasSuffix(host, "."):
+		return Errorf(CodeInvalidArgument, "peer address %q has an invalid host", addr)
+	}
+	return nil
+}
+
+func validateSharePeers(peers []SharePeer, self string) error {
+	if len(peers) > MaxSharePeers {
+		return Errorf(CodeInvalidArgument, "at most %d peers per share", MaxSharePeers).WithField("peers")
+	}
+	seen := map[string]bool{}
+	for i, p := range peers {
+		f := fmt.Sprintf("peers[%d]", i)
+		if err := ValidateID(p.NodeID, PrefixNode); err != nil || seen[p.NodeID] || p.NodeID == self {
+			return Errorf(CodeInvalidArgument, "invalid, duplicate or own node id %q", p.NodeID).WithField(f + ".node_id")
+		}
+		seen[p.NodeID] = true
+		if !p.Role.Valid() {
+			return Errorf(CodeInvalidArgument, "unknown role %q", p.Role).WithField(f + ".role")
+		}
+		if p.Address != "" {
+			if err := ValidatePeerAddress(p.Address, false); err != nil {
+				return err.(*Error).WithField(f + ".address")
+			}
+		}
+	}
+	return nil
+}
+
+const SchemaTransportSettings = "eridian.transport_settings/v1"
+
+type TransportSettings struct {
+	Schema   string `json:"schema"`
+	Revision uint64 `json:"revision"`
+
+	Concurrency int `json:"concurrency"`
+
+	PollIntervalSeconds int `json:"poll_interval_seconds"`
+
+	HandshakeTimeoutSeconds int `json:"handshake_timeout_seconds"`
+
+	ResponseTimeoutSeconds int `json:"response_timeout_seconds"`
+
+	IdleTimeoutSeconds int `json:"idle_timeout_seconds"`
+
+	MaxIdlePerPeer int `json:"max_idle_per_peer"`
+
+	Note      string     `json:"note,omitempty"`
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	UpdatedBy string     `json:"updated_by,omitempty"`
+}
+
+type transportField struct {
+	name     string
+	min, max int
+	get      func(*TransportSettings) *int
+}
+
+var transportFields = []transportField{
+	{"concurrency", 1, 64, func(t *TransportSettings) *int { return &t.Concurrency }},
+	{"poll_interval_seconds", 2, 3600, func(t *TransportSettings) *int { return &t.PollIntervalSeconds }},
+	{"handshake_timeout_seconds", 1, 120, func(t *TransportSettings) *int { return &t.HandshakeTimeoutSeconds }},
+	{"response_timeout_seconds", 5, 600, func(t *TransportSettings) *int { return &t.ResponseTimeoutSeconds }},
+	{"idle_timeout_seconds", 5, 3600, func(t *TransportSettings) *int { return &t.IdleTimeoutSeconds }},
+	{"max_idle_per_peer", 1, 64, func(t *TransportSettings) *int { return &t.MaxIdlePerPeer }},
+}
+
+type TransportProblem struct {
+	Field   string `json:"field,omitempty"`
+	Message string `json:"message"`
+}
+
+func (t *TransportSettings) Problems() (errs, warns []TransportProblem) {
+	for _, f := range transportFields {
+		if v := *f.get(t); v < f.min || v > f.max {
+			errs = append(errs, TransportProblem{f.name, fmt.Sprintf("must be %d-%d", f.min, f.max)})
+		}
+	}
+	if !validText(t.Note, 256) {
+		errs = append(errs, TransportProblem{"note", "must be at most 256 printable characters"})
+	}
+	if len(errs) > 0 {
+		return errs, nil
+	}
+	if t.ResponseTimeoutSeconds <= t.HandshakeTimeoutSeconds {
+		warns = append(warns, TransportProblem{"response_timeout_seconds",
+			"not above the handshake timeout: a slow handshake leaves no time for the answer"})
+	}
+	if t.IdleTimeoutSeconds < t.PollIntervalSeconds {
+		warns = append(warns, TransportProblem{"idle_timeout_seconds",
+			"below the poll interval: connections close between polls and every poll repeats the TLS handshake"})
+	}
+	if t.MaxIdlePerPeer > t.Concurrency+1 {
+		warns = append(warns, TransportProblem{"max_idle_per_peer",
+			"above concurrency + 1: the extra idle connections are never reused"})
+	}
+	if t.Concurrency > 16 {
+		warns = append(warns, TransportProblem{"concurrency",
+			"more than 16 transfers per node can saturate small links and disks"})
+	}
+	if t.PollIntervalSeconds > 300 {
+		warns = append(warns, TransportProblem{"poll_interval_seconds",
+			fmt.Sprintf("receivers may learn of changes up to %d s late", t.PollIntervalSeconds)})
+	}
+	return nil, warns
+}
+
+func (t *TransportSettings) Validate() error {
+	if err := CheckSchema(t.Schema, SchemaTransportSettings); err != nil {
+		return err
+	}
+	if errs, _ := t.Problems(); len(errs) > 0 {
+		return NewError(CodeInvalidArgument, errs[0].Field+" "+errs[0].Message).WithField(errs[0].Field)
+	}
+	return nil
+}

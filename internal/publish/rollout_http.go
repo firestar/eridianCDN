@@ -94,6 +94,9 @@ func (s *Service) ServiceDrift(ctx context.Context, id string, reconcile bool) (
 //	POST   /api/v1/services/{id}/rollout/{action}  If-Match; advance | pause | resume | rollback
 //	GET    /api/v1/services/{id}/drift             eridian.service_drift/v1
 //	POST   /api/v1/services/{id}/drift/reconcile   eridian.service_drift/v1 (redelivered set)
+//
+// Draft writes report unknown request fields like service writes. A rollout
+// or rollback that removes protection needs ?allow_unprotect=1.
 func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -207,7 +210,8 @@ func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 	})))
 	mux.Handle("POST /api/v1/drafts", a.Require(auth.PermServiceEdit, handler(func(w http.ResponseWriter, r *http.Request) error {
 		var req apiv1.ServiceDraftRequest
-		if err := readJSON(w, r, apiv1.SchemaServiceDraftRequest, &req); err != nil {
+		var err error
+		if req.UnknownFields, err = readRequest(w, r, apiv1.SchemaServiceDraftRequest, "spec.", &req); err != nil {
 			return err
 		}
 		if err := assignable(r, req.Spec); err != nil {
@@ -240,7 +244,7 @@ func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 			return err
 		}
 		var req apiv1.ServiceDraftRequest
-		if err := readJSON(w, r, apiv1.SchemaServiceDraftRequest, &req); err != nil {
+		if req.UnknownFields, err = readRequest(w, r, apiv1.SchemaServiceDraftRequest, "spec.", &req); err != nil {
 			return err
 		}
 		if err := assignable(r, req.Spec); err != nil {
@@ -298,7 +302,7 @@ func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 		if err := readJSON(w, r, apiv1.SchemaRolloutRequest, &req); err != nil {
 			return err
 		}
-		ro, err := s.StartRollout(r.Context(), actor(r), d.ID, rev, req)
+		ro, err := s.StartRollout(r.Context(), actor(r), d.ID, rev, req, writeOpts(r)...)
 		if err != nil {
 			return err
 		}
@@ -325,7 +329,7 @@ func (s *Service) RolloutRoutes(mux *http.ServeMux, a *auth.Service) {
 		if err != nil {
 			return err
 		}
-		ro, err := s.ActOnRollout(r.Context(), actor(r), r.PathValue("id"), rev, action)
+		ro, err := s.ActOnRollout(r.Context(), actor(r), r.PathValue("id"), rev, action, writeOpts(r)...)
 		if err != nil {
 			return err
 		}

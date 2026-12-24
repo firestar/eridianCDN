@@ -23,6 +23,7 @@ import (
 	"eridian/internal/buildinfo"
 	"eridian/internal/config"
 	"eridian/internal/enroll"
+	"eridian/internal/licenses"
 	"eridian/internal/lifecycle"
 	"eridian/internal/logx"
 	"eridian/internal/roles"
@@ -70,7 +71,11 @@ Usage:
   eridian mcp stdio [--url URL] [--credential-file FILE] [--ca-file FILE]
                                                      serve MCP on stdin/stdout with an API credential from
                                                      $ERIDIAN_API_CREDENTIAL_FILE or $ERIDIAN_API_CREDENTIAL
+  eridian sign-url --service ID --key-file FILE --path PATH --expires-in 1h [--prefix] [--query Q]
+                   [--client-ip IP] [--base-url URL]
+                                                     make a signed URL offline (--key-file -: standard input)
   eridian version [--json]                           print build information
+  eridian licenses                                   print the third-party licence notices
   eridian help
 
 Roles: controller, agent, lookup, edge.
@@ -136,6 +141,8 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.cmdBackup(ctx, args[1:])
 	case "upgrade":
 		return a.cmdUpgrade(ctx, args[1:])
+	case "sign-url":
+		return a.cmdSignURL(args[1:])
 	case "settings":
 		return a.cmdSettings(ctx, args[1:])
 	case "setup-url":
@@ -144,6 +151,15 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.cmdMCP(ctx, args[1:])
 	case "version", "--version":
 		return a.cmdVersion(args[1:])
+	case "licenses", "licences":
+		if len(args) > 1 {
+			fmt.Fprintln(a.Stderr, "eridian licenses: takes no arguments")
+			return ExitUsage
+		}
+		if _, err := io.WriteString(a.Stdout, licenses.Notices); err != nil {
+			return ExitError
+		}
+		return ExitOK
 	case "help", "-h", "--help":
 		a.printUsage(a.Stdout)
 		return ExitOK

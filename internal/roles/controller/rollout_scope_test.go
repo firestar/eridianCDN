@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	apiv1 "eridian/api/v1"
@@ -85,6 +86,24 @@ func TestRolloutCustomerScope(t *testing.T) {
 	steal := proxyReq("alpha", "cdn.alpha.test", "https://origin.alpha.test", custB.ID, nil)
 	draftOf(scoped, svcA.ID, &steal).expectErr(t, 403, apiv1.CodePermissionDenied)
 	draftOf(scoped, "", &steal).expectErr(t, 403, apiv1.CodePermissionDenied)
+
+	// A domain Beta claims is refused without naming Beta, on a write and
+	// in a preview; an infrastructure user is told.
+	taken := proxyReq("intruder", "new.beta.test", "https://origin.alpha.test", custA.ID, nil)
+	r = scoped.do("POST", "/api/v1/services", taken, nil)
+	r.expectErr(t, 422, apiv1.CodeFailedPrecondition)
+	var dT apiv1.ServiceDraft
+	decode(draftOf(scoped, "", &taken), apiv1.SchemaServiceDraft, &dT)
+	pr := scoped.do("GET", "/api/v1/drafts/"+dT.ID+"/preview", nil, nil)
+	if pr.status != 200 || !strings.Contains(pr.body, "claimed by another customer") || strings.Contains(r.body+pr.body, custB.ID) {
+		t.Fatalf("a claimed domain names its customer: %s %s", r.body, pr.body)
+	}
+	if r = owner.do("GET", "/api/v1/drafts/"+dT.ID+"/preview", nil, nil); !strings.Contains(r.body, custB.ID) {
+		t.Fatalf("the owner is not told who claims the domain: %s", r.body)
+	}
+	if r = scoped.do("DELETE", "/api/v1/drafts/"+dT.ID, nil, map[string]string{"If-Match": apiv1.ETag(1)}); r.status != 204 {
+		t.Fatalf("delete draft: %d %s", r.status, r.body)
+	}
 
 	// Alpha: draft, list (Beta's hidden), preview and roll out.
 	var dA apiv1.ServiceDraft

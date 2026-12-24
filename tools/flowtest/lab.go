@@ -69,6 +69,9 @@ func (l *lab) close() {
 			o.stop()
 		}
 	}
+	if !*keep && l.abs != "" {
+		os.RemoveAll(l.abs)
+	}
 }
 
 func (l *lab) start() {
@@ -79,8 +82,8 @@ func (l *lab) start() {
 	l.abs, l.svcs = abs, map[string]*service{}
 	l.hc = &http.Client{Transport: &http.Transport{Proxy: nil, DisableCompression: true, MaxIdleConnsPerHost: 512},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	l.p = newOrigin("P", fmt.Sprintf("127.0.0.1:%d", *base+40))
-	l.b = newOrigin("B", fmt.Sprintf("127.0.0.1:%d", *base+41))
+	l.p = newOrigin("P", fmt.Sprintf("127.0.0.1:%d", *base+16))
+	l.b = newOrigin("B", fmt.Sprintf("127.0.0.1:%d", *base+17))
 
 	bin := filepath.Join(abs, "routefixture")
 	if o, err := exec.Command("go", "build", "-o", bin, "./tools/routefixture").CombinedOutput(); err != nil {
@@ -123,7 +126,7 @@ func (l *lab) start() {
 
 // addSmall enrolls and starts the extra edge.
 func (l *lab) addSmall() {
-	l.small = edge{name: "flow-edge-03", addr: fmt.Sprintf("127.0.0.1:%d", *base+50)}
+	l.small = edge{name: "flow-edge-03", addr: fmt.Sprintf("127.0.0.1:%d", *base+18)}
 	l.cfg = filepath.Join(l.abs, "small.json")
 	b, _ := json.MarshalIndent(map[string]any{"schema": "eridian.config/v1", "roles": []string{"edge"}, "data_dir": filepath.Join(l.abs, "small"),
 		"log": map[string]string{"level": "warn"}, "controller_url": fmt.Sprintf("https://127.0.0.1:%d", *base+1), "shutdown_timeout": "5s",

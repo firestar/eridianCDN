@@ -66,9 +66,21 @@ type Edge struct {
 	// AltSvc, when set, is the Alt-Svc value advertising the edge's HTTP/3
 	// listener on HTTPS responses of http3 services (card 27).
 	AltSvc string
-	Now    func() time.Time
-	Log    *slog.Logger
+	// Features replaces the edge features of this build (tests); nil:
+	// BuiltFeatures().
+	Features []apiv1.EdgeFeature
+	// Keys holds the signing keys of services with signed URLs and Countries
+	// the country database for country rules (contract v47); nil: none, and
+	// such services answer 503.
+	Keys URLKeys
+	// Logs writes the access logs of services that have them on (contract
+	// v47); nil: none are written.
+	Logs      *AccessLogs
+	Countries CountryDB
+	Now       func() time.Time
+	Log       *slog.Logger
 
+	limits   rateLimiter // ratelimit.go
 	inFlight atomic.Int64
 	// livePort overrides HTTPSPort/AltSvc's port when set (card ST3
 	// edge.public_https_port, applied live).
@@ -91,14 +103,20 @@ type Edge struct {
 func (e *Edge) InFlight() int64 { return e.inFlight.Load() }
 
 type route struct {
-	svc  apiv1.NodeService
-	excl *apiv1.ExclusionSet
+	svc   apiv1.NodeService // never changed: requests share it
+	excl  *apiv1.ExclusionSet
+	needs []apiv1.EdgeFeature // protecting features svc needs
+	rules *edgeRules          // compiled edge settings
+	// broken says that a protecting setting cannot be enforced; the service
+	// then answers 503 instead of leaving its paths to another one.
+	broken string
 }
 
 type table struct {
 	revision  uint64
 	generated time.Time
 	hosts     map[string][]*route // longest path prefix first
+	byID      map[string]*route
 }
 
 func (e *Edge) now() time.Time {
@@ -123,9 +141,9 @@ func (e *Edge) tableFor(snap *apiv1.ClusterSnapshot) *table {
 	if e.tbl != nil && e.tbl.revision == snap.Revision && e.tbl.generated.Equal(snap.GeneratedAt) {
 		return e.tbl
 	}
-	t := &table{revision: snap.Revision, generated: snap.GeneratedAt, hosts: map[string][]*route{}}
+	t := &table{revision: snap.Revision, generated: snap.GeneratedAt, hosts: map[string][]*route{}, byID: map[string]*route{}}
 	for _, sv := range snap.Services {
-		rt := &route{svc: sv}
+		rt := &route{svc: sv, needs: sv.Needs()}
 		for _, sh := range snap.Shares {
 			if sh.ShareID == sv.ShareID {
 				ex, err := apiv1.CompileExclusions(sh.Policy.Exclusions)
@@ -142,6 +160,18 @@ func (e *Edge) tableFor(snap *apiv1.ClusterSnapshot) *table {
 			e.log().Warn("not serving service: share exclusions invalid", "service", sv.ServiceID)
 			continue
 		}
+		rules, err := compileEdge(&rt.svc, func(err error) {
+			e.log().Warn("edge setting ignored", "service", sv.ServiceID, "err", err)
+		})
+		if err != nil {
+			e.log().Warn("not serving service: a protecting setting is invalid", "service", sv.ServiceID, "err", err)
+			rules, rt.broken = &edgeRules{}, errEdgeSettings.Error()
+			for _, p := range sv.GuardedPrefixes {
+				rules.guards = append(rules.guards, foldPath(p))
+			}
+		}
+		rt.rules = rules
+		t.byID[sv.ServiceID] = rt
 		for _, d := range sv.Domains {
 			t.hosts[d] = append(t.hosts[d], rt)
 		}
@@ -184,12 +214,13 @@ func unavailable(w http.ResponseWriter, msg string) {
 
 // gate applies the delivery gates to sv on this node: approved, not in
 // maintenance, delivery active, controller contact within the policy TTL,
-// share folder active or paused. It returns the folder, or why sv is not
-// served ("" = served). Suspension is checked by callers first. grace
-// lets a drain or maintenance that has only just arrived pass (Edge.Grace);
-// hold, approval and the policy TTL never wait.
-func (e *Edge) gate(snap *apiv1.ClusterSnapshot, sv *apiv1.NodeService, grace bool) (apiv1.NodeShare, string) {
-	n := snap.Node
+// every protection the service needs at hand, share folder active or
+// paused. It returns the folder, or why rt's service is not served ("" =
+// served). Suspension is checked by callers first. grace lets a drain or
+// maintenance that has only just arrived pass (Edge.Grace); hold, approval,
+// the policy TTL and protection never wait.
+func (e *Edge) gate(snap *apiv1.ClusterSnapshot, rt *route, grace bool) (apiv1.NodeShare, string) {
+	n, sv := &snap.Node, &rt.svc
 	switch {
 	case n.Membership != apiv1.MembershipApproved:
 		return apiv1.NodeShare{}, "this node is not approved"
@@ -212,6 +243,11 @@ func (e *Edge) gate(snap *apiv1.ClusterSnapshot, sv *apiv1.NodeService, grace bo
 	}
 	if future || now.Sub(fresh) > time.Duration(sv.PolicyTTLSeconds)*time.Second {
 		return apiv1.NodeShare{}, "publication policy is stale: no controller contact within the policy lifetime"
+	}
+	if len(rt.needs) > 0 || rt.broken != "" {
+		if reason := e.protectable(rt); reason != "" {
+			return apiv1.NodeShare{}, reason
+		}
 	}
 	if sv.OriginKind == apiv1.OriginProxy {
 		// Proxy origins need no local share folder (card 26).
@@ -246,7 +282,11 @@ func (e *Edge) ServiceStatus(id string) (bool, string) {
 		if sv.Suspended != "" {
 			return false, "this service is suspended"
 		}
-		_, reason := e.gate(&snap, sv, false)
+		rt := e.tableFor(&snap).byID[id]
+		if rt == nil {
+			return false, "the share's exclusions are invalid"
+		}
+		_, reason := e.gate(&snap, rt, false)
 		return reason == "", reason
 	}
 	return false, "service is not delivered to this node"
@@ -314,12 +354,25 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 		writeStatus(w, http.StatusNotFound, apiv1.CodeNotFound, "no published service for this host")
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		writeStatus(w, http.StatusMethodNotAllowed, apiv1.CodeInvalidArgument, "only GET and HEAD are allowed")
+	// The steps of the edge features, in order; see pipeline.go.
+	st := &reqState{edge: e, kind: kind, host: host, rt: rt, query: r.URL.RawQuery, rawQuery: r.URL.RawQuery}
+	if guards(rt.rules.guards, r.URL.Path) {
+		// The path belongs to a protected service that this edge does not
+		// have, or not on this listener. The one that would answer instead
+		// must not.
+		e.refuse(w, st, reasonPathProtected, "this path belongs to a protected service that is not available here")
+		return
+	}
+	w, logged := e.startLog(w, r, st)
+	if logged != nil {
+		defer logged()
+	}
+	w = e.wrapHeaders(w, r, st)
+	if checkMethod(w, r, st) {
 		return
 	}
 	if rt.svc.Suspended != "" {
+		st.reason = string(rt.svc.Suspended)
 		// The customer is suspended (operator or quota): refuse with a
 		// stable reason, never fall through to another service.
 		w.Header().Set("Cache-Control", "no-store")
@@ -328,22 +381,36 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 			Details: map[string]string{"reason": string(rt.svc.Suspended)}}})
 		return
 	}
-	sh, reason := e.gate(&snap, &rt.svc, true)
+	sh, reason := e.gate(&snap, rt, true)
 	if reason != "" {
+		st.reason = "not_serving"
 		unavailable(w, reason)
+		return
+	}
+	if e.checkAccess(w, r, st) || e.checkRate(w, r, st) {
 		return
 	}
 	e.inFlight.Add(1)
 	defer e.inFlight.Add(-1)
-	uc := e.counter(rt.svc.ServiceID)
-	uc.requests.Add(1)
-	cw := &countingWriter{ResponseWriter: w, n: &uc.bytes}
-	w = cw
 	start := time.Now() // monotonic
-	defer e.served(cw, start)
+	// Refused requests are neither usage of the customer nor telemetry:
+	// count is called once nothing can refuse this one any more.
+	var cw *countingWriter
+	count := func() {
+		uc := e.counter(rt.svc.ServiceID)
+		uc.requests.Add(1)
+		cw = &countingWriter{ResponseWriter: w, n: &uc.bytes}
+		w = cw
+	}
+	defer func() {
+		if cw != nil {
+			e.served(cw, start)
+		}
+	}()
 	if tl := rt.svc.TLS; tl != nil {
 		httpsPort, altSvc := e.publicPorts()
 		if kind == apiv1.ListenerHTTP && tl.RedirectHTTP {
+			count()
 			// HTTPS redirect (card 27): same host, path and query.
 			target := "https://" + host
 			if httpsPort != 0 && httpsPort != 443 {
@@ -357,19 +424,33 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 			w.Header().Set("Alt-Svc", altSvc)
 		}
 	}
+	if r.Method == http.MethodOptions {
+		count()
+	}
+	if e.preflight(w, r, st) {
+		return
+	}
 	if redirect {
+		count()
 		target := rt.svc.PathPrefix
-		if r.URL.RawQuery != "" {
-			target += "?" + r.URL.RawQuery
+		if st.rawQuery != "" {
+			target += "?" + st.rawQuery
 		}
 		http.Redirect(w, r, target, http.StatusPermanentRedirect)
 		return
 	}
-	if rt.svc.OriginKind == apiv1.OriginProxy {
-		e.Proxy.serve(w, r, rt.svc, r.URL.Path[len(rt.svc.PathPrefix):])
+	if e.checkEncodedSlash(w, r, st) || e.checkSignature(w, r, st) {
 		return
 	}
-	e.serveFile(w, r, rt, sh.Path, r.URL.Path[len(rt.svc.PathPrefix):])
+	count()
+	if e.applyRule(w, r, st) {
+		return
+	}
+	if rt.svc.OriginKind == apiv1.OriginProxy {
+		e.Proxy.serve(w, r, st, r.URL.Path[len(rt.svc.PathPrefix):])
+		return
+	}
+	e.serveFile(w, r, st, sh.Path, r.URL.Path[len(rt.svc.PathPrefix):])
 }
 
 // hidden reports names that are never served: in-progress transfers and
@@ -402,7 +483,8 @@ func plainPath(root *os.Root, rel string) bool {
 
 // serveFile serves rel (URL-decoded, relative to the service prefix) from
 // the origin folder inside folder.
-func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, folder, rel string) {
+func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, st *reqState, folder, rel string) {
+	rt := st.rt
 	wantDir := rel == "" || strings.HasSuffix(rel, "/")
 	rel = strings.TrimSuffix(rel, "/")
 	if rel != "" {
@@ -417,7 +499,7 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, fold
 			}
 		}
 	}
-	base := folder
+	base, origin := folder, rt.svc.OriginPath
 	if rt.svc.OriginPath != "" {
 		base = filepath.Join(folder, filepath.FromSlash(rt.svc.OriginPath))
 	}
@@ -429,7 +511,8 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, fold
 			unavailable(w, "content is not available on this node")
 			return
 		}
-		ok := plainPath(fr, rt.svc.OriginPath)
+		var ok bool
+		origin, ok = realNames(fr, rt.svc.OriginPath)
 		fr.Close()
 		if !ok {
 			notFound(w)
@@ -447,15 +530,18 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, fold
 		return
 	}
 	defer root.Close()
-	shareRel := path.Join(rt.svc.OriginPath, rel)
 	name := "."
 	if rel != "" {
-		name = filepath.FromSlash(rel)
-		if !plainPath(root, rel) {
+		// From here on rel has the names of the files themselves (Windows),
+		// for the exclusions.
+		var ok bool
+		if rel, ok = realNames(root, rel); !ok {
 			notFound(w)
 			return
 		}
+		name = filepath.FromSlash(rel)
 	}
+	shareRel := path.Join(origin, rel)
 	f, err := root.Open(name)
 	if err != nil {
 		notFound(w)
@@ -474,8 +560,8 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, fold
 		}
 		if !wantDir {
 			target := r.URL.Path + "/"
-			if r.URL.RawQuery != "" {
-				target += "?" + r.URL.RawQuery
+			if st.rawQuery != "" {
+				target += "?" + st.rawQuery
 			}
 			http.Redirect(w, r, target, http.StatusMovedPermanently)
 			return
@@ -485,12 +571,12 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, fold
 			return
 		}
 		f.Close()
-		idx := path.Join(rel, rt.svc.IndexDocument)
-		shareRel = path.Join(shareRel, rt.svc.IndexDocument)
-		if !plainPath(root, idx) {
+		idx, ok := realNames(root, path.Join(rel, rt.svc.IndexDocument))
+		if !ok {
 			notFound(w)
 			return
 		}
+		shareRel = path.Join(origin, idx)
 		if f, err = root.Open(filepath.FromSlash(idx)); err != nil {
 			notFound(w)
 			return
@@ -510,5 +596,5 @@ func (e *Edge) serveFile(w http.ResponseWriter, r *http.Request, rt *route, fold
 	h := w.Header()
 	h.Set("ETag", `"`+strconv.FormatInt(fi.Size(), 16)+"-"+strconv.FormatInt(fi.ModTime().UnixNano(), 16)+`"`)
 	h.Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, fi.Name(), fi.ModTime(), f)
+	e.writeEntity(w, r, st, &entity{file: f, name: fi.Name(), mod: fi.ModTime(), size: fi.Size(), path: f.Name()})
 }

@@ -83,7 +83,10 @@ address):
 The client opens `/oauth/authorize` in the browser. Sign in if asked,
 check the client name and redirect host, untick permissions the agent does
 not need and approve. Scopes are the API credential permission names; the
-default request is read-only. A tool needing a scope you did not grant
+default request is read-only. Never part of it: `credentials.secret_write`
+(store secrets), `share_content.read` (contents of share files) and
+`service_log.read` (access logs, which hold personal data of visitors).
+A tool needing a scope you did not grant
 answers `insufficient_scope`, and the client can ask again with more.
 
 ## 4. Manage connected clients

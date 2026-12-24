@@ -34,7 +34,8 @@ func (e *Edge) counter(id string) *usageCounter {
 // Usage returns the cumulative requests and response body bytes served
 // per service since this process started, in service ID order (sent in
 // heartbeats; the controller meters customers from the differences).
-// Only requests that passed every delivery gate are counted.
+// Only requests that passed every delivery gate and were not refused by
+// access rules, rate limit or signature check are counted.
 func (e *Edge) Usage() []apiv1.ServiceUsage {
 	e.umu.Lock()
 	out := make([]apiv1.ServiceUsage, 0, len(e.usage))

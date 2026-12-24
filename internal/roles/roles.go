@@ -17,6 +17,7 @@ import (
 	"eridian/internal/config"
 	"eridian/internal/control"
 	"eridian/internal/enroll"
+	"eridian/internal/geoip"
 	"eridian/internal/inventory"
 	"eridian/internal/lifecycle"
 	"eridian/internal/logx"
@@ -93,6 +94,9 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 		// colo hands the lookup to the edge listeners on a node running
 		// both roles, so zone hostnames work on the edge's 80/443.
 		colo *routing.Colocated
+		// geo is the node's IP geolocation database, one for lookup (global
+		// zones) and edge (country rules).
+		geo *geoip.Node
 		// cacheSync pushes proxy fills between edges over the agent peer
 		// listener (v42); nil without the agent and edge roles or listener.
 		cacheSync *publish.CacheSync
@@ -130,6 +134,11 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 						Info: func() (enroll.EnrollInfo, error) { return agent.NodeInfo(cfg, "") }, Logger: nlog.With("component", "reach_enroll")})
 			}
 			out = append(out, lifecycle.Func{N: "node.enroll", F: ec.Run}, ctl)
+			if cfg.Has(apiv1.RoleLookup) || cfg.Has(apiv1.RoleEdge) {
+				geo = &geoip.Node{Snapshots: ctl, Fetch: ctl.FetchGeoIP, Dir: filepath.Join(cfg.DataDir, NodeDir, "geoip"),
+					Changed: ctl.Nudge, Log: nlog.With("component", "geoip")}
+				out = append(out, geo)
+			}
 			// Card ST3: the file's node settings are reported as seeds and
 			// delivered values are applied live.
 			report := nodesettings.Report(cfg, nil)
@@ -192,9 +201,9 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 			if lrev != nil {
 				rev = lrev
 			}
-			svcs = append(peer, lookup.Services(cfg, ctl, ec, rev, colo, rlog)...)
+			svcs = append(peer, lookup.Services(cfg, ctl, ec, rev, colo, geo, rlog)...)
 		case apiv1.RoleEdge:
-			svcs = edge.Services(cfg, ctl, local, lookups, cacheSync, colo, rlog, ap)
+			svcs = edge.Services(cfg, ctl, local, lookups, cacheSync, colo, geo, rlog, ap)
 		}
 		out = append(out, svcs...)
 	}

@@ -33,7 +33,7 @@ func TestCacheSyncPeerSets(t *testing.T) {
 		syncNode(6, siteC, apiv1.RoleEdge),  // no peer listener
 		syncNode(7, siteC, apiv1.RoleAgent), // not an edge
 	}
-	cands := CacheSyncCandidates([]apiv1.Service{s}, nodes)[s.ID]
+	cands := CacheSyncCandidates([]apiv1.Service{s}, nodes, nil)[s.ID]
 	if len(cands) != 5 {
 		t.Fatalf("candidates %d, want 5", len(cands))
 	}
@@ -70,7 +70,7 @@ func TestCacheSyncPeerSets(t *testing.T) {
 		t.Fatalf("lone edge warnings %+v", w)
 	}
 	s.Cache.Sync.Mode = apiv1.CacheSyncOff
-	if len(CacheSyncCandidates([]apiv1.Service{s}, nodes)) != 0 || CacheSyncWarnings(s, nodes) != nil {
+	if len(CacheSyncCandidates([]apiv1.Service{s}, nodes, nil)) != 0 || CacheSyncWarnings(s, nodes) != nil {
 		t.Fatal("sync off still syncs")
 	}
 }

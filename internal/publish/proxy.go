@@ -79,6 +79,8 @@ type Proxy struct {
 	bg      sync.WaitGroup
 	// uncached are objects recently found too large or not cacheable.
 	uncached uncachedBook
+	// negative keeps "not found" answers and redirects, in memory (v47).
+	negative negativeCache
 
 	// answers by X-Cache state (card 35)
 	hits, misses, stale, revalidated, bypass atomic.Uint64
@@ -86,6 +88,8 @@ type Proxy struct {
 	peerHits atomic.Uint64
 	// share writes fills to and loads misses from cache shares (v43).
 	share shareCache
+	// variants are the compressed bodies (v47, variants.go).
+	variants variantStore
 }
 
 type flight struct {
@@ -250,7 +254,7 @@ func freshness(pol *apiv1.CachePolicy, h http.Header, now time.Time) (time.Durat
 	for _, v := range h.Values("Vary") {
 		for _, name := range strings.Split(v, ",") {
 			name = http.CanonicalHeaderKey(strings.TrimSpace(name))
-			if name == "" || name == "Accept-Encoding" {
+			if varyIgnored(name) {
 				continue
 			}
 			if name == "*" || !slices.Contains(pol.KeyHeaders, name) {
@@ -328,6 +332,9 @@ func outHeaders(r *http.Request, svc *apiv1.NodeService, passthrough bool) http.
 			if vs := r.Header.Values(k); len(vs) > 0 {
 				h[k] = slices.Clone(vs)
 			}
+		}
+		if ae := passthroughEncoding(r, svc); ae != "" {
+			h.Set("Accept-Encoding", ae)
 		}
 	}
 	if ip, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
@@ -410,6 +417,21 @@ var (
 	errStalled = fmt.Errorf("%w: no data", errTimeout)
 )
 
+// withoutURL is err without the request's URL, whose path and query are the
+// visitor's: the error goes into logs and health reports.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	// The client quotes a Location it cannot read, which may repeat the
+	// request.
+	if strings.Contains(ue.Err.Error(), "Location header") {
+		return errors.New("the origin sent an invalid Location header")
+	}
+	return withoutURL(ue.Err)
+}
+
 // try sends one request to ep; timeout covers connect to response headers.
 func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.Duration, method, objPath, query string, hdr http.Header) (*http.Response, error) {
 	tctx, cancel := context.WithCancel(ctx)
@@ -418,7 +440,7 @@ func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.D
 	if err != nil {
 		timer.Stop()
 		cancel()
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	resp, err := p.client.Load().Do(req)
 	if !timer.Stop() && ctx.Err() == nil {
@@ -430,7 +452,7 @@ func (p *Proxy) try(ctx context.Context, ep apiv1.OriginEndpoint, timeout time.D
 	}
 	if err != nil {
 		cancel()
-		return nil, err
+		return nil, withoutURL(err)
 	}
 	resp.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
@@ -549,9 +571,10 @@ func originContext(r *http.Request) context.Context {
 	return r.Context()
 }
 
-// serve answers r for proxy service svc; rel is the request path below the
-// service prefix.
-func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeService, rel string) {
+// serve answers r for the proxy service of st; rel is the request path
+// below the service prefix.
+func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel string) {
+	svc := &st.rt.svc
 	if err := p.init(); err != nil {
 		p.log().Error("proxy cache unavailable", "dir", p.Dir, "err", err)
 		unavailable(w, "proxy origins are not available on this edge")
@@ -569,50 +592,57 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 	if (rel == "" || strings.HasSuffix(rel, "/")) && svc.IndexDocument != "" {
 		objPath = rel + svc.IndexDocument
 	}
-	if svc.Cache == nil {
-		p.passthrough(w, r, &svc, objPath, r.URL.RawQuery, "")
+	if svc.Cache == nil || st.bypassCache() {
+		p.passthrough(w, r, st, objPath, st.query, "")
 		return
 	}
-	q := keyQuery(svc.Cache, r.URL.RawQuery)
+	q := keyQuery(svc.Cache, st.query)
 	if !slices.ContainsFunc(svc.Endpoints, func(e apiv1.OriginEndpoint) bool { return e.Kind == apiv1.EndpointUpstream }) {
 		// Object storage never sees the query: it must not split the cache.
 		q = ""
 	}
-	key := cacheKey(&svc, objPath, q, r.Header)
+	key := cacheKey(svc, objPath, q, r.Header)
 	// Fills for requests with credentials are never synced to peers (v42).
 	shared := r.Header.Get("Authorization") == ""
 	now := p.now()
 	m, have := p.cache.get(key, now)
-	if have && purged(&svc, &m) {
+	if have && purged(svc, &m) {
 		p.cache.remove(key)
 		have = false
 	}
 	if have {
 		if now.Before(m.FreshTill) {
-			if p.serveCached(w, r, &svc, key, "HIT") {
+			if p.serveCached(w, r, st, key, "HIT") {
 				return
 			}
 			have = false
 		} else if swr := secs(svc.Cache.StaleWhileRevalidateSeconds); swr > 0 && now.Before(m.FreshTill.Add(swr)) {
-			p.revalidateAsync(svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
-			if p.serveCached(w, r, &svc, key, "STALE") {
+			p.revalidateAsync(svc, fillRequest{key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: outHeaders(r, svc, false), shared: shared,
+				rule: st.rule, neg: p.negKeyFor(svc, key, r)})
+			if p.serveCached(w, r, st, key, "STALE") {
 				return
 			}
 			have = false
 		}
 	}
-	if !have && (r.Method == http.MethodHead || p.skipFill(&svc, key, r)) {
-		p.passthrough(w, r, &svc, objPath, q, key)
+	neg := p.negKeyFor(svc, key, r)
+	if !have && p.serveNegative(w, r, st, neg) {
 		return
 	}
-	res := p.fill(originContext(r), &svc, key, reqPath, objPath, q, outHeaders(r, &svc, false), shared)
+	if !have && (r.Method == http.MethodHead || p.skipFill(svc, key, r)) {
+		p.passthrough(w, r, st, objPath, q, key)
+		return
+	}
+	res := p.fill(originContext(r), svc, fillRequest{key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: outHeaders(r, svc, false), shared: shared,
+		rule: st.rule, neg: neg})
 	switch {
 	case res.stored:
-		if !p.serveCached(w, r, &svc, key, res.status) {
-			p.passthrough(w, r, &svc, objPath, q, key)
+		if !p.serveCached(w, r, st, key, res.status) {
+			p.passthrough(w, r, st, objPath, q, key)
 		}
 	case res.resp != nil:
 		if whole := res.resp.StatusCode == http.StatusOK; whole && notModified(r, res.resp.Header) {
+			varyDecoded(r, res.resp.Header) // while the encoding is known
 			res.resp.Body.Close()
 			res.resp.StatusCode, res.resp.Body = http.StatusNotModified, http.NoBody
 			for _, k := range []string{"Content-Type", "Content-Length", "Content-Encoding"} {
@@ -622,16 +652,18 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, svc apiv1.NodeServ
 			// The whole object was asked for to cache it, which is not
 			// possible: let the origin answer the range (and If-Range).
 			res.resp.Body.Close()
-			p.passthrough(w, r, &svc, objPath, q, key)
+			p.passthrough(w, r, st, objPath, q, key)
 			return
 		}
-		p.relay(w, r, res.resp, res.ep)
+		p.relay(w, r, st, res.resp, res.ep)
 	case res.follow:
-		p.passthrough(w, r, &svc, objPath, q, key)
+		if !p.serveNegative(w, r, st, neg) {
+			p.passthrough(w, r, st, objPath, q, key)
+		}
 	case errors.Is(res.err, errNoObject):
 		notFound(w)
 	default:
-		if have && p.now().Before(m.FreshTill.Add(secs(svc.Cache.StaleIfErrorSeconds))) && p.serveCached(w, r, &svc, key, "STALE") {
+		if have && p.now().Before(m.FreshTill.Add(secs(svc.Cache.StaleIfErrorSeconds))) && p.serveCached(w, r, st, key, "STALE") {
 			return
 		}
 		p.originFailed(w, res.err)
@@ -654,8 +686,9 @@ func (p *Proxy) originFailed(w http.ResponseWriter, err error) {
 
 // serveCached serves entry key (ranges and conditional requests via
 // http.ServeContent); false when the entry vanished meanwhile or a fill
-// that began before a purge svc knows of replaced it.
-func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, key, status string) bool {
+// that began before a purge the service knows of replaced it.
+func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, st *reqState, key, status string) bool {
+	svc := &st.rt.svc
 	f, m, err := p.cache.open(key)
 	if err != nil {
 		return false
@@ -665,7 +698,7 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 		return false
 	}
 	h := w.Header()
-	for k, vs := range pick(m.Header, storedHeaders) {
+	for k, vs := range st.edge.originHeaders(st, m.Header, storedHeaders) {
 		h[k] = vs
 	}
 	if h.Get("Content-Type") == "" {
@@ -690,7 +723,7 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 		}
 	}
 	mod, _ := http.ParseTime(m.Header.Get("Last-Modified"))
-	http.ServeContent(w, r, "", mod, f)
+	st.edge.writeEntity(w, r, st, &entity{file: f, mod: mod, size: m.Size, body: m.Body})
 	return true
 }
 
@@ -699,8 +732,8 @@ func (p *Proxy) serveCached(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 // other non-success answers 502. When the origin breaks off mid-body, the
 // client's response is aborted (connection closed or stream reset) so it
 // never looks complete.
-func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Response, ep apiv1.OriginEndpoint) {
-	defer resp.Body.Close()
+func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, st *reqState, resp *http.Response, ep apiv1.OriginEndpoint) {
+	defer func() { resp.Body.Close() }() // relayDecoded may replace it
 	if ep.Kind == apiv1.EndpointObject {
 		switch resp.StatusCode {
 		case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusPreconditionFailed, http.StatusRequestedRangeNotSatisfiable:
@@ -719,12 +752,16 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, resp *http.Respons
 	if ep.Kind == apiv1.EndpointUpstream {
 		names = append(slices.Clone(names), "Location")
 	}
-	for k, vs := range pick(resp.Header, names) {
+	for k, vs := range st.edge.originHeaders(st, resp.Header, names) {
 		h[k] = vs
 	}
+	st.relayed = true
 	h.Set("X-Cache", "BYPASS")
 	p.bypass.Add(1)
 	h.Set("X-Content-Type-Options", "nosniff")
+	if st.edge.relayDecoded(w, r, st, resp) {
+		return
+	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method == http.MethodHead {
 		return
@@ -757,7 +794,8 @@ func (e *readErrors) Read(b []byte) (int, error) {
 // passthrough fetches and relays without the cache (range and conditional
 // headers forwarded). key is the cache key the request would have, ""
 // without a cache policy.
-func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.NodeService, objPath, query, key string) {
+func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, st *reqState, objPath, query, key string) {
+	svc := &st.rt.svc
 	method, ctx := r.Method, originContext(r)
 	resp, eps, err := p.fetch(ctx, svc, p.health.order(svc, p.now()), method, objPath, query, outHeaders(r, svc, true))
 	if err != nil {
@@ -774,7 +812,18 @@ func (p *Proxy) passthrough(w http.ResponseWriter, r *http.Request, svc *apiv1.N
 	if key != "" {
 		p.noteSize(svc, key, svc.PathPrefix+objPath, r, resp)
 	}
-	p.relay(w, r, resp, eps[0])
+	p.relay(w, r, st, resp, eps[0])
+}
+
+// fillRequest is what a fill needs to know of the request that starts it.
+type fillRequest struct {
+	key, reqPath, objPath, q string
+	hdr                      http.Header
+	// shared: the request carried no credentials, so a fresh fill may be
+	// synced to peers and written to the cache share.
+	shared bool
+	rule   *compiledRule // the path rule that matched (contract v47)
+	neg    negKey        // the request's negative cache key; zero: off
 }
 
 type fillResult struct {
@@ -790,7 +839,8 @@ type fillResult struct {
 // requests for the same key wait for the first. A request that knows of a
 // purge covering the fill in progress starts a new one, which later
 // requests join; the old fill ends for the clients already waiting.
-func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
+func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, fr fillRequest) fillResult {
+	key := fr.key
 	p.fmu.Lock()
 	if f, ok := p.flights[key]; ok && !purged(svc, &cacheMeta{Mark: f.mark, Path: f.path}) {
 		p.fmu.Unlock()
@@ -810,7 +860,7 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 		}
 		return fillResult{follow: true}
 	}
-	f := &flight{done: make(chan struct{}), mark: svc.PurgeSeq, path: reqPath}
+	f := &flight{done: make(chan struct{}), mark: svc.PurgeSeq, path: fr.reqPath}
 	p.flights[key] = f
 	p.fmu.Unlock()
 	defer func() {
@@ -823,7 +873,7 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 	}()
 	fctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	timeout := time.AfterFunc(fillTimeout, cancel)
-	res := p.fetchAndStore(fctx, svc, key, reqPath, objPath, q, hdr, shared)
+	res := p.fetchAndStore(fctx, svc, fr)
 	if res.resp != nil {
 		// The caller relays and closes the body. It is this client's stream
 		// now: it ends with the client (ctx, or a write that fails), not
@@ -839,19 +889,19 @@ func (p *Proxy) fill(ctx context.Context, svc *apiv1.NodeService, key, reqPath, 
 	return res
 }
 
-// fetchAndStore fetches key from the origin into the cache. shared: the
-// request carried no credentials, so a fresh fill may be synced to peers
-// and written to the cache share. Without an entry it first tries the
-// service's cache share (v43): a fresh copy is loaded without an origin
-// request, a stale one is revalidated with its validators.
-func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) fillResult {
+// fetchAndStore fetches fr from the origin into the cache. Without an entry
+// it first tries the service's cache share (v43): a fresh copy is loaded
+// without an origin request, a stale one is revalidated with its
+// validators.
+func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, fr fillRequest) fillResult {
+	key, hdr := fr.key, fr.hdr
 	now := p.now()
 	mark := svc.PurgeSeq
 	keyHdr := pick(hdr, svc.Cache.KeyHeaders)
 	m, have := p.cache.get(key, now)
 	var sc *shareCopy
 	if !have && svc.CacheShare != nil {
-		if c, fresh := p.share.lookup(svc, key, objPath, q, keyHdr, now); c != nil {
+		if c, fresh := p.share.lookup(svc, key, fr.objPath, fr.q, keyHdr, now); c != nil {
 			if fresh {
 				err := p.share.load(svc, c, c.meta.Header, c.meta.StoredAt, c.meta.ExpiresAt, c.meta.PurgeMark)
 				if err == nil {
@@ -877,20 +927,18 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, key, 
 			hdr.Set("If-Modified-Since", lm)
 		}
 	}
-	return p.download(ctx, originFill{svc: svc, key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: hdr, keyHdr: keyHdr, shared: shared,
-		mark: mark, m: m, have: have, sc: sc}, p.health.order(svc, now))
+	return p.download(ctx, originFill{fillRequest: fr, svc: svc, keyHdr: keyHdr, mark: mark, m: m, have: have, sc: sc}, p.health.order(svc, now))
 }
 
 // originFill is one fill's origin request and what is known before it.
 type originFill struct {
-	svc                      *apiv1.NodeService
-	key, reqPath, objPath, q string
-	hdr, keyHdr              http.Header
-	shared                   bool
-	mark                     uint64
-	m                        cacheMeta // the expired entry, when have
-	have                     bool
-	sc                       *shareCopy // the expired share copy, or nil
+	fillRequest
+	svc    *apiv1.NodeService
+	keyHdr http.Header
+	mark   uint64
+	m      cacheMeta // the expired entry, when have
+	have   bool
+	sc     *shareCopy // the expired share copy, or nil
 }
 
 // download asks eps for f and stores the answer. The body is complete
@@ -909,10 +957,11 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		for k, vs := range pick(resp.Header, []string{"Cache-Control", "Expires", "Etag", "Last-Modified", "Vary"}) {
 			merged[k] = vs
 		}
+		mergeSecurity(merged, resp.Header)
 		if dt := resp.Header.Get("Date"); dt != "" {
 			merged.Set("Date", dt)
 		}
-		ttl, ok := freshness(svc.Cache, merged, now)
+		ttl, ok := ruleFreshness(f.rule, svc.Cache, merged, now)
 		if !ok {
 			p.notCacheable(&f, now)
 			return fillResult{follow: true}
@@ -934,10 +983,11 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		for k, vs := range pick(resp.Header, []string{"Cache-Control", "Expires", "Etag", "Last-Modified", "Vary"}) {
 			merged[k] = vs
 		}
+		mergeSecurity(merged, resp.Header)
 		if dt := resp.Header.Get("Date"); dt != "" {
 			merged.Set("Date", dt)
 		}
-		ttl, ok := freshness(svc.Cache, merged, now)
+		ttl, ok := ruleFreshness(f.rule, svc.Cache, merged, now)
 		if !ok {
 			p.notCacheable(&f, now)
 			return fillResult{follow: true}
@@ -955,10 +1005,15 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 			(ep.Kind == apiv1.EndpointObject && resp.StatusCode == http.StatusForbidden)) {
 			p.cache.remove(key)
 		}
+		if f.neg != (negKey{}) && p.negativePut(f.neg, svc, f.reqPath, ep, resp) && have {
+			// A normal entry comes first, so the expired one would hide
+			// this answer and every request would go to the origin.
+			p.cache.remove(key)
+		}
 		return fillResult{resp: resp, ep: ep}
 	}
 	limit := p.objectLimit(svc)
-	ttl, ok := freshness(svc.Cache, resp.Header, now)
+	ttl, ok := ruleFreshness(f.rule, svc.Cache, resp.Header, now)
 	tooLarge := func() {
 		p.cache.remove(key) // an older, smaller version
 		p.uncached.add(key, uncachedMark{large: true, limit: limit, mark: mark, path: f.reqPath}, now)
@@ -1023,11 +1078,14 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{resp: resp, ep: ep}
 	}
 	resp.Body.Close()
-	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: pick(resp.Header, storedHeaders),
+	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: keptHeaders(resp.Header),
 		StoredAt: now, FreshTill: now.Add(ttl), Mark: mark}
 	if err := cw.commit(meta); err != nil {
 		p.log().Warn("cannot commit cache entry", "err", err)
 		return fillResult{follow: true}
+	}
+	if f.neg != (negKey{}) {
+		p.negativeDrop(key)
 	}
 	meta.Size = n
 	info := fillInfo{objPath: f.objPath, query: f.q, keyHeaders: f.keyHdr, shared: f.shared, header: resp.Header}
@@ -1055,9 +1113,9 @@ func (c closers) Close() error {
 }
 
 // revalidateAsync refreshes key in the background (stale-while-revalidate).
-func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q string, hdr http.Header, shared bool) {
+func (p *Proxy) revalidateAsync(svc *apiv1.NodeService, fr fillRequest) {
 	p.fmu.Lock()
-	_, busy := p.flights[key]
+	_, busy := p.flights[fr.key]
 	p.fmu.Unlock()
 	if busy {
 		return
@@ -1067,7 +1125,7 @@ func (p *Proxy) revalidateAsync(svc apiv1.NodeService, key, reqPath, objPath, q 
 		defer p.bg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), fillTimeout)
 		defer cancel()
-		res := p.fill(ctx, &svc, key, reqPath, objPath, q, hdr, shared)
+		res := p.fill(ctx, svc, fr)
 		if res.resp != nil {
 			drain(res.resp.Body)
 		}
@@ -1091,6 +1149,7 @@ func (p *Proxy) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			p.variants.stop()
 			p.bg.Wait()
 			return nil
 		case <-t.C:
@@ -1142,6 +1201,8 @@ func (p *Proxy) tick(ctx context.Context, snap *apiv1.ClusterSnapshot, lastSweep
 		if n > 0 {
 			p.log().Info("cache entries removed", "entries", n)
 		}
+		p.sweepNegative(svcs)
+		p.sweepVariants(svcs)
 		p.health.prune(keep)
 		// Cache to share (v43): purges and caps apply to the share copies.
 		var shared []apiv1.NodeService

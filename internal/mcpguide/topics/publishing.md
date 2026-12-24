@@ -3,8 +3,8 @@ id: publishing
 title: Publishing services on edges
 category: feature
 summary: Services publish a share (or a proxy origin) on chosen edges under domains and path prefixes, with gates, staged rollout and rollback.
-keywords: publish, service, delivery, edge, domain, path prefix, unpublish, rollout, canary, rollback, draft, preview, policy_ttl_seconds, http, https, http3
-related: edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, certificates, zones-routing, proxy-origins, troubleshoot-delivery
+keywords: publish, service, delivery, edge, domain, path prefix, unpublish, rollout, canary, rollback, draft, preview, policy_ttl_seconds, http, https, http3, allow_unprotect, edge check
+related: edge.listen, edge.tls_listen, edge.quic_listen, edge.public_https_port, certificates, zones-routing, proxy-origins, edge-access, edge-content, access-logs, troubleshoot-delivery
 sources: docs/architecture.md, docs/operator-guide.md, internal/roles/edge/edge.go
 ---
 ## Publish or change a service over MCP
@@ -46,6 +46,15 @@ folder accepted. Files are served with Range and conditional requests;
 directories serve the index document or `404` (never listings); symlinks,
 hidden `.eridian*` names and share exclusions are `404`.
 
+## Optional settings
+
+- `edge-access`: signed links, IP and country rules, rate limits.
+- `edge-content`: compression, headers, CORS, not-found answers, path rules.
+- `access-logs`: one line per request.
+
+`eridian_delivery_edge_check` explains what an edge would do with a request, also
+for a draft.
+
 ## Taking an edge out of service
 
 - **Drain** or **maintenance**: lookups stop choosing the edge at once. The edge
@@ -60,3 +69,15 @@ hidden `.eridian*` names and share exclusions are `404`.
 Edits go draft → preview → staged rollout (canary stages, bake time, max
 failures). Rollback restores the previous version on every server at once; for a
 new service it unpublishes it. Console: **Delivery**.
+
+A draft edit changes only the fields you give and keeps all others.
+
+A change that removes signed links or access rules, or lets another service answer
+protected paths, fails with `details.reason: unprotect` and says what becomes
+public. This holds for publish, rollback and unpublish. Tell the user; only if they
+agree, repeat with `allow_unprotect: true`.
+
+New protection is complete only when the rollout is complete: publish it in one
+stage. Upgrade the controller, then lookups, then edges before you turn it on; edges
+that are not upgraded stop serving the protected service and the parent service on
+the same domain (`edge-access`).

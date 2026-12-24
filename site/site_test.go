@@ -277,3 +277,29 @@ func TestPlaygroundDesignSystem(t *testing.T) {
 		t.Errorf("playground/index.html mentions version %s", m)
 	}
 }
+
+// TestHomePublishPoints: the publish section lists its points in order,
+// each with a cited source, and the one about protection and delivery
+// settings sends readers to the guide, which states the limits
+// (site/guide/guide_test.go TestEdgeFeatures).
+func TestHomePublishPoints(t *testing.T) {
+	page := read(t, "index.html")
+	list := regexp.MustCompile(`(?s)<ul class="e22p-points">(.*?)</ul>`).FindStringSubmatch(page)
+	if list == nil {
+		t.Fatal("index.html: no list of points in the publish section")
+	}
+	items := regexp.MustCompile(`<li data-src="[^"]+"><b aria-hidden="true">(\d)</b><span><strong>`).FindAllStringSubmatch(list[1], -1)
+	if len(items) != 4 || strings.Count(list[1], "<li") != len(items) {
+		t.Fatalf("publish section: %d points in the checked form, want 4", len(items))
+	}
+	for i, it := range items {
+		if it[1] != string(rune('1'+i)) {
+			t.Errorf("point %d is numbered %s", i+1, it[1])
+		}
+	}
+	for _, want := range []string{"signed links", "addresses and countries", "access log", `href="guide/index.html#edge"`} {
+		if !strings.Contains(list[1], want) {
+			t.Errorf("publish section: the points lack %s", want)
+		}
+	}
+}

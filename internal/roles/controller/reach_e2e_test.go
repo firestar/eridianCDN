@@ -22,6 +22,7 @@ import (
 	"eridian/internal/publish"
 	"eridian/internal/reach"
 	"eridian/internal/store"
+	"eridian/internal/tenancy"
 )
 
 // reachController is one controller process's services over a shared
@@ -51,6 +52,7 @@ func startReachControllerWith(t *testing.T, a *auth.Service, st *store.Store, en
 		StaleAfter: 3 * time.Second, OfflineAfter: 6 * time.Second, Reach: reach.Read, AgentSettings: agentsettings.Read})
 	opts := PublishOptions(rc.ctl, slog.New(slog.DiscardHandler))
 	opts.RolloutTick, opts.DriftGrace = 50*time.Millisecond, time.Minute
+	opts.Tenancy = tenancy.New(auth.Static(st), tenancy.Options{})
 	rc.pub = publish.New(auth.Static(st), opts)
 	rc.ags = agentsettings.New(auth.Static(st), agentsettings.Options{Changed: rc.ctl.Notify, Acks: rc.ctl.AgentAcks})
 	nodeRoutes := NodeHandler(httpapi.NewHealth(apiv1.RoleController), en, ControlRoutes(rc.ctl, en))

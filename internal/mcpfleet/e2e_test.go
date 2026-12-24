@@ -160,6 +160,7 @@ func newFixture(t *testing.T) *fixture {
 		Address: "127.0.0.1:9", HostKey: "SHA256:" + strings.Repeat("A", 43)}}}, remote.Options{Poll: time.Hour}).Routes(api, a)
 	sec := secrets.New(auth.Static(st), secrets.Options{Dir: filepath.Join(dir, "controller", secrets.DirName), Reauth: reauth})
 	clustersettings.RegisterKinds(sec)
+	pub.RegisterURLKeys(sec)
 	sec.Routes(api, a)
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apiv1.Errorf(apiv1.CodeNotFound, "no route for %s %s", r.Method, r.URL.Path))

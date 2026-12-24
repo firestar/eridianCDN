@@ -169,6 +169,12 @@ type Heartbeat struct {
 	// ListenProbeResults answer ControlResponse.listen_probes (ST5
 	// follow-up); sent with CapabilityListenProbe.
 	ListenProbeResults []ListenProbeResult `json:"listen_probe_results,omitempty"`
+	// Edge says which edge features the node has (contract v47); only with
+	// the edge role. It is an object of its own, not more Capabilities,
+	// because older controllers refuse more than 16 of those.
+	Edge *EdgeReport `json:"edge,omitempty"`
+	// Lookup says the same of the lookup role (contract v47); only with it.
+	Lookup *LookupReport `json:"lookup,omitempty"`
 }
 
 // Validate checks Heartbeat invariants.
@@ -255,6 +261,16 @@ func (h *Heartbeat) Validate() error {
 	if err := validateListenProbeResults(h.ListenProbeResults); err != nil {
 		return err
 	}
+	if h.Edge != nil {
+		if err := h.Edge.validate(); err != nil {
+			return err
+		}
+	}
+	if h.Lookup != nil {
+		if err := validateFeatureNames(h.Lookup.Features, "lookup.features"); err != nil {
+			return err
+		}
+	}
 	if h.ControlListen != "" {
 		if err := ValidatePeerAddress(h.ControlListen, true); err != nil {
 			return err.(*Error).WithField("control_listen")
@@ -295,6 +311,9 @@ type ControlResponse struct {
 	// member executes; only to agents advertising CapabilityShareFiles.
 	// Each stays until the agent claims it (content fetch or result).
 	ShareFileOps []ShareFileOp `json:"share_file_ops,omitempty"`
+	// EdgeLogOps read this edge's access logs (contract v47); only to edges
+	// reporting FeatureAccessLog. Each stays until the edge answers it.
+	EdgeLogOps []EdgeLogOp `json:"edge_log_ops,omitempty"`
 }
 
 // Validate checks ControlResponse invariants.
@@ -332,6 +351,9 @@ func (c *ControlResponse) Validate() error {
 	if err := validateShareFileOps(c.ShareFileOps); err != nil {
 		return err
 	}
+	if err := validateEdgeLogOps(c.EdgeLogOps); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -355,6 +377,10 @@ type ClusterSnapshot struct {
 	// delivered only to approved edge nodes holding a membership of the
 	// origin share.
 	Services []NodeService `json:"services,omitempty"`
+	// GuardedServices is the wire form of the services that need a
+	// protecting feature (contract v47, see MarshalJSON). In memory it is
+	// always empty: Services is the complete list.
+	GuardedServices []NodeService `json:"guarded_services,omitempty"`
 	// Routes are the zone routes this lookup node answers (card 13):
 	Routes []NodeRoute `json:"routes,omitempty"`
 	// Certificates are the active versions of the certificates this edge's
@@ -400,9 +426,12 @@ type ClusterSnapshot struct {
 	// impossible directions and per-viewer addresses.
 	PeerLinks []PeerLink `json:"peer_links,omitempty"`
 	// GeoIP names the IP geolocation database (contract v44) a lookup of
-	// a global zone fetches from the controller; absent for other nodes
-	// and while the controller has none.
+	// a global zone, or an edge with country rules (v47), fetches from the
+	// controller; absent for other nodes and while the controller has none.
 	GeoIP *NodeGeoIP `json:"geoip,omitempty"`
+	// URLKeys name the signing keys this edge's services use (contract
+	// v47), without the keys.
+	URLKeys []NodeURLKey `json:"url_keys,omitempty"`
 }
 
 // Validate checks ClusterSnapshot invariants.
@@ -438,7 +467,13 @@ func (s *ClusterSnapshot) Validate() error {
 	if err := validateNodeShares(s.Shares, s.Node.Platform.OS, s.NodeID); err != nil {
 		return err
 	}
+	if len(s.GuardedServices) > 0 {
+		return NewError(CodeInvalidArgument, "guarded_services is a wire form; services is the complete list").WithField("guarded_services")
+	}
 	if err := validateNodeServices(s.Services, s.Shares); err != nil {
+		return err
+	}
+	if err := validateNodeURLKeys(s.URLKeys); err != nil {
 		return err
 	}
 	if err := validateNodeTLS(s.Certificates, s.Challenges); err != nil {

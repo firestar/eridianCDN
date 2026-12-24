@@ -40,7 +40,8 @@
 // With -geo the web service also gets a global zone (v44,
 // global.cdn.route.test) and the controller downloads a tiny generated IP
 // geolocation database from a local server (203.0.113.0/24 Frankfurt,
-// 198.51.100.0/24 Tokyo, 192.0.2.0/24 Los Angeles), so route tests with a
+// 198.51.100.0/24 Tokyo, 192.0.2.0/24 Los Angeles; for country rules also
+// 127.0.1.0/24 DE and 127.0.2.0/24 FR), so route tests with a
 // client IP or location show the nearest-site decision.
 //
 //	go run ./tools/routefixture -dir .fixture/route -proxy -geo
@@ -541,7 +542,10 @@ func startGeoDB(addr string) {
 	db, err := mmdbtest.Build(24, uint64(time.Now().Add(-48*time.Hour).Unix()),
 		mmdbtest.City{Prefix: "203.0.113.0/24", Country: "DE", City: "Frankfurt", Latitude: 50.11, Longitude: 8.68},
 		mmdbtest.City{Prefix: "198.51.100.0/24", Country: "JP", City: "Tokyo", Latitude: 35.68, Longitude: 139.69},
-		mmdbtest.City{Prefix: "192.0.2.0/24", Country: "US", City: "Los Angeles", Latitude: 34.05, Longitude: -118.24})
+		mmdbtest.City{Prefix: "192.0.2.0/24", Country: "US", City: "Los Angeles", Latitude: 34.05, Longitude: -118.24},
+		// Source addresses a client on this host can use (curl --interface),
+		// to try country rules (contract v47) without coordinates.
+		mmdbtest.City{Prefix: "127.0.1.0/24", Country: "DE"}, mmdbtest.City{Prefix: "127.0.2.0/24", Country: "FR"})
 	must(err)
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)

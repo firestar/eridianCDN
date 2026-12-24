@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -993,6 +991,40 @@ func (c *cluster) scopedUser(cust [2]apiv1.Customer, svc [2]apiv1.Service, alpha
 	check("10.11", "scoped user cannot read or change another customer's service or the infrastructure", len(bad) == 0 && after.Revision == beta.Revision,
 		"%d requests: %s; beta revision still %d%s", len(codes), strings.Join(codes, " "), after.Revision, first(bad))
 
+	// A name or domain of another customer is refused without saying whose
+	// it is: not in the message, not in the details, not in a preview.
+	leaks = leaks[:0]
+	var tried []string
+	taken := func(what string, code int, body string, refused bool) {
+		tried = append(tried, fmt.Sprintf("%s %d", what, code))
+		if !refused {
+			leaks = append(leaks, fmt.Sprintf("%s not refused: %d %.200s", what, code, body))
+		}
+		for _, secret := range []string{svc[1].ID, cust[1].ID, beta.Name} {
+			// The request itself names the taken name; the answer may repeat it.
+			if strings.Contains(body, secret) && !(what == "taken name" && secret == beta.Name) {
+				leaks = append(leaks, fmt.Sprintf("%s shows %s: %.200s", what, secret, body))
+			}
+		}
+	}
+	sameDomain, sameName := fresh, fresh
+	sameDomain.Domains, sameDomain.PathPrefix = beta.Domains, beta.PathPrefix
+	sameName.Name, sameName.Domains = beta.Name, []string{"new.alpha.test"}
+	for what, spec := range map[string]apiv1.ServiceRequest{"taken domain": sameDomain, "taken name": sameName} {
+		code, body := u.call("POST", "/api/v1/services", 0, spec, nil)
+		taken(what, code, body, code == 409 && strings.Contains(body, `"code":"already_exists"`))
+		var d apiv1.ServiceDraft
+		if code, body = u.call("POST", "/api/v1/drafts", 0, apiv1.ServiceDraftRequest{Schema: apiv1.SchemaServiceDraftRequest, Spec: &spec}, &d); code != 201 {
+			leaks = append(leaks, fmt.Sprintf("draft with a %s: %d %.200s", what, code, body))
+			continue
+		}
+		var pv apiv1.ServicePreview
+		code, body = u.call("GET", "/api/v1/drafts/"+d.ID+"/preview", 0, nil, &pv)
+		taken(what, code, body, code == 200 && !pv.Valid)
+	}
+	slices.Sort(tried)
+	check("10.13", "scoped user picks a domain or name another customer uses: refused without that service's ID", len(leaks) == 0, "%s%s", strings.Join(tried, ", "), first(leaks))
+
 	// A scoped member may suspend its customer but not lift it.
 	c.owner.must("GET", "/api/v1/customers/"+cust[0].ID, nil, &cust[0])
 	c.owner.mustRev("POST", "/api/v1/customers/"+cust[0].ID+"/suspension", cust[0].Revision, apiv1.CustomerSuspension{Schema: apiv1.SchemaCustomerSuspension, Suspended: true, Reason: "abuse"}, &cust[0])
@@ -1002,57 +1034,40 @@ func (c *cluster) scopedUser(cust [2]apiv1.Customer, svc [2]apiv1.Service, alpha
 	c.changed()
 }
 
-// flowGaps records how the CDN behaves where a feature is known to be
-// missing. The checks pass while the gap exists, so a later build that
-// adds the feature shows up here.
+// flowGaps checks how the CDN behaves where a feature is known to be
+// missing. G.1 (signed URLs), G.2 (rate limits) and G.4 (access logs) are
+// flow 18 now.
 func (c *cluster) flowGaps() {
 	e := c.byName["sfo-edge-01"]
-	r := do(request{addr: e.http, host: "media.flow.test", path: "/gap.txt?expires=1&signature=wrong"})
-	check("G.1", "GAP signed or expiring URLs: an expired, wrongly signed URL is served", r.status == 200, "%s", r)
-	codes := map[string]int{}
-	var mu sync.Mutex
-	var wg sync.WaitGroup
-	t0 := time.Now()
-	for range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 100 {
-				r := do(request{addr: e.http, host: "media.flow.test", path: "/gap.txt"})
-				mu.Lock()
-				codes[fmt.Sprint(r.status)]++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-	check("G.2", "GAP per-IP rate limit: 2000 requests from one address are all served", codes["200"] == 2000, "%s in %s", names(codes), time.Since(t0).Round(time.Millisecond))
+	// Until 1.1.14 the API accepted these and dropped them, so the edge
+	// served everyone. Now a wrong name and a setting whose step is not
+	// built are both refused, with the reason, and nothing is published.
 	var sv map[string]any
 	c.owner.must("GET", "/api/v1/services/"+c.media.ID, nil, &sv)
-	var ignored, got []string
-	fields := []string{"allow_countries", "deny_ips", "rate_limit", "rules", "redirects", "signed_urls", "access_log"}
+	var open, got []string
+	type obj = map[string]any
+	fields := []struct {
+		name, reason string
+		value        any
+	}{
+		{"allow_countries", "misnamed_field", []string{"DE"}}, {"deny_ips", "misnamed_field", []string{"127.0.0.1/32"}}, {"redirects", "misnamed_field", []obj{}},
+	}
 	for i, f := range fields {
 		host := fmt.Sprintf("gap%d.flow.test", i)
-		spec := map[string]any{"schema": apiv1.SchemaServiceRequest, "name": fmt.Sprintf("gap%d", i), "domains": []string{host}, "listeners": []string{"http"},
-			"origin": sv["origin"], "targets": sv["targets"], f: []string{"127.0.0.1/32"}}
+		spec := obj{"schema": apiv1.SchemaServiceRequest, "name": fmt.Sprintf("gap%d", i), "domains": []string{host}, "listeners": []string{"http"},
+			"origin": sv["origin"], "targets": sv["targets"], f.name: f.value}
 		code, body := c.owner.call("POST", "/api/v1/services", 0, spec, nil)
-		served := waitFor(10*time.Second, func() bool { return do(request{addr: e.http, host: host, path: "/x"}).status == 200 })
-		if code == 201 && !strings.Contains(body, f) && served {
-			ignored = append(ignored, f)
+		if code != 400 && code != 422 || !strings.Contains(body, `"reason":"`+f.reason+`"`) {
+			open = append(open, fmt.Sprintf("%s: %d %.200s", f.name, code, body))
 		}
-		got = append(got, fmt.Sprintf("%s=%d", f, code))
+		got = append(got, fmt.Sprintf("%s=%d", f.name, code))
 	}
-	check("G.3", "GAP IP or country rules, path cache rules, redirects, access logs: no such service field; the API accepts and drops it, the edge serves everyone",
-		len(ignored) == len(fields), "dropped %d of %d: %s", len(ignored), len(fields), strings.Join(got, " "))
-	marker := fmt.Sprintf("/log-marker-%d.txt", time.Now().UnixNano())
-	r = do(request{addr: e.http, host: "media.flow.test", path: marker})
-	time.Sleep(time.Second)
-	found := []string{}
-	for _, n := range c.nodes {
-		b, _ := os.ReadFile(filepath.Join(c.dir, n.name+".log"))
-		if strings.Contains(string(b), marker[1:]) {
-			found = append(found, n.name)
+	time.Sleep(3 * time.Second) // longer than a snapshot takes to arrive
+	for i := range fields {
+		if r := do(request{addr: e.http, host: fmt.Sprintf("gap%d.flow.test", i), path: "/x"}); r.status != 404 {
+			open = append(open, fmt.Sprintf("%s: served, %s", fields[i].name, r))
 		}
 	}
-	check("G.4", "GAP access logs: a served request appears in no server log", r.status == 200 && len(found) == 0, "log level info, marker request %d, found in %v", r.status, found)
+	check("G.3", "GAP settings by a wrong name: the API refuses them with a reason and publishes nothing",
+		len(open) == 0, "%d fields: %s%s", len(fields), strings.Join(got, " "), first(open))
 }

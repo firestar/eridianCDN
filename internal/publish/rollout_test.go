@@ -134,7 +134,7 @@ func (f *rolloutFixture) delivered(svcID string) map[string]uint64 {
 			return err
 		}
 		for _, n := range nodes {
-			for _, ns := range NodeServicesWith([]apiv1.Service{sv}, n, nil, ro) {
+			for _, ns := range NodeServicesWith([]apiv1.Service{sv}, n, nil, ro, nil) {
 				out[n.ID] = ns.Revision
 			}
 		}

@@ -48,7 +48,7 @@ listed (`eridian_discover` says which permission is missing).
 | `eridian_automation_rule_change` | `POST /api/v1/automation/rules`, `PUT` or `DELETE /api/v1/automation/rules/{id}` | `create`, `update` (full replacement), `delete`. Updates and deletes send the reviewed revision in If-Match. |
 | `eridian_automation_approvals` | `GET /api/v1/automation/approvals` | pending, approved, rejected or expired requests by `state`, newest first |
 | `eridian_automation_approval_change` | `POST /api/v1/automation/approvals/{id}/approve` or `/reject` | `approve` queues the action, `reject` closes the request. Both accept `note`. Preview shows action, node, peer, reason, expiration and applicable duration and rate. The controller checks `rule_revision` in the enqueue transaction for timed actions. |
-| `eridian_alert_list`, `eridian_alert_get` | `GET /api/v1/alerts[/{id}]` | alerts, counts. Filters `state`, `node_id`, `rule_id`, `source`. Paged (`before` cursor). |
+| `eridian_alert_list`, `eridian_alert_get` | `GET /api/v1/alerts[/{id}]` | alerts, counts. Filters `state`, `node_id`, `rule_id`, `source` (`heartbeat`, `rule`, `zone_dns`, `geoip`, `access_log`). Paged (`before` cursor). |
 | `eridian_alert_acknowledge` | `POST /api/v1/alerts/{id}/acknowledge` | the alert, acknowledged by the owner (direct write; changes nothing else). |
 | `eridian_job_list`, `eridian_job_get` | `GET /api/v1/jobs[/{id}]` | jobs without / with payload, result and timeline (redacted). |
 | `eridian_share_update` | `GET`/`PUT /api/v1/shares/{id}` (If-Match), placement plan | scoped edit (below), including renaming with `name`. |

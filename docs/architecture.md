@@ -1384,6 +1384,79 @@ through a service. Controller `publish.Service` (routes only; `Changed` =
   handshakes fail (no default certificate). TLS 1.2+. Managed/imported
   certificates, renewals, HTTP/2/3 and redirects: see the certificates section below.
 
+## Edge features (v47, `internal/publish/pipeline.go`)
+
+Design, limits and reasons: `docs/edge-features-contract.md`; for operators:
+`docs/operator-guide.md` sections 4g to 4i and `docs/signed-links.md`. End-to-end
+tests: flows 13 to 17 of `tools/flowtest`, flow 18 of `tools/flowtestnet`.
+
+- Settings: `apiv1.EdgeFeatures`, embedded in `ServiceRequest`, `Service` and
+  `NodeService`; plus `cache.negative`. Absent = as before v47, with the same
+  snapshot hash and bytes.
+- Registry: `publish/features.go`. One file per feature with one constant
+  (`signedURLsBuilt`, ...) that says whether its step is built.
+- Protecting features (`signed_urls`, `access_rules`, `country_rules`,
+  `guarded_prefixes`): an edge without one must not serve the service.
+  `ClusterSnapshot.MarshalJSON` writes such services as `guarded_services`,
+  which older builds do not read, neither from the controller nor from their
+  own `snapshot.json` after a downgrade. In memory `Services` is complete.
+- `publish.EdgePolicy` (guarded prefixes + edge reports) decides which edge may
+  have which service, for snapshots, zone routes, cache sync, placement
+  (target state `unsupported`), previews and rollouts. A node never heard from
+  counts as supporting everything; the wire form keeps that safe.
+- Guarded prefixes (`ComputeGuards`): a service whose prefix covers a protected
+  service on the same domain refuses those paths (403 `path_protected`), in any
+  letter case and encoding, also when the protected service is held, only on
+  the other listener or not on this edge.
+- Edges report `heartbeat.edge`; the last report is kept in
+  `control_node_edge` (migration 14, `control/edgereport.go`). A controller
+  build before v47 cannot open such a database; it would deliver protected
+  services openly.
+- An edge answers 503 for a service whose protection it does not know, cannot
+  read or has no keys or country database for; `ServiceStatus` says so, so
+  lookups choose another edge. The drain grace does not change that.
+- Lookups: `NodeRoute.edge_decides` makes a lookup send requests for missing
+  files to an edge instead of answering 404.
+- Writes (`edgeproblems.go`, `unknownfields.go`): taking protection from a
+  service by PUT, DELETE, rollout or rollback needs `?allow_unprotect=1` (422,
+  reason `unprotect`) and is audited as `service.protection_removed`. Unknown
+  request fields come back in `unknown_fields` and the header
+  `Eridian-Unknown-Fields`; `?strict=1` refuses them; names such as `deny_ips`
+  are always refused with the right name.
+- Permission `service_log.read` (for access logs): owners and operators, a
+  customer's operator for its own services, never a default grant.
+
+The features, one file each in `internal/publish`:
+
+- Compression (`compress.go`, `variants.go`): variants of share files and cache
+  entries in `<data_dir>/edge/variants`, made by one worker after the first
+  request and found by the identity of the body, so a purged or changed body never
+  meets an old variant. Cache sync and cache shares carry the plain body. Fills ask
+  the origin for the plain body, so `no-store` answers of a service with a cache
+  policy stay uncompressed; requests that pass the cache by offer `br, gzip`.
+  Bodies the origin encoded are decoded for some clients, for every proxy service
+  (contract 6.4).
+- Headers and CORS (`headers.go`, `cors.go`, `internal/routing/cors.go`): applied
+  when the status is written, in the order of contract 7.1. The origin's security
+  headers are stored with new entries and sent with `origin_security: pass`.
+  Lookups add CORS headers to their redirects and answer preflights.
+- Negative cache (`negcache.go`): 404, 410, 301 and 308 in memory, keyed by cache key,
+  host and scheme; purged like entries, not synced, not shared.
+- Signed links (`signedurl.go`, `signedlink_http.go`, `internal/urlsign`): keys are
+  stored credentials, referenced by `url_keys` in snapshots and fetched with
+  `POST /node/v1/url-keys` (`control/urlkeys.go`, `nodesettings/urlkeys.go`), in memory
+  only. The signature is taken out before cache key, origin request and logs.
+- Access rules and rate limits (`access.go`, `ratelimit.go`): the connection's
+  address only. One `geoip.Node` per process serves lookup and edge; drafts with
+  country rules make edges load the database. Buckets are per edge and survive
+  snapshots, not restarts.
+- Path rules and request check (`rules.go`, `edgecheck.go`): the check runs the
+  edge's own steps on the controller. The HTTP server cleans `//` and `..` in a path
+  with a 307 before the pipeline; the check does not show that.
+- Access logs (`accesslog*.go`, `control/edgelogs.go`): a queue and one writer; files
+  carry the owner in their name, and a change of customer starts a new file. Read
+  live through `edge_log_ops`.
+
 ## Proxy and object-storage origins, edge cache (`internal/publish`)
 
 Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
@@ -1501,8 +1574,10 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   however encoded) and re-encoded strictly, so equivalent encodings are one
   path; only an encoded slash (`%2F`) is kept for upstream endpoints, as
   its own path and cache entry. Object keys have plain slashes. Never Authorization/Cookie. Responses:
-  header allowlist (no Set-Cookie, no x-amz-*); object 403/404 → 404,
-  other object errors → 502.
+  header allowlist (no Set-Cookie, no x-amz-*; security headers only with
+  `headers.origin_security: pass`); object 403/404 → 404, other object
+  errors → 502. `Accept-Encoding` is sent only for requests that pass the
+  cache by, on services with compression.
 - Fallback/health (`health.go`): request order = healthy endpoints in
   configured order, then down ones as last resort. Connection error,
   timeout (`timeout_seconds`, connect → headers) or 5xx fails over and
@@ -1531,8 +1606,9 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   and orphan bodies, so restarts keep the cache. Key = SHA-256(service ID,
   digest(endpoints, index, key policy), path, normalized query per
   `cache.query` all/ignore/allowlist — empty for object-only services, key
-  header values). Only GET 200s stored; never no-store/private/Set-Cookie/
-  Vary outside key headers/over `max_object_bytes` (or half the cache).
+  header values). Only GET 200s stored (404, 410, 301, 308 in memory
+  with `cache.negative`); never no-store/private/Set-Cookie/
+  Vary outside key headers (`Accept-Encoding` and `Origin` aside)/over `max_object_bytes` (or half the cache).
   TTL: s-maxage > max-age > Expires−Date > `default_ttl_seconds`
   (`override_origin` forces default), capped by `max_ttl_seconds`;
   no-cache = revalidate always. Misses download the full object once
@@ -1601,7 +1677,7 @@ Contract: `api/v1/origin.go` (goldens `service_proxy.json`,
   replica file picker for proxy zones. Fixture: `go run ./tools/routefixture
   -publish -proxy` adds a local origin, proxy service `media` and zone
   `media.sfo.route.test` (edge domain `media-cdn.route.test`).
-- Not done here: HTTP/2-specific tuning, negative caching, per-edge origin
+- Not done here: HTTP/2-specific tuning, per-edge origin
   health in heartbeats/console.
 
 ## Cache sync (v42, `internal/publish/cachesync.go`)
@@ -1634,7 +1710,7 @@ object, so their first visitor is a HIT.
   stores a 200 answer of a syncing service and, after commit, calls
   `CacheSync.filled`. Never synced: requests with `Authorization`,
   `Set-Cookie`, `Cache-Control` private/no-store, `Vary` beyond key headers
-  (Accept-Encoding aside), size over `sync.max_object_bytes`, less than
+  (Accept-Encoding and Origin aside), size over `sync.max_object_bytes`, less than
   `min_ttl_seconds` freshness left, entries received by sync (no echo).
   Dedupe by key + ETag while the announced copy is fresh (8192 remembered).
   One queue per peer (256, drop-oldest, counted as dropped), one worker per
@@ -2360,6 +2436,7 @@ routes. Session + CSRF, `customer.read` (operator, viewer) /
   to several customers. Hook: `publish.Options.Tenancy`
   (`CheckService`, `Suspension`).
 - Metering: `publish.Edge` counts requests that passed every delivery gate
+  and were not refused (access rules, rate limit, signature)
   and response body bytes per service (`Edge.Usage`, cumulative per process)
   → `heartbeat.usage` (`control.Agent.Usage`). `control.Service` passes only
   services in the node's snapshot to `Options.Usage` = `tenancy.Record`
@@ -3705,7 +3782,9 @@ action, peer). All additive, omitempty.
 
 Every document has `"schema": "eridian.<kind>/v1"`. Readers ignore unknown
 fields; additive changes only within v1; breaking changes need `api/v2`.
-Golden files in `api/v1/testdata/` pin encodings.
+Golden files in `api/v1/testdata/` pin encodings. The current contract is
+**v47** (edge features); `api/v1/testdata/v46` is the decoder of release 1.1.14,
+which tests use as the old node.
 
 | Schema | Type | Notes |
 |---|---|---|
@@ -3745,7 +3824,11 @@ Golden files in `api/v1/testdata/` pin encodings.
 | (snapshot / heartbeat / node fields) | `SharePeer`, `peer_address` | `cluster_snapshot.shares[].peers` (other members on approved nodes: node, role, address; ≤1000), `heartbeat.peer_address` (`host:port` or `:port`), `node.peer_address` |
 | (heartbeat / control / snapshot fields, peer sets) | `PeerSetAck`, `PeerSetUpdate`, `PeerSetHash`, `CapabilityPeerSets` | `heartbeat.capabilities` (≤16, `[a-z][a-z0-9_]*`, unknown allowed), `heartbeat.peer_sets[]` (share, epoch, revision, hash), `control.peer_sets[]` (share, epoch, revision ≥1, hash, `full`, `peers` ≤1001, `removed`), `cluster_snapshot.shares[].peer_set`; all omitempty — older agents and controllers unaffected |
 | `eridian.service/v1`, `eridian.service_request/v1` | `Service`, `ServiceRequest` | resource `service` (`svc_`); lowercase `domains` (≤32, no IP/wildcard/port), `path_prefix` `/` or `/x/`, `listeners` http/https, `origin` share + optional subfolder, `targets` sites/groups/nodes/exclusions, `index_document`, `policy_ttl_seconds`; request normalizes case, empty prefix → `/`, ttl 0 → 3600 |
-| `eridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state`, `delivered`, member `path`; `serving` count |
+| (service fields, v47) | `EdgeFeatures`: `Compression`, `HeaderRules`, `CORS`, `SignedURLs`, `AccessRules`, `RateLimit`, `PathRule`, `AccessLog`; `NegativeCache` | optional on `service`, `service_request`, `cluster_snapshot.services[]`: `compression`, `headers`, `cors`, `signed_urls`, `access`, `rate_limit`, `rules`, `access_log`, and `cache.negative`; ≤64 KiB together |
+| (snapshot fields, v47) | `ClusterSnapshot`, `NodeService`, `NodeURLKey`, `NodeRoute` | `guarded_services` (wire form of the services that need a protecting feature; same type as `services`), `services[].requires`, `services[].guarded_prefixes`, `url_keys[]` (`id`, `revision`, never keys), `geoip` also for edges with country rules, `routes[].edge_decides`, `routes[].cors` |
+| (heartbeat field, v47) | `EdgeReport` | `heartbeat.edge`: `features` (≤64, unknown names allowed), `geoip_sha256`, `log_dropped`; absent = an edge before v47, which has none of the features |
+| (service and draft writes, v47) | `UnknownFields`, `ProtectionChange` | `unknown_fields` in answers and drafts, header `Eridian-Unknown-Fields`; query `strict=1`, `allow_unprotect=1`; `service_preview.protection` (`added`, `removed`), `rollout_plan.warnings`, rollout node status and count `unsupported` |
+| `eridian.service_resolution/v1` | `ServiceResolution`, `ServiceTarget` | selected nodes in ID order with `state` (v47 adds `unsupported` with `missing` and `message`), `delivered`, member `path`; `serving` count |
 | `eridian.share_placement/v1`, `eridian.placement_plan_request/v1` | `SharePlacementStatus`, `PlacementZone`, `PlacementNode`, `PlacementPlanRequest` | placement status / dry-run plan; policy `SharePlacement` in `share.policy.placement` (copies 0–16, ≤64 site/group IDs) |
 | `eridian.placement_whatif_request/v1`, `eridian.placement_whatif/v1` | `PlacementWhatIfRequest`, `PlacementExtraServers`, `PlacementWhatIf`, `PlacementScenario`, `PlacementScenarioZone` | PG6 what-if dry run: hypothetical servers per site (≤1024), copies comparison |
 | (snapshot field) | `NodeService` | `cluster_snapshot.services`: binding for this edge; origin share must be in `snapshot.shares` |

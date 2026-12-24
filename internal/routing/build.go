@@ -31,6 +31,9 @@ type Inputs struct {
 	// locations delivered with the route). nil: global routes carry site
 	// IDs only.
 	Sites map[string]apiv1.Site
+	// Edge keeps edges out that lack a protecting feature of the service
+	// (contract v47); nil: none.
+	Edge *publish.EdgePolicy
 }
 
 // Plan is what every node's snapshot gets from zone routing: lookups their
@@ -89,6 +92,7 @@ func Build(in Inputs) *Plan {
 		if sv.CustomerID != "" {
 			nr.Suspended = in.Blocked[sv.CustomerID]
 		}
+		nr.EdgeDecides, nr.CORS = edgeDecides(&sv), sv.CORS.Clone()
 		var lookups []string
 		for _, id := range z.LookupNodeIDs {
 			n, ok := byID[id]
@@ -113,8 +117,13 @@ func Build(in Inputs) *Plan {
 			}
 			// An edge whose effective spec (mid-rollout) has the other origin
 			// kind is left out: the route's answer model would not fit it.
-			if !ok || esv.Origin.IsProxy() != proxy || !publish.Delivers(esv, n, in.Member != nil && in.Member(n.ID, esv.Origin.ShareID)) {
+			if !ok || esv.Origin.IsProxy() != proxy || !publish.Delivers(esv, n, in.Member != nil && in.Member(n.ID, esv.Origin.ShareID)) ||
+				!in.Edge.Supports(&esv, n.ID) {
 				continue
+			}
+			if in.Effective != nil && !nr.EdgeDecides {
+				// Mid-rollout: either version may protect or redirect.
+				nr.EdgeDecides = edgeDecides(&esv)
 			}
 			host := apiv1.EdgeHost(n, z.EdgeDomain)
 			if host == "" || zoneHosts[host] || taken[host] || apiv1.ValidateDomain(host) != nil {
@@ -154,6 +163,10 @@ func Build(in Inputs) *Plan {
 	}
 	return p
 }
+
+// edgeDecides reports whether only the edge may say what is at a path of
+// sv (contract v47, section 4.6).
+func edgeDecides(sv *apiv1.Service) bool { return publish.EdgeDecides(sv) }
 
 // routeSites lists a global route's sites: those of its edges, then those
 // of its lookups (a lookup ranks the others from its own site when a

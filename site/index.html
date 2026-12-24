@@ -86,6 +86,7 @@
 <li data-src="internal/cli/placement_e2e_test.go|replication never publishes content"><b aria-hidden="true">1</b><span><strong>Sync never publishes.</strong> A shared folder only copies files between your servers.</span></li>
 <li data-src="api/v1/service.go|Shares and memberships alone"><b aria-hidden="true">2</b><span><strong>Publishing is a separate step.</strong> You pick the folder and the domain visitors use.</span></li>
 <li data-src="internal/routing/lookup.go|no zone route for this host and path"><b aria-hidden="true">3</b><span><strong>Everything else answers 404.</strong> Unpublished files have no public route.</span></li>
+<li data-src="docs/operator-guide.md|Three settings refuse requests: signed links, IP and country rules, and rate limits."><b aria-hidden="true">4</b><span><strong>You decide who gets it.</strong> A published folder can answer only signed links or chosen addresses and countries, limit requests per visitor, compress text, set its own headers and keep an access log. <a href="guide/index.html#edge">What each setting does, and where it stops</a>.</span></li>
 </ul>
 </div>
 <div class="e22p-card panel lift">

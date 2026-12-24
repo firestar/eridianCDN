@@ -7,8 +7,10 @@ customer data, no real server and no real cloud account.
 
 `manifest.json` lists every image with its size, alt text, caption, the
 fixture and console route it came from, and its group (`slot`): `fleet`,
-`placement`, `delivery`, `route-test`, `provisioning`, `settings`. The first
-four are also the product-page slots (`data-slot` in `site/index.html`).
+`placement`, `delivery`, `route-test`, `provisioning`, `settings`, and
+`access` for the protection and log screens. `fleet`, `placement`, `delivery`
+and `route-test` are also the product-page slots (`data-slot` in
+`site/index.html`).
 
 ## Reproduce
 
@@ -57,11 +59,17 @@ Fleet console `http://127.0.0.5:7480`:
 
 Route console `http://127.0.0.6:7490`:
 
-- `delivery-publish.png`: `/delivery` at 1440×1000 → Create service: name
-  `docs`, description `Product documentation`, domain `docs.route.test` →
-  Continue → share `web-assets`, subfolder `docs` → Continue → target sites
-  `LAX` and `SFO` → Review and publish. Capture the review dialog, then
-  Publish.
+- `service-access-tall.png` (*crop*) and `delivery-publish.png`: `/delivery`
+  at 1440×1000 → Create service: name `downloads`, description
+  `Customer downloads`, domain `downloads.example.net` → Continue → share
+  `web-assets` (whole share). Open **Access**: tick *Serve only links signed
+  with a key* → Create a key, name `downloads-links` (the key is shown once;
+  never capture that dialog), block the address `203.0.113.0/24`, tick the
+  rate limit (600 per minute). Open **Logs** and tick *Write an access log on
+  each server*. Set the viewport to 1440×1900 and capture the form. Back at
+  1440×1000: Continue → target sites `LAX` and `SFO` → Review and publish.
+  Capture the review dialog, then Publish. Leave country rules off: they make
+  every server load a country database.
 - `zones.png` (→ `delivery-zones.png`): `/zones` at 1440×1250.
 - `zone-redundancy.png`: `/zones` at 1440×800 → Check on `sfo.cdn.route.test`
 - `route-test-tall.png` (*crop*): `/zones#test` at 1440×2000, request URL
@@ -75,8 +83,24 @@ Route console `http://127.0.0.6:7490`:
 - `mobile-route-test-tall.png` (*crop*): the same state at 390×2100, scrolled
   to the top.
 - `mobile-route-test-tall.png` (*crop*): the same state at 390×2100.
-- `delivery-services.png`: `/delivery` at 1440×720, after publishing `docs`
-  and running the route tests (so `www.route.test` reports traffic).
+- `service-create-link.png`: `downloads.example.net/` at 1440×1000 → Create
+  link, path `/docs/guide.txt` → Create link. Then request the link from the
+  two released edges a few times, with and without its signature, so the log
+  has lines (replace the link, and the ports if the fixture uses others):
+  `curl -H 'Host: downloads.example.net' 'http://127.0.0.6:7493/docs/guide.txt?eri_exp=…&eri_sig=…'`.
+- `service-check-tall.png` (*crop*): the same page at 1440×1300 → Check a
+  request, address `http://downloads.example.net/docs/guide.txt`, visitor
+  address `198.51.100.24` → Check.
+- `service-access-log-tall.png` (*crop*): the same page at 1440×1300 →
+  Access log, server `sfo-edge-01` → Show latest lines.
+- `delivery-protected.png` (*crop*): `downloads.example.net/` at 1440×1024.
+  The viewport ends above the Target readiness table on purpose: for a share
+  service it shows the servers' share folders, which are local checkout
+  paths. The crop starts at the Route & transport card, so the gallery frame
+  shows the Delivery & access card. The three dialog captures above are
+  cropped to the dialog because the page behind them shows those paths.
+- `delivery-services.png`: `/delivery` at 1440×720, after publishing
+  `downloads` and sending the requests.
 - `delivery-cache-share.png`: `/delivery` → `media.route.test/` at 1440×920,
   a few minutes after start so the cache-to-share counters have moved.
 - `share-files-tall.png` (*crop*): `/shares` → `web-assets` → Files, folder
@@ -146,8 +170,12 @@ only: `*.test`, `example.test` and `example.net` domains and emails,
 `203.0.113.x`), fixture hostnames (`ams-edge-004`, `sfo-edge-01`,
 `fra-edge-01`), synthetic telemetry and an invented AWS account. No tokens,
 passwords, private keys, real hostnames, user names or home-directory paths
-appear. Kept out of frame on purpose: a share's Members list on the route
-fixture (local checkout paths), the cloud provisioning job list (host key and
+appear, with one exception that is shown on purpose: `service-create-link.png`
+shows a signed link. It opened one sample file of the fixture for an hour, and
+its signing key was deleted with the fixture; the key itself was never
+captured. Kept out of frame on purpose: a share's Members list on the route
+fixture (local checkout paths), a share service's Target readiness table
+(the same paths), the cloud provisioning job list (host key and
 node fingerprints) and the server page below the Reachability card (node ID
 and fingerprint). `delivery-certificates.png` shows two stored-credential
 IDs (`scred_…`), which are references, not secrets. The controller version

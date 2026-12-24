@@ -63,6 +63,9 @@
       <Component Id="EridianExe" Guid="*">
         <File Id="eridian_exe" Source="$(var.Exe)" Name="eridian.exe" KeyPath="yes" />
       </Component>
+      <Component Id="ThirdPartyNotices" Guid="*">
+        <File Id="third_party_notices" Source="$(var.Notices)" Name="THIRD-PARTY-NOTICES.txt" KeyPath="yes" />
+      </Component>
     </ComponentGroup>
     <!-- Deferred actions run eridian.exe from the installed file. The Target of a deferred EXE custom
          action is formatted when the script is generated, so properties are written directly into
