@@ -336,6 +336,33 @@ func TestCreateIdempotent(t *testing.T) {
 	}
 }
 
+// Concurrent Creates for different tokens on a fresh team make each
+// firewall and the no-password key once: a second eridian-control would
+// not follow egress changes and keep old addresses open.
+func TestConcurrentCreatesShareFirewalls(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	p := m.provider()
+	var wg sync.WaitGroup
+	errs := make([]error, 6)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = p.Create(ctx, testCred(), createReq(t, "par-"+strconv.Itoa(i), apiv1.RoleAgent))
+		}()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("create %d: %v", i, err)
+		}
+	}
+	if n := m.Count("firewalls.create"); n != 2 || m.Count("keys.create") != 1 || len(m.Live()) != 6 {
+		t.Fatalf("firewalls created %d, keys %d, live %d", n, m.Count("keys.create"), len(m.Live()))
+	}
+}
+
 func mustAtoi(s string) int {
 	n, _ := strconv.Atoi(s)
 	return n

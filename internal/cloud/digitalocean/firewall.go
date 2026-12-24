@@ -242,6 +242,8 @@ func wantKey(a *account, w want) string {
 // controller access firewall's inbound rules follow the wanted ones. Checks
 // are remembered for FirewallTTL so a batch of servers looks once.
 func (p *Provider) ensureFirewalls(ctx context.Context, a *account, ws []want) error {
+	p.setup.Lock()
+	defer p.setup.Unlock()
 	var todo []want
 	for _, w := range ws {
 		if !p.remembered(wantKey(a, w)) {

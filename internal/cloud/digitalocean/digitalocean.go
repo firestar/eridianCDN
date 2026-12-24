@@ -130,7 +130,12 @@ type Provider struct {
 	opts Options
 	log  *slog.Logger
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// setup serializes the team-wide check-then-create steps (firewalls,
+	// tags, the no-password key) so concurrent Creates for different tokens
+	// never make two firewalls of one name: a duplicate eridian-control
+	// would keep old egress addresses open after the first is updated.
+	setup     sync.Mutex
 	clients   map[string]*restapi.Client // by credential hash
 	creates   map[string]*sync.Mutex     // credential|token: one Create at a time
 	firewalls map[string]time.Time       // credential|name|hash -> until

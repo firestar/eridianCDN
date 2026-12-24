@@ -154,6 +154,8 @@ func (p *Provider) createLock(key string) *sync.Mutex {
 // once, so the key lets nobody in). With an SSH key DigitalOcean sets no
 // root password and mails none.
 func (p *Provider) lockoutKey(ctx context.Context, a *account) (int, error) {
+	p.setup.Lock()
+	defer p.setup.Unlock()
 	p.mu.Lock()
 	id, ok := p.lockout[a.ck]
 	p.mu.Unlock()
