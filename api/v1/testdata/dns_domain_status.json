@@ -1,0 +1,24 @@
+{
+  "schema": "eridian.dns_domain_status/v1",
+  "domain_id": "dnsd_50000000000000000000000050",
+  "serial": 2026122401,
+  "sha256": "abababababababababababababababababababababababababababababababab",
+  "servers": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "node_name": "sfo-edge-01",
+      "name": "ns1.example.com",
+      "state": "serving",
+      "serial": 2026122401,
+      "reported_at": "2026-12-18T10:30:00Z"
+    },
+    {
+      "node_id": "node_08000000000000000000000008",
+      "node_name": "fra-edge-01",
+      "name": "ns2.example.net",
+      "state": "stale",
+      "serial": 2026122400,
+      "error": "controller unreachable"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "schema": "eridian.dns_import_request/v1",
+  "source": "provider",
+  "provider_id": "dnsp_1c00000000000000000000001c",
+  "mode": "replace"
+}

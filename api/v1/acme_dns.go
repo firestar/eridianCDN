@@ -73,13 +73,34 @@ const (
 	DNSRFC2136    DNSProviderKind = "rfc2136"    // RFC 2136 dynamic update with TSIG
 )
 
+// DNSEridian (contract v48) is the provider kind of domains hosted on
+// Eridian nameservers (dns.go): records are written into the controller's
+// own store, so it has no credential, no settings and no nameservers of
+// its own; its zones must be hosted domains (backend eridian), checked by
+// the controller. It is not in DNSProviderKinds (the kinds with an API and
+// a credential) and Valid is false for it.
+const DNSEridian DNSProviderKind = "eridian"
+
+// DNSEridianBuilt says whether this build can use DNSEridian providers.
+// Card D4 sets it when the adapter is done; until then requests with the
+// kind are refused, so a half-finished build cannot appear to manage
+// records. A variable so tests can turn it on.
+var DNSEridianBuilt = false
+
 // DNSProviderKinds lists the kinds in display order.
 func DNSProviderKinds() []DNSProviderKind {
 	return []DNSProviderKind{DNSCloudflare, DNSRoute53, DNSAzure, DNSGoogle, DNSRFC2136}
 }
 
-// Valid reports whether k is a known kind.
+// Valid reports whether k is a known kind with an API and a credential
+// (not DNSEridian; see Known).
 func (k DNSProviderKind) Valid() bool { return slices.Contains(DNSProviderKinds(), k) }
+
+// Known reports whether this build accepts providers of kind k.
+func (k DNSProviderKind) Known() bool { return k.Valid() || (k == DNSEridian && DNSEridianBuilt) }
+
+// NeedsCredential reports whether providers of kind k have an auth_ref.
+func (k DNSProviderKind) NeedsCredential() bool { return k != DNSEridian }
 
 // CredentialKind is the stored credential kind holding k's secret.
 func (k DNSProviderKind) CredentialKind() string { return "dns." + string(k) }
@@ -218,11 +239,22 @@ func (r *DNSProviderRequest) Validate() error {
 	if err := validateShareName(r.Name); err != nil {
 		return err
 	}
-	if !r.Kind.Valid() {
+	switch {
+	case r.Kind == DNSEridian && !DNSEridianBuilt:
+		return NewError(CodeFailedPrecondition, "this build cannot use DNS providers of kind eridian yet").WithField("kind")
+	case r.Kind == DNSEridian:
+		if r.AuthRef != "" {
+			return NewError(CodeInvalidArgument, "kind eridian has no credential: leave auth_ref empty").WithField("auth_ref")
+		}
+		if len(r.Nameservers) > 0 {
+			return NewError(CodeInvalidArgument, "kind eridian asks the domain's own nameservers: leave nameservers empty").WithField("nameservers")
+		}
+	case !r.Kind.Valid():
 		return Errorf(CodeInvalidArgument, "kind must be one of cloudflare, route53, azure_dns, google_dns, rfc2136, got %q", r.Kind).WithField("kind")
-	}
-	if err := ValidateID(r.AuthRef, PrefixStoredCredential); err != nil {
-		return NewError(CodeInvalidArgument, "auth_ref must be a stored credential ID (scred_...) of kind "+r.Kind.CredentialKind()).WithField("auth_ref")
+	default:
+		if err := ValidateID(r.AuthRef, PrefixStoredCredential); err != nil {
+			return NewError(CodeInvalidArgument, "auth_ref must be a stored credential ID (scred_...) of kind "+r.Kind.CredentialKind()).WithField("auth_ref")
+		}
 	}
 	if len(r.Zones) == 0 || len(r.Zones) > MaxDNSProviderZones {
 		return Errorf(CodeInvalidArgument, "1-%d zones required", MaxDNSProviderZones).WithField("zones")

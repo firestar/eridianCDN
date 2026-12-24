@@ -1,0 +1,14 @@
+{
+  "schema": "eridian.dns_domain_request/v1",
+  "name": "example.com",
+  "backend": "eridian",
+  "nameserver_node_ids": [
+    "node_04000000000000000000000004",
+    "node_08000000000000000000000008"
+  ],
+  "default_ttl": 300,
+  "soa": {
+    "contact": "dns@example.com",
+    "negative_ttl": 60
+  }
+}

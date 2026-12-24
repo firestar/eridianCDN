@@ -98,10 +98,14 @@ const (
 	ReachRoleLookupHTTP ReachRole = "lookup_http" // lookup.listen
 	ReachRoleEdgeHTTP   ReachRole = "edge_http"   // edge.listen
 	ReachRoleEdgeHTTPS  ReachRole = "edge_https"  // edge.tls_listen
+	// ReachRoleDNS is the nameserver (contract v48, nameserver.listen):
+	// its public host is the address glue and the delegation check use; a
+	// public nameserver must be reached on port 53.
+	ReachRoleDNS ReachRole = "dns"
 )
 
 // ReachRoles lists the roles in display order.
-var ReachRoles = []ReachRole{ReachRoleControl, ReachRolePeer, ReachRoleLookupHTTP, ReachRoleEdgeHTTP, ReachRoleEdgeHTTPS}
+var ReachRoles = []ReachRole{ReachRoleControl, ReachRolePeer, ReachRoleLookupHTTP, ReachRoleEdgeHTTP, ReachRoleEdgeHTTPS, ReachRoleDNS}
 
 // Valid reports whether r is a known role.
 func (r ReachRole) Valid() bool { return slices.Contains(ReachRoles, r) }

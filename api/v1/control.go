@@ -175,6 +175,10 @@ type Heartbeat struct {
 	Edge *EdgeReport `json:"edge,omitempty"`
 	// Lookup says the same of the lookup role (contract v47); only with it.
 	Lookup *LookupReport `json:"lookup,omitempty"`
+	// Nameserver says what the node's nameserver has and does (contract
+	// v48, dns.go); sent by every build with the nameserver, with any role,
+	// also while it is off. Builds before v48 send none.
+	Nameserver *NameserverReport `json:"nameserver,omitempty"`
 }
 
 // Validate checks Heartbeat invariants.
@@ -263,6 +267,11 @@ func (h *Heartbeat) Validate() error {
 	}
 	if h.Edge != nil {
 		if err := h.Edge.validate(); err != nil {
+			return err
+		}
+	}
+	if h.Nameserver != nil {
+		if err := h.Nameserver.validate(); err != nil {
 			return err
 		}
 	}
@@ -432,6 +441,12 @@ type ClusterSnapshot struct {
 	// URLKeys name the signing keys this edge's services use (contract
 	// v47), without the keys.
 	URLKeys []NodeURLKey `json:"url_keys,omitempty"`
+	// Nameserver is this server's nameserver (contract v48, dns.go):
+	// listener, public name and the IDs and digests of the domains it
+	// answers for; the content is fetched over the control connection.
+	// Present only while nameserver.enabled is on and the server reports
+	// FeatureNameserver; builds before v48 ignore it.
+	Nameserver *NodeNameserver `json:"nameserver,omitempty"`
 }
 
 // Validate checks ClusterSnapshot invariants.
@@ -521,6 +536,11 @@ func (s *ClusterSnapshot) Validate() error {
 	}
 	if s.GeoIP != nil {
 		if err := s.GeoIP.Validate(); err != nil {
+			return err
+		}
+	}
+	if s.Nameserver != nil {
+		if err := s.Nameserver.Validate(); err != nil {
 			return err
 		}
 	}

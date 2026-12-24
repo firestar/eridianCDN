@@ -1,0 +1,78 @@
+{
+  "schema": "eridian.nameserver_zone/v1",
+  "domain_id": "dnsd_50000000000000000000000050",
+  "name": "example.com",
+  "serial": 2026122401,
+  "soa": {
+    "primary_ns": "ns1.example.com",
+    "contact": "hostmaster@example.com",
+    "refresh": 3600,
+    "retry": 600,
+    "expire": 1209600,
+    "negative_ttl": 300
+  },
+  "nameservers": [
+    "ns1.example.com",
+    "ns2.example.net"
+  ],
+  "record_sets": [
+    {
+      "name": "@",
+      "type": "ALIAS",
+      "ttl": 300,
+      "values": [
+        "lb.example.net"
+      ]
+    },
+    {
+      "name": "@",
+      "type": "MX",
+      "ttl": 3600,
+      "values": [
+        "10 mail.example.com",
+        "20 mail2.example.com"
+      ]
+    },
+    {
+      "name": "_dmarc",
+      "type": "TXT",
+      "ttl": 3600,
+      "values": [
+        "v=DMARC1; p=reject"
+      ]
+    },
+    {
+      "name": "ns1",
+      "type": "A",
+      "ttl": 3600,
+      "values": [
+        "192.0.2.53"
+      ]
+    },
+    {
+      "name": "sub",
+      "type": "NS",
+      "ttl": 3600,
+      "values": [
+        "ns.sub.example.com"
+      ]
+    },
+    {
+      "name": "ns.sub",
+      "type": "A",
+      "ttl": 3600,
+      "values": [
+        "192.0.2.54"
+      ]
+    },
+    {
+      "name": "*.cdn",
+      "type": "CNAME",
+      "ttl": 300,
+      "values": [
+        "edge.example.net"
+      ]
+    }
+  ],
+  "generated_at": "2026-12-18T10:30:00Z"
+}

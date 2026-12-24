@@ -1,0 +1,64 @@
+{
+  "schema": "eridian.dns_delegation/v1",
+  "domain_id": "dnsd_50000000000000000000000050",
+  "domain": "example.com",
+  "nameservers": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "node_name": "sfo-edge-01",
+      "name": "ns1.example.com",
+      "addresses": [
+        "192.0.2.53",
+        "2001:db8::53"
+      ],
+      "glue": true
+    },
+    {
+      "node_id": "node_08000000000000000000000008",
+      "node_name": "fra-edge-01",
+      "name": "ns2.example.net",
+      "addresses": [
+        "198.51.100.53"
+      ],
+      "problems": [
+        "port 53 is not reachable from the internet (last port check)"
+      ]
+    }
+  ],
+  "instructions": [
+    "At your registrar, open the nameserver settings of example.com.",
+    "Register the host ns1.example.com with the addresses 192.0.2.53 and 2001:db8::53 (glue).",
+    "Replace the nameservers with ns1.example.com and ns2.example.net."
+  ],
+  "check": {
+    "checked_at": "2026-12-18T10:30:00Z",
+    "state": "mismatch",
+    "message": "the parent lists one of two nameservers",
+    "parent_ns": [
+      "ns1.example.com",
+      "ns1.oldhost.example"
+    ],
+    "missing": [
+      "ns2.example.net"
+    ],
+    "extra": [
+      "ns1.oldhost.example"
+    ],
+    "glue_ok": true,
+    "ds_at_parent": true,
+    "servers": [
+      {
+        "name": "ns1.example.com",
+        "address": "192.0.2.53",
+        "authoritative": true,
+        "serial": 2026122401
+      },
+      {
+        "name": "ns2.example.net",
+        "address": "198.51.100.53",
+        "authoritative": false,
+        "error": "timeout"
+      }
+    ]
+  }
+}

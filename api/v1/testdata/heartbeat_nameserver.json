@@ -1,0 +1,62 @@
+{
+  "schema": "eridian.heartbeat/v1",
+  "node_id": "node_04000000000000000000000004",
+  "boot_id": "Zm9vYmFyYmF6cXV4",
+  "seq": 42,
+  "started_at": "2026-12-18T10:30:00Z",
+  "sent_at": "2026-12-18T11:30:00Z",
+  "version": "0.1.0",
+  "roles": [
+    "agent",
+    "edge"
+  ],
+  "applied_revision": 7,
+  "controller_boot": "Y29udHJvbGxlcmJvb3Q",
+  "status": "degraded",
+  "checks": [
+    {
+      "name": "inventory",
+      "status": "ok"
+    },
+    {
+      "name": "disk",
+      "status": "degraded",
+      "message": "92% full"
+    }
+  ],
+  "in_flight": 3,
+  "wait_seconds": 25,
+  "nameserver": {
+    "features": [
+      "nameserver",
+      "alias"
+    ],
+    "listening": true,
+    "listen": ":53",
+    "domains": [
+      {
+        "id": "dnsd_50000000000000000000000050",
+        "serial": 2026122401,
+        "sha256": "abababababababababababababababababababababababababababababababab",
+        "state": "serving",
+        "loaded_at": "2026-12-18T10:30:00Z"
+      },
+      {
+        "id": "dnsd_58000000000000000000000058",
+        "state": "error",
+        "error": "digest mismatch"
+      }
+    ],
+    "counters": {
+      "queries": 120,
+      "noerror": 100,
+      "nxdomain": 15,
+      "refused": 5,
+      "servfail": 0,
+      "truncated": 2,
+      "tcp": 3
+    },
+    "last_error": "digest mismatch",
+    "last_error_at": "2026-12-18T10:30:00Z"
+  }
+}
