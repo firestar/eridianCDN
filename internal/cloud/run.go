@@ -803,12 +803,15 @@ var rolePorts = []struct {
 
 // advertise records the node's reach: controller_dials at the control
 // address, plus its role ports at the same address, public when the
-// address is.
+// address is. A server whose nameserver switch is on through its
+// placement or the cluster default also gets reach role dns at port 53
+// (contract v48 section 12.1): the glue address and the port checks then
+// come from an explicit entry, not from the edge/lookup fallback.
 func (s *Service) advertise(ctx context.Context, p apiv1.CloudProvision, sv apiv1.CloudServer) {
 	if sv.NodeID == "" {
 		return
 	}
-	addrs, ok := reachAddresses(p.Roles, p.OpenWeb, sv.ControlAddress)
+	addrs, ok := reachAddresses(p.Roles, p.OpenWeb, s.nameserverPlanned(ctx, p.Placement), sv.ControlAddress)
 	if !ok {
 		return
 	}
@@ -822,7 +825,8 @@ func (s *Service) advertise(ctx context.Context, p apiv1.CloudProvision, sv apiv
 // control (host:port): the control address and each role listener on the
 // same host, public when the host is. open_web servers are reached on
 // public 80 and 443, which the VM redirects to the edge listeners.
-func reachAddresses(roles []apiv1.Role, openWeb bool, control string) ([]apiv1.ReachAddress, bool) {
+// nameserver adds role dns at port 53 on the same host.
+func reachAddresses(roles []apiv1.Role, openWeb, nameserver bool, control string) ([]apiv1.ReachAddress, bool) {
 	host, _, err := net.SplitHostPort(control)
 	if err != nil {
 		return nil, false
@@ -853,6 +857,9 @@ func reachAddresses(roles []apiv1.Role, openWeb bool, control string) ([]apiv1.R
 	// previews dialled it and timed out.
 	if openWeb && public && slices.Contains(roles, apiv1.RoleEdge) {
 		addrs = append(addrs, set(apiv1.ReachRoleEdgeHTTPS, net.JoinHostPort(host, "443")))
+	}
+	if nameserver {
+		addrs = append(addrs, set(apiv1.ReachRoleDNS, net.JoinHostPort(host, strconv.Itoa(apiv1.NameserverPort))))
 	}
 	return addrs, true
 }

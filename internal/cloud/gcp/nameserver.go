@@ -19,7 +19,13 @@ import (
 // (compute.instances.setTags, already in RequiredPermissions). Shared VPC
 // networks get no rule: the tag is still set and the result says which
 // rule the host project's administrators should add.
-
+//
+// IPv4 only, unlike AWS (0.0.0.0/0 and ::/0): a GCP firewall rule takes
+// IPv4 or IPv6 source ranges but not both, and Create gives instances an
+// IPv4 access config only (no ipv6AccessConfigs, stack type IPV4_ONLY),
+// so a ::/0 twin rule would open nothing. When the adapter learns
+// dual-stack instances it adds eridian-dns6-<network> with ::/0 (D5 gap
+// 4, contract v48 section 12.1).
 // DNSTag is the network tag the nameserver rule targets.
 const DNSTag = "eridian-dns"
 

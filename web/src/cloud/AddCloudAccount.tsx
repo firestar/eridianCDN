@@ -658,6 +658,21 @@ export function AddCloudAccount({
                 ))}
               </ul>
             </section>
+            {guide.optionalPermissions?.length ? (
+              <section aria-labelledby="cloud-guide-optional">
+                <h5 id="cloud-guide-optional">
+                  Optional permissions ({guide.optionalPermissions.length}){" "}
+                  <span className="muted small">not checked; grant them for the features that need them</span>
+                </h5>
+                <ul className="perm-list">
+                  {guide.optionalPermissions.map((o) => (
+                    <li key={o.permission}>
+                      <code>{o.permission}</code> <span className="muted small">(optional, {o.neededFor})</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {guide.copyBlocks.map((b) => (
               <CopyBlockView key={b.id} block={b} />
             ))}

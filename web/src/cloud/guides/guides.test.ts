@@ -33,6 +33,19 @@ describe("guide permissions match the adapters", () => {
       for (const b of GUIDES[p].copyBlocks) expect(steps).toContain(`"${b.label}"`);
     });
   }
+  it("optional permissions equal the adapters' (aws: nameserver servers)", () => {
+    for (const p of providers) {
+      const want = (fixture.providers[p] as { optional?: string[] }).optional ?? [];
+      expect((GUIDES[p].optionalPermissions ?? []).map((o) => o.permission)).toEqual(want);
+      for (const o of GUIDES[p].optionalPermissions ?? []) {
+        expect(GUIDES[p].permissions).not.toContain(o.permission);
+        expect(o.neededFor).not.toBe("");
+      }
+    }
+    expect(GUIDES.aws.optionalPermissions).toEqual([
+      { permission: "ec2:ModifyNetworkInterfaceAttribute", neededFor: "needed for nameserver servers" },
+    ]);
+  });
   it("gcp: APIs to enable equal the adapter's RequiredServices", () => {
     expect(GUIDES.gcp.services).toEqual(fixture.providers.gcp.services);
     const script = GUIDES.gcp.copyBlocks.find((b) => b.id === "gcp-cli")!.text;
@@ -46,6 +59,14 @@ describe("copy blocks are valid documents", () => {
     expect(doc.Version).toBe("2012-10-17");
     expect(doc.Statement[0].Effect).toBe("Allow");
     expect(doc.Statement[0].Action).toEqual(GUIDES.aws.permissions);
+    // Optional permissions in their own, removable statement.
+    expect(doc.Statement).toHaveLength(2);
+    expect(doc.Statement[1]).toEqual({
+      Sid: "EridianNameserver",
+      Effect: "Allow",
+      Action: ["ec2:ModifyNetworkInterfaceAttribute"],
+      Resource: "*",
+    });
   });
   it("azure: two role JSONs partition the permissions by scope", () => {
     const group = JSON.parse(GUIDES.azure.copyBlocks.find((b) => b.id === "azure-role-group")!.text);
