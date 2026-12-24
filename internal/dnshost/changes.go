@@ -2,7 +2,6 @@ package dnshost
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -338,6 +337,24 @@ func (s *Service) Preview(ctx context.Context, id string, cs apiv1.DNSChangeSet)
 	if err := cs.Validate(); err != nil {
 		return apiv1.DNSChangePreview{}, err
 	}
+	dom, err := s.Get(ctx, id)
+	if err != nil {
+		return apiv1.DNSChangePreview{}, err
+	}
+	if dom.Backend == apiv1.DNSBackendProvider {
+		if s.opts.Providers == nil {
+			return apiv1.DNSChangePreview{}, apiv1.NewError(apiv1.CodeUnavailable, "editing records at DNS providers is not available in this build")
+		}
+		p, err := s.opts.Providers.PreviewChanges(ctx, dom.ProviderID, dom.Name, cs)
+		if err != nil {
+			return apiv1.DNSChangePreview{}, err
+		}
+		p.Schema, p.DomainID, p.Domain, p.Revision = apiv1.SchemaDNSChangePreview, dom.ID, dom.Name, dom.Revision
+		if p.Items == nil {
+			p.Items = []apiv1.DNSChangeItem{}
+		}
+		return p, nil
+	}
 	st, err := s.view(ctx, id)
 	if err != nil {
 		return apiv1.DNSChangePreview{}, err
@@ -486,55 +503,46 @@ func (s *Service) commit(tx *store.Tx, actor apiv1.Actor, st *state, p plan, ci 
 // applyProvider runs a change set through the provider in order; the first
 // failure stops it.
 func (s *Service) applyProvider(ctx context.Context, actor apiv1.Actor, id string, cs apiv1.DNSChangeSet) (apiv1.DNSChangeResult, error) {
-	stt, err := s.view(ctx, id)
+	dom, err := s.Get(ctx, id)
 	if err != nil {
 		return apiv1.DNSChangeResult{}, err
 	}
-	if cs.ExpectedRevision != 0 && cs.ExpectedRevision != stt.dom.Revision {
-		return apiv1.DNSChangeResult{}, apiv1.Errorf(apiv1.CodeRevisionMismatch, "domain %s changed: expected revision %d, current %d", stt.dom.Name, cs.ExpectedRevision, stt.dom.Revision).WithField("expected_revision")
+	if cs.ExpectedRevision != 0 && cs.ExpectedRevision != dom.Revision {
+		return apiv1.DNSChangeResult{}, apiv1.Errorf(apiv1.CodeRevisionMismatch, "domain %s changed: expected revision %d, current %d", dom.Name, cs.ExpectedRevision, dom.Revision).WithField("expected_revision")
 	}
 	if cs.UndoOf != 0 {
 		return apiv1.DNSChangeResult{}, apiv1.NewError(apiv1.CodeFailedPrecondition, "provider domains have no history to undo").WithField("undo_of")
 	}
-	p := makePlan(stt, cs.Changes, asUser)
-	if err := p.err(); err != nil {
+	if s.opts.Providers == nil {
+		return apiv1.DNSChangeResult{}, apiv1.NewError(apiv1.CodeUnavailable, "editing records at DNS providers is not available in this build")
+	}
+	res, err := s.opts.Providers.ApplyChanges(ctx, dom.ProviderID, dom.Name, cs)
+	if err != nil {
+		if c := apiv1.CodeOf(err); c == apiv1.CodeUnavailable || c == apiv1.CodeDeadlineExceeded {
+			s.providerFailed(ctx, &dom, err)
+		}
 		return apiv1.DNSChangeResult{}, err
 	}
-	res := apiv1.DNSChangeResult{Schema: apiv1.SchemaDNSChangeResult, DomainID: id, Revision: stt.dom.Revision, Items: p.items}
+	res.Schema, res.DomainID, res.Revision = apiv1.SchemaDNSChangeResult, id, dom.Revision
 	outcome := map[string]string{}
-	failed := false
-	for i := range res.Items {
-		it := &res.Items[i]
-		if it.Action == apiv1.DNSUnchanged {
-			continue
-		}
+	for _, it := range res.Items {
 		key := apiv1.RecordKey(it.Name, it.Type)
-		if failed {
-			it.Error = apiv1.NewError(apiv1.CodeFailedPrecondition, "not tried").WithDetail("reason", "aborted")
+		switch {
+		case it.Error != nil && it.Error.Details["reason"] == "aborted":
 			outcome[key] = "aborted"
-			continue
+		case it.Error != nil:
+			outcome[key] = string(it.Error.Code)
+		case it.Action != apiv1.DNSUnchanged:
+			outcome[key] = string(it.Action)
 		}
-		ws, err := s.opts.Providers.ApplyRecordChange(ctx, stt.dom.ProviderID, stt.dom.Name, p.changes[i])
-		it.Warnings = append(it.Warnings, ws...)
-		if err != nil {
-			failed = true
-			var e *apiv1.Error
-			if !errors.As(err, &e) {
-				e = apiv1.Wrap(apiv1.CodeUnavailable, err, "the DNS provider refused the change")
-			}
-			it.Error = apiv1.NewError(e.Code, e.Message).WithField(e.Field)
-			outcome[key] = string(e.Code)
-			continue
-		}
-		outcome[key] = string(it.Action)
 	}
 	st, err := s.store()
 	if err != nil {
 		return res, err
 	}
 	if err := st.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(dnsEvent(apiv1.AuditDNSRecordsChanged, actor, id, stt.dom.Revision, map[string]any{"domain_id": id,
-			"domain": stt.dom.Name, "backend": stt.dom.Backend, "outcome": outcome}))
+		_, err := tx.Append(dnsEvent(apiv1.AuditDNSRecordsChanged, actor, id, dom.Revision, map[string]any{"domain_id": id,
+			"domain": dom.Name, "backend": dom.Backend, "outcome": outcome}))
 		return err
 	}); err != nil {
 		s.log.Warn("DNS provider change not audited", "domain", id, "err", err)

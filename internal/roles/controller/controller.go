@@ -34,6 +34,7 @@ import (
 	"eridian/internal/console"
 	"eridian/internal/control"
 	"eridian/internal/dnshost"
+	"eridian/internal/dnsports"
 	"eridian/internal/dnsrecords"
 	"eridian/internal/enroll"
 	"eridian/internal/enroll/remote"
@@ -415,14 +416,22 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// DNS domains and nameservers (contract v48, card D2): hosted domains
 	// go to nameservers over the control stream (the controller never
 	// dials them for delivery); delegation and move checks are outbound
-	// DNS queries; alerts go to the ops inbox. Provider domains use the
-	// DNS provider adapters once they can list and edit records (D3).
-	dnshOpts := dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
-		Reach: reach.Read, AgentSettings: agentsettings.Read}
-	if p, ok := any(dnsp).(dnshost.Providers); ok {
-		dnshOpts.Providers = p
-	}
-	dnsh := dnshost.New(st, dnshOpts)
+	// DNS queries; alerts go to the ops inbox. Provider domains are read
+	// and edited through the DNS provider adapters (D3); port 53 checks
+	// (D5, outbound only) feed the nameserver problems.
+	ports := dnsports.New(st, dnsports.Options{Logger: log.With("component", "dns_ports"), Cloud: cl.NameserverProblems})
+	dnsh := dnshost.New(st, dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
+		Reach: reach.Read, AgentSettings: agentsettings.Read, PortProblems: ports.Problems,
+		Providers: dnshost.ProviderFuncs{
+			List: func(ctx context.Context, id, zone string) ([]apiv1.DNSRecordSet, error) {
+				zr, err := dnsp.ListRecords(ctx, id, zone, acmedns.ListOptions{})
+				return zr.Sets, err
+			},
+			Preview: dnsp.PreviewChanges, Apply: dnsp.ApplyChanges,
+			Import: func(ctx context.Context, id, domain string) ([]apiv1.DNSRecordSet, []apiv1.DNSWarning, []apiv1.DNSWarning, error) {
+				pi, err := dnsp.ImportFromProvider(ctx, id, domain)
+				return pi.Sets, pi.Skipped, pi.Warnings, err
+			}}})
 	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
 	// routes are always mounted and gated by the live mcp.enabled setting,
 	// so turning MCP on or off needs no restart.
@@ -529,7 +538,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// (card 37) evaluates both.
 	// Settings (card ST1) import file values once the store is open; the
 	// listen settings (card ST5) load before either listener binds.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns, geo, dnsh}
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns, geo, dnsh, ports}
 	if rm != nil {
 		svcs = append(svcs, rm)
 	}

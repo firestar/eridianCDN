@@ -40,11 +40,43 @@ type Alerts interface {
 }
 
 // Providers reads and writes the record sets of provider domains (card D3,
-// acmedns). Sets carry a Version; ApplyRecordChange re-reads the set and
-// fails with revision_mismatch when ch.Version is set and stale.
+// acmedns.Service): the provider-specific rules (TTL rounding, proxied,
+// read-only sets, version checks before each write) live there.
 type Providers interface {
+	// ListRecordSets reads every set of zone (sorted, with versions).
 	ListRecordSets(ctx context.Context, providerID, zone string) ([]apiv1.DNSRecordSet, error)
-	ApplyRecordChange(ctx context.Context, providerID, zone string, ch apiv1.DNSChange) ([]apiv1.DNSWarning, error)
+	// PreviewChanges checks a change set against the zone (never writes).
+	PreviewChanges(ctx context.Context, providerID, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangePreview, error)
+	// ApplyChanges applies it in order; the first failure stops (its item
+	// carries the error, later ones "aborted").
+	ApplyChanges(ctx context.Context, providerID, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangeResult, error)
+	// ImportFromProvider reads the provider zone named domain converted
+	// for a hosted domain (contract 5.1 warnings).
+	ImportFromProvider(ctx context.Context, providerID, domain string) (sets []apiv1.DNSRecordSet, skipped, warnings []apiv1.DNSWarning, err error)
+}
+
+// ProviderFuncs adapts functions to Providers (controller wiring).
+type ProviderFuncs struct {
+	List    func(ctx context.Context, providerID, zone string) ([]apiv1.DNSRecordSet, error)
+	Preview func(ctx context.Context, providerID, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangePreview, error)
+	Apply   func(ctx context.Context, providerID, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangeResult, error)
+	Import  func(ctx context.Context, providerID, domain string) ([]apiv1.DNSRecordSet, []apiv1.DNSWarning, []apiv1.DNSWarning, error)
+}
+
+func (p ProviderFuncs) ListRecordSets(ctx context.Context, id, zone string) ([]apiv1.DNSRecordSet, error) {
+	return p.List(ctx, id, zone)
+}
+
+func (p ProviderFuncs) PreviewChanges(ctx context.Context, id, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangePreview, error) {
+	return p.Preview(ctx, id, zone, cs)
+}
+
+func (p ProviderFuncs) ApplyChanges(ctx context.Context, id, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangeResult, error) {
+	return p.Apply(ctx, id, zone, cs)
+}
+
+func (p ProviderFuncs) ImportFromProvider(ctx context.Context, id, domain string) ([]apiv1.DNSRecordSet, []apiv1.DNSWarning, []apiv1.DNSWarning, error) {
+	return p.Import(ctx, id, domain)
 }
 
 // Options configure the Service.
