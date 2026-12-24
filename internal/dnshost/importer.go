@@ -37,15 +37,23 @@ func (s *Service) Import(ctx context.Context, id string, req apiv1.DNSImportRequ
 		if s.opts.Providers == nil {
 			return apiv1.DNSChangePreview{}, apiv1.NewError(apiv1.CodeUnavailable, "reading records from DNS providers is not available in this build")
 		}
-		sets, err := s.opts.Providers.ListRecordSets(ctx, req.ProviderID, st.dom.Name)
-		if err != nil {
-			return apiv1.DNSChangePreview{}, err
-		}
-		src, skipped, warnings = fromProvider(sets, st.dom.Name, st.hosted())
 		if st.hosted() {
+			// The adapters convert for a hosted domain (proxied, flattened
+			// apex CNAME, provider NS/SOA, other types) with the warnings.
+			sets, sk, ws, err := s.opts.Providers.ImportFromProvider(ctx, req.ProviderID, st.dom.Name)
+			if err != nil {
+				return apiv1.DNSChangePreview{}, err
+			}
+			src, skipped, warnings = sets, sk, ws
 			if ds, err := s.dsAtParent(ctx, st.dom.Name); err == nil && ds {
 				warnings = append(warnings, warn(apiv1.WarnDNSSECAtParent, "", "", "the parent zone has DS records for %s: Eridian does not sign, so remove them at the registrar before delegating, or resolution breaks", st.dom.Name))
 			}
+		} else {
+			sets, err := s.opts.Providers.ListRecordSets(ctx, req.ProviderID, st.dom.Name)
+			if err != nil {
+				return apiv1.DNSChangePreview{}, err
+			}
+			src, skipped, warnings = fromProvider(sets, st.dom.Name, false)
 		}
 	}
 	mode := req.Mode
@@ -108,7 +116,11 @@ func (s *Service) Import(ctx context.Context, id string, req apiv1.DNSImportRequ
 	}
 	var out apiv1.DNSChangePreview
 	if len(cs.Changes) > 0 && len(cs.Changes) <= apiv1.MaxDNSChanges {
-		out = s.preview(st, cs)
+		if st.hosted() {
+			out = s.preview(st, cs)
+		} else if out, err = s.Preview(ctx, id, cs); err != nil {
+			return apiv1.DNSChangePreview{}, err
+		}
 	} else {
 		out = apiv1.DNSChangePreview{Schema: apiv1.SchemaDNSChangePreview, DomainID: st.dom.ID, Domain: st.dom.Name, Revision: st.dom.Revision,
 			Serial: st.dom.Serial, Items: []apiv1.DNSChangeItem{}}
