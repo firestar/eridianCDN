@@ -2,7 +2,7 @@ module eridian
 
 go 1.26.0
 
-toolchain go1.26.5
+toolchain go1.26.12
 
 require (
 	github.com/andybalholm/brotli v1.3.0
