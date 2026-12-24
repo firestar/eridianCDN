@@ -61,7 +61,9 @@ record at your current provider.
   to fix it: listen on the public address only, or turn off the resolver's
   stub listener.
 - Cloud servers that Eridian creates for DNS get UDP and TCP 53 opened in
-  their firewall; the Windows installer adds the Windows Firewall rules.
+  their firewall.
+- **Windows servers stay on 1.2.1 for now.** They keep working with a 1.3.0
+  controller, but cannot be nameservers yet.
 
 ## Console and AI assistants
 
@@ -84,3 +86,12 @@ record at your current provider.
   at it (records only where no set exists yet) and `service.edit` can issue
   certificates whose DNS-01 challenges go through it. Review API
   credentials and MCP grants before handing out `dns.edit`.
+
+## Packages
+
+- Linux amd64 / arm64: `.deb`, `.rpm` and `.tar.gz`.
+- Windows x64: not part of 1.3.0. Use the 1.2.1 `.zip`; a new version follows
+  once the nameserver has been tested on a Windows device.
+- Every file has a `.sig` (eridian.package/v1) and a raw Ed25519
+  `.ed25519.sig`. You can check the raw signature with
+  `openssl pkeyutl -verify -pubin -inkey eridian-release.pem -rawin -in FILE -sigfile FILE.ed25519.sig`.
