@@ -355,9 +355,11 @@ func applyCurrency(v *regionView, included bool, set apiv1.CloudSettings) {
 		}
 		return usd
 	}
+	// The tiers may be the cached offer's (or price entry's) slice: copy
+	// before writing so concurrent views never share or mutate the cache.
+	v.disk.Tiers = slices.Clone(v.disk.Tiers)
 	if !included {
 		v.disk.MonthlyNativeMicrosPerGiB = v.disk.MonthlyUSDMicrosPerGiB
-		v.disk.Tiers = slices.Clone(v.disk.Tiers)
 		for i := range v.disk.Tiers {
 			v.disk.Tiers[i].MonthlyNativeMicros = v.disk.Tiers[i].MonthlyUSDMicros
 		}
