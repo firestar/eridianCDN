@@ -16,20 +16,12 @@ import type {
   ProvisionState,
   ServerState,
 } from "./api";
+import { providerMeta } from "./providers";
 
 export const PROVISIONING = "/provisioning";
 
-const providerNames: Record<string, string> = { aws: "AWS", azure: "Azure", gcp: "Google Cloud", fake: "Test provider" };
-export const providerLabel = (p: string) => providerNames[p] ?? p.toUpperCase();
-
-/** What each provider calls an account, a region and a network. */
-export const providerTerms: Record<string, { account: string; region: string; network: string; image: string; size: string }> = {
-  aws: { account: "AWS account", region: "Region", network: "Subnet", image: "AMI", size: "Instance type" },
-  azure: { account: "Subscription", region: "Location", network: "Virtual network / subnet", image: "Image", size: "VM size" },
-  gcp: { account: "Project", region: "Zone", network: "Subnetwork", image: "Image", size: "Machine type" },
-};
-export const terms = (p: string) =>
-  providerTerms[p] ?? { account: "Provider account", region: "Region", network: "Network", image: "Image", size: "Size" };
+// Labels and terms come from the provider registry (providers.ts, v49).
+export { providerLabel, terms } from "./providers";
 
 /** Formats integer micro-USD as dollars with cents. */
 export function money(micros: number, currency = "USD"): string {
@@ -220,7 +212,7 @@ export function deleteBlocker(a: CloudAccount): string {
 export function legacyListsNote(a: CloudAccount): { found: string; rule: string } | null {
   const l = a.legacy_allow_lists;
   if (!l || (!l.regions?.length && !l.sizes?.length)) return null;
-  const many = a.provider === "azure" ? "locations" : a.provider === "gcp" ? "zones" : "regions";
+  const many = providerMeta(a.provider).regions;
   const one = many.slice(0, -1);
   const day = (s: string) => new Date(s).toLocaleDateString();
   const parts: string[] = [];

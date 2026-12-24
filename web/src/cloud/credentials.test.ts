@@ -9,8 +9,11 @@ import {
   formField,
   gcpKeySummary,
   GUIDES,
+  guideFor,
   isSecretProvider,
   SECRET_PROVIDERS,
+  secretFields,
+  withoutSecrets,
   type SecretErrors,
   type SecretProvider,
 } from "./credentials";
@@ -181,14 +184,84 @@ describe("buildSecret", () => {
 });
 
 describe("guides", () => {
-  it("covers every console provider with steps and permissions", () => {
+  it("covers every console provider with steps (and permissions where a guide module exists)", () => {
     for (const p of SECRET_PROVIDERS) {
       expect(isSecretProvider(p)).toBe(true);
+      expect(guideFor(p).steps.length, p).toBeGreaterThan(1);
+      expect(guideFor(p).identity, p).not.toBe("");
+    }
+    for (const p of ["aws", "azure", "gcp"] as const) {
       expect(GUIDES[p].steps.length).toBeGreaterThan(2);
       expect(GUIDES[p].permissions.length).toBeGreaterThan(2);
     }
     expect(GUIDES.aws.permissions).toContain("ec2:RunInstances");
     expect(isSecretProvider("fake")).toBe(false);
+  });
+  it("generic guide for a provider without a module names the currency setting and Linux only", () => {
+    const g = guideFor("__nomodule__");
+    expect(g.permissions).toEqual([]);
+    if (!GUIDES.hetzner) {
+      const h = guideFor("hetzner");
+      expect(h.identity).toContain("API token");
+      expect(h.steps.join(" ")).toContain("Currency rates");
+      expect(h.notes.join(" ")).toContain("Linux only");
+    }
+  });
+});
+
+describe("budget provider credentials (v49)", () => {
+  const HZ = "a".repeat(32) + "B".repeat(32);
+  it("token providers send only api_token and check the documented shape", () => {
+    expect(buildSecret("hetzner", { ...emptySecretForm(), apiToken: ` ${HZ} ` })).toEqual({ errors: {}, data: { api_token: HZ } });
+    expect(buildSecret("digitalocean", { ...emptySecretForm(), apiToken: "dop_v1_" + "0".repeat(64) }).data).toEqual({ api_token: "dop_v1_" + "0".repeat(64) });
+    expect(buildSecret("vultr", { ...emptySecretForm(), apiToken: "A1".repeat(18) }).errors).toEqual({});
+    expect(buildSecret("linode", { ...emptySecretForm(), apiToken: "f".repeat(64) }).errors).toEqual({});
+    for (const [p, bad] of [
+      ["hetzner", "short"],
+      ["digitalocean", "dop_v1_xyz"],
+      ["vultr", "a1".repeat(18)],
+      ["linode", "F".repeat(64)],
+    ] as const) {
+      const r = buildSecret(p, { ...emptySecretForm(), apiToken: bad });
+      expect(r.data, p).toBeUndefined();
+      expect(r.errors.apiToken, p).toBeDefined();
+      expect(r.errors.apiToken, p).not.toContain(bad);
+    }
+    expect(buildSecret("hetzner", { ...emptySecretForm(), apiToken: "a b" }).errors.apiToken).toMatch(/without spaces/);
+    expect(formField("hetzner", "data.api_token")).toBe("apiToken");
+    expect(credentialKind("vultr")).toBe("cloud.vultr");
+  });
+  it("OVHcloud: user, password, project and subsidiary; US uses OVHcloud US, others the default auth URL", () => {
+    const f = { ...emptySecretForm(), ovhUser: "user-AbC123xyz", ovhPassword: "s3cret-pass", ovhProject: "0123456789ABCDEF0123456789abcdef" };
+    expect(buildSecret("ovh", f)).toEqual({
+      errors: {},
+      data: { user_name: "user-AbC123xyz", password: "s3cret-pass", project_id: "0123456789abcdef0123456789abcdef" },
+    });
+    expect(buildSecret("ovh", { ...f, ovhSubsidiary: "US" }).data).toMatchObject({ auth_url: "https://auth.cloud.ovh.us/v3" });
+    const bad = buildSecret("ovh", { ...f, ovhUser: "admin", ovhPassword: "short", ovhProject: "xyz", ovhSubsidiary: "ZZ" });
+    expect(Object.keys(bad.errors).sort()).toEqual(["ovhPassword", "ovhProject", "ovhSubsidiary", "ovhUser"]);
+    expect(JSON.stringify(bad.errors)).not.toContain("short");
+    expect(formField("ovh", "data.password")).toBe("ovhPassword");
+    expect(formField("ovh", "data.project_id")).toBe("ovhProject");
+    expect(formField("ovh", "data.auth_url")).toBe("ovhSubsidiary");
+  });
+  it("token and OVH secrets are password inputs and wiped by withoutSecrets", () => {
+    const html = fields("hetzner", "h");
+    expect(html.match(/<input[^>]*name="h-apiToken"[^>]*>/)?.[0]).toContain('type="password"');
+    expect(html).toContain("Every location the provider offers is available");
+    const ovh = fields("ovh", "o");
+    expect(ovh.match(/<input[^>]*name="o-ovhPassword"[^>]*>/)?.[0]).toContain('autoComplete="new-password"');
+    expect(ovh.match(/<input[^>]*name="o-ovhUser"[^>]*>/)?.[0]).toContain('type="text"');
+    // The subsidiary is a searchable list, not free text.
+    expect(ovh).toContain("OVHcloud subsidiary");
+    expect(ovh).toMatch(/role="combobox"/);
+    expect(ovh).not.toContain('name="o-ovhSubsidiary"');
+    const w = withoutSecrets({ ...emptySecretForm(), apiToken: "t", ovhPassword: "p", ovhUser: "user-x" });
+    expect(w.apiToken).toBe("");
+    expect(w.ovhPassword).toBe("");
+    expect(w.ovhUser).toBe("user-x");
+    expect(secretFields("linode")).toEqual(["apiToken"]);
+    expect(secretFields("ovh")).toEqual(["ovhPassword"]);
   });
 });
 
@@ -231,5 +304,23 @@ describe("AddCloudAccount", () => {
     // GCP is not in this build: disabled.
     expect(html.match(/<input[^>]*value="gcp"[^>]*>/)?.[0]).toContain('disabled=""');
     expect(html).toContain('autoComplete="off"');
+  });
+  it("offers only providers the controller lists, in registry order, with their facts", () => {
+    const all: CloudProviderInfo[] = ["ovh", "aws", "hetzner", "fake", "linode", "gcp", "digitalocean", "azure", "vultr"].map((p) => ({
+      schema: "eridian.cloud_provider/v1",
+      provider: p,
+      available: true,
+      credential_refs: [],
+      ...(p === "hetzner" ? { label: "Hetzner Cloud", region_word: "location", capabilities: { windows: false, host_key: "generated", currency: "EUR" } } : {}),
+    }));
+    const html = renderToStaticMarkup(h(AddCloudAccount, { providers: all, accounts: [], onSaved: () => {}, onCancel: () => {} }));
+    const radios = (s: string) => [...s.matchAll(/<input[^>]*name="cloud-provider"[^>]*>/g)].map((m) => /value="([a-z]+)"/.exec(m[0])?.[1]);
+    const order = radios(html);
+    expect(order).toEqual(["aws", "azure", "gcp", "hetzner", "digitalocean", "vultr", "linode", "ovh"]);
+    expect(html).toContain("Linux only \u00b7 bills in EUR");
+    // Only two are listed: the other six are not offered at all.
+    const two = renderToStaticMarkup(h(AddCloudAccount, { providers: all.filter((p) => p.provider === "aws" || p.provider === "vultr"), accounts: [], onSaved: () => {}, onCancel: () => {} }));
+    expect(radios(two)).toEqual(["aws", "vultr"]);
+    expect(two).not.toContain("Hetzner");
   });
 });

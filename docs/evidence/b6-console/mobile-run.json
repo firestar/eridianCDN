@@ -1,0 +1,149 @@
+[
+ {
+  "check": "picker offers exactly the controller's providers in order: ['aws', 'azure', 'gcp', 'hetzner', 'ovh']",
+  "ok": true
+ },
+ {
+  "step": "01-provider-picker",
+  "file": "mobile-01-provider-picker.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "check": "arrow keys select Hetzner Cloud",
+  "ok": true
+ },
+ {
+  "step": "02-guide",
+  "file": "mobile-02-guide.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "check": "token input is a password field",
+  "ok": true
+ },
+ {
+  "check": "shape error is on the token input",
+  "ok": true
+ },
+ {
+  "step": "03-token-shape-error",
+  "file": "mobile-03-token-shape-error.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "step": "04-wrong-token",
+  "file": "mobile-04-wrong-token.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "step": "05-account-saved",
+  "file": "mobile-05-account-saved.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "check": "OVH error lands on OpenStack user name",
+  "ok": true
+ },
+ {
+  "check": "OVH error lands on OpenStack password",
+  "ok": true
+ },
+ {
+  "check": "OVH error lands on Project ID",
+  "ok": true
+ },
+ {
+  "step": "06-ovh-form-errors",
+  "file": "mobile-06-ovh-form-errors.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "check": "review is blocked without a rate",
+  "ok": true
+ },
+ {
+  "step": "07-missing-rate",
+  "file": "mobile-07-missing-rate.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "check": "bad rate cannot be reviewed",
+  "ok": true
+ },
+ {
+  "step": "08-rate-error",
+  "file": "mobile-08-rate-error.png",
+  "url": "http://127.0.0.1:7499/settings/currency?currency=EUR"
+ },
+ {
+  "step": "09-rate-review",
+  "file": "mobile-09-rate-review.png",
+  "url": "http://127.0.0.1:7499/settings/currency?currency=EUR"
+ },
+ {
+  "step": "10-rates-saved",
+  "file": "mobile-10-rates-saved.png",
+  "url": "http://127.0.0.1:7499/settings/currency?currency=EUR"
+ },
+ {
+  "step": "11-traffic-unknown",
+  "file": "mobile-11-traffic-unknown.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "step": "12-size-list",
+  "file": "mobile-12-size-list.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "check": "disk input is read-only when the size includes the disk",
+  "ok": true
+ },
+ {
+  "step": "13-eur-estimate",
+  "file": "mobile-13-eur-estimate.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "step": "14-review",
+  "file": "mobile-14-review.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "step": "15-created",
+  "file": "mobile-15-created.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "step": "16-job-running",
+  "file": "mobile-16-job-running.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "step": "17-server-deleted",
+  "file": "mobile-17-server-deleted.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_n4694bs116qajjwr83wsg8dyyc#requests"
+ },
+ {
+  "check": "account deleted",
+  "ok": true
+ },
+ {
+  "step": "18-account-deleted",
+  "file": "mobile-18-account-deleted.png",
+  "url": "http://127.0.0.1:7499/accounts#cloud"
+ },
+ {
+  "check": "AWS estimate has no currency line",
+  "ok": true
+ },
+ {
+  "check": "AWS disk stays editable",
+  "ok": true
+ },
+ {
+  "step": "19-aws-unchanged",
+  "file": "mobile-19-aws-unchanged.png",
+  "url": "http://127.0.0.1:7499/provisioning?account=cacct_cy7vdb3d4yg7sb3c5tqsjwy6h0#requests"
+ }
+]

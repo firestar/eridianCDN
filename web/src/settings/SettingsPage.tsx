@@ -48,6 +48,7 @@ import {
 } from "./api";
 import { ObjectListEditor } from "./editors";
 import { cardsOf, mergeSection, navGroupsOf, PAGE_SECTIONS, sectionOff, sectionOfPath, sectionPath, settingsRedirect } from "./layout";
+import { CurrencyRatesCard } from "../cloud/CurrencyRates";
 import { ListenSettingsCard } from "./ListenSettings";
 import { setSettingsNav } from "./navState";
 import "../ops/ops.css";
@@ -139,6 +140,7 @@ export function SettingsPage({ section, session, headingRef }: { section: Sectio
       );
     } else if (id === "listen") body = <ListenSettingsCard edit={edit} />;
     else if (id === "file-credentials") body = <FileCredentials edit={edit} />;
+    else if (id === "currency") body = <CurrencyRatesCard edit={edit} />;
     else if (id === "delivery") body = <Delivery s={s.data} siteName={labels.siteName} />;
     else if (id === "history")
       body = (

@@ -23,11 +23,12 @@ import {
 } from "./azureOptions";
 import { AZURE_DISK_SKUS, type AzureDiskSku } from "./credentials";
 import { credentials, type AzureOptions, type CredentialOptions } from "./credentialsApi";
+import { providerMeta } from "./providers";
 
 type Opts = CredentialOptions<AzureOptions>;
 
-/** Only Azure accounts whose credentials were entered in the console have editable options. */
-export const hasServerOptions = (a: CloudAccount) => a.provider === "azure" && a.credential_source === "console";
+/** Only accounts of a provider with credential options (capability credential_options: Azure) whose credentials were entered in the console. */
+export const hasServerOptions = (a: CloudAccount) => providerMeta(a.provider).credentialOptions && a.credential_source === "console";
 
 export function AzureOptionsSection({ a, edit, onSaved }: { a: CloudAccount; edit: boolean; onSaved: (label: string) => void }) {
   const [opts, setOpts] = useState<Opts | null>(null);

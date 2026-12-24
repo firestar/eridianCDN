@@ -28,6 +28,22 @@ export interface CloudProviderInfo {
   provider: string;
   available: boolean;
   credential_refs: string[];
+  /** v49: label, the provider's word for a region and what its adapter can do (absent from older controllers). */
+  label?: string;
+  region_word?: string;
+  capabilities?: CloudProviderCaps;
+}
+
+/** api/v1 CloudProviderCaps (v49). */
+export interface CloudProviderCaps {
+  windows: boolean;
+  host_key: "console_output" | "generated" | "first_use" | string;
+  included_disk?: boolean;
+  included_traffic?: boolean;
+  currency: string;
+  firewall_kind?: string;
+  firewall_lifetime?: string;
+  credential_options?: boolean;
 }
 
 export type ReadinessStatus = "ok" | "warning" | "blocking";
@@ -80,7 +96,7 @@ export interface AccessHelp {
 
 export type CredentialSource = "config" | "console";
 
-/** Provider secret data for stored-credential kinds cloud.aws|azure|gcp (write-only; never returned). */
+/** Provider secret data for stored-credential kinds cloud.<provider> (write-only; never returned). */
 export interface AwsSecretData {
   access_key_id: string;
   secret_access_key: string;
@@ -104,7 +120,18 @@ export interface AzureSecretData {
 export interface GcpSecretData {
   service_account_key: string;
 }
-export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData;
+/** v49 token providers (Hetzner, DigitalOcean, Vultr, Linode). */
+export interface TokenSecretData {
+  api_token: string;
+}
+/** v49 OVHcloud OpenStack user; auth_url omitted = https://auth.cloud.ovh.net/v3. */
+export interface OvhSecretData {
+  user_name: string;
+  password: string;
+  project_id: string;
+  auth_url?: string;
+}
+export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData | TokenSecretData | OvhSecretData;
 
 /** Stored-credential kind of a provider (api/v1 CloudCredentialKind). */
 export const credentialKind = (provider: string) => `cloud.${provider}`;
@@ -196,12 +223,22 @@ export interface CloudSize {
   disabled?: boolean;
   reason?: string;
   detail?: string;
+  /** v49: boot disk that comes with the size (absent/0: priced by the region's disk). */
+  included_disk_gib?: number;
+  /** v49: monthly outbound traffic included (absent: unknown, never "none included"). */
+  included_traffic_bytes?: number;
+  /** v49: the provider's own price when it does not bill in USD; monthly_usd_micros is then converted at the controller's rate. */
+  native_currency?: string;
+  monthly_native_micros?: number;
+  /** v49: no USD rate for native_currency: monthly_usd_micros is 0 and price_state unavailable. */
+  currency_rate_missing?: boolean;
 }
 
 export interface CloudDiskTier {
   name: string;
   max_gib: number;
   monthly_usd_micros: number;
+  monthly_native_micros?: number;
 }
 
 export interface CloudDisk {
@@ -210,6 +247,7 @@ export interface CloudDisk {
   max_gib: number;
   monthly_usd_micros_per_gib: number;
   tiers?: CloudDiskTier[];
+  monthly_native_micros_per_gib?: number;
 }
 
 export interface CloudCatalog {
@@ -222,6 +260,9 @@ export interface CloudCatalog {
   sizes: CloudSize[];
   networks: CloudOption[];
   disk: CloudDisk;
+  native_currency?: string;
+  currency_rate?: string;
+  currency_rate_missing?: boolean;
 }
 
 // ---- catalog v2 (card CS6; api/v1/cloud_catalog.go) ----
@@ -270,6 +311,10 @@ export interface CloudRegionCatalog {
   region: string;
   currency: string;
   disk: CloudDisk;
+  /** v49: billing currency when not USD, the controller's USD rate for it, or that the rate is missing. */
+  native_currency?: string;
+  currency_rate?: string;
+  currency_rate_missing?: boolean;
   prices: PriceState;
   prices_error?: string;
   sizes?: CatalogPage<CloudSize>;

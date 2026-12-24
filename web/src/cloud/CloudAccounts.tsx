@@ -25,6 +25,7 @@ import {
   serverTone,
   terms,
 } from "./model";
+import { learnProviders, providerOrder } from "./providers";
 
 export function CloudAccounts({ session }: { session: Session }) {
   const edit = canEdit(session);
@@ -40,9 +41,10 @@ export function CloudAccounts({ session }: { session: Session }) {
   const load = useCallback(() => {
     Promise.all([cloud.providersPage(), cloud.accounts()]).then(
       ([p, a]) => {
+        learnProviders(p.items);
         setProviders(p.items);
         setReadiness(p.readiness);
-        setAccounts(a.sort((x, y) => x.provider.localeCompare(y.provider) || x.name.localeCompare(y.name)));
+        setAccounts(a.sort((x, y) => providerOrder(x.provider) - providerOrder(y.provider) || x.name.localeCompare(y.name)));
         setError(null);
       },
       (e: unknown) => setError(toApiError(e)),

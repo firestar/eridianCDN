@@ -1,6 +1,8 @@
 // Console sections, matching the navigation in the approved console design.
 // Search indexes sections and their areas; feature views register here.
 
+import { providerKeywords } from "./cloud/providers";
+
 export interface Area {
   id: string;
   title: string;
@@ -29,6 +31,8 @@ export const navGroups: { id: NavGroup; title: string }[] = [
   { id: "manage", title: "Manage" },
   { id: "operate", title: "Operate" },
 ];
+/** Search words for the cloud providers, from the console's provider registry. */
+const CLOUD_PROVIDER_KEYWORDS = providerKeywords();
 
 export const sections: Section[] = [
   {
@@ -99,7 +103,7 @@ export const sections: Section[] = [
     icon: "M6 18a4 4 0 1 1 0-8 6 6 0 0 1 12-1 4.5 4.5 0 0 1 0 9M12 21V11m-4 4 4-4 4 4",
     group: "manage",
     areas: [
-      { id: "requests", title: "Provisioning requests", keywords: ["aws", "azure", "gcp", "cloud"] },
+      { id: "requests", title: "Provisioning requests", keywords: [...CLOUD_PROVIDER_KEYWORDS, "cloud", "estimate", "cost"] },
       { id: "jobs", title: "Provisioning jobs" },
     ],
   },
@@ -187,7 +191,7 @@ export const sections: Section[] = [
     areas: [
       { id: "customers", title: "Customers", keywords: ["quota", "tenants"] },
       { id: "team", title: "Team members", keywords: ["users", "roles", "invite"] },
-      { id: "cloud", title: "Cloud accounts", keywords: ["aws", "azure", "gcp"] },
+      { id: "cloud", title: "Cloud accounts", keywords: [...CLOUD_PROVIDER_KEYWORDS, "api token"] },
     ],
   },
   {
@@ -223,6 +227,7 @@ export const sections: Section[] = [
       { id: "listeners", title: "Server listeners", keywords: ["listener", "peer", "port"] },
       { id: "agents", title: "Agent settings", keywords: ["group defaults", "transfer cap", "scan interval", "report interval"] },
       { id: "cloud", title: "Cloud provisioning", keywords: ["egress", "release feed", "packages", "timeout"] },
+      { id: "currency", title: "Currency rates", keywords: ["usd", "eur", "exchange rate", "currency", "billing currency", "hetzner", "ovhcloud"] },
       { id: "remote", title: "Remote enrollment", keywords: ["ssh", "winrm", "targets", "signing keys"] },
       { id: "file-credentials", title: "File credentials", keywords: ["secrets", "import", "deprecated"] },
       { id: "delivery", title: "Settings rollout", keywords: ["applied", "pending", "servers"] },
