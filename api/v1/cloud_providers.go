@@ -356,6 +356,11 @@ type CloudOVHSecret struct {
 	ProjectID string `json:"project_id"`
 	// AuthURL defaults to DefaultOVHAuthURL.
 	AuthURL string `json:"auth_url,omitempty"`
+	// Subsidiary (card B5, additive, not secret) is the OVHcloud
+	// subsidiary of the account (OVHSubsidiaries): it selects the public
+	// price catalog and its API area. Empty: US for OVHcloud US users,
+	// else prices are unavailable.
+	Subsidiary string `json:"subsidiary,omitempty"`
 }
 
 // OVHcloud Keystone endpoints (v49). Only these hosts are accepted.
@@ -396,5 +401,5 @@ func (o *CloudOVHSecret) Validate() error {
 	if o.AuthURL == DefaultOVHAuthURL {
 		o.AuthURL = "" // the default is stored as empty
 	}
-	return nil
+	return o.validateSubsidiary()
 }
