@@ -24,6 +24,7 @@ import {
   unsupportedReason,
   type StagedMap,
 } from "./model";
+import { ERIDIAN_PROVIDER_NAME } from "./UseForZones";
 import type { DnsNameserver, DnsRecordSet } from "./types";
 
 const www: DnsRecordSet = { name: "www", type: "A", ttl: 300, values: ["192.0.2.1"], version: "v1" };
@@ -191,5 +192,12 @@ describe("nameservers", () => {
     expect(unsupportedReason(ns("a", { supported: false, version: "1.2.1" }))).toMatch(/1\.2\.1/);
     expect(unsupportedReason(ns("a", { public_name: "" }))).toMatch(/public name/);
     expect(unsupportedReason(ns("a"))).toBe("");
+  });
+});
+
+describe("use for zones", () => {
+  it("creates the eridian provider under a name the controller accepts", () => {
+    // api/v1 provider names: a letter, then letters, digits, '_' or '-' (1-64).
+    expect(ERIDIAN_PROVIDER_NAME).toMatch(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/);
   });
 });

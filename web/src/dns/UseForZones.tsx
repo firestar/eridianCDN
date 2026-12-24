@@ -10,7 +10,8 @@ import { Note } from "./parts";
 import type { DnsDomain } from "./types";
 
 const KIND = "eridian" as DnsProviderKind;
-export const ERIDIAN_PROVIDER_NAME = "Eridian nameservers";
+// Provider names are identifiers: a letter, then letters, digits, '_' or '-'.
+export const ERIDIAN_PROVIDER_NAME = "eridian-nameservers";
 
 /** The eridian provider holding hosted domains, or null; undefined while the kind is not offered. */
 export function useEridianProvider(): { available: boolean; provider: DnsProvider | null; reload: () => void } {
