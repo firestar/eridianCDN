@@ -27,6 +27,19 @@
 // contract v47 (1.1.14); without it they are reported as SKIP. After any of
 // them every file of the cluster is searched for signatures and keys.
 //
+// Flow 19 is hosted DNS (contract v48, card D8), parts 19h hosting and
+// editing (API and MCP, UDP and TCP), 19o controller outage, 19d one
+// nameserver down, 19c zone and wildcard certificate on a hosted domain,
+// 19m moving from a mock DNS provider and back, 19p a controller-dialed
+// nameserver and a 1.2.1 server, 19s open resolver, amplification and
+// secrets, 19l a query flood, 19u the upgrade of a 1.2.1 cluster with
+// Cloudflare-managed zones (its own cluster). Its controller is
+// tools/flowtestnet/dnsctl (the real controller services with the DNS
+// provider mock and a fake parent zone, so nothing leaves 127.0.0.1);
+// 19p and 19u need -old-node, the 1.2.1 binary:
+//
+//	go run ./tools/flowtestnet -only 19 -old-node /path/to/eridian-1.2.1
+//
 // console.py in this directory walks the console (flow 12) in Chrome.
 package main
 
@@ -98,6 +111,7 @@ func main() {
 	port := flag.Int("port", 7700, "first port; up to 37 ports from there on are used")
 	avoid := flag.String("avoid", "", "comma-separated ports to leave out")
 	oldEdge := flag.String("old-edge", "", "eridian binary of the previous release (1.1.14), for 18o and 18u")
+	oldNode := flag.String("old-node", "", "eridian binary of release 1.2.1, for 19p and 19u")
 	keep := flag.Bool("keep", false, "keep the work directory")
 	only := flag.String("only", "7,8,9,10,18,gaps", "flows to run; 18 is 18s,18i,18g,18c,18x,18o,18u")
 	serve := flag.Bool("serve", false, "set up the cluster, print addresses and wait for a signal")
@@ -115,7 +129,9 @@ func main() {
 			if !*keep {
 				os.RemoveAll(abs)
 				os.RemoveAll(abs + "-upgrade")
+				os.RemoveAll(abs + "-dnsup")
 				os.Remove(abs + "-eridian")
+				os.Remove(abs + "-dnsctl")
 			}
 		})
 	}
@@ -142,9 +158,17 @@ func main() {
 		if out, err := exec.Command("go", "build", "-o", bin, "./cmd/eridian").CombinedOutput(); err != nil {
 			must(fmt.Errorf("build eridian: %v %s", err, out))
 		}
-		flows := strings.Split(strings.Replace(","+*only+",", ",18,", ",18s,18i,18g,18c,18x,18o,18u,", 1), ",")
+		flows := strings.Split(strings.Replace(strings.Replace(","+*only+",", ",18,", ",18s,18i,18g,18c,18x,18o,18u,", 1),
+			",19,", ",19h,19o,19d,19c,19m,19p,19s,19l,19u,", 1), ",")
 		flows = slices.DeleteFunc(flows, func(f string) bool { return f == "" })
-		if *serve || slices.ContainsFunc(flows, func(f string) bool { return f != "18u" }) {
+		if slices.ContainsFunc(flows, func(f string) bool { return strings.HasPrefix(f, "19") && f != "19u" }) {
+			ctl := abs + "-dnsctl"
+			if out, err := exec.Command("go", "build", "-o", ctl, "./tools/flowtestnet/dnsctl").CombinedOutput(); err != nil {
+				must(fmt.Errorf("build dnsctl: %v %s", err, out))
+			}
+			beforeController = func(c *cluster) { c.startDNSLab(ctl) }
+		}
+		if *serve || slices.ContainsFunc(flows, func(f string) bool { return f != "18u" && f != "19u" }) {
 			c := setup(abs, bin, portRange(*port, *avoid))
 			c.ready()
 			if *serve {
@@ -155,8 +179,24 @@ func main() {
 				<-sig
 				return 0
 			}
-			c.run(flows, *oldEdge)
+			c.run(flows, *oldEdge, *oldNode)
 			c.stopAll()
+		}
+		beforeController = nil
+		if slices.Contains(flows, "19u") {
+			if *oldNode == "" {
+				skip("19.7x", "upgrade of a 1.2.1 cluster with Cloudflare-managed zones", "needs -old-node")
+			} else {
+				if !*keep {
+					os.RemoveAll(abs)
+				}
+				part("19u", func() {
+					beforeController = func(c *cluster) { c.startProviderProxy() }
+					c := setup(abs+"-dnsup", *oldNode, portRange(*port, *avoid))
+					defer c.stopAll()
+					c.flowDNSUpgrade(bin)
+				})
+			}
 		}
 		if slices.Contains(flows, "18u") {
 			if *oldEdge == "" {
@@ -205,11 +245,12 @@ func part(id string, f func()) {
 			check(id, "the rest of "+id, false, "aborted: %s", x.msg)
 		}
 	}()
+	// run runs the flows that share the cluster.
 	f()
 }
 
 // run runs the flows that share the cluster.
-func (c *cluster) run(flows []string, oldEdge string) {
+func (c *cluster) run(flows []string, oldEdge, oldNode string) {
 	protected := false
 	for _, f := range flows {
 		if strings.HasPrefix(f, "18") && f != "18u" {
@@ -240,7 +281,9 @@ func (c *cluster) run(flows []string, oldEdge string) {
 			} else {
 				part(f, func() { c.flowOldServers(oldEdge) })
 			}
-		case "18u":
+		case "18u", "19u":
+		case "19h", "19o", "19d", "19c", "19m", "19p", "19s", "19l":
+			part(f, func() { c.flowDNS(f, oldNode) })
 		case "gaps":
 			c.flowGaps()
 		default:

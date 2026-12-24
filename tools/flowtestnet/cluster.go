@@ -57,7 +57,8 @@ func must(err error) {
 // proc is one `eridian run` process.
 type proc struct {
 	name, cfg string
-	bin       string // "": the cluster's binary
+	bin       string   // "": the cluster's binary
+	env       []string // added to the runner's environment (flow 19)
 	cmd       *exec.Cmd
 	done      chan struct{}
 }
@@ -96,6 +97,8 @@ type cluster struct {
 	cert18                    apiv1.Certificate // flow 18
 	// lastChange is when the runner last changed cluster configuration.
 	lastChange time.Time
+	// dns is flow 19's lab (fake parent zone, DNS provider mock).
+	dns *dnsLab
 }
 
 func (c *cluster) start(p *proc) {
@@ -106,6 +109,9 @@ func (c *cluster) start(p *proc) {
 		bin = c.bin
 	}
 	p.cmd = exec.Command(bin, "run", "--config", p.cfg)
+	if len(p.env) > 0 {
+		p.cmd.Env = append(os.Environ(), p.env...)
+	}
 	p.cmd.Stdout, p.cmd.Stderr = f, f
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	must(p.cmd.Start())
@@ -240,6 +246,9 @@ func setup(dir, bin string, ports []int) *cluster {
 		must(os.Chtimes(f, old, old))
 	}
 
+	if beforeController != nil {
+		beforeController(c) // flow 19: lab controller, DNS provider mock
+	}
 	c.start(&c.ctl)
 	c.waitController()
 	c.owner = newClient(c.api)
