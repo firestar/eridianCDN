@@ -36,31 +36,34 @@ github.com/mattn/go-isatty v0.0.24
     Licence: MIT
     Only in: windows/amd64
     Texts: G29
+github.com/miekg/dns v1.1.74
+    Licence: BSD-3-Clause
+    Texts: G30, G31
 github.com/modelcontextprotocol/go-sdk v1.9.1
     Licence: Apache-2.0 AND CC-BY-4.0 AND MIT
-    Texts: G30
+    Texts: G32
 github.com/ncruces/go-strftime v1.1.0
     Licence: MIT
     Only in: windows/amd64
-    Texts: G31
+    Texts: G33
 github.com/quic-go/qpack v0.6.0
     Licence: MIT
-    Texts: G32
+    Texts: G34
 github.com/quic-go/quic-go v0.66.0
     Licence: MIT
-    Texts: G33
+    Texts: G35
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec
     Licence: BSD-3-Clause
-    Texts: G34
+    Texts: G36
 github.com/segmentio/asm v1.1.3
     Licence: MIT
-    Texts: G35
+    Texts: G37
 github.com/segmentio/encoding v0.5.4
     Licence: MIT
-    Texts: G36
+    Texts: G38
 github.com/yosida95/uritemplate/v3 v3.0.2
     Licence: BSD-3-Clause
-    Texts: G37, G38
+    Texts: G39, G40
 golang.org/x/crypto v0.62.0
     Licence: BSD-3-Clause
     Texts: G1, G2
@@ -84,16 +87,16 @@ golang.org/x/time v0.15.0
     Texts: G1, G2
 modernc.org/libc v1.80.1
     Licence: BSD-3-Clause
-    Texts: G39, G40, G41, G42, G43, G44, G45, G46, G47, G48, G49, G50, G51, G52, G53, G54
+    Texts: G41, G42, G43, G44, G45, G46, G47, G48, G49, G50, G51, G52, G53, G54, G55, G56
 modernc.org/mathutil v1.7.1
     Licence: BSD-3-Clause
-    Texts: G55
+    Texts: G57
 modernc.org/memory v1.12.1
     Licence: BSD-3-Clause
-    Texts: G56, G57, G58
+    Texts: G58, G59, G60
 modernc.org/sqlite v1.64.0
     Licence: BSD-3-Clause AND LicenseRef-Public-Domain AND MIT
-    Texts: G59, G60, G61, G62, G63
+    Texts: G61, G62, G63, G64, G65
 
 ================================================================================
 [G1] BSD-3-Clause
@@ -957,7 +960,57 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-[G30] Apache-2.0, CC-BY-4.0, MIT
+[G30] BSD-3-Clause
+Applies to: github.com/miekg/dns (COPYRIGHT)
+================================================================================
+
+Copyright 2009 The Go Authors. All rights reserved. Use of this source code
+is governed by a BSD-style license that can be found in the LICENSE file.
+Extensions of the original work are copyright (c) 2011 Miek Gieben
+
+Copyright 2011 Miek Gieben. All rights reserved. Use of this source code is
+governed by a BSD-style license that can be found in the LICENSE file.
+
+Copyright 2014 CloudFlare. All rights reserved. Use of this source code is
+governed by a BSD-style license that can be found in the LICENSE file.
+
+================================================================================
+[G31] BSD-3-Clause
+Applies to: github.com/miekg/dns (LICENSE)
+================================================================================
+
+BSD 3-Clause License
+
+Copyright (c) 2009, The Go Authors. Extensions copyright (c) 2011, Miek Gieben. 
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+================================================================================
+[G32] Apache-2.0, CC-BY-4.0, MIT
 Applies to: github.com/modelcontextprotocol/go-sdk (LICENSE)
 ================================================================================
 
@@ -1179,7 +1232,7 @@ CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 
 ================================================================================
-[G31] MIT
+[G33] MIT
 Applies to: github.com/ncruces/go-strftime (LICENSE)
 ================================================================================
 
@@ -1206,7 +1259,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[G32] MIT
+[G34] MIT
 Applies to: github.com/quic-go/qpack (LICENSE.md)
 ================================================================================
 
@@ -1219,7 +1272,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-[G33] MIT
+[G35] MIT
 Applies to: github.com/quic-go/quic-go (LICENSE)
 ================================================================================
 
@@ -1246,7 +1299,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[G34] BSD-3-Clause
+[G36] BSD-3-Clause
 Applies to: github.com/remyoudompheng/bigfft (LICENSE)
 ================================================================================
 
@@ -1279,7 +1332,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G35] MIT
+[G37] MIT
 Applies to: github.com/segmentio/asm (LICENSE)
 ================================================================================
 
@@ -1306,7 +1359,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[G36] MIT
+[G38] MIT
 Applies to: github.com/segmentio/encoding (LICENSE)
 ================================================================================
 
@@ -1333,7 +1386,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[G37] BSD-3-Clause
+[G39] BSD-3-Clause
 Applies to: github.com/yosida95/uritemplate/v3 (LICENSE)
 ================================================================================
 
@@ -1364,7 +1417,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G38] notice
+[G40] notice
 Applies to: github.com/yosida95/uritemplate/v3 (source files)
 ================================================================================
 
@@ -1375,7 +1428,7 @@ modify it under the terms of The BSD 3-Clause License
 that can be found in the LICENSE file.
 
 ================================================================================
-[G39] BSD-3-Clause
+[G41] BSD-3-Clause
 Applies to: modernc.org/libc (LICENSE)
 ================================================================================
 
@@ -1408,7 +1461,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G40] BSD-3-Clause, MIT
+[G42] BSD-3-Clause, MIT
 Applies to: modernc.org/libc (LICENSE-3RD-PARTY.md)
 ================================================================================
 
@@ -1719,7 +1772,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-[G41] BSD-2-Clause
+[G43] BSD-2-Clause
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -1749,7 +1802,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-[G42] MIT
+[G44] MIT
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -1776,7 +1829,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-[G43] BSD-3-Clause
+[G45] BSD-3-Clause
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -1809,7 +1862,7 @@ OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
 
 ================================================================================
-[G44] GPL
+[G46] GPL
 Applies to: modernc.org/libc (source files)
 Note on GPL: comments copied from GCC's C headers with constants and types, no functions; under the GCC Runtime Library Exception
 ================================================================================
@@ -1850,7 +1903,7 @@ see the files COPYING3 and COPYING.RUNTIME respectively.  If not, see
 <http://www.gnu.org/licenses/>.
 
 ================================================================================
-[G45] MIT
+[G47] MIT
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -2049,7 +2102,7 @@ permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 
 ================================================================================
-[G46] MIT
+[G48] MIT
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -2074,7 +2127,7 @@ Applies to: modernc.org/libc (source files)
    DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-[G47] BSD-3-Clause
+[G49] BSD-3-Clause
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -2114,7 +2167,7 @@ OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISE
 OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G48] MIT
+[G50] MIT
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -2139,7 +2192,7 @@ Applies to: modernc.org/libc (source files)
    DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-[G49] LGPL
+[G51] LGPL
 Applies to: modernc.org/libc (source files)
 Note on LGPL: comments copied from GNU C Library headers with constants and types, no functions
 ================================================================================
@@ -2248,7 +2301,7 @@ Definition of struct __locale_struct and __locale_t.
    <https://www.gnu.org/licenses/>.
 
 ================================================================================
-[G50] LGPL
+[G52] LGPL
 Applies to: modernc.org/libc (source files)
 Note on LGPL: comments copied from GNU C Library headers with constants and types, no functions
 ================================================================================
@@ -2277,7 +2330,7 @@ Properties of long double type.  ldbl-128 version.
    <https://www.gnu.org/licenses/>.
 
 ================================================================================
-[G51] LGPL
+[G53] LGPL
 Applies to: modernc.org/libc (source files)
 Note on LGPL: comments copied from GNU C Library headers with constants and types, no functions
 ================================================================================
@@ -2319,7 +2372,7 @@ AArch64 internal rwlock struct definitions.
    <http://www.gnu.org/licenses/>.
 
 ================================================================================
-[G52] LGPL
+[G54] LGPL
 Applies to: modernc.org/libc (source files)
 Note on LGPL: comments copied from GNU C Library headers with constants and types, no functions
 ================================================================================
@@ -2345,7 +2398,7 @@ bits/typesizes.h -- underlying types for *_t.  For the generic Linux ABI.
    <https://www.gnu.org/licenses/>.
 
 ================================================================================
-[G53] MIT
+[G55] MIT
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -2374,7 +2427,7 @@ POSIX 2008 says clock_gettime and timespec are defined in time.h header,
    DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-[G54] BSD-3-Clause
+[G56] BSD-3-Clause
 Applies to: modernc.org/libc (source files)
 ================================================================================
 
@@ -2411,7 +2464,7 @@ DAMAGE.
 %End-Header%
 
 ================================================================================
-[G55] BSD-3-Clause
+[G57] BSD-3-Clause
 Applies to: modernc.org/mathutil (LICENSE)
 ================================================================================
 
@@ -2444,7 +2497,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G56] BSD-3-Clause
+[G58] BSD-3-Clause
 Applies to: modernc.org/memory (LICENSE)
 ================================================================================
 
@@ -2477,7 +2530,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G57] BSD-3-Clause
+[G59] BSD-3-Clause
 Applies to: modernc.org/memory (LICENSE-GO)
 ================================================================================
 
@@ -2510,7 +2563,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G58] BSD-3-Clause
+[G60] BSD-3-Clause
 Applies to: modernc.org/memory (LICENSE-MMAP-GO)
 ================================================================================
 
@@ -2540,7 +2593,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G59] BSD-3-Clause
+[G61] BSD-3-Clause
 Applies to: modernc.org/sqlite (LICENSE)
 ================================================================================
 
@@ -2572,7 +2625,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-[G60] AGPL, Apache-2.0, BSD-3-Clause, GPL, LGPL, LicenseRef-Public-Domain, MIT, MPL-2.0
+[G62] AGPL, Apache-2.0, BSD-3-Clause, GPL, LGPL, LicenseRef-Public-Domain, MIT, MPL-2.0
 Applies to: modernc.org/sqlite (LICENSE-3RD-PARTY.md)
 Note on MPL-2.0: its list also names golang-lru, which is in the module graph only and not in Eridian
 Note on GPL: named inside the MPL-2.0 text above
@@ -4196,7 +4249,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ---
 
 ================================================================================
-[G61] LicenseRef-Public-Domain
+[G63] LicenseRef-Public-Domain
 Applies to: modernc.org/sqlite (LICENSE-SQLITE)
 ================================================================================
 
@@ -4227,7 +4280,7 @@ public domain dedications on file. So the SQLite code base is clean and is
 uncontaminated with licensed code from other projects.
 
 ================================================================================
-[G62] MIT
+[G64] MIT
 Applies to: modernc.org/sqlite (LICENSE-SQLITE_VEC)
 ================================================================================
 
@@ -4254,7 +4307,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-[G63] GPL
+[G65] GPL
 Applies to: modernc.org/sqlite (source files)
 Note on GPL: comment copied from GCC's stdarg.h, no code; under the GCC Runtime Library Exception
 ================================================================================

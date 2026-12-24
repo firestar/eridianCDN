@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/config"
@@ -21,6 +22,7 @@ import (
 	"eridian/internal/inventory"
 	"eridian/internal/lifecycle"
 	"eridian/internal/logx"
+	"eridian/internal/nameserver"
 	"eridian/internal/nodesettings"
 	"eridian/internal/publish"
 	"eridian/internal/reach"
@@ -139,6 +141,12 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 					Changed: ctl.Nudge, Log: nlog.With("component", "geoip")}
 				out = append(out, geo)
 			}
+			// Contract v48 (card D1): every node process can be a
+			// nameserver; the snapshot switches it on and moves it.
+			ns := &nameserver.Node{Snapshots: ctl, Fetch: ctl.FetchDNSZone, Dir: filepath.Join(cfg.DataDir, NodeDir, "dns"),
+				Contact: func() time.Time { return ctl.Status().LastContact }, Changed: ctl.Nudge, Log: nlog.With("component", "nameserver")}
+			ctl.NameserverReport = ns.Report
+			out = append(out, ns)
 			// Card ST3: the file's node settings are reported as seeds and
 			// delivered values are applied live.
 			report := nodesettings.Report(cfg, nil)
