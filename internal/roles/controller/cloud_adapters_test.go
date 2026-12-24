@@ -6,13 +6,11 @@ import (
 	"testing"
 
 	apiv1 "eridian/api/v1"
-	"eridian/internal/cloud"
-	"eridian/internal/cloud/fake"
 )
 
 // Contract v49: a budget adapter is wired only when its card registered
-// the factory and flipped its Built flag (B0 wired none; B1 onwards one
-// per finished adapter).
+// the factory and flipped its Built flag. Every built budget provider
+// registers a factory; switching one flag off unwires exactly that one.
 func TestBudgetCloudAdaptersBehindBuiltFlag(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	var built []apiv1.CloudProvider
@@ -34,30 +32,17 @@ func TestBudgetCloudAdaptersBehindBuiltFlag(t *testing.T) {
 	if got := names(); !slices.Equal(got, built) {
 		t.Fatalf("wired %v, want the built budget adapters %v", got, built)
 	}
-	// An unbuilt provider with a registered factory is not wired until
-	// its flag flips.
-	var probe apiv1.CloudProvider
-	for _, p := range []apiv1.CloudProvider{apiv1.CloudVultr, apiv1.CloudDigitalOcean, apiv1.CloudLinode, apiv1.CloudOVH} {
-		if _, ok := cloudAdapterFactories[p]; !ok && !slices.Contains(built, p) {
-			probe = p
-			break
-		}
+	if len(built) == 0 {
+		return
 	}
-	if probe == "" {
-		return // every budget adapter is built
+	probe := built[0]
+	restore := apiv1.OverrideCloudProviderBuilt(probe, false)
+	if got := names(); slices.Contains(got, probe) || len(got) != len(built)-1 {
+		restore()
+		t.Fatalf("an adapter whose Built flag is off was wired: %v", got)
 	}
-	registerCloudAdapter(probe, func(*slog.Logger) cloud.Provider {
-		p := fake.New("x")
-		p.ProviderName = probe
-		return p
-	})
-	defer delete(cloudAdapterFactories, probe)
-	if got := names(); slices.Contains(got, probe) {
-		t.Fatal("an adapter whose Built flag is off was wired")
-	}
-	restore := apiv1.OverrideCloudProviderBuilt(probe, true)
-	defer restore()
-	if got := names(); !slices.Contains(got, probe) || len(got) != len(built)+1 {
-		t.Fatalf("built adapter not wired: %v", got)
+	restore()
+	if got := names(); !slices.Equal(got, built) {
+		t.Fatalf("flag restored but wiring is %v, want %v", got, built)
 	}
 }
