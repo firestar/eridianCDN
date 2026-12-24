@@ -306,7 +306,7 @@ function hostOf(addr: string): string {
   return colons === 1 ? addr.slice(0, addr.indexOf(":")) : addr;
 }
 
-const ROLE_ORDER = ["control", "peer", "lookup_http", "edge_http", "edge_https"];
+const ROLE_ORDER = ["control", "peer", "lookup_http", "edge_http", "edge_https", "dns"];
 
 /** A server's public IPv4 and IPv6 address: the preferred port's first, then any other port's. Host names are skipped. */
 export function publicAddrs(addresses: readonly PortAddress[] | undefined, prefer: string): { v4: string; v6: string } {

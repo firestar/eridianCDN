@@ -21,9 +21,9 @@ export interface PeerLink {
 }
 
 export type ReachMode = "node_dials" | "controller_dials";
-export type ReachRole = "control" | "peer" | "lookup_http" | "edge_http" | "edge_https";
+export type ReachRole = "control" | "peer" | "lookup_http" | "edge_http" | "edge_https" | "dns";
 
-export const REACH_ROLES: readonly ReachRole[] = ["control", "peer", "lookup_http", "edge_http", "edge_https"];
+export const REACH_ROLES: readonly ReachRole[] = ["control", "peer", "lookup_http", "edge_http", "edge_https", "dns"];
 
 export const roleText: Record<ReachRole, string> = {
   control: "Control listener",
@@ -31,6 +31,8 @@ export const roleText: Record<ReachRole, string> = {
   lookup_http: "Lookup (HTTP)",
   edge_http: "Edge (HTTP)",
   edge_https: "Edge (HTTPS)",
+  // Contract v48: public address of the nameserver (port 53) for glue and checks.
+  dns: "Nameserver (DNS)",
 };
 
 export const modeText: Record<ReachMode, string> = {

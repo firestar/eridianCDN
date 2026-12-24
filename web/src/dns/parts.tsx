@@ -1,0 +1,81 @@
+// Small shared pieces of the DNS screens.
+
+import { useState, type ReactNode } from "react";
+import { linkHandler } from "../router";
+import { StatusBadge, type Tone } from "../ui";
+import { ownerHref, ownerText, type AnswerView } from "./model";
+import type { DnsRecordSet } from "./types";
+
+export const toTone = (t: AnswerView["tone"]): Tone => (t === "info" ? "accent" : t);
+
+/** Copies text; says "Copied" for a moment (screen readers hear it). */
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState<"" | "ok" | "fail">("");
+  return (
+    <button
+      type="button"
+      className="dns-copy"
+      aria-label={`Copy ${label}`}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setDone("ok");
+        } catch {
+          setDone("fail");
+        }
+        setTimeout(() => setDone(""), 1800);
+      }}
+    >
+      {done === "ok" ? "Copied" : done === "fail" ? "Select and copy" : "Copy"}
+      <span className="visually-hidden" aria-live="polite">
+        {done === "ok" ? `${label} copied` : ""}
+      </span>
+    </button>
+  );
+}
+
+/** Who keeps a locked set, with a link to it. */
+export function OwnerBadge({ set, link = false }: { set: DnsRecordSet; link?: boolean }) {
+  if (!set.owner || set.owner === "user") {
+    return set.read_only ? <StatusBadge tone="muted">Read only</StatusBadge> : null;
+  }
+  const label = `${ownerText[set.owner] ?? set.owner}${set.owner_ref && set.owner !== "system" ? ` ${shortRef(set.owner_ref)}` : ""}`;
+  const href = ownerHref(set);
+  if (link && href) {
+    return (
+      <a className="dns-owner" href={href} onClick={linkHandler(href)} title="Kept up to date by Eridian">
+        {label}
+      </a>
+    );
+  }
+  return (
+    <span className="dns-owner" title="Kept up to date by Eridian">
+      {label}
+    </span>
+  );
+}
+
+function shortRef(ref: string): string {
+  return ref.length > 14 ? `${ref.slice(0, 9)}…${ref.slice(-4)}` : ref;
+}
+
+/** Cloudflare proxying of a set (nothing when it does not apply). */
+export function ProxyBadge({ set }: { set: DnsRecordSet }) {
+  if (set.proxied === undefined) return null;
+  return set.proxied ? <StatusBadge tone="warn">Proxied</StatusBadge> : <StatusBadge tone="muted">DNS only</StatusBadge>;
+}
+
+export function Note({ tone = "muted", children }: { tone?: "muted" | "warn" | "bad" | "good"; children: ReactNode }) {
+  return <div className={`dns-note dns-note-${tone}`}>{children}</div>;
+}
+
+/** Values of a set on one line each. */
+export function Values({ values, className = "" }: { values: readonly string[]; className?: string }) {
+  return (
+    <span className={`dns-values mono ${className}`}>
+      {values.map((v, i) => (
+        <span key={i}>{v}</span>
+      ))}
+    </span>
+  );
+}

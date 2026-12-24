@@ -391,6 +391,7 @@ var knownGaps = map[string]string{
 	"GET /api/v1/dns/domains/{id}/delegation":          "card D7: eridian_dns_delegation",
 	"POST /api/v1/dns/domains/{id}/delegation/check":   "card D7: eridian_dns_delegation",
 	"POST /api/v1/dns/domains/{id}/move-check":         "card D7: eridian_dns_delegation (move check)",
+	"GET /api/v1/dns/domains/{id}/answers":            "card D7: eridian_dns_records (answers right now; added by D6)",
 	"GET /api/v1/dns/domains/{id}/status":              "card D7: eridian_dns_domains",
 	"GET /api/v1/dns/nameservers":                      "card D7: eridian_dns_nameservers",
 }

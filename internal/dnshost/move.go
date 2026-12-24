@@ -216,6 +216,12 @@ func answerValues(ctx context.Context, res *Resolver, server, fq string, qt dnsm
 	if err := rcodeErr(m); err != nil {
 		return nil, err
 	}
+	return messageValues(m, fq, qt, t), nil
+}
+
+// messageValues are the canonical values of m's answer records of fq/qt
+// (sorted, unique).
+func messageValues(m *dnsmessage.Message, fq string, qt dnsmessage.Type, t apiv1.RecordType) []string {
 	var out []string
 	for _, rr := range m.Answers {
 		if rrName(rr.Header.Name) != fq || rr.Header.Type != qt {
@@ -251,7 +257,7 @@ func answerValues(ctx context.Context, res *Resolver, server, fq string, qt dnsm
 		out = appendUnique(out, v)
 	}
 	slices.Sort(out)
-	return out, nil
+	return out
 }
 
 func rrNameOrRoot(n dnsmessage.Name) string {

@@ -158,7 +158,7 @@ func New(src auth.StoreSource, opts Options) *Service {
 	def(&opts.DelegationGrace, time.Hour)
 	def(&opts.AddressGrace, 10*time.Minute)
 	if opts.Resolver == nil {
-		opts.Resolver = &Resolver{}
+		opts.Resolver = DefaultResolver()
 	}
 	return &Service{src: src, opts: opts, log: opts.Logger, kick: make(chan struct{}, 1),
 		nextCheck: map[string]time.Time{}, since: map[string]time.Time{}, raised: map[string]bool{},

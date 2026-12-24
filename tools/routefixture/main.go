@@ -113,6 +113,10 @@ func main() {
 	if *geoFlag {
 		*publish = true
 	}
+	if *nsFlag {
+		*dnsFlag = true
+		installResolver() // before the controller starts (card D6)
+	}
 	log.SetFlags(log.Ltime)
 	abs, err := filepath.Abs(*dir)
 	must(err)
@@ -285,6 +289,7 @@ func main() {
 	// (only one covers route.test) and one record that already holds
 	// another value, so the web zone starts with a conflict.
 	zoneDNS := func(bool) *apiv1.ZoneDNS { return nil }
+	registrar := "" // -nameservers: the fake registrar's address
 	if mock != nil {
 		for i, n := range nodes {
 			role := apiv1.ReachRoleEdgeHTTP
@@ -311,6 +316,10 @@ func main() {
 		provider(apiv1.DNSRoute53, "route53-other", "example.net")
 		mock.SetAddress("sfo-edge-02.cdn.route.test", "A", "198.51.100.7")
 		zoneDNS = func(adopt bool) *apiv1.ZoneDNS { return &apiv1.ZoneDNS{ProviderID: cf.ID, Adopt: adopt} }
+		if *nsFlag {
+			provider(apiv1.DNSCloudflare, "cloudflare-legacy", "example.net")
+			registrar = setupNameservers(c, nodes, listens, next, mock, cf)
+		}
 	}
 	if *proxy {
 		originAddr := next()
@@ -418,6 +427,9 @@ func main() {
 	if *cacheShare {
 		fmt.Printf("  cache to share: media saves fills to share media-cache; sfo-edge-01 and lax-edge-01 fill /share/object-N.txt and read each other's objects from the share ~40 s later\n")
 		go shareTraffic(ctx, [2]string{listens["sfo-edge-01"], listens["lax-edge-01"]})
+	}
+	if registrar != "" {
+		fmt.Printf("  nameservers: DNS console %s/dns; registrar: curl -X POST 'http://%s/registrar?domain=example.net&ns=ns1.eridian-demo.test,ns2.eridian-demo.test'\n", apiURL, registrar)
 	}
 	<-ctx.Done()
 	wg.Wait()

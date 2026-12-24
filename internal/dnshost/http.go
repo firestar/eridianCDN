@@ -53,6 +53,7 @@ func ifMatch(r *http.Request) (uint64, error) {
 //	GET    /api/v1/dns/domains/{id}/zonefile           text/dns
 //	GET    /api/v1/dns/domains/{id}/delegation         eridian.dns_delegation/v1
 //	POST   /api/v1/dns/domains/{id}/delegation/check   eridian.dns_delegation/v1
+//	GET    /api/v1/dns/domains/{id}/answers            eridian.dns_answer_check/v1 (?name=&type=; card D6)
 //	POST   /api/v1/dns/domains/{id}/move-check         eridian.dns_move_check/v1 (?name= repeated)
 //	GET    /api/v1/dns/domains/{id}/status             eridian.dns_domain_status/v1
 //	GET    /api/v1/dns/nameservers                     eridian.dns_nameserver_list/v1
@@ -194,6 +195,11 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			return apiv1.NewError(apiv1.CodeInvalidArgument, "at most 50 extra names").WithField("name")
 		}
 		c, err := s.MoveCheck(r.Context(), r.PathValue("id"), names)
+		return ok(w, c, err)
+	}))
+	mux.Handle("GET /api/v1/dns/domains/{id}/answers", h(read, func(w http.ResponseWriter, r *http.Request) error {
+		q := r.URL.Query()
+		c, err := s.Answers(r.Context(), r.PathValue("id"), q.Get("name"), apiv1.RecordType(strings.ToUpper(q.Get("type"))))
 		return ok(w, c, err)
 	}))
 	mux.Handle("GET /api/v1/dns/domains/{id}/status", h(read, func(w http.ResponseWriter, r *http.Request) error {

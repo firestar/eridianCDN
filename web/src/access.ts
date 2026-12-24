@@ -29,6 +29,8 @@ export function customerScoped(s: Session): boolean {
  */
 const sectionNeeds: Record<string, Permission[]> = {
   delivery: ["service.read"],
+  // DNS domains and nameservers (contract v48, card D6).
+  dns: ["dns.read"],
   // Zones are infrastructure: lookups, placement and route tests.
   zones: ["cluster.read"],
   provisioning: ["cluster.read"],

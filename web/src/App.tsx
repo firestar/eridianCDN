@@ -18,6 +18,7 @@ import { MyAccount } from "./accounts/MyAccount";
 import { SharesPage } from "./shares/SharesPage";
 import { DeliveryPage } from "./delivery/DeliveryPage";
 import { ZonesPage } from "./delivery/ZonesPage";
+import { DnsPage } from "./dns/DnsPage";
 import { NetworkPage } from "./network/NetworkPage";
 import { ProtocolsPage } from "./network/ProtocolsPage";
 import { SettingsPage } from "./settings/SettingsPage";
@@ -296,6 +297,7 @@ function Shell({ session, onSignedOut }: { session: Session; onSignedOut: () => 
   else if (section.id === "overview") page = <Overview section={section} session={session} conn={conn} recheck={retry} headingRef={heading} />;
   else if (section.id === "servers") page = <ServersPage section={section} session={session} headingRef={heading} />;
   else if (section.id === "delivery") page = <DeliveryPage section={section} session={session} headingRef={heading} />;
+  else if (section.id === "dns") page = <DnsPage section={section} session={session} headingRef={heading} />;
   else if (section.id === "zones") page = <ZonesPage section={section} session={session} headingRef={heading} />;
   else if (section.id === "network") page = <NetworkPage section={section} session={session} headingRef={heading} />;
   else if (section.id === "protocols") page = <ProtocolsPage section={section} session={session} headingRef={heading} />;
