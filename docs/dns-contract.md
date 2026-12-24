@@ -345,7 +345,7 @@ no wildcard NS; CNAME/ALIAS not pointing at itself. Errors name
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `nameserver.enabled` | bool | false | the runtime switch |
-| `nameserver.public_name` | string | "" | host name such as `ns1.example.com`; **server records only** (group or cluster value: `failed_precondition`) |
+| `nameserver.public_name` | string | "" | host name such as `ns1.example.com`; **server records only**: a group or cluster default write (PUT or validate) is refused, `invalid_argument` (400) with field `values.nameserver.public_name`; a value stored before that check is ignored and shown as a problem |
 | `nameserver.listen` | string host:port | `:53` | UDP and TCP on the same address |
 
 Defined in `NameserverSettingKeys()` with section `NameserverSettingSection()`
@@ -355,6 +355,16 @@ endpoints (`/api/v1/settings/node`, group and server agent settings) and MCP
 settings tools. No configuration-file key exists (no `FileKey`): they are
 runtime settings only.
 
+**Removal guard.** `dnshost.Service.Guard` wraps the controller API (HTTP and
+the remote MCP tools' in-process calls alike, `HandlerMCPGuarded`): node
+decommission, revoke, delivery draining, fleet actions `decommission`,
+`revoke`, `drain`, and server, group or cluster agent-settings writes that
+turn `nameserver.enabled` off on a server assigned to a hosted domain are
+refused (`failed_precondition`, details `reason=nameserver_assigned`,
+`domains`) unless the request carries `?confirm_nameserver=true`. The MCP
+tools `eridian_fleet_action` and `eridian_settings_set` take
+`confirm_nameserver` (bound into the preview's confirmation) and send it.
+Rollback routes (`.../agent-settings/rollback`) are not guarded yet.
 **Delivery rule.** A 1.2.1 node refuses a whole snapshot whose
 `node_settings.values` has a key it does not know
 (`TestNameserverKeysBreakOldNodes`). So: card D2 appends the keys to
