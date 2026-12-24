@@ -22,6 +22,17 @@ const (
 	pemKey  = "eridian-release.pem"
 )
 
+// windowsVersion is the release the Windows zip comes from; it may stay
+// behind version (dist/scratch/site-bump.py keeps lines naming it).
+const windowsVersion = "1.2.1"
+
+// windowsLink reports a link to the Windows zip, its signature or the
+// checksum list in the windowsVersion directory.
+func windowsLink(h string) bool {
+	zip := windowsVersion + "/eridian-" + windowsVersion + "-windows-amd64.zip"
+	return h == zip || h == zip+".sig" || h == windowsVersion+"/SHA256SUMS"
+}
+
 // artifactRe matches a released file by name.
 var artifactRe = regexp.MustCompile(`(?:\.deb|\.rpm|\.tar\.gz|\.zip|\.msi|\.exe|\.sig|SHA256SUMS)$`)
 
@@ -81,7 +92,7 @@ func TestDownloadLinks(t *testing.T) {
 			continue
 		}
 		n++
-		if !strings.HasPrefix(h, absBase) && !strings.HasPrefix(h, relBase) {
+		if !strings.HasPrefix(h, absBase) && !strings.HasPrefix(h, relBase) && !windowsLink(h) {
 			t.Errorf("download link %q: want %s<file> or %s<file>", h, absBase, relBase)
 		}
 	}
@@ -112,14 +123,21 @@ func TestFilesSignedAndDigested(t *testing.T) {
 	}
 	linked := map[string]bool{}
 	for _, h := range hrefs(page) {
+		if windowsLink(h) {
+			h = strings.TrimPrefix(h, windowsVersion+"/")
+		}
 		linked[strings.TrimPrefix(strings.TrimPrefix(h, absBase), relBase)] = true
 	}
 	hexRe := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	inData := map[string]bool{}
 	for _, f := range d.Files {
 		inData[f.File] = true
-		if !strings.Contains(f.File, version) {
-			t.Errorf("%s: file name lacks version %s", f.File, version)
+		want := version
+		if f.Platform == "windows" {
+			want = windowsVersion
+		}
+		if !strings.Contains(f.File, want) {
+			t.Errorf("%s: file name lacks version %s", f.File, want)
 		}
 		if !linked[f.File] {
 			t.Errorf("%s: no download link", f.File)
@@ -161,7 +179,7 @@ func TestFilesSignedAndDigested(t *testing.T) {
 			t.Errorf("no link to %s", want)
 		}
 	}
-	for _, f := range []string{"eridian_1.2.1_amd64.deb", "eridian_1.2.1_arm64.deb", "eridian-1.2.1-windows-amd64.zip"} {
+	for _, f := range []string{"eridian_" + version + "_amd64.deb", "eridian_" + version + "_arm64.deb", "eridian-" + windowsVersion + "-windows-amd64.zip"} {
 		if !inData[f] {
 			t.Errorf("release-data lacks %s", f)
 		}

@@ -218,6 +218,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
     <h3>Windows (x64)</h3>
     <div class="note warn" id="windows-controller">
       <p><strong>The controller is not packaged for Windows.</strong> On Windows, Eridian runs as a server node only (agent, lookup and edge roles). Run the control plane on a Linux host, then enroll Windows servers into it.</p>
+      <p data-keep-version><strong>The Windows download is version 1.2.1.</strong> It works with a 1.3.0 control plane, but a Windows server cannot be a DNS nameserver yet. Version 1.3.0 for Windows follows once its nameserver has been tested on a Windows device.</p>
     </div>
     <div class="table-wrap"><table class="tbl stack">
       <thead><tr><th>File</th><th>Contents</th><th>Size</th><th>SHA-256</th><th>Signature</th></tr></thead>
@@ -265,7 +266,7 @@ eridian config validate --config eridian.json</code></pre></div></li>
       <p><a href="1.2.1/SHA256SUMS">SHA256SUMS</a> lists the SHA-256 digest of every file in this release (<a href="1.2.1/SHA256SUMS.sig">signature</a>). Download it into the same directory as your files, then:</p>
       <div class="cmd"><pre><code>curl -fLO https://eridian.cloud/download/1.2.1/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
-      <p class="small muted">Each file you downloaded must be reported as <code>OK</code>. On Windows, print the digest and compare it with the line in SHA256SUMS:</p>
+      <p class="small muted">Each file you downloaded must be reported as <code>OK</code>. On Windows, print the digest and compare it with the SHA-256 in the Windows table above:</p>
       <div class="cmd"><pre><code>(Get-FileHash .\eridian-1.2.1-windows-amd64.zip -Algorithm SHA256).Hash.ToLower()</code></pre></div>
     </div>
     <div>
@@ -300,7 +301,7 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
         <li><strong>Server nodes:</strong> Linux on x86-64 or ARM64, or Windows x64 (Windows service from the zip).</li>
         <li><strong>Not needed:</strong> Docker, a Node runtime, an external database or a message broker.</li>
         <li><strong>Disk:</strong> room for your shares and their retained versions, plus 256 MiB that replication always leaves free.</li>
-        <li><strong>Privileges:</strong> the Linux service runs as the <code>eridian</code> user and binds no privileged ports.</li>
+        <li><strong>Privileges:</strong> the Linux service runs as the <code>eridian</code> user and binds no privileged ports, except port 53 when you turn on its nameserver.</li>
       </ul>
     </div>
     <div>
@@ -313,6 +314,7 @@ sha256sum -c SHA256SUMS --ignore-missing</code></pre></div>
           <tr><td>7401</td><td>Other agents in the same share.</td></tr>
           <tr><td>7402</td><td>Clients: lookup requests.</td></tr>
           <tr><td>7403</td><td>Clients: content from an edge.</td></tr>
+          <tr><td>53</td><td>DNS clients, over UDP and TCP. Only on servers whose nameserver is on.</td></tr>
         </tbody>
       </table></div>
     </div>
