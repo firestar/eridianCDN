@@ -217,8 +217,15 @@ func TestClassifyAndBindError(t *testing.T) {
 	if !strings.Contains(held.Error(), "127.0.0.53:53 (the systemd-resolved stub listener)") {
 		t.Fatalf("holders %v", held)
 	}
-	if err := CheckBind(context.Background(), "127.0.0.1:0"); err != nil {
-		t.Fatalf("free port: %v", err)
+	// A random UDP port's TCP twin may be taken by another process: retry.
+	var ferr error
+	for range 10 {
+		if ferr = CheckBind(context.Background(), "127.0.0.1:0"); ferr == nil {
+			break
+		}
+	}
+	if ferr != nil {
+		t.Fatalf("free port: %v", ferr)
 	}
 }
 
