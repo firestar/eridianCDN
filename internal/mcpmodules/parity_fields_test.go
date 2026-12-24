@@ -202,6 +202,7 @@ var renamed = map[string]string{
 var omitted = map[string]string{
 	"POST /api/v1/cloud-provisions* idempotency_key":            "derived from the confirmation code, so a repeated confirmed call replays",
 	"POST /api/v1/cloud-provisions* confirm_monthly_usd_micros": "the tool sends the estimate the user confirmed",
+	"POST /api/v1/cloud-provisions* confirm_currency_rate":      "the tool sends the USD rate of the estimate the user confirmed (v49)",
 	"POST /api/v1/drafts base_revision":                         "the controller takes the service's current revision",
 	"POST /api/v1/automation/approvals/* rule_revision":         "the tool sends the revision of the rule its preview showed",
 	"PUT /api/v1/drafts/{id} base_revision":                     "kept from the draft; expected_revision guards the edit",

@@ -23,9 +23,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/netip"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -176,7 +176,10 @@ func Logger(t TB, name string) *slog.Logger {
 
 type tw struct{ t TB }
 
-func (w tw) Write(b []byte) (int, error) { w.t.Logf("%s", strings.TrimRight(string(b), "\n")); return len(b), nil }
+func (w tw) Write(b []byte) (int, error) {
+	w.t.Logf("%s", strings.TrimRight(string(b), "\n"))
+	return len(b), nil
+}
 
 // ---- packages ----
 
@@ -240,6 +243,7 @@ func (p *Packages) Add(name string, data []byte) (url, sum string) {
 
 // URL is where name would be served (it need not exist).
 func (p *Packages) URL(name string) string { return p.srv.URL + "/" + name }
+
 // Remove stops serving name.
 func (p *Packages) Remove(name string) {
 	p.mu.Lock()
@@ -279,6 +283,14 @@ type VM struct {
 	// WebRedirect is the open_web port redirect the installer set up
 	// (card PD5).
 	WebRedirect *cloud.WebRedirect
+	// v49: GeneratedHostKey is set when the first-boot data carried a
+	// controller-made host key (HostKey is then its fingerprint).
+	// RotateLies makes RotateHostKey report another key than the one the
+	// server then presents; RotateFails makes it fail.
+	GeneratedHostKey bool
+	RotateLies       bool
+	RotateFails      bool
+	Rotations        int
 }
 
 // VMs is the Installer over simulated servers, keyed by address.
@@ -305,6 +317,7 @@ var (
 	passRe    = regexp.MustCompile(`\$pass = '([^']+)'`)
 	certRe    = regexp.MustCompile(`\$cer = '([A-Za-z0-9+/=]+)'`)
 	srcRe     = regexp.MustCompile(`\$sources = @\(([^)]*)\)`)
+	hostKeyRe = regexp.MustCompile(`(?s)<<'ERIDIAN_HOSTKEY_EOF'\n(.*?)\nERIDIAN_HOSTKEY_EOF`)
 )
 
 // Boot "runs" a first-boot script on a server at address: it reads the
@@ -336,6 +349,12 @@ func (v *VMs) Boot(address, os, userData string) (*VM, string) {
 		pub, _, _ := ed25519.GenerateKey(rand.Reader)
 		sp, _ := ssh.NewPublicKey(pub)
 		vm.HostKey = ssh.FingerprintSHA256(sp)
+		// v49: a controller-made host key replaces the image's own.
+		if m := hostKeyRe.FindStringSubmatch(userData); m != nil {
+			if signer, err := ssh.ParsePrivateKey([]byte(m[1])); err == nil {
+				vm.HostKey, vm.GeneratedHostKey = ssh.FingerprintSHA256(signer.PublicKey()), true
+			}
+		}
 		console = "cloud-init: running user data\n" + cloud.HostKeysBegin + "\n" + vm.HostKey + "\n" + cloud.HostKeysEnd + "\n"
 	}
 	v.mu.Lock()
@@ -517,6 +536,33 @@ func (v *VMs) Revoke(ctx context.Context, t cloud.InstallTarget) error {
 	vm.Revoked = true
 	v.mu.Unlock()
 	return nil
+}
+
+var _ cloud.HostKeyRotator = (*VMs)(nil)
+
+// RotateHostKey implements cloud.HostKeyRotator: the server makes a new
+// host key and reports its fingerprint (RotateLies: a different one).
+func (v *VMs) RotateHostKey(ctx context.Context, t cloud.InstallTarget) (string, error) {
+	vm, err := v.login(t)
+	if err != nil {
+		return "", err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if vm.RotateFails {
+		return "", apiv1.NewError(apiv1.CodeUnavailable, "ssh-keygen: not found")
+	}
+	newFP := func() string {
+		pub, _, _ := ed25519.GenerateKey(rand.Reader)
+		sp, _ := ssh.NewPublicKey(pub)
+		return ssh.FingerprintSHA256(sp)
+	}
+	vm.HostKey = newFP()
+	vm.Rotations++
+	if vm.RotateLies {
+		return newFP(), nil
+	}
+	return vm.HostKey, nil
 }
 
 // ---- nodes ----

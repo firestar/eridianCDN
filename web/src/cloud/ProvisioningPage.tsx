@@ -427,6 +427,7 @@ function RequestPanel({
         confirm_monthly_usd_micros: fresh.monthly_usd_micros,
         ...(fresh.high_cost ? { confirm_high_cost: true } : {}),
         idempotency_key: review.idem,
+        ...(fresh.currency_rate ? { confirm_currency_rate: fresh.currency_rate } : {}),
       });
       setCreated(r.provision);
       setReview(null);

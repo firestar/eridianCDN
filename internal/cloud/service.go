@@ -183,6 +183,7 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 // SetReach attaches the reach service (created after the engine on the
 // controller). Call before Run.
 func (s *Service) SetReach(r Reach) { s.opts.Reach = r }
+
 // Name implements lifecycle.Service.
 func (s *Service) Name() string { return "controller.cloud" }
 
@@ -391,7 +392,13 @@ func (s *Service) Providers() []apiv1.CloudProviderInfo {
 	byName := map[apiv1.CloudProvider]*apiv1.CloudProviderInfo{}
 	get := func(p apiv1.CloudProvider) *apiv1.CloudProviderInfo {
 		if byName[p] == nil {
-			byName[p] = &apiv1.CloudProviderInfo{Schema: apiv1.SchemaCloudProvider, Provider: p, CredentialRefs: []string{}}
+			info := &apiv1.CloudProviderInfo{Schema: apiv1.SchemaCloudProvider, Provider: p, CredentialRefs: []string{}}
+			// v49: label, region word and capabilities from the registry.
+			if spec, ok := apiv1.CloudProviderSpecOf(p); ok {
+				caps := spec.Caps
+				info.Label, info.RegionWord, info.Capabilities = spec.Label, spec.Region, &caps
+			}
+			byName[p] = info
 		}
 		return byName[p]
 	}

@@ -288,3 +288,47 @@ func (c *CloudInstaller) Revoke(ctx context.Context, t cloud.InstallTarget) erro
 	}
 	return nil
 }
+
+var _ cloud.HostKeyRotator = (*CloudInstaller)(nil)
+
+// sshRotateHostKey replaces the controller-made ed25519 host key (v49)
+// with one made on the server, reloads sshd (open sessions stay) and
+// prints the new key's SHA256 fingerprint on the last line.
+const sshRotateHostKey = `# eridian:rotate-host-key
+set -eu
+k=` + cloud.HostKeyFile + `
+umask 077
+rm -f "$k.new" "$k.new.pub"
+ssh-keygen -q -t ed25519 -N '' -C '' -f "$k.new" </dev/null
+mv -f "$k.new" "$k"
+mv -f "$k.new.pub" "$k.pub"
+chmod 0600 "$k"
+chmod 0644 "$k.pub"
+if command -v systemctl >/dev/null 2>&1; then
+	systemctl reload ssh >/dev/null 2>&1 || systemctl reload sshd >/dev/null 2>&1 || systemctl restart ssh >/dev/null 2>&1 || systemctl restart sshd
+else
+	kill -HUP "$(cat /run/sshd.pid 2>/dev/null || cat /var/run/sshd.pid)"
+fi
+ssh-keygen -l -E sha256 -f "$k.pub" | awk '{print $2}'
+`
+
+// RotateHostKey implements cloud.HostKeyRotator over the SSH session
+// pinned to t.HostKey.
+func (c *CloudInstaller) RotateHostKey(ctx context.Context, t cloud.InstallTarget) (string, error) {
+	if t.Transport == cloud.TransportWinRM {
+		return "", cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "WinRM servers have no SSH host key to replace"))
+	}
+	cl, err := (&sshDriver{dial: c.dial}).connect(ctx, c.session(t, nil))
+	if err != nil {
+		return "", asCloudError(err, t.HostKey)
+	}
+	defer cl.Close()
+	so, se, code, err := sshExec(ctx, cl, "sudo -n sh -s", strings.NewReader(sshRotateHostKey))
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", apiv1.Errorf(apiv1.CodeUnavailable, "making a new SSH host key failed: %s", lastLine(se))
+	}
+	return lastLine(so), nil
+}

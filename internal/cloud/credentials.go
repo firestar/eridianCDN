@@ -12,18 +12,23 @@ import (
 )
 
 // Stored credentials (v25): cloud accounts are the first consumer of
-// internal/secrets. Kinds cloud.aws|cloud.azure|cloud.gcp take the
-// provider's secret fields, are checked with the adapter's Validate before
-// anything is stored, and are stored in the adapter's own file format. An
-// account names an entry by its scred_ ID as credential_ref; config refs
-// (controller.cloud.credentials) are resolved first and keep working.
+// internal/secrets. Each built provider with a stored-credential kind
+// (apiv1 registry, v49: cloud.aws|azure|gcp|hetzner|digitalocean|vultr|
+// linode|ovh) takes the provider's secret fields, is checked with the
+// adapter's Validate before anything is stored, and is stored in the
+// adapter's own file format. An account names an entry by its scred_ ID as
+// credential_ref; config refs (controller.cloud.credentials) are resolved
+// first and keep working.
 
-// registerKinds adds the cloud kinds to sec.
+// registerKinds adds the cloud kinds of built providers to sec.
 func (s *Service) registerKinds(sec *secrets.Service) {
-	for _, p := range []apiv1.CloudProvider{apiv1.CloudAWS, apiv1.CloudAzure, apiv1.CloudGCP} {
-		p := p
+	for _, spec := range apiv1.CloudProviderSpecs() {
+		if !spec.Built || spec.CredentialKind == "" {
+			continue
+		}
+		p := spec.ID
 		k := secrets.Kind{
-			Name:    apiv1.CloudCredentialKind(p),
+			Name:    spec.CredentialKind,
 			Prepare: func(data json.RawMessage) ([]byte, error) { return renderSecret(p, data) },
 			Check: func(ctx context.Context, data []byte) apiv1.CredentialCheck {
 				return toCredentialCheck(s.checkWith(ctx, p, Credential{Ref: "console", Data: withoutLegacyLists(p, data)}))
@@ -39,7 +44,7 @@ func (s *Service) registerKinds(sec *secrets.Service) {
 				return len(list), err
 			},
 		}
-		if p == apiv1.CloudAzure {
+		if spec.Caps.CredentialOptions && p == apiv1.CloudAzure {
 			// v32: server options edited without the client secret.
 			k.Options = azureOptions
 			k.MergeOptions = mergeAzureOptions
@@ -134,61 +139,38 @@ func errVMSizesMoved(field string) error {
 // or Azure options: an account offers every region of its provider, and
 // the account's allowed_regions setting is the only limit (1.1.1).
 func errRegionsMoved(p apiv1.CloudProvider, field string) error {
-	word := map[apiv1.CloudProvider]string{apiv1.CloudAWS: "Regions", apiv1.CloudAzure: "Locations", apiv1.CloudGCP: "Zones"}[p]
+	_, words := apiv1.CloudRegionWords(p)
+	word := strings.ToUpper(words[:1]) + words[1:]
 	return apiv1.Errorf(apiv1.CodeInvalidArgument, "%s: %s are no longer kept in the credential; every one the provider offers is used. "+
 		"To limit them, set Allowed regions in the cloud account's Settings (allowed_regions)", field, word).
 		WithField(field).WithDetail("reason", "moved_to_account_settings")
 }
 
 // renderSecret validates provider secret data and returns the adapter's
-// credential file format (cards 31-33).
+// credential file format (the registry's secret type, v49).
 func renderSecret(p apiv1.CloudProvider, data json.RawMessage) ([]byte, error) {
-	switch p {
-	case apiv1.CloudAWS:
-		var a apiv1.CloudAWSSecret
-		if err := decodeStrict(data, &a); err != nil {
-			return nil, err
-		}
-		if len(a.Regions) > 0 {
-			return nil, errRegionsMoved(p, "data.regions")
-		}
-		if err := a.Validate(); err != nil {
-			return nil, err
-		}
-		return json.Marshal(a)
-	case apiv1.CloudAzure:
-		var a apiv1.CloudAzureSecret
-		if err := decodeStrict(data, &a); err != nil {
-			return nil, err
-		}
-		if len(a.Locations) > 0 {
-			return nil, errRegionsMoved(p, "data.locations")
-		}
-		if len(a.VMSizes) > 0 {
-			return nil, errVMSizesMoved("data.vm_sizes")
-		}
-		if err := a.Validate(); err != nil {
-			return nil, err
-		}
-		return json.Marshal(a)
-	case apiv1.CloudGCP:
-		var g apiv1.CloudGCPSecret
-		if err := decodeStrict(data, &g); err != nil {
-			return nil, err
-		}
-		if len(g.Zones) > 0 {
-			return nil, errRegionsMoved(p, "data.zones")
-		}
-		if err := g.Validate(); err != nil {
-			return nil, err
-		}
-		var key map[string]any
-		if err := json.Unmarshal([]byte(g.ServiceAccountKey), &key); err != nil {
-			return nil, apiv1.NewError(apiv1.CodeInvalidArgument, "data.service_account_key: not a JSON object").WithField("data.service_account_key")
-		}
-		return json.Marshal(key)
+	sec := apiv1.NewCloudSecret(p)
+	if sec == nil {
+		return nil, apiv1.Errorf(apiv1.CodeInvalidArgument, "credentials for provider %s cannot be entered in the console", p).WithField("kind")
 	}
-	return nil, apiv1.Errorf(apiv1.CodeInvalidArgument, "credentials for provider %s cannot be entered in the console", p).WithField("kind")
+	if err := decodeStrict(data, sec); err != nil {
+		return nil, err
+	}
+	if l, ok := sec.(apiv1.CloudSecretLegacy); ok {
+		if field, sizes := l.LegacyList(); field != "" {
+			if sizes {
+				return nil, errVMSizesMoved(field)
+			}
+			return nil, errRegionsMoved(p, field)
+		}
+	}
+	if err := sec.Validate(); err != nil {
+		return nil, err
+	}
+	if f, ok := sec.(apiv1.CloudSecretFile); ok {
+		return f.CredentialFile()
+	}
+	return json.Marshal(sec)
 }
 
 func toCredentialCheck(c apiv1.CloudAccessCheck) apiv1.CredentialCheck {
@@ -203,11 +185,7 @@ func toAccessCheck(c apiv1.CredentialCheck) apiv1.CloudAccessCheck {
 
 // providerOfKind maps a stored-credential kind back to its provider.
 func providerOfKind(kind string) (apiv1.CloudProvider, bool) {
-	p, ok := strings.CutPrefix(kind, "cloud.")
-	if !ok || apiv1.CloudCredentialKind(apiv1.CloudProvider(p)) != kind {
-		return "", false
-	}
-	return apiv1.CloudProvider(p), true
+	return apiv1.CloudProviderOfKind(kind)
 }
 
 // credentialSource resolves ref: config first, then a stored credential.

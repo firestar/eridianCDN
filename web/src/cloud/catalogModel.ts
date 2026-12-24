@@ -229,13 +229,20 @@ export interface CloudSettingsForm {
   thresholdUSD: string;
   catalogMinutes: string;
   priceHours: string;
+  /** USD rates of non-USD billing currencies (v49), one row each; undefined: none set and untouched. */
+  rates?: { currency: string; rate: string }[];
 }
 
-export const settingsForm = (s: CloudSettings): CloudSettingsForm => ({
-  thresholdUSD: String(s.high_cost_threshold_usd_micros / 1_000_000),
-  catalogMinutes: String(s.catalog_ttl_seconds / 60),
-  priceHours: String(s.price_ttl_seconds / 3600),
-});
+export function settingsForm(s: CloudSettings): CloudSettingsForm {
+  const f: CloudSettingsForm = {
+    thresholdUSD: String(s.high_cost_threshold_usd_micros / 1_000_000),
+    catalogMinutes: String(s.catalog_ttl_seconds / 60),
+    priceHours: String(s.price_ttl_seconds / 3600),
+  };
+  const rates = Object.entries(s.currency_rates ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  if (rates.length > 0) f.rates = rates.map(([currency, rate]) => ({ currency, rate }));
+  return f;
+}
 
 /** Field problems of the settings form (bounds of api/v1 CloudSettings.Validate). */
 export function settingsProblems(f: CloudSettingsForm): Partial<Record<keyof CloudSettingsForm, string>> {
@@ -246,6 +253,14 @@ export function settingsProblems(f: CloudSettingsForm): Partial<Record<keyof Clo
   if (!Number.isFinite(c) || c * 60 < 60 || c * 60 > 86400 || !Number.isInteger(Math.round(c * 60))) out.catalogMinutes = "1 minute to 24 hours (1440 minutes).";
   const p = Number(f.priceHours);
   if (!Number.isFinite(p) || p * 3600 < 600 || p * 3600 > 604800) out.priceHours = "10 minutes (0.17 h) to 7 days (168 h).";
+  const seen = new Set<string>();
+  for (const r of f.rates ?? []) {
+    if (!/^[A-Z]{3}$/.test(r.currency) || r.currency === "USD") out.rates = "Pick a currency for every rate.";
+    else if (seen.has(r.currency)) out.rates = `${r.currency} is listed twice.`;
+    else if (!RATE_RE.test(r.rate.trim()) || Number(r.rate) <= 0 || Number(r.rate) > 1_000_000)
+      out.rates = `${r.currency}: enter the USD value of 1 ${r.currency}, for example 1.08 (up to 6 digits after the point).`;
+    seen.add(r.currency);
+  }
   return out;
 }
 
@@ -255,8 +270,24 @@ export function settingsFromForm(cur: CloudSettings, f: CloudSettingsForm): Clou
     high_cost_threshold_usd_micros: Math.round(Number(f.thresholdUSD) * 1_000_000),
     catalog_ttl_seconds: Math.round(Number(f.catalogMinutes) * 60),
     price_ttl_seconds: Math.round(Number(f.priceHours) * 3600),
+    // Rows untouched (none set): the stored rates are kept (absent on PUT).
+    ...(f.rates ? { currency_rates: Object.fromEntries(f.rates.map((r) => [r.currency, r.rate.trim()])) } : {}),
   };
 }
+
+/** Billing currencies a rate can be set for (v49; ISO 4217, not USD). */
+export const CURRENCIES = ["EUR", "GBP", "CAD", "AUD", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "JPY", "SGD", "INR", "BRL", "ZAR"];
+
+const RATE_RE = /^[0-9]{1,7}(\.[0-9]{1,6})?$/;
+
+/** "EUR 1.08, GBP 1.27" or "none". */
+export const ratesText = (r?: Record<string, string>) =>
+  Object.keys(r ?? {}).length === 0
+    ? "none"
+    : Object.entries(r ?? {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([c, v]) => `${c} ${v}`)
+        .join(", ");
 
 export const ALLOW_RE = /^[A-Za-z0-9._*:-]{1,64}$/;
 

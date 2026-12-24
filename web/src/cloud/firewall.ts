@@ -7,6 +7,7 @@ const kindText: Record<CloudFirewallEntry["kind"], string> = {
   security_group: "security group",
   nsg: "network security group",
   firewall_rule: "firewall rule",
+  cloud_firewall: "cloud firewall",
 };
 
 const actionText: Record<CloudFirewallEntry["action"], string> = {

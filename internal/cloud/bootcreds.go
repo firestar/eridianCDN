@@ -38,6 +38,28 @@ type bootSecret struct {
 	WinRMPassword string `json:"winrm_password"`
 	WinRMCert     []byte `json:"winrm_cert"` // DER, self-signed
 	WinRMKey      []byte `json:"winrm_key"`  // PKCS#1 DER
+	// v49: the controller-made first SSH host key (OpenSSH ed25519 PEM)
+	// and its fingerprint, for providers whose console cannot be read.
+	HostKey   []byte `json:"host_key,omitempty"`
+	HostKeyFP string `json:"host_key_fp,omitempty"`
+}
+
+// newHostKey makes an ed25519 SSH host key: OpenSSH private key PEM and
+// SHA256 fingerprint.
+func newHostKey() ([]byte, string, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, "", err
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		return nil, "", err
+	}
+	spub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		return nil, "", err
+	}
+	return pem.EncodeToMemory(blk), ssh.FingerprintSHA256(spub), nil
 }
 
 const passwordChars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -91,18 +113,30 @@ func newBootSecret(name string) (*bootSecret, error) {
 	if err != nil {
 		return nil, err
 	}
+	hk, hkFP, err := newHostKey()
+	if err != nil {
+		return nil, err
+	}
 	return &bootSecret{SSHKey: pem.EncodeToMemory(blk), SSHPublic: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(spub))) + " " + BootstrapUser,
-		WinRMPassword: pass, WinRMCert: der, WinRMKey: x509.MarshalPKCS1PrivateKey(rk)}, nil
+		WinRMPassword: pass, WinRMCert: der, WinRMKey: x509.MarshalPKCS1PrivateKey(rk), HostKey: hk, HostKeyFP: hkFP}, nil
 }
 
-// bootstrap renders what the instance gets on first boot.
-func (b *bootSecret) bootstrap(name string, roles []apiv1.Role, sources []string) (Bootstrap, error) {
+// bootstrap renders what the instance gets on first boot; hostKey adds
+// the controller-made SSH host key (generated mode, v49).
+func (b *bootSecret) bootstrap(name string, roles []apiv1.Role, sources []string, hostKey bool) (Bootstrap, error) {
 	rk, err := x509.ParsePKCS1PrivateKey(b.WinRMKey)
 	if err != nil {
 		return Bootstrap{}, err
 	}
-	return Bootstrap{NodeName: name, Roles: roles, Sources: sources, SSHUser: BootstrapUser, SSHAuthorizedKey: b.SSHPublic,
-		WinRMUser: BootstrapUser, WinRMPassword: b.WinRMPassword, WinRMCert: b.WinRMCert, WinRMKey: rk}, nil
+	out := Bootstrap{NodeName: name, Roles: roles, Sources: sources, SSHUser: BootstrapUser, SSHAuthorizedKey: b.SSHPublic,
+		WinRMUser: BootstrapUser, WinRMPassword: b.WinRMPassword, WinRMCert: b.WinRMCert, WinRMKey: rk}
+	if hostKey {
+		if len(b.HostKey) == 0 {
+			return Bootstrap{}, errors.New("the bootstrap credential has no host key")
+		}
+		out.SSHHostKey = b.HostKey
+	}
+	return out, nil
 }
 
 // winrmPin is the pin of the WinRM certificate (sha256:<hex> of its DER).

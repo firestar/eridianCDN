@@ -360,15 +360,16 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	rem := remote.New(st, en, cfg.Controller.RemoteEnroll, remote.Options{Logger: log.With("component", "remote_enroll"),
 		Live: cset.RemoteEnroll, Secrets: sec})
 	// Cloud accounts and provisioning (card 30). Provider adapters: AWS
-	// (card 31), Azure (card 32), GCP (card 33).
+	// (card 31), Azure (card 32), GCP (card 33); budget providers (v49,
+	// cards B1-B5) only once built (cloud_adapters.go).
 	// Placement and share assignments are written to each new node on
 	// enrollment (card 34).
 	cl := cloud.New(st, en, cfg.Controller.Cloud, cloud.Options{Logger: log.With("component", "cloud"),
-		Providers: append([]cloud.Provider{
+		Providers: append(append([]cloud.Provider{
 			aws.New(aws.Options{Logger: log.With("component", "cloud.aws")}),
 			azure.New(azure.Options{Logger: log.With("component", "cloud.azure")}),
 			gcp.New(gcp.Options{Logger: log.With("component", "cloud.gcp")}),
-		}, ex.CloudProviders...),
+		}, budgetCloudAdapters(log)...), ex.CloudProviders...),
 		Setup: CloudNodeSetup{Enroll: en, Control: ctl, Shares: sh},
 		// open_web edges get their HTTPS listener (443 -> 7443) on.
 		WebListeners: func(ctx context.Context, actor apiv1.Actor, nodeID string) error {

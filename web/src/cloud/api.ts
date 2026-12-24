@@ -312,6 +312,8 @@ export interface CloudSettings {
   high_cost_threshold_usd_micros: number;
   catalog_ttl_seconds: number;
   price_ttl_seconds: number;
+  /** USD per unit of each non-USD billing currency, e.g. { EUR: "1.08" } (v49). Absent on PUT keeps the stored rates; {} clears. */
+  currency_rates?: Record<string, string>;
   updated_at?: string;
   updated_by?: string;
 }
@@ -366,6 +368,8 @@ export interface ProvisionRequest {
   confirm_monthly_usd_micros?: number;
   /** Explicit confirmation of an estimate above the high-cost threshold (v29). */
   confirm_high_cost?: boolean;
+  /** Repeats the estimate's currency_rate for providers billing in another currency (v49). */
+  confirm_currency_rate?: string;
   idempotency_key?: string;
   max_attempts?: number;
   placement?: CloudPlacement;
@@ -394,9 +398,20 @@ export interface CloudEstimate {
   high_cost_threshold_usd_micros?: number;
   /** Inbound firewall the servers get (v34, card CS7); absent when the adapter cannot plan it. */
   firewall?: CloudFirewallPlan;
+  /** v49 budget clouds: disk that comes with the size, included traffic, the provider's own currency. */
+  disk_gib?: number;
+  disk_included?: boolean;
+  included_traffic_bytes?: number;
+  native_currency?: string;
+  compute_native_micros?: number;
+  disk_native_micros?: number;
+  per_server_native_micros?: number;
+  monthly_native_micros?: number;
+  currency_rate?: string;
+  currency_rate_missing?: boolean;
 }
 
-export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule";
+export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule" | "cloud_firewall";
 export type CloudFirewallAction = "create" | "reuse" | "unknown";
 
 /** One inbound rule provisioning creates or reuses (api/v1/cloud_firewall.go). */
@@ -573,6 +588,8 @@ export const cloud = {
       high_cost_threshold_usd_micros: s.high_cost_threshold_usd_micros,
       catalog_ttl_seconds: s.catalog_ttl_seconds,
       price_ttl_seconds: s.price_ttl_seconds,
+      // v49: absent keeps the stored rates; an object replaces them ({} clears).
+      ...(s.currency_rates ? { currency_rates: s.currency_rates } : {}),
     };
     return (
       await api.request<CloudSettings>("PUT", "/api/v1/cloud-settings", {

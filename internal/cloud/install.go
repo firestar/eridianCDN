@@ -124,6 +124,16 @@ type Installer interface {
 	Revoke(ctx context.Context, t InstallTarget) error
 }
 
+// HostKeyRotator is implemented by installers that can replace a Linux
+// server's SSH host key (v49): RotateHostKey connects over t (pinned to
+// t.HostKey, the controller-made key), has the server make a new ed25519
+// host key, reloads sshd and returns the new key's SHA256 fingerprint as
+// the server reported it over that pinned connection. The engine probes
+// again and pins the new key only when the server presents exactly it.
+type HostKeyRotator interface {
+	RotateHostKey(ctx context.Context, t InstallTarget) (string, error)
+}
+
 // HostKeyMismatch is the error installers return when the server's
 // identity differs from the pin.
 type HostKeyMismatch struct{ Got, Want string }

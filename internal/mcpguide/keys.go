@@ -589,6 +589,8 @@ func configKeys() []ConfigKey {
 			"60-86400", "600", "seconds"),
 		cloudKey("price_ttl_seconds", "How long the controller caches each region's list prices; stale prices stay shown while they reload in the background.",
 			"600-604800", "86400", "seconds"),
+		cloudKey("currency_rates", "USD value of one unit of each currency a provider bills in other than USD (v49; Hetzner Cloud and OVHcloud bill in EUR). Estimates, the high-cost threshold and the cost confirmation use USD at these rates; without a rate such a provider shows its own prices and cannot provision (currency_rate_missing). A changed rate invalidates reviewed estimates (currency_rate_changed). No outside rate service is used. A PUT without currency_rates keeps the stored rates; {} clears them; MCP merges and \"\" removes one currency.",
+			"up to 32 entries: three-letter currency code (not USD) -> decimal rate above 0 and at most 1000000, up to 6 digits after the point; none by default", "", "USD per unit of the currency"),
 		{Key: "cloud_account.allowed_regions", Scope: ScopeCluster, Type: "list", Summary: "Per cloud account: regions it may use (names or patterns with *); others are listed unavailable (not_allowed). The only region limit: by default an account offers every region (AWS), location (Azure) or zone (GCP) of its provider; region lists in credentials are no longer read.",
 			Values: "up to 256 entries of letters, digits, '.', '_', ':', '-', '*'; empty = every region the provider offers", Roles: roleController, Apply: ApplyLive,
 			Availability: "Console Cloud accounts → account → Settings; API PUT /api/v1/cloud-accounts/{id}/settings (cluster.edit, If-Match); MCP eridian_cloud_account_settings.",

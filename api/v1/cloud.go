@@ -116,6 +116,11 @@ type CloudProviderInfo struct {
 	Provider       CloudProvider `json:"provider"`
 	Available      bool          `json:"available"` // adapter compiled in
 	CredentialRefs []string      `json:"credential_refs"`
+	// v49: the provider's label, its word for a region ("location",
+	// "zone") and what its adapter can do. Absent from older controllers.
+	Label        string             `json:"label,omitempty"`
+	RegionWord   string             `json:"region_word,omitempty"`
+	Capabilities *CloudProviderCaps `json:"capabilities,omitempty"`
 }
 
 // SchemaCloudReadiness versions CloudReadiness (v28).
@@ -408,20 +413,6 @@ const (
 	CredentialKindAzure = "cloud.azure"
 	CredentialKindGCP   = "cloud.gcp"
 )
-
-// CloudCredentialKind maps a provider to its stored-credential kind (""
-// when the provider has none).
-func CloudCredentialKind(p CloudProvider) string {
-	switch p {
-	case CloudAWS:
-		return CredentialKindAWS
-	case CloudAzure:
-		return CredentialKindAzure
-	case CloudGCP:
-		return CredentialKindGCP
-	}
-	return ""
-}
 
 // CloudAWSSecret is an IAM user access key (kind cloud.aws; card 31 file
 // format).
@@ -762,6 +753,21 @@ type CloudSize struct {
 	Disabled   bool   `json:"disabled,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	Detail     string `json:"detail,omitempty"`
+	// v49 (budget clouds). IncludedDiskGiB is the boot disk that comes
+	// with the size (0: the disk is priced separately by CloudDisk); with
+	// it, disk_gib follows the size and estimates add no disk cost.
+	IncludedDiskGiB int `json:"included_disk_gib,omitempty"`
+	// IncludedTrafficBytes is the monthly outbound traffic included with
+	// the size. Absent means unknown, never zero included.
+	IncludedTrafficBytes *int64 `json:"included_traffic_bytes,omitempty"`
+	// NativeCurrency and MonthlyNativeMicros are the provider's own price
+	// (ISO 4217, micro-units) when it does not bill in USD; then
+	// MonthlyUSDMicros is the USD equivalent at the controller's rate for
+	// that currency (cloud settings currency_rates). CurrencyRateMissing:
+	// no rate is set, MonthlyUSDMicros is 0 and price_state unavailable.
+	NativeCurrency      string `json:"native_currency,omitempty"`
+	MonthlyNativeMicros int64  `json:"monthly_native_micros,omitempty"`
+	CurrencyRateMissing bool   `json:"currency_rate_missing,omitempty"`
 }
 
 // PriceIsKnown reports whether MonthlyUSDMicros is a real list price.
@@ -782,6 +788,9 @@ type CloudDisk struct {
 	MaxGiB                 int             `json:"max_gib"`
 	MonthlyUSDMicrosPerGiB int64           `json:"monthly_usd_micros_per_gib"`
 	Tiers                  []CloudDiskTier `json:"tiers,omitempty"`
+	// MonthlyNativeMicrosPerGiB is the per-GiB price in the catalog's
+	// native currency (v49; set only when it is not USD).
+	MonthlyNativeMicrosPerGiB int64 `json:"monthly_native_micros_per_gib,omitempty"`
 }
 
 // CloudDiskTier is one billing tier: disks up to MaxGiB cost
@@ -790,6 +799,8 @@ type CloudDiskTier struct {
 	Name             string `json:"name"`
 	MaxGiB           int    `json:"max_gib"`
 	MonthlyUSDMicros int64  `json:"monthly_usd_micros"`
+	// MonthlyNativeMicros is the tier price in the native currency (v49).
+	MonthlyNativeMicros int64 `json:"monthly_native_micros,omitempty"`
 }
 
 // MonthlyUSDMicros is the list price of a disk of gib GiB: the smallest
@@ -807,6 +818,19 @@ func (d CloudDisk) MonthlyUSDMicros(gib int) (int64, bool) {
 	return 0, false
 }
 
+// MonthlyNativeMicros is MonthlyUSDMicros in the native currency (v49).
+func (d CloudDisk) MonthlyNativeMicros(gib int) (int64, bool) {
+	if len(d.Tiers) == 0 {
+		return d.MonthlyNativeMicrosPerGiB * int64(gib), true
+	}
+	for _, t := range d.Tiers {
+		if gib <= t.MaxGiB {
+			return t.MonthlyNativeMicros, true
+		}
+	}
+	return 0, false
+}
+
 // CloudCatalog is what an account can provision
 // (eridian.cloud_catalog/v1, GET /api/v1/cloud-accounts/{id}/catalog).
 type CloudCatalog struct {
@@ -819,6 +843,11 @@ type CloudCatalog struct {
 	Sizes     []CloudSize   `json:"sizes"`
 	Networks  []CloudOption `json:"networks"`
 	Disk      CloudDisk     `json:"disk"`
+	// v49: the native currency, the controller's USD rate for it and
+	// whether that rate is missing (see CloudRegionCatalog).
+	NativeCurrency      string `json:"native_currency,omitempty"`
+	CurrencyRate        string `json:"currency_rate,omitempty"`
+	CurrencyRateMissing bool   `json:"currency_rate_missing,omitempty"`
 }
 
 // CloudPlacement is where new servers join once they enroll: their site
@@ -902,6 +931,11 @@ type CloudProvisionRequest struct {
 	// high-cost threshold (cloud settings; v29): without it such a request
 	// fails with failed_precondition, reason high_cost_unconfirmed.
 	ConfirmHighCost bool `json:"confirm_high_cost,omitempty"`
+	// ConfirmCurrencyRate repeats the estimate's currency_rate (v49) for
+	// providers that bill in another currency than USD: creation fails
+	// with failed_precondition, reason currency_rate_changed, when the
+	// controller's rate changed since the review.
+	ConfirmCurrencyRate string `json:"confirm_currency_rate,omitempty"`
 	// IdempotencyKey makes a retried POST return the provision the first
 	// one created instead of provisioning again (per user).
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
@@ -1037,6 +1071,26 @@ type CloudEstimate struct {
 	// adapter creates or reuses, their ports and sources. Absent when the
 	// adapter cannot plan it.
 	Firewall *CloudFirewallPlan `json:"firewall,omitempty"`
+	// v49 (budget clouds). DiskGiB is the disk the servers get (the
+	// size's included disk when DiskIncluded; DiskUSDMicros is then 0).
+	DiskGiB      int  `json:"disk_gib,omitempty"`
+	DiskIncluded bool `json:"disk_included,omitempty"`
+	// IncludedTrafficBytes per server (absent: unknown).
+	IncludedTrafficBytes *int64 `json:"included_traffic_bytes,omitempty"`
+	// NativeCurrency is the provider's billing currency when it is not
+	// USD; the *_native_micros amounts are in it, and the *_usd_micros
+	// amounts (which limits, the high-cost check and the confirmation
+	// use) are converted at CurrencyRate (USD per unit, cloud settings
+	// currency_rates). Repeat CurrencyRate as confirm_currency_rate.
+	// CurrencyRateMissing: no rate is set; USD amounts are 0 and creation
+	// is refused until one is (reason currency_rate_missing).
+	NativeCurrency        string `json:"native_currency,omitempty"`
+	ComputeNativeMicros   int64  `json:"compute_native_micros,omitempty"`
+	DiskNativeMicros      int64  `json:"disk_native_micros,omitempty"`
+	PerServerNativeMicros int64  `json:"per_server_native_micros,omitempty"`
+	MonthlyNativeMicros   int64  `json:"monthly_native_micros,omitempty"`
+	CurrencyRate          string `json:"currency_rate,omitempty"`
+	CurrencyRateMissing   bool   `json:"currency_rate_missing,omitempty"`
 }
 
 // CloudWarning is a non-blocking problem with a request.
@@ -1122,8 +1176,14 @@ func (s CloudServerState) InFlight() bool {
 // Host key sources (CloudServer.HostKeySource, v37).
 const (
 	HostKeyConsole   = "console_output" // published by the server on its serial console, read through the provider API
-	HostKeyGenerated = "generated"      // the controller generated the identity (WinRM certificate) and injected it
+	HostKeyGenerated = "generated"      // the controller generated the identity (WinRM certificate; v49 also the first SSH host key) and injected it
 	HostKeyFirstUse  = "first_use"      // trusted on first use: recorded and shown, not verified out of band
+)
+
+// Host key rotation results (CloudServer.HostKeyRotation, v49).
+const (
+	HostKeyReplaced      = "replaced" // the server made a new host key; the controller verified it over the pinned connection and pinned it
+	HostKeyReplaceFailed = "failed"   // the controller-made key is still in use; Error says why
 )
 
 // Bootstrap credential states (CloudServer.Bootstrap, v37).
@@ -1166,6 +1226,11 @@ type CloudServer struct {
 	// Bootstrap is the state of the one-time SSH key or WinRM password
 	// (v37): active, revoked or revoke_failed.
 	Bootstrap string `json:"bootstrap,omitempty"`
+	// HostKeyRotation (v49) is set for host_key_source generated: the
+	// controller-made first SSH host key was "replaced" by one made on the
+	// server (verified and pinned again) when the bootstrap was revoked,
+	// or the replacement "failed" (Error says why).
+	HostKeyRotation string `json:"host_key_rotation,omitempty"`
 	// ControlAddress is the node control listener the controller dials
 	// (public address:7405) and ReachEnrollmentID the enrollment that
 	// dialed it (v37).

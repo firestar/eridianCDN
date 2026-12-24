@@ -315,13 +315,8 @@ func cmpOr(a, b string) string {
 }
 
 func fixedHint(p apiv1.CloudProvider) string {
-	switch p {
-	case apiv1.CloudAWS:
-		return "an Elastic IP associated with the instance"
-	case apiv1.CloudAzure:
-		return "a static public IP address of your own on its network interface, which Eridian does not delete with the server"
-	case apiv1.CloudGCP:
-		return "a reserved static external address on its network interface"
+	if s, ok := apiv1.CloudProviderSpecOf(p); ok && s.FixedAddressHint != "" {
+		return s.FixedAddressHint
 	}
 	return "a reserved static address"
 }

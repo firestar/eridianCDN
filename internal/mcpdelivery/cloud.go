@@ -218,7 +218,7 @@ func (m *module) cloud(r *mcpserver.Registry) {
 				}
 				out.Dependents = orEmpty(dp.Items)
 			}
-			if out.Account.Provider == apiv1.CloudAzure && out.Account.CredentialSource == apiv1.CredentialFromConsole {
+			if hasCredentialOptions(out.Account.Provider) && out.Account.CredentialSource == apiv1.CredentialFromConsole {
 				if o, err := credentialOptions(ctx, c, out.Account); err == nil {
 					out.Options = &o
 				}
@@ -291,10 +291,15 @@ func (m *module) cloud(r *mcpserver.Registry) {
 		Schema: schemas(confirmSchema, enumOf("disk_sku", apiv1.AzureDiskSKUs...))}, m.cloudAccountOptions)
 }
 
-// cloudProviders are the providers accounts can be connected for; tests
-// also use the fake one.
+// cloudProviders are the providers accounts can be connected for: the
+// registry's built providers (v49; an unfinished adapter is never
+// offered); tests also use the fake one.
 func cloudProviders() []string {
-	return []string{string(apiv1.CloudAWS), string(apiv1.CloudAzure), string(apiv1.CloudGCP), string(apiv1.CloudFake)}
+	var out []string
+	for _, p := range apiv1.OfferedCloudProviders(true) {
+		out = append(out, string(p))
+	}
+	return out
 }
 
 func (m *module) accountConnect(ctx context.Context, c *mcpserver.Call, in CloudAccountConnectIn) (Change[CloudConnectPreview, apiv1.CloudAccount], error) {
@@ -470,6 +475,21 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 			fmt.Sprintf("image %s, %d GiB disk, network %s, roles %s, nodes named %s-<n>", req.Image, req.DiskGiB, req.Network, strings.Join(rs, ","), req.Prefix()),
 			approval,
 		}}
+	// v49: the provider's own currency and rate, an included disk and
+	// included traffic.
+	if e.NativeCurrency != "" {
+		rate := "no USD rate set (cloud settings currency_rates): cannot provision yet"
+		if !e.CurrencyRateMissing {
+			rate = "converted at " + e.CurrencyRate + " USD per " + e.NativeCurrency
+		}
+		imp.Summary = append(imp.Summary, fmt.Sprintf("provider price %.2f %s per month in total (%s)", float64(e.MonthlyNativeMicros)/1e6, e.NativeCurrency, rate))
+	}
+	if e.DiskIncluded {
+		imp.Summary = append(imp.Summary, fmt.Sprintf("the size includes its %d GiB disk (disk_gib follows the size)", e.DiskGiB))
+	}
+	if e.IncludedTrafficBytes != nil {
+		imp.Summary = append(imp.Summary, fmt.Sprintf("includes %.1f TiB of traffic per server per month", float64(*e.IncludedTrafficBytes)/(1<<40)))
+	}
 	// The inbound firewall the servers get (card CS7): ports opened and to
 	// which sources, before anything is paid for.
 	imp.Summary = append(imp.Summary, firewallLines(e.Firewall)...)
@@ -490,10 +510,10 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 		imp.Warnings = append(imp.Warnings, w.Message)
 	}
 	return run(ctx, m, c, in.Confirm, plan[ProvisionPreview, apiv1.CloudProvision]{impact: imp, preview: pv,
-		bind: []any{req, e.MonthlyUSDMicros, e.Currency},
+		bind: []any{req, e.MonthlyUSDMicros, e.Currency, e.CurrencyRate},
 		apply: func(ctx context.Context, code string) (apiv1.CloudProvision, error) {
 			r := req
-			r.ConfirmMonthlyUSDMicros, r.ConfirmHighCost = e.MonthlyUSDMicros, in.ConfirmHighCost
+			r.ConfirmMonthlyUSDMicros, r.ConfirmHighCost, r.ConfirmCurrencyRate = e.MonthlyUSDMicros, in.ConfirmHighCost, e.CurrencyRate
 			r.IdempotencyKey = idempotencyKey(code)
 			var p apiv1.CloudProvision
 			err := post(ctx, c, "/api/v1/cloud-provisions", 0, r, &p)

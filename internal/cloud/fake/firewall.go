@@ -53,39 +53,42 @@ func (p *Provider) FirewallCalls() int {
 	return p.firewallCalls
 }
 
+// firewallStyle is the firewall object of the provider the fake stands in
+// for (registry capability, v49; security groups when unknown).
+func firewallStyle(name apiv1.CloudProvider) (apiv1.CloudFirewallKind, string) {
+	if s, ok := apiv1.CloudProviderSpecOf(name); ok && s.Caps.FirewallKind != "" {
+		return s.Caps.FirewallKind, s.Caps.FirewallLifetime
+	}
+	return apiv1.CloudFirewallSecurityGroup, apiv1.FirewallKept
+}
+
 // SampleFirewall is the fake's plan for a provider name.
 func SampleFirewall(name apiv1.CloudProvider, req cloud.FirewallRequest, existing map[string][]string) apiv1.CloudFirewallPlan {
 	roles := cloud.PortRoles(req.Roles)
 	plan := apiv1.CloudFirewallPlan{Entries: []apiv1.CloudFirewallEntry{}}
 	any4 := []string{apiv1.AnyIPv4, apiv1.AnyIPv6}
-	switch name {
-	case apiv1.CloudAzure:
-		plan.Lifetime = apiv1.FirewallDeletedWithServer
-	case apiv1.CloudGCP:
-		plan.Lifetime = apiv1.FirewallKept
-		if strings.Contains(req.Network, "shared") {
-			plan.Note = "Shared VPC network " + req.Network + ": Eridian creates no firewall rules there; ask the host project's administrators to open the role ports"
-			return plan
-		}
-	default:
-		plan.Lifetime = apiv1.FirewallKept
+	style, lifetime := firewallStyle(name)
+	plan.Lifetime = lifetime
+	if style == apiv1.CloudFirewallRule && strings.Contains(req.Network, "shared") {
+		plan.Note = "Shared VPC network " + req.Network + ": Eridian creates no firewall rules there; ask the host project's administrators to open the role ports"
+		return plan
 	}
 	for _, rp := range fakeRolePorts {
 		if !contains(roles, rp.role) {
 			continue
 		}
 		e := apiv1.CloudFirewallEntry{Action: apiv1.CloudFirewallCreate, Protocol: "tcp", Ports: []int{rp.port}, Roles: cloud.EntryRoles(req.Roles, rp.role)}
-		switch name {
-		case apiv1.CloudAzure:
+		switch style {
+		case apiv1.CloudFirewallNSG:
 			e.Name, e.Kind, e.Rule, e.Sources, e.Scope = "mrd-<token>-nsg", apiv1.CloudFirewallNSG, rp.az, []string{"*"}, "per server"
-		case apiv1.CloudGCP:
+		case apiv1.CloudFirewallRule:
 			e.Name, e.Kind, e.Sources = "eridian-"+rp.gcp+"-"+req.Network, apiv1.CloudFirewallRule, []string{apiv1.AnyIPv4}
 			e.Scope, e.Targets = "network "+req.Network, []string{"eridian-" + string(rp.role)}
 		default:
-			e.Name, e.Kind, e.Sources = "eridian-nodes-"+string(rp.role), apiv1.CloudFirewallSecurityGroup, any4
+			e.Name, e.Kind, e.Sources = "eridian-nodes-"+string(rp.role), style, any4
 			e.Scope = "vpc of " + req.Network
 		}
-		if src, ok := existing[e.Name]; ok && name != apiv1.CloudAzure {
+		if src, ok := existing[e.Name]; ok && style != apiv1.CloudFirewallNSG {
 			e.Action, e.Sources = apiv1.CloudFirewallReuse, src
 			e.Note = "existing rule is used as it is"
 		}
@@ -96,13 +99,13 @@ func SampleFirewall(name apiv1.CloudProvider, req cloud.FirewallRequest, existin
 	if len(req.Control.Sources) > 0 {
 		e := apiv1.CloudFirewallEntry{Action: apiv1.CloudFirewallCreate, Protocol: "tcp", Ports: req.Control.Ports(req.OS),
 			Sources: append([]string(nil), req.Control.Sources...), Purpose: apiv1.FirewallPurposeController}
-		switch name {
-		case apiv1.CloudAzure:
+		switch style {
+		case apiv1.CloudFirewallNSG:
 			e.Name, e.Kind, e.Rule, e.Scope = "mrd-<token>-nsg", apiv1.CloudFirewallNSG, "eridian-controller", "per server"
-		case apiv1.CloudGCP:
+		case apiv1.CloudFirewallRule:
 			e.Name, e.Kind, e.Scope, e.Targets = "eridian-control-"+req.Network, apiv1.CloudFirewallRule, "network "+req.Network, []string{"eridian-control"}
 		default:
-			e.Name, e.Kind, e.Scope = "eridian-nodes-control", apiv1.CloudFirewallSecurityGroup, "vpc of "+req.Network
+			e.Name, e.Kind, e.Scope = "eridian-nodes-control", style, "vpc of "+req.Network
 		}
 		plan.Entries = append(plan.Entries, e)
 	} else {
@@ -111,13 +114,13 @@ func SampleFirewall(name apiv1.CloudProvider, req cloud.FirewallRequest, existin
 	if req.Web && contains(roles, apiv1.RoleEdge) {
 		e := apiv1.CloudFirewallEntry{Action: apiv1.CloudFirewallCreate, Protocol: "tcp", Ports: []int{80, 443}, Sources: any4,
 			Roles: []apiv1.Role{apiv1.RoleEdge}, Purpose: apiv1.FirewallPurposeWeb}
-		switch name {
-		case apiv1.CloudAzure:
+		switch style {
+		case apiv1.CloudFirewallNSG:
 			e.Name, e.Kind, e.Rule, e.Sources, e.Scope = "mrd-<token>-nsg", apiv1.CloudFirewallNSG, "eridian-web", []string{"*"}, "per server"
-		case apiv1.CloudGCP:
+		case apiv1.CloudFirewallRule:
 			e.Name, e.Kind, e.Scope, e.Targets = "eridian-web-"+req.Network, apiv1.CloudFirewallRule, "network "+req.Network, []string{"eridian-web"}
 		default:
-			e.Name, e.Kind, e.Scope = "eridian-nodes-web", apiv1.CloudFirewallSecurityGroup, "vpc of "+req.Network
+			e.Name, e.Kind, e.Scope = "eridian-nodes-web", style, "vpc of "+req.Network
 		}
 		plan.Entries = append(plan.Entries, e)
 	}
@@ -147,13 +150,14 @@ func SampleFirewall(name apiv1.CloudProvider, req cloud.FirewallRequest, existin
 
 // nameserverRule is the fake's port 53 rule name in the shape of name.
 func nameserverRule(name apiv1.CloudProvider, network string) (string, apiv1.CloudFirewallKind) {
-	switch name {
-	case apiv1.CloudAzure:
+	switch style, _ := firewallStyle(name); style {
+	case apiv1.CloudFirewallNSG:
 		return "mrd-<token>-nsg", apiv1.CloudFirewallNSG
-	case apiv1.CloudGCP:
+	case apiv1.CloudFirewallRule:
 		return "eridian-dns-" + network, apiv1.CloudFirewallRule
+	default:
+		return "eridian-nodes-dns", style
 	}
-	return "eridian-nodes-dns", apiv1.CloudFirewallSecurityGroup
 }
 
 var _ cloud.NameserverFirewall = (*Provider)(nil)

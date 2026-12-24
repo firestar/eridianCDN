@@ -13,9 +13,13 @@ package v1
 type CloudFirewallKind string
 
 const (
-	CloudFirewallSecurityGroup CloudFirewallKind = "security_group" // AWS
+	CloudFirewallSecurityGroup CloudFirewallKind = "security_group" // AWS; OpenStack security group (OVHcloud, v49)
 	CloudFirewallNSG           CloudFirewallKind = "nsg"            // Azure network security group
 	CloudFirewallRule          CloudFirewallKind = "firewall_rule"  // GCP VPC firewall rule
+	// CloudFirewallObject (v49) is a provider firewall object attached to
+	// servers (Hetzner Cloud firewall, DigitalOcean cloud firewall, Vultr
+	// firewall group, Linode cloud firewall).
+	CloudFirewallObject CloudFirewallKind = "cloud_firewall"
 )
 
 // CloudFirewallAction is what provisioning does with a rule.
@@ -41,7 +45,7 @@ func (a CloudFirewallAction) Valid() bool {
 
 // Valid reports whether k is a known kind.
 func (k CloudFirewallKind) Valid() bool {
-	return k == CloudFirewallSecurityGroup || k == CloudFirewallNSG || k == CloudFirewallRule
+	return k == CloudFirewallSecurityGroup || k == CloudFirewallNSG || k == CloudFirewallRule || k == CloudFirewallObject
 }
 
 // AnyIPv4 and AnyIPv6 are the "whole internet" sources.

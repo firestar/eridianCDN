@@ -94,8 +94,11 @@ type Provider struct {
 	// NoConsole makes HostKeys fail as for a provider whose console
 	// cannot be read.
 	NoConsole bool
+	// HostKeyModeValue overrides the registry's host key mode for
+	// ProviderName (v49; see HostKeyMode).
+	HostKeyModeValue string
 
-	hostKeys map[string][]string // console host keys by instance ID
+	hostKeys      map[string][]string  // console host keys by instance ID
 	instances     map[string]*Instance // by ID
 	byToken       map[string]string    // token -> ID
 	createCalls   int
