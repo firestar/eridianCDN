@@ -435,10 +435,14 @@ func TestNameserverSettingKeys(t *testing.T) {
 		if _, err := k.CheckValue(k.Default); err != nil {
 			t.Errorf("%s default: %v", k.Key, err)
 		}
-		// Not in the catalog yet: card D2 adds them together with the
-		// stripping from node_settings (see TestNameserverKeysBreakOldNodes).
-		if _, ok := NodeValueKeys()[k.Key]; ok {
-			t.Errorf("%s is a delivered node key before the controller strips it", k.Key)
+		// In the catalog since card D2, together with the stripping from
+		// node_settings (see TestNameserverKeysBreakOldNodes).
+		if _, ok := NodeValueKeys()[k.Key]; !ok {
+			t.Errorf("%s is not a node key", k.Key)
+		}
+		res := NodeResolution{Values: map[string]json.RawMessage{k.Key: k.Default}}
+		if d := res.Delivery(); d != nil {
+			t.Errorf("%s delivered in node_settings: %v", k.Key, d.Values)
 		}
 	}
 	for _, c := range []struct {

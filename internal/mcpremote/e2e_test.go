@@ -368,7 +368,7 @@ func TestDiscoveryAndChallenges(t *testing.T) {
 	res, _ := f.do(nil, "POST", "/mcp", []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), "")
 	www := res.Header.Get("WWW-Authenticate")
 	if res.StatusCode != 401 || !strings.Contains(www, `resource_metadata="`+f.srv.URL+`/.well-known/oauth-protected-resource/mcp"`) ||
-		!strings.Contains(www, `scope="audit.read team.read cluster.read customer.read service.read"`) {
+		!strings.Contains(www, `scope="audit.read team.read cluster.read customer.read service.read dns.read"`) {
 		t.Fatalf("anonymous: %d %q", res.StatusCode, www)
 	}
 	for _, p := range []string{"/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"} {
@@ -572,7 +572,7 @@ func TestUserRevocationAndCodeRules(t *testing.T) {
 	var grants apiv1.Page[apiv1.MCPGrant]
 	_, body := f.do(owner, "GET", "/api/v1/me/mcp-grants", nil, "")
 	if json.Unmarshal(body, &grants) != nil || len(grants.Items) != 1 ||
-		!slices.Equal(grants.Items[0].Scopes, []string{"audit.read", "team.read", "cluster.read", "customer.read", "service.read"}) {
+		!slices.Equal(grants.Items[0].Scopes, []string{"audit.read", "team.read", "cluster.read", "customer.read", "service.read", "dns.read"}) {
 		t.Fatalf("default scopes: %s", body)
 	}
 	// Grant management is browser-only: any bearer (MCP token or API

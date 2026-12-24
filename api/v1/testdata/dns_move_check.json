@@ -1,0 +1,41 @@
+{
+  "schema": "eridian.dns_move_check/v1",
+  "domain_id": "dnsd_50000000000000000000000050",
+  "domain": "example.com",
+  "checked_at": "2026-12-18T10:30:00Z",
+  "current_ns": [
+    "ada.ns.cloudflare.com",
+    "bob.ns.cloudflare.com"
+  ],
+  "eridian_ns": "ns1.example.net",
+  "records": [
+    {
+      "name": "www",
+      "type": "A",
+      "state": "same",
+      "current": [
+        "192.0.2.1"
+      ],
+      "eridian": [
+        "192.0.2.1"
+      ]
+    },
+    {
+      "name": "@",
+      "type": "MX",
+      "state": "only_current",
+      "current": [
+        "10 mail.example.com"
+      ]
+    },
+    {
+      "name": "@",
+      "type": "TXT",
+      "state": "error",
+      "error": "timeout"
+    }
+  ],
+  "same": 1,
+  "differing": 2,
+  "ready": false
+}

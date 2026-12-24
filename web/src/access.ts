@@ -7,8 +7,8 @@ import { sections, type Section } from "./nav";
 
 /** Permissions a role held before card 20, for controllers that do not send Session.permissions. */
 const legacy: Record<string, Permission[]> = {
-  operator: ["audit.read", "team.read", "cluster.read", "cluster.edit", "customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write", "share_content.read", "service_log.read"],
-  viewer: ["audit.read", "team.read", "cluster.read", "customer.read", "service.read"],
+  operator: ["audit.read", "team.read", "cluster.read", "cluster.edit", "customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write", "share_content.read", "service_log.read", "dns.read", "dns.edit"],
+  viewer: ["audit.read", "team.read", "cluster.read", "customer.read", "service.read", "dns.read"],
 };
 
 /** Whether the session effectively holds p (anywhere in its scope). */

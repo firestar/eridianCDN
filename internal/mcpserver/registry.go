@@ -348,7 +348,8 @@ func (r *Registry) AddResource(spec ResourceSpec) {
 // require: those an API credential can be granted (docs/api-credentials.md).
 // team.manage and setup.manage are never grantable, so no tool needs them.
 var KnownPermissions = []string{"audit.read", "team.read", "cluster.read", "cluster.edit",
-	"customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write", "share_content.read", "service_log.read"}
+	"customer.read", "customer.edit", "customer.manage", "service.read", "service.edit", "credentials.secret_write", "share_content.read", "service_log.read",
+	"dns.read", "dns.edit"}
 
 // ToolInfo describes a registered tool for discovery.
 type ToolInfo struct {
