@@ -27,6 +27,7 @@ import { useDirtyDomains } from "./state";
 import type { DnsDomain, DnsNameserver } from "./types";
 import { usePoll } from "../servers/common";
 import { useSticky } from "./useSticky";
+import { Combobox } from "../components/Combobox";
 import "./dns.css";
 
 export const DNS = "/dns";
@@ -216,6 +217,9 @@ function Workspace({
   autoPick: boolean;
 }) {
   const { domains, phone } = ctx;
+  // Between phone and wide desktop the three columns get too narrow: the
+  // domain list becomes a searchable picker above records and record.
+  const narrow = useMedia(NARROW) && !phone;
   const selected = domains.find((d) => d.id === selectedId);
   const rec = new URLSearchParams(search).get("r") ?? "";
   // Desktop always shows a domain: the first one when none is chosen (a
@@ -226,13 +230,39 @@ function Workspace({
   }, [phone, selectedId, domains]);
   const pane = !selected ? "domains" : rec ? "record" : "records";
   return (
-    <div className={`dns-work${phone ? ` dns-phone dns-pane-${pane}` : ""}`}>
-      {!phone || pane === "domains" ? <DomainList domains={domains} selected={selected?.id ?? ""} dirty={dirty} /> : null}
+    <div className={`dns-work${phone ? ` dns-phone dns-pane-${pane}` : narrow ? " dns-narrow" : ""}`}>
+      {narrow ? (
+        <DomainPicker domains={domains} selected={selected?.id ?? ""} dirty={dirty} />
+      ) : !phone || pane === "domains" ? (
+        <DomainList domains={domains} selected={selected?.id ?? ""} dirty={dirty} />
+      ) : null}
       {selected && (!phone || pane !== "domains") ? (
         <DomainView key={selected.id} ctx={ctx} domain={selected} tab={hash || "records"} selectedKey={rec} />
       ) : !selected && selectedId ? (
         <p className="muted">That domain no longer exists.</p>
       ) : null}
+    </div>
+  );
+}
+
+const NARROW = "(max-width: 1180px)";
+
+/** Narrow desktop and tablet: the domains as one searchable picker. */
+function DomainPicker({ domains, selected, dirty }: { domains: DnsDomain[]; selected: string; dirty: string[] }) {
+  const options = useMemo(
+    () =>
+      domains.map((d) => ({
+        value: d.id,
+        label: `${d.display_name || d.name}${dirty.includes(d.id) ? " •" : ""}`,
+        hint: `${d.backend === "eridian" ? "Your servers" : "Provider"} · ${domainState(d).text}${d.backend === "eridian" || d.record_sets ? ` · ${d.record_sets} records` : ""}`,
+      })),
+    [domains, dirty],
+  );
+  return (
+    <div className="dns-picker field inline">
+      <label htmlFor="dns-domain-pick">Domain</label>
+      <Combobox id="dns-domain-pick" value={selected} options={options} onChange={(id) => navigate(domainPath(id))} placeholder="Search domains…" />
+      <span className="muted small">{domains.length} domains</span>
     </div>
   );
 }

@@ -91,20 +91,28 @@
 .dns-records-warn p {
   margin: 0;
 }
+/* Narrow desktop and tablet (901-1180px): domains become a picker on top;
+   records and the record panel stay side by side, never stacked. */
+.dns-narrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.dns-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+}
+.dns-picker .combo {
+  flex: 0 1 380px;
+}
 @media (max-width: 1180px) {
-  .dns-work {
-    grid-template-columns: minmax(170px, 200px) minmax(0, 1fr);
-  }
   .dns-records-two {
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 330px);
   }
 }
-/* Tablet: the record panel takes the record list's place beside the
-   domains when a record is open, so nothing stacks under a long list. */
 @media (max-width: 1040px) and (min-width: 901px) {
-  .dns-records-two {
-    grid-template-columns: minmax(0, 1fr) minmax(270px, 300px);
-  }
   .dns-row-ttl {
     display: none;
   }
@@ -705,6 +713,11 @@
 }
 
 @media (max-width: 600px) {
+  /* The More button wraps to the left of the toolbar: open its menu rightwards. */
+  .dns-more-menu {
+    right: auto;
+    left: 0;
+  }
   .dns-two {
     grid-template-columns: 1fr;
   }

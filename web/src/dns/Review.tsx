@@ -232,8 +232,9 @@ export function ReviewDialog({
       body = (
         <>
           <Note tone="warn">
-            {ok} of {phase.r.items.length} changes were applied at the provider; then one failed and the rest were not tried. The failed and untried changes are
-            still in your unsaved changes.
+            {ok} of {phase.r.items.length} changes were applied at the provider; then one failed
+            {phase.r.items.length - ok > 1 ? " and the rest were not tried" : ""}. {phase.r.items.length - ok > 1 ? "Those changes are" : "It is"} still in your
+            unsaved changes.
           </Note>
           <ul className="dns-diff-list">
             {phase.r.items.map((it, i) => (
