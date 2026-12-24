@@ -183,6 +183,8 @@ type Inst struct {
 	NatIP    string
 	Metadata Metadata
 	Console  string
+	// TagsFingerprint versions the network tags (setTags, card D5).
+	TagsFingerprint string
 }
 
 // SetConsole sets serial port 1 output of zone/name.
@@ -239,6 +241,9 @@ type Server struct {
 	TypePage   int
 	Firewalls  map[string]Firewall // global firewall rules by name
 	ImagePage  int                 // images.list page size (default 500)
+	// Reserved are reserved static external addresses (addresses.list,
+	// card D5).
+	Reserved []string
 }
 
 // New returns a mock with the fixture project, zones, subnetworks,
@@ -342,6 +347,10 @@ func Route(method, path string) (action string, args []string) {
 		return "instances.getSerialPortOutput", []string{proj, rest[1], rest[3]}
 	case len(rest) == 5 && rest[0] == "zones" && rest[2] == "instances" && rest[4] == "setMetadata" && method == http.MethodPost:
 		return "instances.setMetadata", []string{proj, rest[1], rest[3]}
+	case len(rest) == 5 && rest[0] == "zones" && rest[2] == "instances" && rest[4] == "setTags" && method == http.MethodPost:
+		return "instances.setTags", []string{proj, rest[1], rest[3]}
+	case len(rest) == 3 && rest[0] == "regions" && rest[2] == "addresses" && method == http.MethodGet:
+		return "addresses.list", []string{proj, rest[1]}
 	case len(rest) == 2 && rest[0] == "aggregated" && rest[1] == "machineTypes":
 		return "machineTypes.aggregatedList", []string{proj}
 	case len(rest) == 2 && rest[0] == "aggregated" && rest[1] == "subnetworks":
@@ -677,9 +686,45 @@ func (m *Server) handle(w http.ResponseWriter, r *http.Request, action string, a
 		default:
 			writeJSON(w, 200, op)
 		}
+	case "instances.setTags":
+		// Card D5: network tags with fingerprint (412 when stale).
+		var tags struct {
+			Items       []string `json:"items"`
+			Fingerprint string   `json:"fingerprint"`
+		}
+		m.Mu.Lock()
+		inst, ok := m.Insts[args[1]+"/"+args[2]]
+		stale := ok && (json.Unmarshal(body, &tags) != nil || tags.Fingerprint != inst.TagsFingerprint)
+		var op map[string]any
+		if ok && !stale {
+			if inst.Body.Tags == nil {
+				inst.Body.Tags = &InstanceTags{}
+			}
+			inst.Body.Tags.Items, inst.TagsFingerprint = tags.Items, inst.TagsFingerprint+"t"
+			op = m.newOp(args[1], args[2], "setTags")
+		}
+		m.Mu.Unlock()
+		switch {
+		case !ok:
+			gErr(w, 404, "notFound", "The resource 'projects/"+Project+"/zones/"+args[1]+"/instances/"+args[2]+"' was not found")
+		case stale:
+			gErr(w, 412, "conditionNotMet", "Supplied fingerprint does not match current tags fingerprint.")
+		default:
+			writeJSON(w, 200, op)
+		}
+	case "addresses.list":
+		m.Mu.Lock()
+		var items []any
+		for _, a := range m.Reserved {
+			if q.Get("filter") == "" || strings.Contains(q.Get("filter"), `"`+a+`"`) {
+				items = append(items, map[string]any{"address": a, "status": "IN_USE"})
+			}
+		}
+		m.Mu.Unlock()
+		writeJSON(w, 200, map[string]any{"kind": "compute#addressList", "items": items})
 	case "firewalls.insert":
 		var fw Firewall
-		if json.Unmarshal(body, &fw) != nil || !nameRe.MatchString(fw.Name) || len(fw.Allowed) != 1 || len(fw.TargetTags) != 1 ||
+		if json.Unmarshal(body, &fw) != nil || !nameRe.MatchString(fw.Name) || len(fw.Allowed) == 0 || len(fw.TargetTags) != 1 ||
 			!strings.HasPrefix(fw.Network, "projects/"+Project+"/global/networks/") || fw.Direction != "INGRESS" {
 			gErr(w, 400, "invalid", "Invalid value for field 'resource'")
 			return nil
@@ -828,9 +873,13 @@ func instanceJSON(inst *Inst) map[string]any {
 	if len(inst.Body.NetworkInterfaces) > 0 && len(inst.Body.NetworkInterfaces[0].AccessConfigs) > 0 {
 		ip["accessConfigs"] = []map[string]string{{"type": "ONE_TO_ONE_NAT", "natIP": inst.NatIP}}
 	}
+	tags := map[string]any{"items": []string{}, "fingerprint": inst.TagsFingerprint}
+	if inst.Body.Tags != nil && inst.Body.Tags.Items != nil {
+		tags["items"] = inst.Body.Tags.Items
+	}
 	return map[string]any{"kind": "compute#instance", "name": inst.Name, "status": inst.Status, "labels": inst.Body.Labels,
 		"zone":              "https://www.googleapis.com/compute/v1/projects/" + Project + "/zones/" + inst.Zone,
-		"networkInterfaces": []map[string]any{ip}, "metadata": inst.Metadata}
+		"networkInterfaces": []map[string]any{ip}, "metadata": inst.Metadata, "tags": tags}
 }
 
 // newOp registers an operation (Mu held) and returns its JSON.

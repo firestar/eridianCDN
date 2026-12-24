@@ -184,6 +184,12 @@ func (s *Service) SyncNameservers(ctx context.Context) error {
 	}
 	sort.Slice(servers, func(i, j int) bool { return servers[i].sv.NodeID < servers[j].sv.NodeID })
 	now := s.now()
+	// A failed change is retried after 2 minutes, or 4 polls when the
+	// engine polls faster (tests).
+	retry := nameserverRetry
+	if poll := s.opts.NameserverPoll; poll > 0 && 4*poll < retry {
+		retry = 4 * poll
+	}
 	seen := map[string]bool{}
 	for _, x := range servers {
 		if ctx.Err() != nil {
@@ -195,7 +201,7 @@ func (s *Service) SyncNameservers(ctx context.Context) error {
 		cur, known := s.ns.nodes[id]
 		s.ns.mu.Unlock()
 		due := !known || !cur.applied || cur.want != x.want || now.Sub(cur.at) >= nameserverResync
-		if known && cur.err != "" && now.Sub(cur.at) < nameserverRetry && cur.want == x.want {
+		if known && cur.err != "" && now.Sub(cur.at) < retry && cur.want == x.want {
 			due = false
 		}
 		if !due {

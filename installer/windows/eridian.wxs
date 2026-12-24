@@ -98,11 +98,21 @@
     <!-- Optional data removal on uninstall (REMOVE_DATA=1). -->
     <CustomAction Id="ErdPurge" Directory="TARGETDIR" Execute="deferred" Impersonate="no" Return="ignore"
                   ExeCommand="&quot;[System64Folder]cmd.exe&quot; /c &quot;rmdir /s /q &quot;[DATADIR].&quot;&quot;" />
+    <!-- Nameserver (card D5): Windows Firewall rules letting eridian.exe receive DNS on UDP and TCP 53.
+         They are scoped to the program, so nothing is reachable unless the server's nameserver is turned
+         on in the console (only then does eridian.exe listen on 53). Delete-then-add keeps repair and
+         upgrade idempotent; a stopped firewall service never fails the install (Return=ignore).
+         Windows services may bind port 53 without extra rights. -->
+    <CustomAction Id="ErdFirewall" Directory="TARGETDIR" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /c &quot;netsh advfirewall firewall delete rule name=&quot;Eridian nameserver (UDP 53)&quot; &gt;nul 2&gt;&amp;1 &amp; netsh advfirewall firewall delete rule name=&quot;Eridian nameserver (TCP 53)&quot; &gt;nul 2&gt;&amp;1 &amp; netsh advfirewall firewall add rule name=&quot;Eridian nameserver (UDP 53)&quot; dir=in action=allow protocol=UDP localport=53 program=&quot;[#eridian_exe]&quot; profile=any enable=yes &amp; netsh advfirewall firewall add rule name=&quot;Eridian nameserver (TCP 53)&quot; dir=in action=allow protocol=TCP localport=53 program=&quot;[#eridian_exe]&quot; profile=any enable=yes&quot;" />
+    <CustomAction Id="ErdFirewallRemove" Directory="TARGETDIR" Execute="deferred" Impersonate="no" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /c &quot;netsh advfirewall firewall delete rule name=&quot;Eridian nameserver (UDP 53)&quot; &amp; netsh advfirewall firewall delete rule name=&quot;Eridian nameserver (TCP 53)&quot;&quot;" />
 
     <!-- Stop and remove the service before files are removed or replaced (upgrade, uninstall).
          The rollback action removes a service registered by a failed install. -->
     <InstallExecuteSequence>
       <Custom Action="ErdUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot;" />
+      <Custom Action="ErdFirewallRemove" After="ErdUninstall" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="ErdPurge" After="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND REMOVE_DATA=&quot;1&quot;" />
       <Custom Action="ErdConfigureRollback" After="InstallFiles" Condition="NOT REMOVE" />
       <Custom Action="ErdConfigure" After="ErdConfigureRollback" Condition="NOT REMOVE" />
@@ -113,6 +123,7 @@
       <Custom Action="ErdEnrollFile" After="ErdService" Condition="NOT Installed AND NOT REMOVE AND ENROLL_TOKEN_FILE" />
       <Custom Action="ErdEnrollToken" After="ErdEnrollFile" Condition="NOT Installed AND NOT REMOVE AND ENROLL_TOKEN AND NOT ENROLL_TOKEN_FILE" />
       <Custom Action="ErdStart" After="ErdEnrollToken" Condition="NOT REMOVE AND START_SERVICE=&quot;1&quot;" />
+      <Custom Action="ErdFirewall" After="ErdStart" Condition="NOT REMOVE" />
     </InstallExecuteSequence>
 
     <!-- UI: install-directory wizard plus a node setup page. -->

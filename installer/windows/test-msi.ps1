@@ -108,6 +108,21 @@ Check ($roles -eq 'agent,lookup,edge') "config roles $roles"
 $n = Nodes
 Check ($n -match '"pending"' -and $n -match '"held"') 'ENROLL_TOKEN_FILE enrolled the node (pending, held)'
 Check (-not (Select-String -Path $log -SimpleMatch $tok1 -Quiet)) 'token file contents not in install log'
+# Nameserver (card D5): inbound UDP and TCP 53 allowed for eridian.exe only; a
+# process of the service's kind can bind 53 (no extra rights on Windows).
+foreach ($p in 'UDP', 'TCP') {
+  $r = Get-NetFirewallRule -DisplayName "Eridian nameserver ($p 53)" -ErrorAction SilentlyContinue
+  $ports = $r | Get-NetFirewallPortFilter
+  $app = $r | Get-NetFirewallApplicationFilter
+  Check ($r -and $r.Enabled -eq 'True' -and $r.Direction -eq 'Inbound' -and $r.Action -eq 'Allow' -and $ports.Protocol -eq $p -and
+    $ports.LocalPort -eq '53' -and $app.Program -eq $exe) "firewall rule $p 53 for eridian.exe"
+}
+$bound = $true
+try {
+  $u = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 53)); $u.Close()
+  $t = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 53); $t.Start(); $t.Stop()
+} catch { $bound = $false; Write-Host "port 53: $($_.Exception.Message) (DNS Server role or Internet Connection Sharing on this machine?)" }
+Check $bound 'port 53 binds over UDP and TCP'
 
 # ACL: Users must have no access to config or data.
 $acl = (Get-Acl $data).Access | ForEach-Object { $_.IdentityReference.Value }
@@ -141,6 +156,7 @@ Check ($rc -eq 0) "uninstall exit $rc"
 Check ($null -eq (Get-Service EridianNode -ErrorAction SilentlyContinue)) 'service removed'
 Check (-not (Test-Path $exe)) 'program files removed'
 Check (Test-Path $cfg) 'configuration and data kept'
+Check ($null -eq (Get-NetFirewallRule -DisplayName 'Eridian nameserver (UDP 53)' -ErrorAction SilentlyContinue)) 'nameserver firewall rules removed'
 Remove-Item -Recurse -Force $data
 
 # 5. ENROLL_TOKEN property: enrolls, and the token never appears in the verbose log.
