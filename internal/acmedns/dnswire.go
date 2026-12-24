@@ -95,10 +95,17 @@ func TSIGMAC(secret, msg []byte, v TSIGVariables) ([]byte, error) {
 
 // signTSIG appends a TSIG record to msg (ARCOUNT incremented).
 func signTSIG(msg []byte, keyName, alg string, secret []byte, now time.Time) ([]byte, error) {
+	out, _, err := signTSIGMAC(msg, keyName, alg, secret, now)
+	return out, err
+}
+
+// signTSIGMAC is signTSIG that also returns the request MAC (the reply's
+// MAC covers it, RFC 8945 5.3).
+func signTSIGMAC(msg []byte, keyName, alg string, secret []byte, now time.Time) ([]byte, []byte, error) {
 	v := TSIGVariables{KeyName: keyName, Algorithm: fqdn(alg), TimeSigned: uint64(now.Unix()), Fudge: tsigFudge}
 	mac, err := TSIGMAC(secret, msg, v)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	id := binary.BigEndian.Uint16(msg[0:2])
 	var rd []byte
@@ -119,7 +126,228 @@ func signTSIG(msg []byte, keyName, alg string, secret []byte, now time.Time) ([]
 	out = binary.BigEndian.AppendUint16(out, uint16(len(rd)))
 	out = append(out, rd...)
 	binary.BigEndian.PutUint16(out[10:12], binary.BigEndian.Uint16(out[10:12])+1)
-	return out, nil
+	return out, mac, nil
+}
+
+// TSIGTimersMAC computes the MAC of a later message of a multi-message
+// answer (RFC 8945 5.3.1): data is the prior MAC (2-byte length and MAC)
+// followed by the messages since it (without TSIG); only the timers are
+// covered of the TSIG variables.
+func TSIGTimersMAC(secret []byte, alg string, data []byte, timeSigned uint64, fudge uint16) ([]byte, error) {
+	h, err := TSIGHash(alg)
+	if err != nil {
+		return nil, err
+	}
+	m := hmac.New(h, secret)
+	m.Write(data)
+	var t [6]byte
+	t[0], t[1] = byte(timeSigned>>40), byte(timeSigned>>32)
+	binary.BigEndian.PutUint32(t[2:], uint32(timeSigned))
+	m.Write(t[:])
+	m.Write(binary.BigEndian.AppendUint16(nil, fudge))
+	return m.Sum(nil), nil
+}
+
+// TSIGRecord is the TSIG record ending a message (RFC 8945 4.2).
+type TSIGRecord struct {
+	KeyName, Algorithm string // lowercase, with trailing dot
+	TimeSigned         uint64
+	Fudge              uint16
+	MAC                []byte
+	OrigID             uint16
+	Error              uint16
+	Other              []byte
+	// Stripped is the message as it was signed: without the TSIG
+	// record, ARCOUNT one less, ID the original ID.
+	Stripped []byte
+}
+
+// errTSIGFormat: a message whose TSIG record cannot be read.
+var errTSIGFormat = fmt.Errorf("malformed TSIG record")
+
+// readWireName reads the (possibly compressed) name at off of msg and
+// returns it lowercase with a trailing dot, and the offset after it.
+func readWireName(msg []byte, off int) (string, int, error) {
+	var labels []string
+	next, hops := -1, 0
+	for {
+		if off >= len(msg) {
+			return "", 0, errTSIGFormat
+		}
+		l := int(msg[off])
+		switch {
+		case l == 0:
+			if next < 0 {
+				next = off + 1
+			}
+			return strings.ToLower(strings.Join(labels, ".")) + ".", next, nil
+		case l&0xC0 == 0xC0:
+			if off+1 >= len(msg) || hops > 64 {
+				return "", 0, errTSIGFormat
+			}
+			if next < 0 {
+				next = off + 2
+			}
+			off, hops = int(binary.BigEndian.Uint16(msg[off:])&0x3FFF), hops+1
+		case l&0xC0 != 0:
+			return "", 0, errTSIGFormat
+		default:
+			if off+1+l > len(msg) {
+				return "", 0, errTSIGFormat
+			}
+			labels = append(labels, string(msg[off+1:off+1+l]))
+			off += 1 + l
+		}
+	}
+}
+
+// ParseTSIG returns the TSIG record that ends msg (false: msg is not
+// signed). A TSIG record anywhere but last is an error.
+func ParseTSIG(msg []byte) (TSIGRecord, bool, error) {
+	if len(msg) < 12 {
+		return TSIGRecord{}, false, errTSIGFormat
+	}
+	qd := int(binary.BigEndian.Uint16(msg[4:]))
+	rrs := int(binary.BigEndian.Uint16(msg[6:])) + int(binary.BigEndian.Uint16(msg[8:])) + int(binary.BigEndian.Uint16(msg[10:]))
+	off := 12
+	for range qd {
+		_, n, err := readWireName(msg, off)
+		if err != nil || n+4 > len(msg) {
+			return TSIGRecord{}, false, errTSIGFormat
+		}
+		off = n + 4
+	}
+	for i := range rrs {
+		start := off
+		owner, n, err := readWireName(msg, off)
+		if err != nil || n+10 > len(msg) {
+			return TSIGRecord{}, false, errTSIGFormat
+		}
+		typ := dnsmessage.Type(binary.BigEndian.Uint16(msg[n:]))
+		rdlen := int(binary.BigEndian.Uint16(msg[n+8:]))
+		off = n + 10 + rdlen
+		if off > len(msg) {
+			return TSIGRecord{}, false, errTSIGFormat
+		}
+		if typ != typeTSIG {
+			continue
+		}
+		if i != rrs-1 || binary.BigEndian.Uint16(msg[10:]) == 0 || off != len(msg) {
+			return TSIGRecord{}, false, fmt.Errorf("%w: not the last record", errTSIGFormat)
+		}
+		t := TSIGRecord{KeyName: owner}
+		rd := msg[n+10 : off]
+		alg, a, err := readWireName(rd, 0)
+		if err != nil || a+10 > len(rd) {
+			return TSIGRecord{}, false, errTSIGFormat
+		}
+		t.Algorithm = alg
+		t.TimeSigned = uint64(rd[a])<<40 | uint64(rd[a+1])<<32 | uint64(binary.BigEndian.Uint32(rd[a+2:]))
+		t.Fudge = binary.BigEndian.Uint16(rd[a+6:])
+		ml := int(binary.BigEndian.Uint16(rd[a+8:]))
+		a += 10
+		if a+ml+6 > len(rd) {
+			return TSIGRecord{}, false, errTSIGFormat
+		}
+		t.MAC = rd[a : a+ml]
+		a += ml
+		t.OrigID = binary.BigEndian.Uint16(rd[a:])
+		t.Error = binary.BigEndian.Uint16(rd[a+2:])
+		ol := int(binary.BigEndian.Uint16(rd[a+4:]))
+		if a+6+ol != len(rd) {
+			return TSIGRecord{}, false, errTSIGFormat
+		}
+		t.Other = rd[a+6:]
+		t.Stripped = append([]byte(nil), msg[:start]...)
+		binary.BigEndian.PutUint16(t.Stripped[0:], t.OrigID)
+		binary.BigEndian.PutUint16(t.Stripped[10:], binary.BigEndian.Uint16(t.Stripped[10:])-1)
+		return t, true, nil
+	}
+	if off != len(msg) {
+		return TSIGRecord{}, false, errTSIGFormat
+	}
+	return TSIGRecord{}, false, nil
+}
+
+// errTSIGVerify: a reply whose TSIG is missing or wrong.
+var errTSIGVerify = fmt.Errorf("the reply failed TSIG verification")
+
+// maxUnsignedTSIG is how many messages of a multi-message answer may go
+// unsigned in a row (RFC 8945 5.3.1).
+const maxUnsignedTSIG = 99
+
+// tsigStream verifies the TSIG of the messages answering one signed
+// request (RFC 8945 5.3, 5.3.1): the first must be signed (MAC over the
+// request MAC, the message and all TSIG variables); later ones may go
+// unsigned up to maxUnsignedTSIG in a row, each signed one covers the
+// previous MAC, the messages since it and the timers; the last must be
+// signed (done).
+type tsigStream struct {
+	keyName, alg string // fqdn, lowercase
+	secret       []byte
+	now          time.Time
+	prior        []byte // request MAC, then the last verified MAC
+	pending      []byte // unsigned messages since prior
+	unsigned     int
+	signed       bool
+}
+
+func newTSIGStream(keyName, alg string, secret, requestMAC []byte, now time.Time) *tsigStream {
+	return &tsigStream{keyName: fqdn(keyName), alg: fqdn(alg), secret: secret, now: now, prior: requestMAC}
+}
+
+// add verifies the next message msg.
+func (v *tsigStream) add(msg []byte) error {
+	t, ok, err := ParseTSIG(msg)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errTSIGVerify, err)
+	}
+	if !ok {
+		if !v.signed {
+			return fmt.Errorf("%w: the first message is not signed", errTSIGVerify)
+		}
+		if v.unsigned++; v.unsigned > maxUnsignedTSIG {
+			return fmt.Errorf("%w: more than %d messages in a row are not signed", errTSIGVerify, maxUnsignedTSIG)
+		}
+		v.pending = append(v.pending, msg...)
+		return nil
+	}
+	if t.KeyName != v.keyName || t.Algorithm != v.alg {
+		return fmt.Errorf("%w: signed with key %s (%s), not %s (%s)", errTSIGVerify, t.KeyName, t.Algorithm, v.keyName, v.alg)
+	}
+	if t.Error != 0 {
+		return fmt.Errorf("%w: the server reports TSIG error %d (16 BADSIG, 17 BADKEY, 18 BADTIME)", errTSIGVerify, t.Error)
+	}
+	data := binary.BigEndian.AppendUint16(nil, uint16(len(v.prior)))
+	data = append(data, v.prior...)
+	data = append(data, v.pending...)
+	data = append(data, t.Stripped...)
+	var want []byte
+	if !v.signed {
+		want, err = TSIGMAC(v.secret, data, TSIGVariables{KeyName: t.KeyName, Algorithm: t.Algorithm, TimeSigned: t.TimeSigned,
+			Fudge: t.Fudge, Error: t.Error, Other: t.Other})
+	} else {
+		want, err = TSIGTimersMAC(v.secret, t.Algorithm, data, t.TimeSigned, t.Fudge)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", errTSIGVerify, err)
+	}
+	if !hmac.Equal(want, t.MAC) {
+		return fmt.Errorf("%w: wrong MAC (the reply was not signed with this key)", errTSIGVerify)
+	}
+	if d := v.now.Sub(time.Unix(int64(t.TimeSigned), 0)); d > time.Duration(t.Fudge)*time.Second || d < -time.Duration(t.Fudge)*time.Second {
+		return fmt.Errorf("%w: signed at %s, outside %ds of now (clock skew)", errTSIGVerify, time.Unix(int64(t.TimeSigned), 0).UTC().Format(time.RFC3339), t.Fudge)
+	}
+	v.prior, v.pending, v.unsigned, v.signed = t.MAC, nil, 0, true
+	return nil
+}
+
+// done checks that the answer ended with a signed message.
+func (v *tsigStream) done() error {
+	if !v.signed || v.unsigned > 0 {
+		return fmt.Errorf("%w: the last message is not signed", errTSIGVerify)
+	}
+	return nil
 }
 
 // UpdateOp is one RFC 2136 change of a TXT record.

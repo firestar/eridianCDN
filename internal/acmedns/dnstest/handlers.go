@@ -934,7 +934,8 @@ func (s *Server) handleTCP(msg []byte) [][]byte {
 }
 
 func (s *Server) axfr(msg []byte, h dnsmessage.Header, qs []dnsmessage.Question) [][]byte {
-	if !s.verifyTSIG(msg) {
+	reqMAC, alg, ok := s.requestTSIG(msg)
+	if !ok {
 		s.mu.Lock()
 		s.count("rfc2136.badsig")
 		s.mu.Unlock()
@@ -995,7 +996,7 @@ func (s *Server) axfr(msg []byte, h dnsmessage.Header, qs []dnsmessage.Question)
 			break
 		}
 	}
-	return out
+	return s.signTransfer(out, reqMAC, alg)
 }
 
 func (s *Server) handleDNS(msg []byte) []byte {

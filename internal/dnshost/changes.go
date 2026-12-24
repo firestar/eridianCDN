@@ -114,10 +114,12 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 			p.problem(f+".name", apiv1.CodeFailedPrecondition, "%s %s is read-only: %s", n.Name, n.Type, before.ReadOnlyReason)
 			continue
 		case has && w.owner == apiv1.OwnerUser && !ownerOf(before).Editable():
-			p.problem(f+".name", apiv1.CodeFailedPrecondition, "%s %s is kept by %s %s (owner %s); it changes with its owner", n.Name, n.Type, ownerNoun(before.Owner), before.OwnerRef, before.Owner)
+			p.problems = append(p.problems, apiv1.OwnedProblem(f, before.Owner, before.OwnerRef,
+				fmt.Sprintf("%s %s is kept by %s %s (owner %s); it changes with its owner", n.Name, n.Type, ownerNoun(before.Owner), before.OwnerRef, before.Owner)))
 			continue
 		case has && w.owner != apiv1.OwnerUser && (ownerOf(before) != w.owner || before.OwnerRef != w.ref):
-			p.problem(f+".name", apiv1.CodeFailedPrecondition, "%s %s is kept by owner %s %s; %s %s cannot shadow it", n.Name, n.Type, ownerOf(before), before.OwnerRef, w.owner, w.ref)
+			p.problems = append(p.problems, apiv1.OwnedProblem(f, ownerOf(before), before.OwnerRef,
+				fmt.Sprintf("%s %s is kept by owner %s %s; %s %s cannot shadow it", n.Name, n.Type, ownerOf(before), before.OwnerRef, w.owner, w.ref)))
 			continue
 		}
 		if n.Version != "" && (!has || before.Version != n.Version) {

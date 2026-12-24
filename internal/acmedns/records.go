@@ -33,10 +33,6 @@ import (
 // order, the first failure stops and later changes are reported as not
 // tried. Eridian keeps no copy of provider records.
 
-// WarnTransferRefused is the preview warning of an RFC 2136 domain whose
-// primary refuses zone transfers: changes are checked by name only.
-const WarnTransferRefused = "transfer_refused"
-
 // MaxProviderRecords bounds the records one zone listing reads.
 const MaxProviderRecords = 5 * apiv1.MaxDomainRecordSets
 
@@ -210,7 +206,10 @@ func provErr(err error) *apiv1.Error {
 	}
 	msg := truncate(err.Error(), 400)
 	if errors.Is(err, errTransferRefused) {
-		return apiv1.NewError(apiv1.CodeFailedPrecondition, msg).WithDetail("reason", WarnTransferRefused)
+		return apiv1.NewError(apiv1.CodeFailedPrecondition, msg).WithDetail("reason", apiv1.WarnTransferRefused)
+	}
+	if errors.Is(err, errTSIGVerify) {
+		return apiv1.NewError(apiv1.CodeFailedPrecondition, msg)
 	}
 	if errors.Is(err, errPrereq) {
 		return apiv1.NewError(apiv1.CodeRevisionMismatch, msg)
@@ -576,7 +575,7 @@ func subField(f string, err error) apiv1.DNSProblem {
 	if ae.Field != "" {
 		f += "." + ae.Field
 	}
-	return apiv1.DNSProblem{Field: f, Code: ae.Code, Message: ae.Message}
+	return apiv1.DNSProblem{Field: f, Code: ae.Code, Message: ae.Message, Details: ae.Details}
 }
 
 func sameSet(a, b apiv1.DNSRecordSet) bool {
@@ -617,7 +616,7 @@ func (s *Service) current(ctx context.Context, p apiv1.DNSProvider, api recordAP
 	if err == nil {
 		return sets, false, nil
 	}
-	if ae, ok := err.(*apiv1.Error); p.Kind != apiv1.DNSRFC2136 || !ok || ae.Details["reason"] != WarnTransferRefused {
+	if ae, ok := err.(*apiv1.Error); p.Kind != apiv1.DNSRFC2136 || !ok || ae.Details["reason"] != apiv1.WarnTransferRefused {
 		return nil, false, err
 	}
 	var out []zoneSet
@@ -668,8 +667,14 @@ func (s *Service) makePlan(ctx context.Context, id, zone string, cs apiv1.DNSCha
 	if err != nil {
 		return nil, err
 	}
+	// Owners of keys absent at the provider: a managed address record or a
+	// running challenge may not be created by the editor either.
+	own, err := s.ownersOf(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
 	if partial {
-		pl.preview.Warnings = append(pl.preview.Warnings, apiv1.DNSWarning{Code: WarnTransferRefused,
+		pl.preview.Warnings = append(pl.preview.Warnings, apiv1.DNSWarning{Code: apiv1.WarnTransferRefused,
 			Message: "the primary refuses zone transfers for this key, so only the changed names were read and checked; allow transfers (AXFR) for the key to see the whole zone"})
 	}
 	byKey := map[string]int{}
@@ -696,12 +701,23 @@ func (s *Service) makePlan(ctx context.Context, id, zone string, cs apiv1.DNSCha
 			before, it.cur = &b, &cur[ci].raw
 			it.item.Before = before
 		}
-		if has && (before.ReadOnly || !before.Owner.Editable()) {
-			msg := before.ReadOnlyReason
-			if !before.Owner.Editable() {
-				msg = fmt.Sprintf("%s is kept by Eridian (owner %s %s); it cannot be changed here", key, before.Owner, before.OwnerRef)
+		abs := apiv1.AbsoluteName(n.Name, z.Name)
+		owner := apiv1.DNSRecordSet{Name: n.Name, Type: n.Type}
+		if has {
+			owner = *before
+		} else {
+			own.apply(&owner, abs)
+		}
+		switch {
+		case !owner.Owner.Editable() && (has || n.Op != apiv1.DNSDelete):
+			verb := "changed"
+			if !has {
+				verb = "created"
 			}
-			problem(apiv1.DNSProblem{Field: f + ".name", Code: apiv1.CodeFailedPrecondition, Message: msg})
+			problem(apiv1.OwnedProblem(f, owner.Owner, owner.OwnerRef,
+				fmt.Sprintf("%s is kept by Eridian (owner %s %s); it cannot be %s here", key, owner.Owner, owner.OwnerRef, verb)))
+		case has && before.ReadOnly:
+			problem(apiv1.DNSProblem{Field: f + ".name", Code: apiv1.CodeFailedPrecondition, Message: before.ReadOnlyReason})
 		}
 		if n.Proxied != nil && p.Kind != apiv1.DNSCloudflare {
 			problem(apiv1.DNSProblem{Field: f + ".proxied", Code: apiv1.CodeFailedPrecondition, Message: providerTitle(p.Kind) + " has no proxied records"})
@@ -714,7 +730,6 @@ func (s *Service) makePlan(ctx context.Context, id, zone string, cs apiv1.DNSCha
 			it.item.Warnings = append(it.item.Warnings, apiv1.DNSWarning{Code: apiv1.WarnNoVersion, Name: n.Name, Type: n.Type,
 				Message: "no version given: the change replaces the set as it is at the provider now"})
 		}
-		abs := apiv1.AbsoluteName(n.Name, z.Name)
 		var after *apiv1.DNSRecordSet
 		if n.Op == apiv1.DNSDelete {
 			it.item.Action = apiv1.DNSRemove
@@ -858,6 +873,9 @@ func (s *Service) ApplyChanges(ctx context.Context, id, zone string, cs apiv1.DN
 		e := apiv1.NewError(pr.Code, pr.Message)
 		if pr.Field != "" {
 			e = e.WithField(pr.Field)
+		}
+		for k, v := range pr.Details {
+			e = e.WithDetail(k, v)
 		}
 		return apiv1.DNSChangeResult{}, e
 	}

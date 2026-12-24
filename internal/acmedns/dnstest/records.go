@@ -101,6 +101,26 @@ func (s *Server) RefuseTransfers(on bool) {
 	s.refuseAXFR = on
 }
 
+// TransferSigning is how the nameserver signs zone transfer messages
+// (RFC 8945 5.3.1). Zero value: every message signed correctly.
+type TransferSigning struct {
+	// Every signs every Nth message only (and always the first and the
+	// last); 0 or 1 signs all.
+	Every int
+	// Forge spoils one message: "first" or "last" gives that message a
+	// wrong MAC (as a forged reply would have), "unsigned_last" leaves the
+	// last message unsigned, "wrong_key" signs every message with another
+	// secret, "unsigned" signs nothing.
+	Forge string
+}
+
+// SetTransferSigning sets how zone transfers are signed.
+func (s *Server) SetTransferSigning(t TransferSigning) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.axfrSign = t
+}
+
 // putSet replaces name's typ set; records of values that stay keep their
 // ID, time, comment, tags and proxied.
 func (s *Server) putSet(name, typ string, values []string, ttl int) {

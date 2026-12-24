@@ -676,13 +676,26 @@ const (
 	WarnDuplicateMerged       = "duplicate_merged"        // duplicate import lines merged
 	WarnWildcard              = "wildcard"                // a wildcard answers every name below it
 	WarnMailRecords           = "mail_records"            // the change touches MX, SPF, DKIM or DMARC
+	WarnTransferRefused       = "transfer_refused"        // RFC 2136 primary refuses zone transfers: only the changed names were read and checked (v48 rev 1)
 )
 
 // DNSProblem is a blocking finding of a preview: apply would fail.
+// Details (v48 rev 1) carry non-secret context; a change refused because
+// the set is owned has details "owner" and "owner_ref" (contract 4.1 step
+// 3). Additive: older readers ignore it.
 type DNSProblem struct {
-	Field   string `json:"field,omitempty"` // e.g. "changes[2].values[0]"
-	Code    Code   `json:"code"`
-	Message string `json:"message"`
+	Field   string            `json:"field,omitempty"` // e.g. "changes[2].values[0]"
+	Code    Code              `json:"code"`
+	Message string            `json:"message"`
+	Details map[string]string `json:"details,omitempty"`
+}
+
+// OwnedProblem is the problem of change field f ("changes[i]") whose set
+// is kept by owner/ref: failed_precondition on f.name with details owner
+// and owner_ref.
+func OwnedProblem(f string, owner RecordOwner, ref, msg string) DNSProblem {
+	return DNSProblem{Field: f + ".name", Code: CodeFailedPrecondition, Message: msg,
+		Details: map[string]string{"owner": string(owner), "owner_ref": ref}}
 }
 
 // DNSChangePreview answers POST .../changes/preview, POST .../import and

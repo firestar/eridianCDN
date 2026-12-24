@@ -293,7 +293,10 @@ func (r *rfc2136) listSets(ctx context.Context, z zoneRef, l *lister) ([]provSet
 	return rrGroup(rrs), nil
 }
 
-// axfr transfers zone from the primary.
+// axfr transfers zone from the primary. The answer must carry valid TSIG
+// signatures for the key (RFC 8945 5.3.1: first and last message signed,
+// at most 99 unsigned in a row); error answers carry no records and are
+// reported without it.
 func (r *rfc2136) axfr(ctx context.Context, zone string, l *lister) ([]rr, error) {
 	n, err := wireName(zone)
 	if err != nil {
@@ -307,9 +310,11 @@ func (r *rfc2136) axfr(ctx context.Context, zone string, l *lister) ([]rr, error
 	if err != nil {
 		return nil, err
 	}
-	if msg, err = signTSIG(msg, r.keyName, r.alg, r.secret, r.env.now()); err != nil {
+	msg, reqMAC, err := signTSIGMAC(msg, r.keyName, r.alg, r.secret, r.env.now())
+	if err != nil {
 		return nil, err
 	}
+	sig := newTSIGStream(r.keyName, r.alg, r.secret, reqMAC, r.env.now())
 	conn, err := r.env.dial(ctx, "tcp", r.server)
 	if err != nil {
 		return nil, fmt.Errorf("rfc2136: zone transfer from %s: %w", r.server, err)
@@ -348,6 +353,9 @@ func (r *rfc2136) axfr(ctx context.Context, zone string, l *lister) ([]rr, error
 			}
 			return nil, fmt.Errorf("rfc2136: zone transfer from %s: %w", r.server, rcodeError(h.RCode))
 		}
+		if err := sig.add(resp); err != nil {
+			return nil, fmt.Errorf("rfc2136: zone transfer from %s: %w", r.server, err)
+		}
 		if err := p.SkipAllQuestions(); err != nil {
 			return nil, err
 		}
@@ -366,6 +374,9 @@ func (r *rfc2136) axfr(ctx context.Context, zone string, l *lister) ([]rr, error
 			}
 			if ah.Type == dnsmessage.TypeSOA {
 				if soas++; soas == 2 {
+					if err := sig.done(); err != nil {
+						return nil, fmt.Errorf("rfc2136: zone transfer from %s: %w", r.server, err)
+					}
 					if err := l.add(count); err != nil {
 						return nil, err
 					}

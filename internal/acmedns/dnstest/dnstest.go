@@ -74,6 +74,7 @@ type Server struct {
 	pending    *pendingChange
 	page       int  // SetPageSize
 	refuseAXFR bool // RefuseTransfers
+	axfrSign   TransferSigning
 	n          int
 	calls      map[string]int
 	changes    map[string]int // route53 change id -> polls left
@@ -429,6 +430,13 @@ func reply(h dnsmessage.Header, q []dnsmessage.Question, rc dnsmessage.RCode, an
 
 // verifyTSIG finds the trailing TSIG record and checks its MAC.
 func (s *Server) verifyTSIG(msg []byte) bool {
+	_, _, ok := s.requestTSIG(msg)
+	return ok
+}
+
+// requestTSIG verifies msg's trailing TSIG and returns its MAC and
+// algorithm (the reply is signed over the MAC, RFC 8945 5.3).
+func (s *Server) requestTSIG(msg []byte) ([]byte, string, bool) {
 	kn := acmedns.NameWire(s.TSIGName)
 	for start := 12; start+len(kn)+10 <= len(msg); start++ {
 		if string(msg[start:start+len(kn)]) != string(kn) {
@@ -457,15 +465,15 @@ func (s *Server) verifyTSIG(msg []byte) bool {
 		macLen := int(binary.BigEndian.Uint16(rd[i+8:]))
 		mac := rd[i+10 : i+10+macLen]
 		if d := time.Since(time.Unix(int64(ts), 0)); d > time.Duration(fudge)*time.Second || d < -time.Duration(fudge)*time.Second {
-			return false
+			return nil, "", false
 		}
 		orig := append([]byte(nil), msg[:start]...)
 		binary.BigEndian.PutUint16(orig[10:12], binary.BigEndian.Uint16(orig[10:12])-1)
 		want, err := acmedns.TSIGMAC(s.TSIGSecret, orig, acmedns.TSIGVariables{KeyName: s.TSIGName, Algorithm: strings.Join(alg, ".") + ".",
 			TimeSigned: ts, Fudge: fudge})
-		return err == nil && string(want) == string(mac)
+		return mac, strings.Join(alg, ".") + ".", err == nil && string(want) == string(mac)
 	}
-	return false
+	return nil, "", false
 }
 
 // ---- HTTP APIs ----

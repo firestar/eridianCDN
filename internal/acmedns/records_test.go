@@ -594,7 +594,7 @@ func TestRFC2136Records(t *testing.T) {
 	}
 	cs := changeSet(upsert("www", "A", 300, cur.Version, "192.0.2.2"), upsert("byname", "TXT", 300, "", "hello"))
 	pv, err := f.svc.PreviewChanges(ctx, p.ID, "example.com", cs)
-	if err != nil || len(pv.Problems) > 0 || !hasWarning(pv.Warnings, acmedns.WarnTransferRefused) {
+	if err != nil || len(pv.Problems) > 0 || !hasWarning(pv.Warnings, apiv1.WarnTransferRefused) {
 		t.Fatalf("preview by name: %v %+v", err, pv)
 	}
 	res, err := f.svc.ApplyChanges(ctx, p.ID, "example.com", cs)
@@ -638,7 +638,8 @@ func TestRecordOwners(t *testing.T) {
 		t.Fatalf("challenge %+v", rs)
 	}
 	_, err = f.svc.ApplyChanges(ctx, p.ID, "example.com", changeSet(upsert("edge", "A", 300, "", "192.0.2.51")))
-	if e, ok := err.(*apiv1.Error); !ok || e.Code != apiv1.CodeFailedPrecondition || e.Field != "changes[0].name" {
+	if e, ok := err.(*apiv1.Error); !ok || e.Code != apiv1.CodeFailedPrecondition || e.Field != "changes[0].name" ||
+		e.Details["owner"] != "zone" || e.Details["owner_ref"] != "zone_test" {
 		t.Fatalf("owned change: %v", err)
 	}
 	pv, _ := f.svc.PreviewChanges(ctx, p.ID, "example.com", changeSet(upsert("edge", "TXT", 300, "", "note")))
@@ -652,6 +653,42 @@ func TestRecordOwners(t *testing.T) {
 	if findSet(imp.Sets, "_acme-challenge", "TXT") != nil || findSet(imp.Sets, "edge", "A") == nil || !hasWarning(imp.Warnings, apiv1.WarnOwnedRecord) {
 		t.Fatalf("import of owned sets %+v %+v", imp.Sets, imp.Warnings)
 	}
+	// Owned keys absent at the provider cannot be created either: a managed
+	// address record not (yet) written, and a running challenge whose TXT
+	// is gone at the provider.
+	err = f.st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO dns_managed_records (zone_id, name, type, provider_id, managed, created_at) VALUES (?, ?, ?, ?, 1, ?)`,
+			"zone_gone", "gone.example.com", "A", p.ID, 1)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := changeSet(upsert("gone", "A", 300, "", "192.0.2.9"))
+	pv, err = f.svc.PreviewChanges(ctx, p.ID, "example.com", create)
+	if err != nil || len(pv.Problems) != 1 || pv.Problems[0].Field != "changes[0].name" || pv.Problems[0].Code != apiv1.CodeFailedPrecondition ||
+		pv.Problems[0].Details["owner"] != "zone" || pv.Problems[0].Details["owner_ref"] != "zone_gone" || !strings.Contains(pv.Problems[0].Message, "created") {
+		t.Fatalf("create of an owned zone key: %v %+v", err, pv.Problems)
+	}
+	if _, err := f.svc.ApplyChanges(ctx, p.ID, "example.com", create); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+		t.Fatalf("apply create of an owned zone key: %v", err)
+	}
+	if _, v := f.dns.Record("gone.example.com", "A"); len(v) != 0 {
+		t.Fatalf("owned key created at the provider: %v", v)
+	}
+	pv, err = f.svc.PreviewChanges(ctx, p.ID, "example.com", changeSet(apiv1.DNSChange{Op: apiv1.DNSDelete, Name: "gone", Type: apiv1.RecordA}))
+	if err != nil || len(pv.Problems) != 0 || pv.Items[0].Action != apiv1.DNSUnchanged {
+		t.Fatalf("delete of an absent owned key is a no-op: %v %+v", err, pv)
+	}
+	if err := f.svc.Present(ctx, p.ID, "other.example.com", []string{"other-token"}); err != nil {
+		t.Fatal(err)
+	}
+	f.dns.SetRecord("_acme-challenge.other.example.com", "TXT", 60) // removed behind Eridian's back
+	pv, err = f.svc.PreviewChanges(ctx, p.ID, "example.com", changeSet(upsert("_acme-challenge.other", "TXT", 60, "", "forged")))
+	if err != nil || len(pv.Problems) != 1 || pv.Problems[0].Details["owner"] != "acme" || pv.Problems[0].Field != "changes[0].name" {
+		t.Fatalf("create of a running challenge: %v %+v", err, pv.Problems)
+	}
+	_ = f.svc.CleanUp(ctx, p.ID, "other.example.com", []string{"other-token"})
 	if err := f.svc.CleanUp(ctx, p.ID, "example.com", []string{"token-value"}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-# DNS editor and nameservers contract (v48)
+# DNS editor and nameservers contract (v48, revision 1)
 
 Target release **1.3.0**. Card D0 wrote this contract, the API types
 (`api/v1/dns.go`, `api/v1/dns_names.go`), the store migration (15) and the
@@ -19,7 +19,8 @@ history, undo · 5 Import and export · 6 Names, values, limits · 7 Nameserver
 settings, delivery and reports · 8 API, permissions, errors · 9 Store · 10
 Provider domains · 11 Provider kind `eridian` · 12 Port 53 · 13 Console · 14
 MCP, guides, docs · 15 Mixed versions and upgrade · 16 Tests · 17 Build plan
-and file ownership · 18 Left out, room left · 19 Risks · 20 Changes made by D0
+and file ownership · 18 Left out, room left · 19 Risks · 20 Changes made by D0 ·
+21 Revisions
 
 ## 1. Decisions in short
 
@@ -154,9 +155,13 @@ problem):
    the domain name and backend. Field paths are `changes[i]...`.
 2. Two changes of one key: `invalid_argument`, field `changes[i]`.
 3. A change of a set whose owner is not `user`, or of a `read_only` set:
-   `failed_precondition`, field `changes[i].name`, details `owner`,
-   `owner_ref`. A change may not create a set at a name and type a `system`
-   set has (apex NS, in-domain nameserver addresses).
+   `failed_precondition`, field `changes[i].name`; for an owned set the
+   problem (and the apply error) has details `owner`, `owner_ref`
+   (`DNSProblem.details`, rev 1; `apiv1.OwnedProblem`). An upsert may not
+   create a set at a key an owner holds even when the set is absent: a
+   `system` key (apex NS, in-domain nameserver addresses) or, on provider
+   domains, a `dns_managed_records` row (`managed = 1`) or a DNS-01
+   challenge in flight (rev 1). Deleting an absent owned key is `unchanged`.
 4. `version` given: it must equal the current set's version, and the set must
    exist; else `revision_mismatch`, field `changes[i].version`. Empty
    version: no check (hosted domains are still guarded by
@@ -179,7 +184,9 @@ Warnings (codes in `dns.go`): `mail_records` (MX, TXT starting `v=spf1`,
 names `_dmarc`, `*._domainkey`), `wildcard` (creating a wildcard),
 `no_version`, `provider_ttl` (the provider rounds the TTL; D3 adapter tells),
 `few_nameservers`, `nameserver_not_serving`, `owned_record` (a change next to
-an owned set).
+an owned set), `transfer_refused` (rev 1, provider domains on RFC 2136: the
+primary refuses zone transfers for the key, so only the changed names were
+read and checked; domain-level warning in `warnings`).
 
 Apply, hosted: one store transaction updates `dns_records`, the domain
 resource (revision + 1, serial, sha256, record count), appends `dns_history`,
@@ -568,7 +575,14 @@ record; TTL 1 ("automatic") reads as 0; apex CNAME (flattened) is read-only on
 provider domains. Route 53: alias records are read-only. Azure, Google: record
 sets map 1:1. RFC 2136: AXFR from the primary over TCP with the TSIG key; a
 refused transfer is `failed_precondition` with the server's answer ("allow
-transfers for this key"). Ownership: sets matching `dns_managed_records` are
+transfers for this key") and details `reason` `transfer_refused`; sets are
+then read by name and previews carry warning `transfer_refused`. Transfer
+replies are TSIG-verified (rev 1, RFC 8945 5.3.1): the first and the last
+message must be signed with the key, at most 99 unsigned in a row, MACs
+chained from the request MAC, time within the fudge; any failure is
+`failed_precondition` ("failed TSIG verification") with no by-name
+fallback. Error answers (REFUSED, NOTAUTH, ...) carry no records and are
+not verified. Ownership: sets matching `dns_managed_records` are
 owner `zone`, `_acme-challenge` TXT sets present while a challenge runs are
 owner `acme`.
 
@@ -767,3 +781,16 @@ Rules:
 - `internal/store/migrate.go`: migration 15 `dns_hosted`;
   `internal/store/migrate_dns_test.go`.
 - `docs/architecture.md`: current contract v48 in the wire table section.
+
+## 21. Revisions
+
+Revisions are additive within v48 (no schema or wire break; older readers
+ignore the new field).
+
+- **Revision 1** (D3 follow-up): `DNSProblem.details` (map, omitted when
+  empty) with `owner`/`owner_ref` on owned-set refusals, hosted and
+  provider; `apiv1.OwnedProblem`. Warning code `transfer_refused`
+  (`apiv1.WarnTransferRefused`) moved into the contract from
+  `internal/acmedns`. Provider domains refuse creating an absent set at an
+  owned key (4.1 step 3). RFC 2136 zone transfers are TSIG-verified
+  (10.1).
