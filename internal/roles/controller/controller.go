@@ -428,7 +428,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			return ""
 		}})
 	dnsh := dnshost.New(st, dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
-		Reach: reach.Read, AgentSettings: agentsettings.Read, PortProblems: ports.Problems,
+		Reach: reach.Read, AgentSettings: agentsettings.Read, AgentSettingsHistory: agentsettings.ReadHistory, PortProblems: ports.Problems,
 		Providers: dnshost.ProviderFuncs{
 			List: func(ctx context.Context, id, zone string) ([]apiv1.DNSRecordSet, error) {
 				zr, err := dnsp.ListRecords(ctx, id, zone, acmedns.ListOptions{})

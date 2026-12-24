@@ -31,6 +31,7 @@ func dnsFixture(t *testing.T, extra ...func(a *auth.Service, st *store.Store, ho
 	var svc *dnshost.Service
 	f := newFixtureWrap(t, func(a *auth.Service, st *store.Store, next http.Handler) http.Handler {
 		svc = dnshost.New(auth.Static(st), dnshost.Options{Nodes: views, AgentSettings: agentsettings.Read,
+			AgentSettingsHistory: agentsettings.ReadHistory,
 			Reach: func(*store.ReadTx) (map[string]apiv1.NodeReach, error) {
 				return map[string]apiv1.NodeReach{nsID: {Schema: apiv1.SchemaNodeReach, Scope: apiv1.ReachScopeNode, ID: nsID,
 					Addresses: []apiv1.ReachAddress{{Role: apiv1.ReachRoleDNS, Public: "203.0.113.1:53"}}}}, nil
@@ -120,6 +121,60 @@ func TestNameserverGuardThroughMCP(t *testing.T) {
 	done := call[change[mcpfleet.FleetImpact, apiv1.FleetActionResult]](t, cs, "eridian_fleet_action", applyArgs(dec, fp.Confirmation))
 	if done.Result == nil || done.Result.Succeeded != 1 || f.node(ns.ID).Membership != apiv1.MembershipDecommissioned {
 		t.Fatalf("confirmed decommission: %+v", done)
+	}
+}
+
+// TestNameserverGuardRollbackThroughMCP (D2 gaps follow-up): restoring a
+// version that turns the nameserver off on an assigned server is refused
+// (nameserver_assigned) unless eridian_settings_rollback carries
+// confirm_nameserver, which the preview's confirmation binds.
+func TestNameserverGuardRollbackThroughMCP(t *testing.T) {
+	f, ns := dnsFixture(t)
+	cs := f.connect(f.issue("editor", "cluster.read", "cluster.edit").Token)
+	set := func(enabled bool, confirm bool) {
+		t.Helper()
+		args := map[string]any{"document": "server", "node_id": ns.ID, "values": map[string]any{apiv1.NodeKeyNameserverEnabled: enabled}}
+		if confirm {
+			args["confirm_nameserver"] = true
+		}
+		pv := call[change[mcpfleet.SettingsImpact, mcpfleet.SettingsGetOutput]](t, cs, "eridian_settings_set", args)
+		if done := call[change[mcpfleet.SettingsImpact, mcpfleet.SettingsGetOutput]](t, cs, "eridian_settings_set", applyArgs(args, pv.Confirmation)); !done.Applied {
+			t.Fatalf("set enabled=%v: %+v", enabled, done)
+		}
+	}
+	set(false, true) // r2: off (confirmed)
+	set(true, false) // r3: on again
+	h := call[mcpfleet.SettingsHistoryOutput](t, cs, "eridian_settings_history", map[string]any{"document": "server", "node_id": ns.ID})
+	if h.Revision != 3 || len(h.Versions) != 2 || h.Versions[0].Revision != 2 {
+		t.Fatalf("history: %+v", h)
+	}
+
+	rb := map[string]any{"document": "server", "node_id": ns.ID, "revision": 2}
+	pv := call[change[mcpfleet.SettingsImpact, mcpfleet.SettingsGetOutput]](t, cs, "eridian_settings_rollback", rb)
+	wantAssigned(t, "rollback to off", callErr(t, cs, "eridian_settings_rollback", applyArgs(rb, pv.Confirmation)))
+	if h := call[mcpfleet.SettingsHistoryOutput](t, cs, "eridian_settings_history", map[string]any{"document": "server", "node_id": ns.ID}); h.Revision != 3 {
+		t.Fatalf("refused rollback stored a revision: %d", h.Revision)
+	}
+	// Revision 0 (nothing set: nameserver off by default) is guarded too.
+	rb0 := map[string]any{"document": "server", "node_id": ns.ID, "revision": 0}
+	pv0 := call[change[mcpfleet.SettingsImpact, mcpfleet.SettingsGetOutput]](t, cs, "eridian_settings_rollback", rb0)
+	wantAssigned(t, "rollback to r0", callErr(t, cs, "eridian_settings_rollback", applyArgs(rb0, pv0.Confirmation)))
+
+	rb["confirm_nameserver"] = true
+	// The earlier confirmation does not cover confirm_nameserver.
+	if e := callErr(t, cs, "eridian_settings_rollback", applyArgs(rb, pv.Confirmation)); e.Code == apiv1.CodeFailedPrecondition && e.Details["reason"] == "nameserver_assigned" {
+		t.Fatalf("stale confirmation reached the controller: %+v", e)
+	}
+	pv = call[change[mcpfleet.SettingsImpact, mcpfleet.SettingsGetOutput]](t, cs, "eridian_settings_rollback", rb)
+	if done := call[change[mcpfleet.SettingsImpact, mcpfleet.SettingsGetOutput]](t, cs, "eridian_settings_rollback", applyArgs(rb, pv.Confirmation)); !done.Applied {
+		t.Fatalf("confirmed rollback: %+v", done)
+	}
+	if h := call[mcpfleet.SettingsHistoryOutput](t, cs, "eridian_settings_history", map[string]any{"document": "server", "node_id": ns.ID}); h.Revision != 4 {
+		t.Fatalf("confirmed rollback revision: %d", h.Revision)
+	}
+	if e := callErr(t, cs, "eridian_settings_rollback", map[string]any{"document": "cluster", "revision": 0,
+		"confirm_nameserver": true}); e.Code != apiv1.CodeInvalidArgument || e.Field != "confirm_nameserver" {
+		t.Fatalf("confirm_nameserver on the cluster document: %+v", e)
 	}
 }
 

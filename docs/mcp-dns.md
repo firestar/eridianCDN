@@ -71,8 +71,9 @@ first.
 
 ## Other tools that touch nameservers
 
-`eridian_fleet_action` (revoke, drain, decommission) and
-`eridian_settings_set` (node_defaults, group, server documents) take
+`eridian_fleet_action` (revoke, drain, decommission),
+`eridian_settings_set` and `eridian_settings_rollback` (node_defaults, group,
+server documents) take
 `confirm_nameserver` for servers assigned to hosted domains, only after the
 user agreed; without it the controller's guard refuses (`failed_precondition`,
 reason `nameserver_assigned`). Remote MCP calls pass the same guard
