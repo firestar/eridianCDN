@@ -418,8 +418,15 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// dials them for delivery); delegation and move checks are outbound
 	// DNS queries; alerts go to the ops inbox. Provider domains are read
 	// and edited through the DNS provider adapters (D3); port 53 checks
-	// (D5, outbound only) feed the nameserver problems.
-	ports := dnsports.New(st, dnsports.Options{Logger: log.With("component", "dns_ports"), Cloud: cl.NameserverProblems})
+	// (D5, outbound only) feed the nameserver problems, reading the last
+	// report error from the control stream's memory (no query per server).
+	ports := dnsports.New(st, dnsports.Options{Logger: log.With("component", "dns_ports"), Cloud: cl.NameserverProblems,
+		LastError: func(id string) string {
+			if v := ctl.Nameserver(id); v.Report != nil {
+				return v.Report.LastError
+			}
+			return ""
+		}})
 	dnsh := dnshost.New(st, dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
 		Reach: reach.Read, AgentSettings: agentsettings.Read, PortProblems: ports.Problems,
 		Providers: dnshost.ProviderFuncs{
