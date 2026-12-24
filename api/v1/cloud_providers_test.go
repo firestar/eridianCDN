@@ -26,17 +26,33 @@ func TestCloudProviderRegistry(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("registry order %v, want %v", got, want)
 	}
-	// Budget adapters are not built in B0: never offered, no kind.
-	if off := OfferedCloudProviders(false); !slices.Equal(off, []CloudProvider{CloudAWS, CloudAzure, CloudGCP}) {
-		t.Fatalf("offered %v", off)
+	// Budget adapters are offered only once their card flips Built (B1-B5):
+	// unbuilt ones are never offered and have no kind.
+	wantOffered := []CloudProvider{CloudAWS, CloudAzure, CloudGCP}
+	for _, s := range CloudProviderSpecs() {
+		if s.Built && !s.Test && !slices.Contains(wantOffered, s.ID) {
+			wantOffered = append(wantOffered, s.ID)
+		}
+	}
+	if off := OfferedCloudProviders(false); !slices.Equal(off, wantOffered) {
+		t.Fatalf("offered %v, want %v", off, wantOffered)
 	}
 	if off := OfferedCloudProviders(true); off[len(off)-1] != CloudFake {
 		t.Fatalf("tests should offer fake: %v", off)
 	}
 	for _, p := range []CloudProvider{CloudHetzner, CloudDigitalOcean, CloudVultr, CloudLinode, CloudOVH} {
 		s, _ := CloudProviderSpecOf(p)
-		if s.Built || CloudCredentialKind(p) != "" || s.Caps.Windows || !s.Caps.IncludedDisk {
-			t.Errorf("%s: built=%v kind=%q windows=%v included=%v", p, s.Built, CloudCredentialKind(p), s.Caps.Windows, s.Caps.IncludedDisk)
+		if s.Caps.Windows || !s.Caps.IncludedDisk {
+			t.Errorf("%s: windows=%v included=%v", p, s.Caps.Windows, s.Caps.IncludedDisk)
+		}
+		if s.Built {
+			if k, ok := CloudProviderOfKind("cloud." + string(p)); CloudCredentialKind(p) != "cloud."+string(p) || !ok || k != p {
+				t.Errorf("%s: built but kind %q does not resolve", p, CloudCredentialKind(p))
+			}
+			continue
+		}
+		if CloudCredentialKind(p) != "" {
+			t.Errorf("%s: unbuilt kind %q", p, CloudCredentialKind(p))
 		}
 		if _, ok := CloudProviderOfKind("cloud." + string(p)); ok {
 			t.Errorf("%s: unbuilt kind resolves", p)

@@ -338,8 +338,16 @@ func TestBudgetKindsFollowBuiltFlag(t *testing.T) {
 		}
 		return out
 	}
-	if got := strings.Join(kinds(), ","); got != "cloud.aws,cloud.azure,cloud.gcp" {
-		t.Fatalf("kinds before any budget adapter is built: %s", got)
+	// The existing kinds first, then every built budget provider's kind in
+	// registry order (B1-B5 flip their Built flags).
+	want := []string{"cloud.aws", "cloud.azure", "cloud.gcp"}
+	for _, s := range apiv1.CloudProviderSpecs() {
+		if s.Built && !s.Test && s.CredentialKind != "" && !slices.Contains(want, s.CredentialKind) {
+			want = append(want, s.CredentialKind)
+		}
+	}
+	if got := kinds(); !slices.Equal(got, want) {
+		t.Fatalf("kinds %v, want %v", got, want)
 	}
 	restore := apiv1.OverrideCloudProviderBuilt(apiv1.CloudOVH, true)
 	defer restore()
