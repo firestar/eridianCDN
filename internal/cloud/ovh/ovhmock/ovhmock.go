@@ -92,8 +92,8 @@ type Region struct {
 
 // Flavor is a Nova flavor.
 type Flavor struct {
-	ID, Name        string
-	VCPUs, RAM, Disk int
+	ID, Name          string
+	VCPUs, RAM, Disk  int
 	Disabled, Private bool
 }
 
@@ -583,8 +583,8 @@ func (s *Server) auth(body []byte) (int, any, map[string]string, *oserr) {
 		catalog = append(catalog, map[string]any{"type": svc.typ, "name": svc.typ, "endpoints": eps})
 	}
 	out := map[string]any{"token": map[string]any{"methods": []string{"password"}, "roles": roles,
-		"project": map[string]any{"id": ProjectID, "name": "eridian-mock", "domain": map[string]string{"id": "default"}},
-		"user":    map[string]any{"name": u.Name, "id": "u" + ProjectID},
+		"project":    map[string]any{"id": ProjectID, "name": "eridian-mock", "domain": map[string]string{"id": "default"}},
+		"user":       map[string]any{"name": u.Name, "id": "u" + ProjectID},
 		"expires_at": time.Now().Add(24 * time.Hour).UTC().Format("2006-01-02T15:04:05.000000Z"), "catalog": catalog}}
 	return 201, out, map[string]string{"X-Subject-Token": tok}, nil
 }
@@ -1134,7 +1134,7 @@ func (s *Server) image(r *http.Request, region, rest string) (int, any, *oserr) 
 var HourlyPrices = map[string]int64{
 	"b3-8.consumption": 5120000, "b3-8.consumption.3AZ": 5600000, "b3-8.consumption.LZ.EU": 5120000,
 	"b3-16.consumption": 10240000, "b3-16.consumption.3AZ": 11200000,
-	"d2-2.consumption":  990000, // US form: intervalUnit none + PT1H
+	"d2-2.consumption":  990000,  // US form: intervalUnit none + PT1H
 	"r3-16.consumption": 4500000, // only monthly in the 3-AZ form below
 	"l4-90.consumption": 75000000,
 }
