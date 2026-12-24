@@ -69,17 +69,14 @@ answers, no DDoS protection beyond the per-client rate limit; at least two
 nameservers with fixed public addresses on port 53; delegate a subdomain
 first.
 
-## Known gaps
+## Other tools that touch nameservers
 
-- Fleet and settings tools (`eridian_node_actions`/`eridian_fleet_action`
-  decommission, revoke, drain; `eridian_settings_set` turning
-  `nameserver.enabled` off for a group or the cluster default) do not pass
-  `confirm_nameserver`: over stdio the guard refuses them for an assigned
-  nameserver (`failed_precondition`, reason `nameserver_assigned`), and the
-  remote transport calls the API in process behind the guard, so it is not
-  asked. Take the server out of its domains first
-  (`eridian_dns_domain_change`), or switch one server off with
-  `eridian_dns_nameserver_change`.
+`eridian_fleet_action` (revoke, drain, decommission) and
+`eridian_settings_set` (node_defaults, group, server documents) take
+`confirm_nameserver` for servers assigned to hosted domains, only after the
+user agreed; without it the controller's guard refuses (`failed_precondition`,
+reason `nameserver_assigned`). Remote MCP calls pass the same guard
+(`controller.HandlerMCPGuarded`).
 
 ## Tests
 
