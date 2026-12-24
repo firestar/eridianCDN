@@ -121,8 +121,93 @@ func SampleFirewall(name apiv1.CloudProvider, req cloud.FirewallRequest, existin
 		}
 		plan.Entries = append(plan.Entries, e)
 	}
+	// Card D5: UDP and TCP 53 for servers whose nameserver switch is on.
+	if req.Nameserver {
+		name, kind := nameserverRule(name, req.Network)
+		src := any4
+		if name == "mrd-<token>-nsg" {
+			src = []string{"*"}
+		}
+		entries := cloud.NameserverEntries(name, kind, apiv1.CloudFirewallCreate, src)
+		for i := range entries {
+			switch kind {
+			case apiv1.CloudFirewallNSG:
+				entries[i].Rule, entries[i].Scope = "eridian-dns-"+entries[i].Protocol, "per server"
+			case apiv1.CloudFirewallRule:
+				entries[i].Scope, entries[i].Targets = "network "+req.Network, []string{"eridian-dns"}
+			default:
+				entries[i].Scope = "vpc of " + req.Network
+			}
+		}
+		plan.Entries = append(plan.Entries, entries...)
+	}
 	plan.MarkPublic()
 	return plan
+}
+
+// nameserverRule is the fake's port 53 rule name in the shape of name.
+func nameserverRule(name apiv1.CloudProvider, network string) (string, apiv1.CloudFirewallKind) {
+	switch name {
+	case apiv1.CloudAzure:
+		return "mrd-<token>-nsg", apiv1.CloudFirewallNSG
+	case apiv1.CloudGCP:
+		return "eridian-dns-" + network, apiv1.CloudFirewallRule
+	}
+	return "eridian-nodes-dns", apiv1.CloudFirewallSecurityGroup
+}
+
+var _ cloud.NameserverFirewall = (*Provider)(nil)
+
+// NameserverFirewall implements cloud.NameserverFirewall: it records
+// whether UDP/TCP 53 is open per instance. Addresses are fixed only for
+// instance IDs in FixedAddresses.
+func (p *Provider) NameserverFirewall(ctx context.Context, cred cloud.Credential, srv cloud.NameserverServer, open bool) (cloud.NameserverAccess, error) {
+	if _, err := p.auth(cred); err != nil {
+		return cloud.NameserverAccess{}, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.NameserverErr != nil {
+		return cloud.NameserverAccess{}, p.NameserverErr
+	}
+	inst, ok := p.instances[srv.InstanceID]
+	if !ok || inst.Deleted {
+		return cloud.NameserverAccess{}, apiv1.Errorf(apiv1.CodeNotFound, "fake: instance %s does not exist", srv.InstanceID)
+	}
+	if p.nameserverOpen == nil {
+		p.nameserverOpen = map[string]bool{}
+	}
+	if p.nameserverOpen[srv.InstanceID] != open {
+		verb := "close "
+		if open {
+			verb = "open "
+		}
+		p.nameserverLog = append(p.nameserverLog, verb+srv.InstanceID)
+	}
+	p.nameserverOpen[srv.InstanceID] = open
+	acc := cloud.NameserverAccess{AddressFixed: p.FixedAddresses[srv.InstanceID], AddressLost: "stopped or replaced"}
+	if inst.Public {
+		acc.Address = inst.Address
+	}
+	if open {
+		name, kind := nameserverRule(p.Name(), srv.Network)
+		acc.Entries = cloud.NameserverEntries(name, kind, apiv1.CloudFirewallReuse, []string{apiv1.AnyIPv4, apiv1.AnyIPv6})
+	}
+	return acc, nil
+}
+
+// NameserverOpen reports whether UDP/TCP 53 is open on instance id.
+func (p *Provider) NameserverOpen(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.nameserverOpen[id]
+}
+
+// NameserverLog lists the open/close changes in order.
+func (p *Provider) NameserverLog() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.nameserverLog...)
 }
 
 func contains(roles []apiv1.Role, r apiv1.Role) bool {

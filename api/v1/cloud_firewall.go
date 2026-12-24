@@ -106,13 +106,14 @@ const (
 
 // NameserverPort is the port resolvers ask nameservers on (UDP and TCP).
 const NameserverPort = 53
+
 // CloudFirewallPlan is the inbound firewall of a request.
 type CloudFirewallPlan struct {
 	Entries []CloudFirewallEntry `json:"entries"`
 	// Note explains a plan that is incomplete or empty (a Shared VPC
-	// Note explains a plan that is incomplete or empty (a Shared VPC
 	// network whose firewall the host project manages, a lookup that
 	// failed).
+	Note string `json:"note,omitempty"`
 	// Lifetime says what happens to the rules when the servers are
 	// deleted: "kept" (shared, never deleted by Eridian) or
 	// "deleted_with_server".

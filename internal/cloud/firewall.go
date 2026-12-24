@@ -20,6 +20,12 @@ type FirewallRequest struct {
 	OS      string
 	Control ControlAccess
 	Web     bool
+	// Nameserver (v48) adds UDP 53 and TCP 53 from anywhere: the servers'
+	// nameserver switch (node setting nameserver.enabled) is on through
+	// the placement's groups or the cluster default. The rules are only
+	// opened once a server's switch is on and closed when it is turned off
+	// (NameserverFirewall); the plan lists them so operators see them.
+	Nameserver bool
 }
 
 // FirewallPlanner is optionally implemented by adapters that open inbound
@@ -39,7 +45,7 @@ const firewallTimeout = 15 * time.Second
 // planFirewall asks p for the request's firewall plan. It returns nil when
 // p has no planner; failures become a plan with a note and no entries so
 // the estimate still answers.
-func planFirewall(ctx context.Context, p Provider, cred Credential, req apiv1.CloudProvisionRequest, os string, control ControlAccess) *apiv1.CloudFirewallPlan {
+func planFirewall(ctx context.Context, p Provider, cred Credential, req apiv1.CloudProvisionRequest, os string, control ControlAccess, nameserver bool) *apiv1.CloudFirewallPlan {
 	fp, ok := p.(FirewallPlanner)
 	if !ok {
 		return nil
@@ -47,13 +53,16 @@ func planFirewall(ctx context.Context, p Provider, cred Credential, req apiv1.Cl
 	ctx, cancel := context.WithTimeout(ctx, firewallTimeout)
 	defer cancel()
 	plan, err := fp.FirewallPlan(ctx, cred, FirewallRequest{Region: req.Region, Network: req.Network, Roles: req.ServerRoles(),
-		OS: os, Control: control, Web: req.OpenWeb})
+		OS: os, Control: control, Web: req.OpenWeb, Nameserver: nameserver})
 	if err != nil {
 		return &apiv1.CloudFirewallPlan{Entries: []apiv1.CloudFirewallEntry{},
 			Note: "could not plan the inbound firewall: " + errorMessage(err)}
 	}
 	if plan.Entries == nil {
 		plan.Entries = []apiv1.CloudFirewallEntry{}
+	}
+	if _, managed := p.(NameserverFirewall); nameserver && !managed {
+		plan.Note = joinNote(plan.Note, "the servers' nameserver switch is on: open UDP and TCP 53 to them by hand (this provider does not manage it)")
 	}
 	if len(control.Sources) == 0 {
 		plan.Note = joinNote(plan.Note, "the controller's egress address is unknown: SSH/WinRM and the control listener open to nobody until it is detected or set")
