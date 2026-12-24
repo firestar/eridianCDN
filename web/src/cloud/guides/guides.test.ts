@@ -20,9 +20,14 @@ describe("guide registry (v49)", () => {
     for (const p of Object.keys(GUIDES)) expect(Object.keys(fixture.providers), p).toContain(p);
     for (const p of Object.keys(fixture.providers)) {
       const g = GUIDES[p];
+      const want = (fixture.providers as Record<string, { permissions: string[]; optional?: string[] }>)[p]!;
       expect(g, p).toBeDefined();
-      expect(g!.permissions).toEqual((fixture.providers as Record<string, { permissions: string[] }>)[p]!.permissions);
+      expect(g!.permissions).toEqual(want.permissions);
+      expect((g!.optionalPermissions ?? []).map((o) => o.permission), p).toEqual(want.optional ?? []);
     }
+  });
+  it("lists every budget provider (B1-B5)", () => {
+    for (const p of ["hetzner", "digitalocean", "vultr", "linode", "ovh"]) expect(Object.keys(fixture.providers)).toContain(p);
   });
 });
 

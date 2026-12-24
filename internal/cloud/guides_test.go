@@ -10,7 +10,12 @@ import (
 
 	"eridian/internal/cloud/aws"
 	"eridian/internal/cloud/azure"
+	"eridian/internal/cloud/digitalocean"
 	"eridian/internal/cloud/gcp"
+	"eridian/internal/cloud/hetzner"
+	"eridian/internal/cloud/linode"
+	"eridian/internal/cloud/ovh"
+	"eridian/internal/cloud/vultr"
 )
 
 // The console's per-provider setup guides (web/src/cloud/guides) must list
@@ -45,6 +50,12 @@ func TestGuidePermissionsFixture(t *testing.T) {
 			"aws":   {Permissions: aws.RequiredPermissions(), Optional: aws.NameserverPermissions()},
 			"azure": {Permissions: azure.RequiredPermissions()},
 			"gcp":   {Permissions: gcp.RequiredPermissions(), Services: gcp.RequiredServices()},
+			// Budget providers (contract v49): token scopes / ACLs / roles.
+			"hetzner":      {Permissions: hetzner.RequiredPermissions()},
+			"digitalocean": {Permissions: digitalocean.RequiredScopes(), Optional: digitalocean.OptionalScopes()},
+			"vultr":        {Permissions: vultr.RequiredPermissions()},
+			"linode":       {Permissions: linode.RequiredScopes()},
+			"ovh":          {Permissions: ovh.RequiredPermissions()},
 		},
 	}
 	b, err := json.MarshalIndent(want, "", "  ")
