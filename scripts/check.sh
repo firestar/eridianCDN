@@ -19,6 +19,9 @@ go mod tidy -diff
 echo "== go vet"
 go vet ./...
 
+echo "== known vulnerabilities (needs network)"
+go run golang.org/x/vuln/cmd/govulncheck@latest ./cmd/eridian
+
 echo "== go test -race"
 go test -race -count=1 ./...
 
