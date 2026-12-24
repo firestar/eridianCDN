@@ -284,6 +284,11 @@ func TestTruncationAndTCPRetry(t *testing.T) {
 	if !r.Truncated || r.Len() > MaxUDPSize {
 		t.Fatalf("EDNS answer: tc=%v %d bytes", r.Truncated, r.Len())
 	}
+	// Card D8: a truncated UDP answer carries no records (no partial
+	// answer to amplify with), only the OPT record.
+	if len(plain.Answer)+len(plain.Ns)+len(r.Answer)+len(r.Ns) != 0 || r.IsEdns0() == nil || r.Len() > 64 {
+		t.Fatalf("truncated answers carry records: %d/%d and %d/%d, %d bytes", len(plain.Answer), len(plain.Ns), len(r.Answer), len(r.Ns), r.Len())
+	}
 	tr := ask(t, addr, "tcp", "big.example.com.", dns.TypeTXT)
 	if tr.Truncated || len(tr.Answer) != len(bigTXT()) {
 		t.Fatalf("tcp: tc=%v %d answers", tr.Truncated, len(tr.Answer))
@@ -493,6 +498,20 @@ func TestRateLimit(t *testing.T) {
 	r = newRateLimiter(1)
 	if r.check(v6a, now) != allow || r.check(v6b, now) != slip {
 		t.Fatal("ipv6 /56 not shared")
+	}
+	// Card D8: spoofed fresh prefixes fill the table within one second;
+	// an untracked prefix then gets TC only (the limit cannot be bypassed
+	// by rotating sources), and the next second the table is swept.
+	r = newRateLimiter(200)
+	for i := range rlShards*rlShardLimit + 4096 {
+		r.check(netip.AddrFrom4([4]byte{byte(10 + i>>16), byte(i >> 8), byte(i), 1}), now)
+	}
+	victim := netip.MustParseAddr("198.51.100.9")
+	if v := r.check(victim, now); v != slip {
+		t.Fatalf("untracked prefix in a full table: %v, want slip", v)
+	}
+	if v := r.check(victim, now.Add(time.Second)); v != allow {
+		t.Fatalf("after the sweep: %v, want allow", v)
 	}
 
 	// End to end.

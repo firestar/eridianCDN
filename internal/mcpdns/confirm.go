@@ -59,7 +59,7 @@ type plan[P, R any] struct {
 	// blocked: nothing can be applied (preview problems, or nothing to
 	// do); blockedReason is the error's details.reason.
 	blocked, blockedReason string
-	apply   func(ctx context.Context) (R, error)
+	apply                  func(ctx context.Context) (R, error)
 }
 
 const confirmPrefix = "mcf1."

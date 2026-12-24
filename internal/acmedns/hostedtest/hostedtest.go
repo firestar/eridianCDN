@@ -177,8 +177,16 @@ func (sv *Server) stop() {
 // controller sees it offline.
 func (sv *Server) Down() { sv.stop() }
 
-// Up restarts it from its data directory (it answers from disk at once).
-func (sv *Server) Up() { sv.start() }
+// Up restarts it from its data directory (it answers from disk at once)
+// and returns once it listens, as a restarted node's first report would
+// say (card D8: without the wait a check right after Up could see it
+// "not listening" under load).
+func (sv *Server) Up() {
+	sv.start()
+	for deadline := time.Now().Add(5 * time.Second); sv.Addr() == "" && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
 
 // Addr is the local address it answers on ("" while down or not bound).
 func (sv *Server) Addr() string {

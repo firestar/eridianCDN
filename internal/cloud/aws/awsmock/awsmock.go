@@ -111,7 +111,7 @@ type Group struct {
 	Ports                 []int
 	// UDPPorts are UDP ports open to 0.0.0.0/0 and ::/0 (card D5).
 	UDPPorts []int
-	Tags                  map[string]string
+	Tags     map[string]string
 	// Sources replaces the 0.0.0.0/0 + ::/0 ranges DescribeSecurityGroups
 	// reports for every port (an operator narrowed them).
 	Sources []string

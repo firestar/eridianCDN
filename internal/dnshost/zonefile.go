@@ -162,6 +162,14 @@ func parseZoneFile(content, domain string, hosted bool) parsed {
 			skip(r.line, apiv1.WarnOutOfZone, r.owner, apiv1.RecordType(r.typ), "%s is not in %s; skipped", r.owner, domain)
 			continue
 		}
+		// The record name as the change set path will read it
+		// (NormalizeRecordName): a relative name that itself ends with the
+		// domain ("www.example.com" without the dot) is the full name, so
+		// "example.com" there is the apex. Checking the apex rules below on
+		// that name keeps an apex NS or SOA from slipping in (card D8 fuzz).
+		if n, err := apiv1.NormalizeRecordName(rel, domain); err == nil {
+			rel = n
+		}
 		t := apiv1.RecordType(r.typ)
 		switch {
 		case r.typ == "SOA":

@@ -108,7 +108,9 @@ func TestFixture(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	svcs := controller.ServicesExtra(cfg, logger, controller.Extras{ACMEDNSEndpoints: dns.Endpoints()})
 	done := make(chan error, 1)
-	go func() { done <- (&lifecycle.Group{Logger: logger, ShutdownTimeout: 10 * time.Second}).Run(sctx, svcs...) }()
+	go func() {
+		done <- (&lifecycle.Group{Logger: logger, ShutdownTimeout: 10 * time.Second}).Run(sctx, svcs...)
+	}()
 
 	api := "http://" + listen
 	waitHealthy(t, api)

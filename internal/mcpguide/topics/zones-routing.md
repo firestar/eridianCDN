@@ -94,4 +94,5 @@ a user set at the same name and type. With a domain hosted on Eridian
 nameservers (`dns-hosting`), use a DNS provider of kind `eridian` listing that
 domain, when `eridian_dns_providers` offers that kind: the records are then
 written into the hosted domain (history kind `zone`) and served by its
-nameservers.
+nameservers. Creating or changing a provider of kind `eridian` needs
+permission `dns.edit` as well as `cluster.edit`.

@@ -74,7 +74,7 @@ type NameserverFirewall interface {
 // Defaults of the sync.
 const (
 	DefaultNameserverPoll = 30 * time.Second
-	nameserverResync      = 6 * time.Hour  // re-apply even without a change
+	nameserverResync      = 6 * time.Hour   // re-apply even without a change
 	nameserverRetry       = 2 * time.Minute // after a failure
 )
 
@@ -136,8 +136,8 @@ func (s *Service) nameserverLoop(ctx context.Context) {
 
 // nsServer is one server the sync looks at.
 type nsServer struct {
-	p   apiv1.CloudProvision
-	sv  apiv1.CloudServer
+	p    apiv1.CloudProvision
+	sv   apiv1.CloudServer
 	want bool
 }
 

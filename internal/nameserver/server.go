@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -227,6 +228,14 @@ func (s *Server) finish(resp, q *dns.Msg, tcp bool, buf []byte) []byte {
 	}
 	resp.Compress = true
 	resp.Truncate(size)
+	if resp.Truncated && !tcp {
+		// A truncated UDP answer carries no records (card D8 security
+		// review): the client asks again over TCP anyway, and a partial
+		// answer only makes the server a better amplifier (a 50-byte query
+		// drew about 1100 bytes).
+		resp.Answer, resp.Ns = nil, nil
+		resp.Extra = slices.DeleteFunc(resp.Extra, func(rr dns.RR) bool { return rr.Header().Rrtype != dns.TypeOPT })
+	}
 	out, err := resp.PackBuffer(buf)
 	if err != nil {
 		fail := new(dns.Msg)

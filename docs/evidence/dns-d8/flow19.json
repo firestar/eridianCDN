@@ -1,0 +1,213 @@
+{
+  "checks": [
+    {
+      "id": "19.10",
+      "name": "domain hosted on two nameservers: both answer over UDP and TCP, authoritative, with the domain's serial",
+      "status": "PASS",
+      "evidence": "after 200ms: ns1.nsflow.test/udp [192.0.2.10] serial 2026122402, ns1.nsflow.test/tcp [192.0.2.10] serial 2026122402, ns2.nsflow.test/udp [192.0.2.10] serial 2026122402, ns2.nsflow.test/tcp [192.0.2.10] serial 2026122402",
+      "at_seconds": 12.740381159
+    },
+    {
+      "id": "19.11",
+      "name": "edit through the API the console uses: both nameservers answer the new value and serial over UDP and TCP",
+      "status": "PASS",
+      "evidence": "serial 2026122403 after 200ms: ns1.nsflow.test/udp [192.0.2.11] serial 2026122403, ns1.nsflow.test/tcp [192.0.2.11] serial 2026122403, ns2.nsflow.test/udp [192.0.2.11] serial 2026122403, ns2.nsflow.test/tcp [192.0.2.11] serial 2026122403",
+      "at_seconds": 12.953172612
+    },
+    {
+      "id": "19.12",
+      "name": "edit through MCP (eridian mcp stdio, preview then confirm): both nameservers answer it over UDP and TCP",
+      "status": "PASS",
+      "evidence": "confirmation asked true, applied true (err \u003cnil\u003e), serial 2026122404 after 200ms: ns1.nsflow.test/udp [192.0.2.12] serial 2026122404, ns1.nsflow.test/tcp [192.0.2.12] serial 2026122404, ns2.nsflow.test/udp [192.0.2.12] serial 2026122404, ns2.nsflow.test/tcp [192.0.2.12] serial 2026122404",
+      "at_seconds": 13.462738705
+    },
+    {
+      "id": "19.13",
+      "name": "history names both edits and who made them",
+      "status": "PASS",
+      "evidence": "3:change:user:flow 19: MCP edit, 2:change:user:flow 19: console edit, 1:change:user:flow 19: first records",
+      "at_seconds": 13.464044974
+    },
+    {
+      "id": "19.20",
+      "name": "controller down: both nameservers keep answering the last content",
+      "status": "PASS",
+      "evidence": "ns1.nsflow.test/udp [192.0.2.12] serial 2026122404, ns1.nsflow.test/tcp [192.0.2.12] serial 2026122404, ns2.nsflow.test/udp [192.0.2.12] serial 2026122404, ns2.nsflow.test/tcp [192.0.2.12] serial 2026122404",
+      "at_seconds": 16.479871857
+    },
+    {
+      "id": "19.21",
+      "name": "controller down: a nameserver restarted answers from its disk copy before the controller is back",
+      "status": "PASS",
+      "evidence": "sfo-edge-01 answered 200ms after its start: ns1.nsflow.test/udp [192.0.2.12] serial 2026122404, ns1.nsflow.test/tcp [192.0.2.12] serial 2026122404",
+      "at_seconds": 17.794564713
+    },
+    {
+      "id": "19.22",
+      "name": "controller back: a change reaches both nameservers",
+      "status": "PASS",
+      "evidence": "serial 2026122405 after 200ms: ns1.nsflow.test/udp [192.0.2.13] serial 2026122405, ns1.nsflow.test/tcp [192.0.2.13] serial 2026122405, ns2.nsflow.test/udp [192.0.2.13] serial 2026122405, ns2.nsflow.test/tcp [192.0.2.13] serial 2026122405",
+      "at_seconds": 18.831720394
+    },
+    {
+      "id": "19.30",
+      "name": "one nameserver down: clients walking the NS set still resolve (10 of 10)",
+      "status": "PASS",
+      "evidence": "answered by 127.0.0.1:7726: [192.0.2.13] (err \u003cnil\u003e)",
+      "at_seconds": 19.916383983
+    },
+    {
+      "id": "19.31",
+      "name": "one nameserver down: alert dns_nameserver_down raised after its 5 minute grace",
+      "status": "PASS",
+      "evidence": "after 6m58s: \"Domain hosted.flow.test: nameserver(s) not answering serial 2026122405: lax-edge-01 (offline)\"",
+      "at_seconds": 438.16775088
+    },
+    {
+      "id": "19.32",
+      "name": "nameserver back: answers the current serial, the alert is resolved",
+      "status": "PASS",
+      "evidence": "answering true (ns2.nsflow.test/udp [192.0.2.13] serial 2026122405, ns2.nsflow.test/tcp [192.0.2.13] serial 2026122405), alert resolved true after 1m0s",
+      "at_seconds": 498.149860767
+    },
+    {
+      "id": "19.40",
+      "name": "wildcard certificate issued with DNS-01 records written into the hosted domain and removed after",
+      "status": "PASS",
+      "evidence": "state active after 4s (\u0026{LastAttemptAt:2026-12-24 10:12:55.052649953 +0000 UTC LastSuccessAt:2026-12-24 10:12:55.052649953 +0000 UTC NextAttemptAt:\u003cnil\u003e Failures:0 LastError: Requested:false}); dns-01 validations 2; _acme-challenge sets left 0",
+      "at_seconds": 502.418769124
+    },
+    {
+      "id": "19.41",
+      "name": "zone route on the hosted domain: its address records are written there, owner zone",
+      "status": "PASS",
+      "evidence": "zone records in sync 3 of 3; sets owned by the zone 3",
+      "at_seconds": 502.468881801
+    },
+    {
+      "id": "19.42",
+      "name": "a file fetched over HTTPS using only Eridian DNS: zone name -\u003e lookup -\u003e edge host, CNAME into the zone, wildcard edge host; certificate from the CA, nothing else trusted",
+      "status": "PASS",
+      "evidence": "sfo-edge-01.edge.hosted.flow.test [127.0.1.21] -\u003e sfo-edge-01 200 \"\u003ch1\u003eflow test\u003c/h1\u003e\" (issuer Fake ACME CA) (\u003cnil\u003e); files.hosted.flow.test [127.0.1.21] -\u003e sfo-edge-01 200 \"\u003ch1\u003eflow test\u003c/h1\u003e\" (issuer Fake ACME CA) (\u003cnil\u003e); sfo-edge-02.edge.hosted.flow.test [127.0.1.22] -\u003e sfo-edge-02 200 \"guide\" (issuer Fake ACME CA) (\u003cnil\u003e)",
+      "at_seconds": 503.900038947
+    },
+    {
+      "id": "19.50",
+      "name": "import from the provider: every record set becomes a hosted set",
+      "status": "PASS",
+      "evidence": "8 changes, problems [], warnings/skipped [owned_record owned_record owned_record]",
+      "at_seconds": 504.096083891
+    },
+    {
+      "id": "19.51",
+      "name": "compare before the switch: the Eridian nameservers answer every set the provider's nameservers answer",
+      "status": "PASS",
+      "evidence": "same 8, differing 0, current [ns1.cfmock.test ns2.cfmock.test], eridian ns1.nsflow.test []",
+      "at_seconds": 504.31623977
+    },
+    {
+      "id": "19.52",
+      "name": "switch: delegation check ok; zone records now in the hosted domain and answered there; those at the provider kept until removed",
+      "status": "PASS",
+      "evidence": "delegation ok; zone in sync 3, kept at provider 3, errors 0; ns1 answers cdn [127.0.1.23 127.0.1.24]; provider records unchanged true",
+      "at_seconds": 504.36108005
+    },
+    {
+      "id": "19.53",
+      "name": "move back: zone records at the provider again, unchanged; the copies in the hosted domain kept until removed, then removed; delegation no longer ok for Eridian",
+      "status": "PASS",
+      "evidence": "back in sync with 3 kept in the hosted domain; remove_previous 200 {\"schema\":\"eridian.zone_dns_status/v1\",\"zone_id\":\"zone_1dpmzqkme6q60x0y8yvfzv4qbg\",\"dns\":{\"provider_; then in sync 3 of 3, zone sets left in the hosted domain 0; provider records same true (9 records, 0 writes during the move); delegation not_delegated",
+      "at_seconds": 504.534232538
+    },
+    {
+      "id": "19.60",
+      "name": "a server the controller dials (no controller_url; private controller never dialed) fetches the zone and serves changes",
+      "status": "PASS",
+      "evidence": "no controller_url, enrolled by reach enrollment rch_p57p7w01sk2wsvv2pzgz4r46s0: true; first ns3.nsflow.test/udp [192.0.2.13] serial 2026122414, ns3.nsflow.test/tcp [192.0.2.13] serial 2026122414; after a change ns1.nsflow.test/udp [192.0.2.14] serial 2026122415, ns1.nsflow.test/tcp [192.0.2.14] serial 2026122415, ns2.nsflow.test/udp [192.0.2.14] serial 2026122415, ns2.nsflow.test/tcp [192.0.2.14] serial 2026122415, ns3.nsflow.test/udp [192.0.2.14] serial 2026122415, ns3.nsflow.test/tcp [192.0.2.14] serial 2026122415",
+      "at_seconds": 540.213167895
+    },
+    {
+      "id": "19.61",
+      "name": "a 1.2.1 server cannot be chosen as a nameserver",
+      "status": "PASS",
+      "evidence": "listed supported=false version 1.2.1; assigning it: 422 {\"schema\":\"eridian.error/v1\",\"error\":{\"code\":\"failed_precondition\",\"message\":\"server sfo-lookup-old (node_2jhbftvazc61pphps6mhjn21gg) runs a build without the nameserver; upgrade it first\",\"field\":\"na",
+      "at_seconds": 546.343273034
+    },
+    {
+      "id": "19.62",
+      "name": "the 1.2.1 server is unaffected: with nameserver settings set for it, it keeps taking snapshots and answering lookups",
+      "status": "PASS",
+      "evidence": "settings write 200 {\"schema\":\"eridian.node_agent_settings/v1\",\"node_id\":\"node_2jhbftvazc61pphps6mhjn21gg\",\"override\":{\"schema\":\"eridian.age; snapshot revision 4 -\u003e 5, new zone served true; lookup sfo-edge-01 200 HTTP/1.1 \"\u003ch1\u003eflow test\u003c/h1\u003e\"; snapshot refusals in its log 0 ",
+      "at_seconds": 552.420743819
+    },
+    {
+      "id": "19.80",
+      "name": "no open resolver: names outside REFUSED, never recursion, no zone transfer, minimal ANY",
+      "status": "PASS",
+      "evidence": "4 cases",
+      "at_seconds": 552.421605621
+    },
+    {
+      "id": "19.81",
+      "name": "amplification bounded: a UDP answer too large for the 1232-byte cap is TC with no records, whatever buffer the query offers; TCP has the whole set",
+      "status": "PASS",
+      "evidence": "query 49 bytes, UDP answer 49 bytes (x1.0), tc=true, 0 records; TCP answer 20 values",
+      "at_seconds": 555.430051363
+    },
+    {
+      "id": "19.82",
+      "name": "TXT text with zone file syntax is data: answered as written, escaped in the export, re-import changes nothing",
+      "status": "PASS",
+      "evidence": "answer [\"a \\\"quoted\\\" ; $INCLUDE /etc/passwd \\\\ end\\t$ORIGIN evil.example.\"]; export line \"inject\\t60 IN\\tTXT\\t\\\"a \\\\\\\"quoted\\\\\\\" ; $INCLUDE /etc/passwd \\\\\\\\ end\\\\009$ORIGIN evil.example.\\\"\"; re-import 0 changed, problems []",
+      "at_seconds": 558.449839402
+    },
+    {
+      "id": "19.83",
+      "name": "names and values with line breaks, apex NS, a TTL below 30, bad addresses and nested wildcards are refused",
+      "status": "PASS",
+      "evidence": "status codes [400 400 400 422 400 400 400]",
+      "at_seconds": 558.473862025
+    },
+    {
+      "id": "19.84",
+      "name": "no API credential, provider token or confirmation code in any file of the cluster or any answer",
+      "status": "PASS",
+      "evidence": "162 files searched; found []; answers []",
+      "at_seconds": 558.488260237
+    },
+    {
+      "id": "19.90",
+      "name": "query flood on an edge with two CPUs: its edge and the lookup keep answering",
+      "status": "PASS",
+      "evidence": "edge 866 requests, 0 failed, p99 6ms ; lookup 805, 0 failed, p99 13ms ",
+      "at_seconds": 614.872718244
+    },
+    {
+      "id": "19.91",
+      "name": "query flood: a client on another network still resolves (rate limit per /24; TCP after a lost UDP query, as resolvers do)",
+      "status": "PASS",
+      "evidence": "294 queries, 0 failed, 15 UDP tries lost (answered over TCP), p99 2.003s ; flood sent 42430485 UDP (1620551 answered), 32000 TCP answers; counters {Queries:3267942 NoError:1618771 NXDomain:33232 Refused:1239 ServFail:0 Truncated:1614727 TCP:32017 Dropped:1614700}",
+      "at_seconds": 614.872762025
+    },
+    {
+      "id": "19.92",
+      "name": "query flood: memory stays bounded",
+      "status": "PASS",
+      "evidence": "RSS before 42 MiB, peak 48 MiB, 15 s after 47 MiB",
+      "at_seconds": 614.872764945
+    },
+    {
+      "id": "19u",
+      "name": "the rest of 19u",
+      "status": "FAIL",
+      "evidence": "aborted: timed out after 3m0s waiting for zone records at Cloudflare",
+      "at_seconds": 810.026937993
+    }
+  ],
+  "completed": true,
+  "failed": 1,
+  "passed": 28,
+  "seconds": 810.026966614,
+  "skipped": 0,
+  "started": "2026-12-24T10:04:32.838583331Z"
+}

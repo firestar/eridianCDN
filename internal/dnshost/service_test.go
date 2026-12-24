@@ -139,6 +139,21 @@ func TestChangeSetRules(t *testing.T) {
 	problem(prev(upsert("cdn", apiv1.RecordA, "192.0.2.1")), apiv1.CodeFailedPrecondition, "changes[0].name")
 	problem(prev(apiv1.DNSChange{Op: apiv1.DNSDelete, Name: "cdn", Type: apiv1.RecordA}), apiv1.CodeFailedPrecondition, "changes[0].name")
 	// A user CNAME may not shadow the owned A either (rule 5).
+	// Nor may a delegation cover an owned set, in either order (card D8
+	// security review: an NS set would hand the zone's name to other
+	// nameservers without changing it).
+	if _, err := f.svc.WriteOwned(f.ctx, owner, d.ID, OwnedChange{Owner: apiv1.OwnerZone, Ref: zone,
+		Upserts: []apiv1.DNSRecordSet{{Name: "sfo.edge", Type: apiv1.RecordA, Values: []string{"198.51.100.3"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	problem(prev(upsert("edge", apiv1.RecordNS, "ns.elsewhere.example.net")), apiv1.CodeFailedPrecondition, "changes[0].name")
+	problem(prev(upsert("cdn", apiv1.RecordNS, "ns.elsewhere.example.net")), apiv1.CodeFailedPrecondition, "changes[0].name")
+	f.apply(d.ID, upsert("lab", apiv1.RecordNS, "ns.elsewhere.example.net"))
+	if _, err := f.svc.WriteOwned(f.ctx, owner, d.ID, OwnedChange{Owner: apiv1.OwnerZone, Ref: zone,
+		Upserts: []apiv1.DNSRecordSet{{Name: "h.lab", Type: apiv1.RecordA, Values: []string{"198.51.100.4"}}}}); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+		t.Errorf("owned set below a user delegation: %v", err)
+	}
+	f.apply(d.ID, apiv1.DNSChange{Op: apiv1.DNSDelete, Name: "lab", Type: apiv1.RecordNS})
 	if p := prev(upsert("cdn", apiv1.RecordCNAME, "elsewhere.example.net")); len(p.Problems) == 0 {
 		t.Error("CNAME beside an owned set accepted")
 	}

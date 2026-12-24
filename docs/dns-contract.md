@@ -898,3 +898,24 @@ ignore the new field).
   `internal/acmedns`. Provider domains refuse creating an absent set at an
   owned key (4.1 step 3). RFC 2136 zone transfers are TSIG-verified
   (10.1).
+- **Revision 2** (D8 security review and fuzzing; no type change):
+  - Creating or changing a DNS provider of kind `eridian` needs
+    `dns.edit` besides `cluster.edit` (`permission_denied`, field
+    `kind`): such a provider writes zone records and DNS-01 challenges
+    into hosted domains, so an API credential or MCP grant with
+    `cluster.edit` alone cannot reach hosted DNS through it.
+  - 4.1 step 3 also covers delegations: an NS set below the apex may not
+    cover (sit at or above) a set kept by an owner (`zone`, `acme`), in
+    either order: a user delegation over an owned name, and an owner
+    write below a user delegation, are `failed_precondition` with
+    `OwnedProblem` details. Checked only when the change set touches the
+    NS set or the owned set.
+  - 7.4: a UDP answer truncated to fit (TC) carries no records, only the
+    OPT record (clients retry over TCP; a partial answer only amplified).
+    When the rate limiter's prefix table is full within one second (a
+    flood of spoofed sources), an untracked prefix gets the empty TC reply
+    instead of a full answer, so rotating sources cannot bypass the limit.
+  - 5.1: a zone file owner that, made relative to the domain, still ends
+    with the domain (`www.example.com` without the trailing dot) is read
+    as the editor reads names (`NormalizeRecordName`: the full name), so
+    the apex rules (no apex NS, SOA ignored) apply to it.

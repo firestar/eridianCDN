@@ -50,8 +50,15 @@ func TestEridianProviderThroughMCP(t *testing.T) {
 			t.Fatalf("fields.kind enum %v", kinds)
 		}
 	}
-	cs := f.connect(f.issue("editor", editorPerms...).Token)
-
+	// Card D8: a provider of kind eridian writes into hosted domains, so it
+	// needs dns.edit besides cluster.edit.
+	plain := f.connect(f.issue("editor", editorPerms...).Token)
+	noDNS := map[string]any{"action": "create", "fields": map[string]any{"name": "hosted-nodns", "kind": "eridian", "zones": []string{"example.com"}}}
+	npv := call[resChange](t, plain, tool, noDNS)
+	if e := callErr(t, plain, tool, applyArgs(noDNS, npv.Confirmation)); e.Code != apiv1.CodePermissionDenied {
+		t.Fatalf("without dns.edit: %+v", e)
+	}
+	cs := f.connect(f.issue("dns editor", append(slices.Clone(editorPerms), "dns.read", "dns.edit")...).Token)
 	// Not a hosted domain: the preview passes the request's own checks, the
 	// controller refuses on apply.
 	bad := map[string]any{"action": "create", "fields": map[string]any{"name": "hosted-bad", "kind": "eridian", "zones": []string{"other.example.org"}}}
