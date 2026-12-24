@@ -164,13 +164,14 @@ ok "upgrade -> $want2 restarts service, keeps config and state ($newver)"
 # nameserver itself is card D1), keeping every other line of the unit.
 st=/proc/$(mainpid)/status
 if caps_ok $st 0000000000000400 >/dev/null; then
-	for k in CapEff CapPrm CapBnd CapAmb; do
+	# Ambient capabilities must also be inheritable (kernel rule), so every
+	# set is exactly 0x400.
+	for k in CapInh CapPrm CapEff CapBnd CapAmb; do
 		grep -q "^$k:[[:space:]]*0000000000000400" $st || fail "$k is not exactly CAP_NET_BIND_SERVICE: $(grep "^$k" $st)"
 	done
-	grep -q '^CapInh:[[:space:]]*0000000000000000' $st || fail "inheritable capabilities set"
 	grep -q '^NoNewPrivs:[[:space:]]*1' $st || fail "v2 NoNewPrivs off"
 	grep -q '^Seccomp:[[:space:]]*2' $st || fail "v2 without seccomp filter"
-	ok "v2 unit: CapEff=CapPrm=CapBnd=CapAmb=0x400 (CAP_NET_BIND_SERVICE only), NoNewPrivs, seccomp"
+	ok "v2 unit: every capability set is exactly 0x400 (CAP_NET_BIND_SERVICE), NoNewPrivs, seccomp"
 else
 	caps_ok $st 0000000000000000 >/dev/null || fail "v2 capabilities: $(grep ^Cap $st | tr '\n' ' ')"
 	echo "note: v2 is a build before 1.3.0 (no capabilities); port 53 checks skipped"
