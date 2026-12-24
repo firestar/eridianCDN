@@ -16,7 +16,11 @@ Source: `internal/mcpguide/tools.go` (module `mcpguide.Tools`),
 | (always) | core (`mcpserver.Core`) | `eridian_identity`, `eridian_status`, `eridian_discover` |
 | 1 | `mcpfleet.Tools` | servers, health, node actions, configuration retry, audit log, shares (create, delete, assign, rename, restore/resolve, file list/read/upload/delete), replication, file versions, catch-up, telemetry, alerts, notifications, test email, automation, jobs, every settings document with history and rollback, link policies, certificates and readiness, ACME DNS providers, remote enrollments, stored credentials, sites, groups, invitations, team (read only), server rename, listen addresses, reachability, site exposure ([mcp-fleet.md](mcp-fleet.md)) |
 | 2 | `mcpdelivery.Tools` | services (incl. proxy origins, edge features, drift reconcile, purge history), drafts, publish, rollouts, edge check, access logs, signed links, zones, zone files, zone DNS, IP geolocation, route test/preview, customers, cloud (connect accounts, provision), origin credentials ([mcp-delivery.md](mcp-delivery.md)) |
-| 3 | `mcpguide.Tools` | `eridian_help`, `eridian_config_check`, `eridian://guide/…` resources |
+| 3 | `mcpdns.Tools` | DNS domains (hosted or at a provider), record sets, change sets with preview and confirmation, history and undo, import/export, registrar data, delegation and move checks, nameserver switch ([mcp-dns.md](mcp-dns.md)) |
+| 4 | `mcpguide.Tools` | `eridian_help`, `eridian_config_check`, `eridian://guide/…` resources |
+
+133 tools in 1.3.0: 3 core, 72 fleet, 45 delivery, 11 DNS, 2 guide (the DNS
+tools are listed in the delivery group of `eridian_discover`).
 
 `eridian mcp stdio` (`internal/cli/mcp.go`) and the controller's `/mcp`
 (`internal/roles/controller/controller.go` → `mcpremote.Options.Modules`)
@@ -132,6 +136,15 @@ go test ./internal/mcpmodules ./internal/mcpguide ./internal/mcpremote ./interna
   input schema (`ValidateArguments`), read-only tools need only `*.read`
   permissions and every write tool needs a write permission, tool names are
   unique, every configuration key and topic is a readable resource.
+- `internal/mcpdns/mcpdns_test.go` — every DNS tool against a real controller
+  handler (auth, agent settings, `dnshost` behind its guard; fake nameserver
+  reports and fake DNS for the checks): permissions per tool, preview and
+  confirmation, expected revision and set versions, paging, undo, export then
+  import as a no-op, registrar data, checks, nameserver off and domain delete
+  only after confirmation.
+- `internal/mcpmodules/parity_test.go`, `parity_fields_test.go` — every API
+  route (the DNS routes included) is mapped to a tool, and each write
+  route's request fields are tool inputs.
 - `internal/mcpguide/tools_test.go` — index groups follow the caller's
   permissions, search, tool pages with availability, live transport and
   agent values with and without `cluster.read`, `eridian_config_check`
