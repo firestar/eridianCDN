@@ -59,9 +59,17 @@ export function gib(mib?: number): string {
   const g = mib / 1024;
   return `${Number.isInteger(g) ? g : g.toFixed(1)} GiB`;
 }
-
-/** Price label of a size: the monthly list price or why it is not known. */
+/**
+ * Price label of a size: the monthly list price or why it is not known.
+ * v49: a size priced in another currency shows that price first and the
+ * USD equivalent next to it (or that no USD rate is set).
+ */
 export function priceLabel(s: CloudSize, currency = "USD"): string {
+  if (s.native_currency && s.native_currency !== "USD" && s.monthly_native_micros && s.price_state !== "loading") {
+    const native = `${money(s.monthly_native_micros, s.native_currency)}/mo`;
+    if (s.currency_rate_missing) return `${native} \u00b7 no USD rate`;
+    return s.price_state === "unavailable" ? native : `${native} \u00b7 \u2248 ${money(s.monthly_usd_micros, currency)}`;
+  }
   switch (s.price_state) {
     case "loading":
       return "price loading";
@@ -74,17 +82,43 @@ export function priceLabel(s: CloudSize, currency = "USD"): string {
 
 export const priceKnown = (s: CloudSize) => !s.price_state || s.price_state === "known";
 
+/** Bytes as TB/TiB-style text (binary units, as the API reports bytes). */
+export function bytesText(b: number): string {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let v = b;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${Number.isInteger(v) ? v : v.toFixed(1)} ${units[i]}`;
+}
+
+/**
+ * Included disk and traffic of a size (v49), "" for sizes without either
+ * (disk priced separately, traffic not reported). Traffic absent on a size
+ * that includes its disk is unknown, never "none included".
+ */
+export function includedText(s: CloudSize): string {
+  const parts: string[] = [];
+  if (s.included_disk_gib) parts.push(`${s.included_disk_gib} GiB disk included`);
+  if (s.included_traffic_bytes !== undefined && s.included_traffic_bytes !== null) parts.push(`${bytesText(s.included_traffic_bytes)} traffic included`);
+  else if (s.included_disk_gib || s.native_currency) parts.push("included traffic unknown");
+  return parts.join(" \u00b7 ");
+}
+
 export function sizeSpecs(s: CloudSize): string {
   return [
     s.vcpu ? `${s.vcpu} vCPU` : "",
     gib(s.memory_mib),
     s.arch ?? "",
-    s.gpus ? `${s.gpus}× ${s.gpu_model || "GPU"}` : s.accelerated ? "accelerated" : "",
+    s.gpus ? `${s.gpus}\u00d7 ${s.gpu_model || "GPU"}` : s.accelerated ? "accelerated" : "",
     s.os ? `${s.os} pricing` : "",
+    includedText(s),
     s.family ? `family ${s.family}` : "",
   ]
     .filter(Boolean)
-    .join(" · ");
+    .join(" \u00b7 ");
 }
 
 export function sizeOption(s: CloudSize, currency = "USD"): VirtualOption {
@@ -265,12 +299,14 @@ export function settingsProblems(f: CloudSettingsForm): Partial<Record<keyof Clo
 }
 
 export function settingsFromForm(cur: CloudSettings, f: CloudSettingsForm): CloudSettings {
+  // Rows untouched (none set): currency_rates is left out of the PUT so the
+  // controller keeps the stored rates (never resends a possibly stale copy).
+  const { currency_rates: _stored, ...rest } = cur;
   return {
-    ...cur,
+    ...rest,
     high_cost_threshold_usd_micros: Math.round(Number(f.thresholdUSD) * 1_000_000),
     catalog_ttl_seconds: Math.round(Number(f.catalogMinutes) * 60),
     price_ttl_seconds: Math.round(Number(f.priceHours) * 3600),
-    // Rows untouched (none set): the stored rates are kept (absent on PUT).
     ...(f.rates ? { currency_rates: Object.fromEntries(f.rates.map((r) => [r.currency, r.rate.trim()])) } : {}),
   };
 }

@@ -10,6 +10,7 @@ import type { ApiError } from "../api/client";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { ErrorState, Loading } from "../components/States";
 import { VirtualCombobox } from "../components/VirtualCombobox";
+import { linkHandler } from "../router";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { ReviewDialog } from "../ui";
 import { cloud, type CloudAccount, type CloudRegionInfo, type CloudSettings, type CloudSize } from "./api";
@@ -24,11 +25,11 @@ import {
   settingsFromForm,
   settingsProblems,
   sizeAllowOptions,
-  CURRENCIES,
   ratesText,
   type CloudSettingsForm,
 } from "./catalogModel";
 import { legacyListsNote, money } from "./model";
+import { CURRENCY_RATES_PATH } from "./currency";
 
 const ttlText = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 
@@ -71,9 +72,7 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
   };
   const fe = (k: keyof CloudSettingsForm) =>
     problems[k] ?? fieldError(saveError, { thresholdUSD: "high_cost_threshold_usd_micros", catalogMinutes: "catalog_ttl_seconds", priceHours: "price_ttl_seconds", rates: "currency_rates" }[k]);
-  const rateError = problems.rates ?? (saveError?.field?.startsWith("currency_rates") ? saveError.message : undefined);
   const ratesChanged = !!(cur && next && ratesText(cur.currency_rates) !== ratesText(next.currency_rates ?? cur.currency_rates));
-  const rows = form?.rates ?? [];
   return (
     <section className="ui-card cloud-settings" aria-labelledby="cloud-settings-h">
       <h3 id="cloud-settings-h">Cloud settings</h3>
@@ -102,7 +101,12 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
             </div>
             <div>
               <dt>USD rates</dt>
-              <dd>{ratesText(cur.currency_rates)}</dd>
+              <dd>
+                {ratesText(cur.currency_rates)} ·{" "}
+                <a href={CURRENCY_RATES_PATH} onClick={linkHandler(CURRENCY_RATES_PATH)}>
+                  Currency rates
+                </a>
+              </dd>
             </div>
             <div>
               <dt>Saved</dt>
@@ -120,7 +124,8 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
                 type="button"
                 onClick={() => {
                   setSaved(false);
-                  setForm(settingsForm(cur));
+                  // Rates have their own page (Settings > Currency rates); absent keeps them.
+                  setForm({ ...settingsForm(cur), rates: undefined });
                 }}
               >
                 Edit cloud settings
@@ -154,60 +159,13 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
               )}
             </Field>
           </div>
-          <fieldset className="cloud-rates stack" aria-describedby="cloud-rates-hint">
-            <legend>USD rates of billing currencies</legend>
-            <p id="cloud-rates-hint" className="muted small">
-              Providers that bill in another currency (Hetzner Cloud and OVHcloud in EUR) show their own prices; estimates, limits and the high-cost check use USD at
-              these rates. Without a rate such a provider cannot provision. No outside rate service is used.
-            </p>
-            {rows.length === 0 ? <p className="muted small">No rates set.</p> : null}
-            {rows.map((r, i) => (
-              <div className="rate-row" key={i} style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "center" }}>
-                <label>
-                  <select
-                    aria-label={`Currency of rate ${i + 1}`}
-                    value={r.currency}
-                    onChange={(e) => setForm({ ...form, rates: rows.map((x, j) => (j === i ? { ...x, currency: e.target.value } : x)) })}
-                  >
-                    {[...new Set([...CURRENCIES, r.currency])].map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  <input
-                    aria-label={`USD per 1 ${r.currency}`}
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="1.08"
-                    value={r.rate}
-                    aria-invalid={rateError ? true : undefined}
-                    onChange={(e) => setForm({ ...form, rates: rows.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)) })}
-                  />
-                </label>
-                <span className="muted small">USD per 1 {r.currency}</span>
-                <button type="button" aria-label={`Remove the ${r.currency} rate`} onClick={() => setForm({ ...form, rates: rows.filter((_, j) => j !== i) })}>
-                  Remove
-                </button>
-              </div>
-            ))}
-            {rateError ? (
-              <p className="field-error" role="alert">
-                {rateError}
-              </p>
-            ) : null}
-            <button
-              type="button"
-              onClick={() => {
-                const free = CURRENCIES.find((c) => !rows.some((r) => r.currency === c)) ?? "EUR";
-                setForm({ ...form, rates: [...rows, { currency: free, rate: "" }] });
-              }}
-            >
-              Add a rate
-            </button>
-          </fieldset>
+          <p className="muted small">
+            USD rates of billing currencies are set under{" "}
+            <a href={CURRENCY_RATES_PATH} onClick={linkHandler(CURRENCY_RATES_PATH)}>
+              Settings › Currency rates
+            </a>
+            ; saving here keeps them.
+          </p>
           <div className="actions">
             <button type="submit" className="primary" disabled={!next}>
               Review changes
@@ -232,7 +190,6 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
             { label: "High-cost threshold", before: `${money(cur.high_cost_threshold_usd_micros)}/month`, after: `${money(next.high_cost_threshold_usd_micros)}/month` },
             { label: "Catalog cache", before: ttlText(cur.catalog_ttl_seconds), after: ttlText(next.catalog_ttl_seconds) },
             { label: "Price cache", before: ttlText(cur.price_ttl_seconds), after: ttlText(next.price_ttl_seconds) },
-            { label: "USD rates", before: ratesText(cur.currency_rates), after: ratesText(next.currency_rates) },
           ]}
           impact={
             ratesChanged

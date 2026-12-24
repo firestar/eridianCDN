@@ -13,6 +13,18 @@ import fixture from "./permissions.json";
 import { GUIDES } from "./index";
 
 const providers = ["aws", "azure", "gcp"] as const;
+describe("guide registry (v49)", () => {
+  it("every guide module has the adapter's generated permissions", () => {
+    // A budget provider's guide (B1-B5) joins GUIDES by adding its module;
+    // its adapter's permissions must then be in permissions.json too.
+    for (const p of Object.keys(GUIDES)) expect(Object.keys(fixture.providers), p).toContain(p);
+    for (const p of Object.keys(fixture.providers)) {
+      const g = GUIDES[p];
+      expect(g, p).toBeDefined();
+      expect(g!.permissions).toEqual((fixture.providers as Record<string, { permissions: string[] }>)[p]!.permissions);
+    }
+  });
+});
 
 describe("guide permissions match the adapters", () => {
   for (const p of providers) {

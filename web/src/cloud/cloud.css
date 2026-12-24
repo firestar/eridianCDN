@@ -1,0 +1,53 @@
+/* Budget clouds console (contract v49, card B6). Tokens only (styles.css :root). */
+
+/* Provider picker: eight providers read as a two-column grid on desktop, one column on phones. */
+.provider-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+.provider-choice {
+  min-height: 44px;
+}
+.provider-choice:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Provider currency first, USD next to it. */
+.est-usd {
+  margin: 2px 0 0;
+}
+.rate-missing {
+  border: 1px solid var(--warn-line);
+  background: var(--warn-bg);
+  border-left-width: 4px;
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 0 0 12px;
+}
+.rate-missing h4,
+.rate-missing p {
+  margin: 0 0 4px;
+}
+
+/* Disk follows the size. */
+.disk-included input[readonly] {
+  background: var(--panel-2);
+  color: var(--muted);
+}
+
+/* Currency rates page rows. */
+.rate-rows {
+  display: grid;
+  gap: 8px;
+}
+.rate-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+}
+.rate-row .field {
+  margin: 0;
+}

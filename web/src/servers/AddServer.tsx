@@ -59,7 +59,7 @@ const choices: { id: ChoiceId; eyebrow: string; title: string; help: string }[] 
     help: "Run the install commands yourself. On the controller's LAN the server checks in with an invitation; elsewhere the controller dials it.",
   },
   { id: "outgoing", eyebrow: "Outgoing", title: "Eridian → Server", help: "Eridian connects to a configured target: a preinstalled agent, or a remote install over SSH or WinRM." },
-  { id: "cloud", eyebrow: "Cloud", title: "Provision new server", help: "AWS, Azure or Google Cloud · Review capacity and cost." },
+  { id: "cloud", eyebrow: "Cloud", title: "Provision new server", help: "Through a connected cloud account · Review capacity and cost." },
 ];
 
 export function AddServer({ session, labels, search, headingRef }: { session: Session; labels: Labels; search: string; headingRef: Ref<HTMLHeadingElement> }) {

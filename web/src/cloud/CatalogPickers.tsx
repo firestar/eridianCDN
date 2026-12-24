@@ -323,6 +323,7 @@ export function ImagePicker({
   describedBy,
   invalid,
   label,
+  linuxOnly,
 }: {
   id: string;
   accountId: string;
@@ -334,8 +335,11 @@ export function ImagePicker({
   describedBy?: string;
   invalid?: boolean;
   label: string;
+  /** v49: the provider provisions Linux only; the OS filter is locked to Linux. */
+  linuxOnly?: boolean;
 }) {
-  const [f, setF] = useState<ImageFilters>(NO_IMAGE_FILTERS);
+  const base: ImageFilters = linuxOnly ? { ...NO_IMAGE_FILTERS, os: "linux" } : NO_IMAGE_FILTERS;
+  const [f, setF] = useState<ImageFilters>(base);
   const [q, setQ] = useState("");
   const [opened, setOpened] = useState(true);
   const query = useMemo(() => imageQuery(f, q), [f, q]);
@@ -345,7 +349,7 @@ export function ImagePicker({
   // Without a choice yet, take the first usable image of the first page.
   useEffect(() => {
     if (value || !list.ready) return;
-    const first = list.items.find((im) => !im.disabled);
+    const first = list.items.find((im) => !im.disabled && !(linuxOnly && im.os === "windows"));
     if (first) onChange(first);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, list.items, list.ready]);
@@ -355,11 +359,17 @@ export function ImagePicker({
         <span className="chip-label" aria-hidden="true">
           Filters
         </span>
-        {(["linux", "windows"] as const).map((o) => (
-          <Chip key={o} pressed={f.os === o} onClick={() => set({ os: f.os === o ? "" : o })}>
-            {o === "linux" ? "Linux" : "Windows"}
-          </Chip>
-        ))}
+        {linuxOnly ? (
+          <span className="chip" title="This provider provisions Linux servers only">
+            Linux (provider)
+          </span>
+        ) : (
+          (["linux", "windows"] as const).map((o) => (
+            <Chip key={o} pressed={f.os === o} onClick={() => set({ os: f.os === o ? "" : o })}>
+              {o === "linux" ? "Linux" : "Windows"}
+            </Chip>
+          ))
+        )}
         {(["amd64", "arm64"] as const).map((a) => (
           <Chip key={a} pressed={f.arch === a} onClick={() => set({ arch: f.arch === a ? "" : a })}>
             {a}
@@ -382,8 +392,8 @@ export function ImagePicker({
             ...(["official", "account", "shared"] as const).map((s) => ({ value: s, label: sourceText[s] })),
           ]}
         />
-        {activeFilters(f) ? (
-          <button type="button" className="chip" onClick={() => setF(NO_IMAGE_FILTERS)}>
+        {activeFilters(f) > activeFilters(base) ? (
+          <button type="button" className="chip" onClick={() => setF(base)}>
             Clear filters
           </button>
         ) : null}

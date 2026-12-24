@@ -208,6 +208,8 @@ func main() {
 		log.Printf("mock provider APIs: aws %s  azure %s  gcp %s  requests: %s", mocks.URLs["aws"], mocks.URLs["azure"], mocks.URLs["gcp"], mocks.Log.Path)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	// Card B6: budget cloud fakes (-budget), before the services register credential kinds.
+	extra = append(extra, budgetProviders(abs)...)
 	svcs := controller.ServicesExtra(cfg, logger, controller.Extras{CloudProviders: extra, CloudInstaller: vms, CloudHTTPClient: pkgs.Client()})
 	done := make(chan error, 1)
 	go func() {

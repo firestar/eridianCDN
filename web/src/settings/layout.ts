@@ -12,6 +12,8 @@ export const SETTINGS_PATH = "/settings";
 export const PAGE_SECTIONS: SettingSection[] = [
   { id: "listen", title: "Listen addresses", description: "Addresses the controller API and node listeners bind to; changes run as a trial with automatic revert." },
   { id: "file-credentials", title: "File credentials", description: "Secrets still read from files on the controller; import each into a stored credential." },
+  // v49 budget clouds: USD rates of the currencies providers bill in (cloud settings currency_rates).
+  { id: "currency", title: "Currency rates", description: "USD value of each currency a cloud provider bills in; estimates, limits and the high-cost check use USD." },
   { id: "delivery", title: "Rollout status", description: "Which approved servers have applied the current cluster settings revision." },
   { id: "history", title: "History", description: "Earlier cluster settings revisions; roll back by storing one again as a new revision." },
 ];
@@ -27,7 +29,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   { id: "controller", title: "Controller", sections: ["console", "listen", "smtp", "mcp", "shares"] },
   { id: "delivery", title: "Delivery", sections: ["origins", "acme", "geoip"] },
   { id: "servers", title: "Servers", sections: ["edge", "node", "listeners", "agents"] },
-  { id: "provisioning", title: "Provisioning", sections: ["cloud", "remote", "file-credentials"] },
+  { id: "provisioning", title: "Provisioning", sections: ["cloud", "currency", "remote", "file-credentials"] },
   { id: "audit", title: "Audit", sections: ["delivery", "history"] },
 ];
 

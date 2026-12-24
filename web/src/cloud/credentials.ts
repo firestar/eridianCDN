@@ -1,20 +1,26 @@
-// Console-entered cloud credentials (v25): per-provider setup guidance and
-// the form → stored-credential data mapping (kinds cloud.aws|azure|gcp). The
-// secret is sent once (test, save, rotate) and never comes back from the
-// API; the console drops it from memory after a save.
+// Console-entered cloud credentials (v25; v49 every provider of the
+// registry): the form → stored-credential data mapping (kind
+// cloud.<provider>). The secret is sent once (test, save, rotate) and never
+// comes back from the API; the console drops it from memory after a save.
+// Which form a provider uses comes from the registry (providers.ts).
 
 import type { CloudSecretData } from "./api";
+import { OVH_SUBSIDIARIES, ovhAuthURL, providerMeta, SECRET_PROVIDERS, type SecretShape } from "./providers";
 
-export type SecretProvider = "aws" | "azure" | "gcp";
+/** A provider ID with a console credential form (see providers.ts). */
+export type SecretProvider = string;
 
-export const SECRET_PROVIDERS: SecretProvider[] = ["aws", "azure", "gcp"];
+export { SECRET_PROVIDERS };
 
 export function isSecretProvider(p: string): p is SecretProvider {
-  return (SECRET_PROVIDERS as string[]).includes(p);
+  return SECRET_PROVIDERS.includes(p);
 }
 
+/** The credential form a provider uses (undefined: none, e.g. the fixtures' fake). */
+export const secretShape = (p: string): SecretShape | undefined => providerMeta(p).secret;
+
 // Setup guides live in ./guides, one module per provider (v28).
-export { GUIDES, type CopyBlock, type ProviderGuide } from "./guides";
+export { GUIDES, guideFor, type CopyBlock, type ProviderGuide } from "./guides";
 
 /** Form state for every provider (only the selected provider's fields are sent). */
 export interface SecretForm {
@@ -32,6 +38,14 @@ export interface SecretForm {
   /** Public IPv4 per server (public_ip, default on). */
   azurePublicIp: boolean;
   gcpKey: string;
+  /** v49 token providers: the API token. */
+  apiToken: string;
+  /** v49 OVHcloud OpenStack user. */
+  ovhUser: string;
+  ovhPassword: string;
+  ovhProject: string;
+  /** OVHcloud subsidiary (account country); picks the Keystone endpoint. */
+  ovhSubsidiary: string;
 }
 
 export const emptySecretForm = (): SecretForm => ({
@@ -47,18 +61,30 @@ export const emptySecretForm = (): SecretForm => ({
   azureDiskSku: "",
   azurePublicIp: true,
   gcpKey: "",
+  apiToken: "",
+  ovhUser: "",
+  ovhPassword: "",
+  ovhProject: "",
+  ovhSubsidiary: "FR",
 });
 
-/** Secret inputs per provider: cleared after a save attempt, re-entered by the user. */
-export const SECRET_FIELDS: Record<SecretProvider, (keyof SecretForm)[]> = {
+const SHAPE_SECRETS: Record<SecretShape, (keyof SecretForm)[]> = {
   aws: ["awsSecret", "awsSession"],
   azure: ["azureSecret"],
   gcp: ["gcpKey"],
+  token: ["apiToken"],
+  ovh: ["ovhPassword"],
 };
+
+/** Secret inputs of a provider: cleared after a save attempt, re-entered by the user. */
+export const secretFields = (p: string): (keyof SecretForm)[] => SHAPE_SECRETS[secretShape(p) ?? "token"];
+
+/** Secret inputs per provider (kept for callers of the 1.3.0 map). */
+export const SECRET_FIELDS: Record<string, (keyof SecretForm)[]> = Object.fromEntries(SECRET_PROVIDERS.map((p) => [p, secretFields(p)]));
 
 /** The form with every secret wiped and the non-secret fields kept. */
 export function withoutSecrets(f: SecretForm): SecretForm {
-  return { ...f, awsSecret: "", awsSession: "", azureSecret: "", gcpKey: "" };
+  return { ...f, awsSecret: "", awsSession: "", azureSecret: "", gcpKey: "", apiToken: "", ovhPassword: "" };
 }
 
 /** Azure OS disk types (api/v1 AzureDiskSKUs); Premium_LRS is the default. */
@@ -90,7 +116,27 @@ export type SecretErrors = Partial<Record<keyof SecretForm, string>>;
  */
 export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: CloudSecretData; errors: SecretErrors } {
   const errors: SecretErrors = {};
-  if (provider === "aws") {
+  const shape = secretShape(provider);
+  if (shape === "token") {
+    const token = f.apiToken.trim();
+    const fmt = providerMeta(provider).token;
+    if (!token || token.length > 512 || /\s/.test(token)) errors.apiToken = "Paste the token (one value without spaces).";
+    else if (fmt && !fmt.re.test(token)) errors.apiToken = fmt.problem;
+    if (Object.keys(errors).length) return { errors };
+    return { errors, data: { api_token: token } };
+  }
+  if (shape === "ovh") {
+    const user = f.ovhUser.trim();
+    const project = f.ovhProject.trim().toLowerCase();
+    if (!/^user-[A-Za-z0-9]{6,64}$/.test(user)) errors.ovhUser = "The OpenStack user name (user-…) from Public Cloud > Users & Roles.";
+    if (f.ovhPassword.length < 8 || f.ovhPassword.length > 256 || /[\r\n]/.test(f.ovhPassword)) errors.ovhPassword = "The OpenStack user's password: 8–256 characters on one line.";
+    if (!/^[0-9a-f]{32}$/.test(project)) errors.ovhProject = "The Public Cloud project ID: 32 hex digits (shown under the project name).";
+    if (!OVH_SUBSIDIARIES.some((s) => s.value === f.ovhSubsidiary)) errors.ovhSubsidiary = "Choose the country of your OVHcloud account.";
+    if (Object.keys(errors).length) return { errors };
+    const auth = ovhAuthURL(f.ovhSubsidiary);
+    return { errors, data: { user_name: user, password: f.ovhPassword, project_id: project, ...(auth ? { auth_url: auth } : {}) } };
+  }
+  if (shape === "aws") {
     const id = f.awsKeyId.trim();
     const secret = f.awsSecret.trim();
     if (!/^[A-Z0-9]{16,128}$/.test(id))
@@ -104,7 +150,7 @@ export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: C
       data: { access_key_id: id, secret_access_key: secret, ...(session ? { session_token: session } : {}) },
     };
   }
-  if (provider === "azure") {
+  if (shape === "azure") {
     // Domains are case-insensitive: Contoso.onmicrosoft.com works too.
     const tenant = f.azureTenant.trim().toLowerCase();
     const client = f.azureClient.trim();
@@ -154,25 +200,28 @@ export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: C
   return { errors, data: { service_account_key: key } };
 }
 
-/** Server field (data.<name>) → form field, per provider. */
+/** Server field (data.<name>) → form field, per credential form. */
+const FIELD_MAP: Record<SecretShape, Record<string, keyof SecretForm>> = {
+  aws: { access_key_id: "awsKeyId", secret_access_key: "awsSecret", session_token: "awsSession" },
+  azure: {
+    tenant_id: "azureTenant",
+    client_id: "azureClient",
+    client_secret: "azureSecret",
+    subscription_id: "azureSubscription",
+    resource_group: "azureGroup",
+    ssh_public_key: "azureSshKey",
+    disk_sku: "azureDiskSku",
+    public_ip: "azurePublicIp",
+  },
+  gcp: { service_account_key: "gcpKey" },
+  token: { api_token: "apiToken" },
+  ovh: { user_name: "ovhUser", password: "ovhPassword", project_id: "ovhProject", auth_url: "ovhSubsidiary" },
+};
+
 export function formField(provider: SecretProvider, field: string | undefined): keyof SecretForm | undefined {
   if (!field?.startsWith("data.")) return undefined;
-  const name = field.slice(5);
-  const map: Record<SecretProvider, Record<string, keyof SecretForm>> = {
-    aws: { access_key_id: "awsKeyId", secret_access_key: "awsSecret", session_token: "awsSession" },
-    azure: {
-      tenant_id: "azureTenant",
-      client_id: "azureClient",
-      client_secret: "azureSecret",
-      subscription_id: "azureSubscription",
-      resource_group: "azureGroup",
-      ssh_public_key: "azureSshKey",
-      disk_sku: "azureDiskSku",
-      public_ip: "azurePublicIp",
-    },
-    gcp: { service_account_key: "gcpKey" },
-  };
-  return map[provider][name];
+  const shape = secretShape(provider);
+  return shape ? FIELD_MAP[shape][field.slice(5)] : undefined;
 }
 
 /** Non-secret summary of a GCP key for confirmation (project and account). */
