@@ -97,6 +97,10 @@ type Options struct {
 	// AgentSettings reads every group's and node's settings record
 	// (agentsettings.Read): nameserver.* resolve like other node keys.
 	AgentSettings func(r *store.ReadTx) (map[string]apiv1.AgentSettings, error)
+	// AgentSettingsHistory reads the earlier versions of one settings
+	// record (agentsettings.ReadHistory), so a rollback is checked like a
+	// PUT of the version it restores; nil: rollbacks are not checked.
+	AgentSettingsHistory func(r *store.ReadTx, id string) ([]apiv1.AgentSettings, error)
 	// Providers edits provider domains (card D3); nil: their records are
 	// unavailable.
 	Providers Providers

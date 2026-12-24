@@ -226,6 +226,19 @@ describe("access log alerts", () => {
   it("link to a service's page with its access log open", () => {
     expect(serviceLogHref("svc_1")).toBe("/delivery?service=svc_1&tool=log#services");
   });
+
+describe("DNS hosting alerts (source dns, contract v48)", () => {
+  it("are labeled DNS hosting, not Heartbeat", () => {
+    expect(sourceText("dns")).toBe("DNS hosting");
+    expect(kindText("dns_nameserver_down")).toBe("Nameserver not serving");
+    expect(kindText("dns_copy_stale")).toBe("Nameserver copy out of date");
+  });
+  it("keep source=dns in the URL filter", () => {
+    expect(alertQueryOf("?source=dns").source).toBe("dns");
+    expect(alertQueryOf("?source=bogus").source).toBe("");
+    expect(alertsHref({ source: "dns" })).toContain("source=dns");
+  });
+});
 });
 
 describe("geolocation database alerts", () => {

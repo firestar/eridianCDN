@@ -34,6 +34,9 @@ const maxGuardBody = 1 << 20
 //	PUT  /api/v1/nodes/{id}/agent-settings    nameserver.enabled resolving to off
 //	PUT  /api/v1/groups/{id}/agent-settings   (for any assigned server)
 //	PUT  /api/v1/settings/node
+//	POST /api/v1/nodes/{id}/agent-settings/rollback   the restored version, likewise
+//	POST /api/v1/groups/{id}/agent-settings/rollback
+//	POST /api/v1/settings/node/rollback
 //
 // The guard authenticates like the route it protects (cluster.edit) before
 // it looks, so it tells nothing to a caller who could not make the change.
@@ -99,6 +102,23 @@ func (s *Service) Guard(a *auth.Service, next http.Handler) http.Handler {
 	guard("PUT /api/v1/nodes/{id}/agent-settings", settings(func(r *http.Request) string { return r.PathValue("id") }))
 	guard("PUT /api/v1/groups/{id}/agent-settings", settings(func(r *http.Request) string { return r.PathValue("id") }))
 	guard("PUT /api/v1/settings/node", settings(func(*http.Request) string { return apiv1.NodeDefaultsID }))
+	// A rollback stores an earlier version again: checked like a PUT of it.
+	rollback := func(scope func(r *http.Request) string) func(r *http.Request, body []byte) error {
+		return func(r *http.Request, body []byte) error {
+			var rb apiv1.VersionRollback
+			if json.Unmarshal(body, &rb) != nil {
+				return nil // the route refuses it
+			}
+			rec, ok, err := s.restoredVersion(r.Context(), scope(r), rb.Revision)
+			if err != nil || !ok {
+				return err
+			}
+			return s.checkSwitchOff(r.Context(), scope(r), rec)
+		}
+	}
+	guard("POST /api/v1/nodes/{id}/agent-settings/rollback", rollback(func(r *http.Request) string { return r.PathValue("id") }))
+	guard("POST /api/v1/groups/{id}/agent-settings/rollback", rollback(func(r *http.Request) string { return r.PathValue("id") }))
+	guard("POST /api/v1/settings/node/rollback", rollback(func(*http.Request) string { return apiv1.NodeDefaultsID }))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get(ConfirmNameserver) == "true" {
 			next.ServeHTTP(w, r)
@@ -110,6 +130,36 @@ func (s *Service) Guard(a *auth.Service, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// restoredVersion is the record a rollback of id to revision stores:
+// revision 0 is no settings (inherit everything), else the version in
+// id's history. ok is false when it cannot be told (no history reader, or
+// the revision is not in the history: the route refuses that).
+func (s *Service) restoredVersion(ctx context.Context, id string, revision uint64) (apiv1.AgentSettings, bool, error) {
+	if revision == 0 {
+		return apiv1.AgentSettings{Schema: apiv1.SchemaAgentSettings}, true, nil
+	}
+	if s.opts.AgentSettingsHistory == nil {
+		return apiv1.AgentSettings{}, false, nil
+	}
+	st, err := s.store()
+	if err != nil {
+		return apiv1.AgentSettings{}, false, err
+	}
+	var hist []apiv1.AgentSettings
+	if err := st.View(ctx, func(r *store.ReadTx) error {
+		hist, err = s.opts.AgentSettingsHistory(r, id)
+		return err
+	}); err != nil {
+		return apiv1.AgentSettings{}, false, err
+	}
+	for _, h := range hist {
+		if h.Revision == revision {
+			return h, true, nil
+		}
+	}
+	return apiv1.AgentSettings{}, false, nil
 }
 
 // checkSwitchOff refuses a settings record (of a server, a group or the

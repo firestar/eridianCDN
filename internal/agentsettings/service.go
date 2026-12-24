@@ -579,6 +579,13 @@ type storedRec struct {
 	History []apiv1.AgentSettings `json:"history,omitempty"`
 }
 
+// ReadHistory returns the earlier versions of group or node id's record
+// (or NodeDefaultsID's), newest first: the nameserver removal guard
+// (dnshost.Options.AgentSettingsHistory) resolves rollbacks with it.
+func ReadHistory(r *store.ReadTx, id string) ([]apiv1.AgentSettings, error) {
+	return readHistory(r, id)
+}
+
 // readHistory returns id's earlier versions (none while never written).
 func readHistory(r *store.ReadTx, id string) ([]apiv1.AgentSettings, error) {
 	res, err := r.Get(apiv1.ResourceAgentSettings, id)
