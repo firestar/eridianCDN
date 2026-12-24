@@ -226,6 +226,7 @@ describe("access log alerts", () => {
   it("link to a service's page with its access log open", () => {
     expect(serviceLogHref("svc_1")).toBe("/delivery?service=svc_1&tool=log#services");
   });
+});
 
 describe("DNS hosting alerts (source dns, contract v48)", () => {
   it("are labeled DNS hosting, not Heartbeat", () => {
@@ -238,7 +239,6 @@ describe("DNS hosting alerts (source dns, contract v48)", () => {
     expect(alertQueryOf("?source=bogus").source).toBe("");
     expect(alertsHref({ source: "dns" })).toContain("source=dns");
   });
-});
 });
 
 describe("geolocation database alerts", () => {
