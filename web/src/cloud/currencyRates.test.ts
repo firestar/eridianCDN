@@ -20,6 +20,8 @@ describe("currency rates", () => {
     ]);
     expect(settingsFromForm(withRates, { ...f, rates: [{ currency: "EUR", rate: " 1.10 " }] }).currency_rates).toEqual({ EUR: "1.10" });
     expect(settingsFromForm(withRates, { ...f, rates: [] }).currency_rates).toEqual({});
+    // Settings card edit (rates on their own page): stored rates are not resent.
+    expect(settingsFromForm(withRates, { ...f, rates: undefined })).not.toHaveProperty("currency_rates");
     expect(ratesText(withRates.currency_rates)).toBe("EUR 1.08, GBP 1.27");
   });
   it("checks rates like the controller", () => {

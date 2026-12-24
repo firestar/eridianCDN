@@ -299,12 +299,14 @@ export function settingsProblems(f: CloudSettingsForm): Partial<Record<keyof Clo
 }
 
 export function settingsFromForm(cur: CloudSettings, f: CloudSettingsForm): CloudSettings {
+  // Rows untouched (none set): currency_rates is left out of the PUT so the
+  // controller keeps the stored rates (never resends a possibly stale copy).
+  const { currency_rates: _stored, ...rest } = cur;
   return {
-    ...cur,
+    ...rest,
     high_cost_threshold_usd_micros: Math.round(Number(f.thresholdUSD) * 1_000_000),
     catalog_ttl_seconds: Math.round(Number(f.catalogMinutes) * 60),
     price_ttl_seconds: Math.round(Number(f.priceHours) * 3600),
-    // Rows untouched (none set): the stored rates are kept (absent on PUT).
     ...(f.rates ? { currency_rates: Object.fromEntries(f.rates.map((r) => [r.currency, r.rate.trim()])) } : {}),
   };
 }
