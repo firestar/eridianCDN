@@ -36,8 +36,11 @@ import (
 //     a per-process secret and the token, so this process recognises its
 //     own lock after a lost answer. A lock older than LockStale without a
 //     server is taken over (its creator died); only then could two
-//     processes race, and only if both find it stale at once.
 //  4. a create whose answer was lost is looked up again (Nova records the
+//     server before it answers 202) before anything is sent again; if it
+//     is not listed (the request may still be in Nova's API), this process
+//     sends no new create for the token until LostCreateWait has passed
+//     (a restarted process does not hold the lock: it waits LockStale).
 //     server before it answers 202) before anything is sent again.
 //
 // The keypair is never given to the server (no key_name): its private
@@ -407,11 +410,16 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	if err := p.takeLock(ctx, a, req.Region, req.Token); err != nil {
 		return cloud.Instance{}, err
 	}
+	lostKey := a.ck + "|" + req.Region + "|" + req.Token
 	if s, err := p.findServer(ctx, a, req.Region, req.Token); err != nil {
 		return cloud.Instance{}, err
 	} else if s != nil {
+		p.clearLost(lostKey)
 		p.dropLock(ctx, a, req.Region, req.Token)
 		return p.settle(ctx, a, req.Region, s)
+	}
+	if p.lostRecently(lostKey) {
+		return cloud.Instance{}, apiv1.NewError(apiv1.CodeUnavailable, "ovh: an earlier create answer for "+name+" was lost and the server is not listed yet; waiting before sending another create")
 	}
 	meta := map[string]string{TokenKey: req.Token}
 	for k, v := range req.Tags {
@@ -441,6 +449,7 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 				p.dropLock(ctx, a, req.Region, req.Token)
 				return p.settle(ctx, a, req.Region, s)
 			}
+			p.markLost(lostKey)
 			return cloud.Instance{}, apiv1.NewError(apiv1.CodeUnavailable, "ovh: the create answer for "+name+" was lost and the server is not listed; retrying")
 		}
 		cerr := classify(err, RoleCompute)

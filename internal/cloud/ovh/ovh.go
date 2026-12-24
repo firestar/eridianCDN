@@ -94,10 +94,13 @@ type Options struct {
 	// PriceTTL caches a subsidiary's reduced price list (default 1h);
 	// CheckTTL caches per-region network checks and security group IDs
 	// (default 10m); LockStale is when a create lock without a server is
-	// taken over (default 15m).
-	PriceTTL  time.Duration
-	CheckTTL  time.Duration
-	LockStale time.Duration
+	// taken over (default 15m); LostCreateWait is how long this process
+	// sends no new create after a lost create answer whose server is not
+	// listed (default 2m).
+	PriceTTL       time.Duration
+	CheckTTL       time.Duration
+	LockStale      time.Duration
+	LostCreateWait time.Duration
 }
 
 // Provider is the OVHcloud adapter.
@@ -114,6 +117,10 @@ type Provider struct {
 	prices   map[string]*priceEntry
 	tokens   map[string]*sync.Mutex // create serialisation per token
 	groups   map[string]*sync.Mutex // security group creation per name
+	// lost is when a create answer of a token (credential|region|token)
+	// was lost without the server being listed: no new create is sent
+	// until LostCreateWait passes (the first may still appear).
+	lost map[string]time.Time
 }
 
 type cached struct {
@@ -155,10 +162,13 @@ func New(opts Options) *Provider {
 	if opts.LockStale <= 0 {
 		opts.LockStale = 15 * time.Minute
 	}
+	if opts.LostCreateWait <= 0 {
+		opts.LostCreateWait = 2 * time.Minute
+	}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	return &Provider{opts: opts, log: opts.Logger, procKey: key, sessions: map[string]*session{}, cache: map[string]cached{},
-		prices: map[string]*priceEntry{}, tokens: map[string]*sync.Mutex{}, groups: map[string]*sync.Mutex{}}
+		prices: map[string]*priceEntry{}, tokens: map[string]*sync.Mutex{}, groups: map[string]*sync.Mutex{}, lost: map[string]time.Time{}}
 }
 
 // Name implements cloud.Provider.
@@ -630,6 +640,32 @@ func (p *Provider) lockOf(m map[string]*sync.Mutex, key string) *sync.Mutex {
 		m[key] = l
 	}
 	return l
+}
+
+// markLost records a lost create answer of key (credential|region|token).
+func (p *Provider) markLost(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lost[key] = p.opts.Now()
+}
+
+// lostRecently reports whether a create answer of key was lost less than
+// LostCreateWait ago (expired entries are dropped).
+func (p *Provider) lostRecently(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	at, ok := p.lost[key]
+	if ok && p.opts.Now().Sub(at) >= p.opts.LostCreateWait {
+		delete(p.lost, key)
+		ok = false
+	}
+	return ok
+}
+
+func (p *Provider) clearLost(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.lost, key)
 }
 
 func (p *Provider) sleep(ctx context.Context, d time.Duration) error {

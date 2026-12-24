@@ -402,6 +402,34 @@ func TestCreateIdempotent(t *testing.T) {
 	}
 }
 
+// A create whose answer is lost while the server is not listed (Nova may
+// still be handling it) is not sent again by this process until
+// LostCreateWait has passed.
+func TestCreateLostAnswerNotListedWaits(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	p := m.provider()
+	var mu sync.Mutex
+	clock := time.Now()
+	p.opts.Now = func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	m.set(func(m *mockOVH) {
+		m.Fail["servers.create"] = []ovhmock.Fail{{Status: 503, Kind: "serviceUnavailable", Message: "gateway timeout"}}
+	})
+	if _, err := p.Create(ctx, goodCred, createReq(t, "cprv_slow-1")); err == nil || cloud.IsPermanent(err) || !strings.Contains(err.Error(), "was lost") {
+		t.Fatalf("lost answer: %v", err)
+	}
+	_, err := p.Create(ctx, goodCred, createReq(t, "cprv_slow-1"))
+	if err == nil || cloud.IsPermanent(err) || !strings.Contains(err.Error(), "waiting before sending another create") || len(m.Live()) != 0 {
+		t.Fatalf("retry within the wait: %v (servers %d)", err, len(m.Live()))
+	}
+	mu.Lock()
+	clock = clock.Add(p.opts.LostCreateWait + time.Second)
+	mu.Unlock()
+	inst, err := p.Create(ctx, goodCred, createReq(t, "cprv_slow-1"))
+	if err != nil || inst.ID == "" || len(m.Live()) != 1 {
+		t.Fatalf("after the wait: %+v %v (servers %d)", inst, err, len(m.Live()))
+	}
+}
 func TestCreateGroupsAndFiltering(t *testing.T) {
 	ctx := context.Background()
 	m := newMock(t)
