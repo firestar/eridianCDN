@@ -340,7 +340,9 @@ func (r *rfc2136) axfr(ctx context.Context, zone string, l *lister) ([]rr, error
 			return nil, fmt.Errorf("rfc2136: zone transfer from %s: malformed reply", r.server)
 		}
 		if h.RCode != dnsmessage.RCodeSuccess {
-			if first && (h.RCode == dnsmessage.RCodeRefused || h.RCode == dnsmessage.RCodeNotImplemented || h.RCode == 9) {
+			// NOTAUTH is a rejected TSIG key, not a refused transfer: it
+			// is reported as such (rcodeError) and never falls back.
+			if first && (h.RCode == dnsmessage.RCodeRefused || h.RCode == dnsmessage.RCodeNotImplemented) {
 				return nil, fmt.Errorf("%w: %s answered %s to the zone transfer of %s; allow transfers (AXFR) for TSIG key %s to list the zone. "+
 					"Records can still be read and changed by name", errTransferRefused, r.server, rcodeName(h.RCode), zone, strings.TrimSuffix(r.keyName, "."))
 			}

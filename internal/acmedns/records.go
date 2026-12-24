@@ -210,7 +210,7 @@ func provErr(err error) *apiv1.Error {
 	}
 	msg := truncate(err.Error(), 400)
 	if errors.Is(err, errTransferRefused) {
-		return apiv1.NewError(apiv1.CodeFailedPrecondition, msg)
+		return apiv1.NewError(apiv1.CodeFailedPrecondition, msg).WithDetail("reason", WarnTransferRefused)
 	}
 	if errors.Is(err, errPrereq) {
 		return apiv1.NewError(apiv1.CodeRevisionMismatch, msg)
@@ -617,7 +617,7 @@ func (s *Service) current(ctx context.Context, p apiv1.DNSProvider, api recordAP
 	if err == nil {
 		return sets, false, nil
 	}
-	if p.Kind != apiv1.DNSRFC2136 || apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+	if ae, ok := err.(*apiv1.Error); p.Kind != apiv1.DNSRFC2136 || !ok || ae.Details["reason"] != WarnTransferRefused {
 		return nil, false, err
 	}
 	var out []zoneSet
