@@ -266,9 +266,18 @@ func TestZoneDNSTools(t *testing.T) {
 	if got := dns.Address("www.example.test", "A"); !slices.Equal(got, []string{"192.0.2.10"}) {
 		t.Fatalf("refused removal touched cloudflare: %v", got)
 	}
-	// Take over the hosted set; the same approval then goes through.
+	// Take over the hosted set; the same approval then goes through. Card
+	// D8 F3 residual: adopting into a hosted domain needs dns.edit, a
+	// grant with cluster.edit alone is refused (permission_denied) and the
+	// user set stays.
 	ad := map[string]any{"zone_id": g.ID, "action": "adopt", "name": "www.example.test", "type": "A"}
-	ed.confirm("eridian_zone_dns_change", ad, ed.preview("eridian_zone_dns_change", ad), &zs)
+	reason(t, ed.fail("eridian_zone_dns_change", with(ad, "confirm", ed.preview("eridian_zone_dns_change", ad).Confirmation.Code)),
+		apiv1.CodePermissionDenied, "")
+	if rs := env.Set("www", apiv1.RecordA); rs == nil || rs.Owner != apiv1.OwnerUser {
+		t.Fatalf("hosted user set taken over without dns.edit: %+v", rs)
+	}
+	dnsEd := f.connect(f.issue(f.owner, ownerPassword, "cluster.read", "cluster.edit", "dns.read", "dns.edit"))
+	dnsEd.confirm("eridian_zone_dns_change", ad, dnsEd.preview("eridian_zone_dns_change", ad), &zs)
 	ed.confirm("eridian_zone_dns_change", rp, pv, &zs)
 	for _, r := range zs.Records {
 		if r.Role == apiv1.ZoneDNSRoleStale {

@@ -95,4 +95,10 @@ nameservers (`dns-hosting`), use a DNS provider of kind `eridian` listing that
 domain, when `eridian_dns_providers` offers that kind: the records are then
 written into the hosted domain (history kind `zone`) and served by its
 nameservers. Creating or changing a provider of kind `eridian` needs
-permission `dns.edit` as well as `cluster.edit`.
+permission `dns.edit` as well as `cluster.edit`. On such a provider, taking
+over a user set also needs `dns.edit`: `eridian_zone_dns_change
+action=adopt`, and a zone route with `dns.adopt` on (creating it, or changing
+its `dns`, hostname, edge domain, scope or sites while adopt stays on) are
+refused with `permission_denied` for a caller with `cluster.edit` only. Without
+adopt, a `cluster.edit` caller may still point a zone at the provider: its
+records go only to names without a user set (others are conflicts).

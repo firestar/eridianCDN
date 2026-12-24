@@ -26,7 +26,9 @@ func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerF
 //
 //	GET  /api/v1/zones/{id}/dns        eridian.zone_dns_status/v1
 //	POST /api/v1/zones/{id}/dns/sync   (no body) -> eridian.zone_dns_status/v1 after a pass;
-//	                                   ?remove_previous=true removes the records kept at the
+//	POST /api/v1/zones/{id}/dns/adopt  eridian.zone_dns_adopt/v1 -> eridian.zone_dns_status/v1 after a pass;
+//	                                   dns.edit as well when the zone's provider is kind eridian
+//	                                   (Adopt, hostedAdopt: card D8 F3 residual)
 //	                                   zone's previous DNS provider (card D4) instead
 //	POST /api/v1/zones/{id}/dns/adopt  eridian.zone_dns_adopt/v1 -> eridian.zone_dns_status/v1 after a pass
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {

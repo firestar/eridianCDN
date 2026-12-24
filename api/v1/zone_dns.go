@@ -53,7 +53,9 @@ type ZoneDNS struct {
 	// MaxDNSTTL; the console offers 60, 300, 3600).
 	TTL int `json:"ttl,omitempty"`
 	// Adopt replaces records that already exist with other values (take
-	// over). Off: they are reported as conflicts and left alone.
+	// over). Off: they are reported as conflicts and left alone. With a
+	// provider of kind eridian, turning it on (or moving the names of a zone
+	// that has it on) needs dns.edit (contract v48 section 21 revision 3).
 	Adopt bool `json:"adopt,omitempty"`
 	// Families is DNSFamiliesDual (default, "") or DNSFamiliesIPv4.
 	Families string `json:"families,omitempty"`
