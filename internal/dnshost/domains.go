@@ -364,19 +364,14 @@ func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expe
 		if err := apiv1.CheckRevision(apiv1.ResourceDNSDomain, id, expected, cur.Revision); err != nil {
 			return err
 		}
-		var user string
-		if err := listAll(&tx.ReadTx, apiv1.ResourceDNSProvider, func(res store.Resource) error {
-			var p apiv1.DNSProvider
-			if json.Unmarshal(res.Data, &p) == nil && p.Kind == apiv1.DNSEridian && slices.Contains(p.Zones, cur.Name) && user == "" {
-				user = res.ID
-			}
-			return nil
-		}); err != nil {
+		// Card D4: the refusal names the zone routes and certificates
+		// that use the domain through the provider.
+		providers, zones, certs, err := DomainUsers(&tx.ReadTx, cur.Name)
+		if err != nil {
 			return err
 		}
-		if user != "" {
-			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "DNS provider %s (kind eridian) serves %s; remove the zone from it first", user, cur.Name).
-				WithDetail("provider_id", user)
+		if len(providers) > 0 {
+			return usersError(cur.Name, providers, zones, certs)
 		}
 		for _, q := range []string{`DELETE FROM dns_records WHERE domain_id = ?`, `DELETE FROM dns_history WHERE domain_id = ?`,
 			`DELETE FROM dns_zone_content WHERE domain_id = ?`, `DELETE FROM dns_delegation_checks WHERE domain_id = ?`} {

@@ -345,7 +345,7 @@ no wildcard NS; CNAME/ALIAS not pointing at itself. Errors name
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `nameserver.enabled` | bool | false | the runtime switch |
-| `nameserver.public_name` | string | "" | host name such as `ns1.example.com`; **server records only** (group or cluster value: `failed_precondition`) |
+| `nameserver.public_name` | string | "" | host name such as `ns1.example.com`; **server records only**: a group or cluster default write (PUT or validate) is refused, `invalid_argument` (400) with field `values.nameserver.public_name`; a value stored before that check is ignored and shown as a problem |
 | `nameserver.listen` | string host:port | `:53` | UDP and TCP on the same address |
 
 Defined in `NameserverSettingKeys()` with section `NameserverSettingSection()`
@@ -355,6 +355,16 @@ endpoints (`/api/v1/settings/node`, group and server agent settings) and MCP
 settings tools. No configuration-file key exists (no `FileKey`): they are
 runtime settings only.
 
+**Removal guard.** `dnshost.Service.Guard` wraps the controller API (HTTP and
+the remote MCP tools' in-process calls alike, `HandlerMCPGuarded`): node
+decommission, revoke, delivery draining, fleet actions `decommission`,
+`revoke`, `drain`, and server, group or cluster agent-settings writes that
+turn `nameserver.enabled` off on a server assigned to a hosted domain are
+refused (`failed_precondition`, details `reason=nameserver_assigned`,
+`domains`) unless the request carries `?confirm_nameserver=true`. The MCP
+tools `eridian_fleet_action` and `eridian_settings_set` take
+`confirm_nameserver` (bound into the preview's confirmation) and send it.
+Rollback routes (`.../agent-settings/rollback`) are not guarded yet.
 **Delivery rule.** A 1.2.1 node refuses a whole snapshot whose
 `node_settings.values` has a key it does not know
 (`TestNameserverKeysBreakOldNodes`). So: card D2 appends the keys to
@@ -614,6 +624,43 @@ and adds the kind to the `DNSKinds()` catalog. With it:
   the TXT value;
 - both go through the same apply path as user changes (store transaction,
   serial, content, snapshot rebuild).
+
+### 11.1 As built (card D4, v48 addendum; no type changes)
+
+- `GET /api/v1/dns-provider-kinds` lists kind `eridian` (no
+  `credential_kind`, empty `credential_fields`) once a hosted domain or an
+  eridian provider exists; `DNSKinds()` lists it whenever
+  `DNSEridianBuilt` (now true).
+- Internal API: `acmedns.Hosted` (`HostedDomainByName`, `HostedSet`,
+  `WriteOwnedSets`, `ServingTargets`, all `apiv1` types) implemented by
+  `dnshost.Service` (`internal/dnshost/owned.go`); `OwnedChange.Adopt` lets
+  owner `zone` take over a `user` or other `zone` set (never `acme` or
+  `system`). Controller line: `dnsp.UseHosted(dnsh)`.
+- Managed zone records: `dnsrecords` writes through
+  `acmedns.SetZoneAddressRecords` (zone ID = `owner_ref`); equal values are
+  adopted silently and so become locked (owner `zone`); conflicts and
+  `adopt` work as with other providers.
+- DNS-01 wait: every assigned server must report the written serial (or
+  later) in state `serving`/`stale` **and** answer every value over DNS at a
+  public address, else LAN address (port 53; LAN of role `dns` keeps its
+  port). A server `not_serving` or `unsupported` fails the attempt at once;
+  `offline` and lagging servers are waited for until the provider's
+  propagation time. The error names each server and its reason; the
+  certificate backs off and retries; cleanup (also after a controller
+  restart, `certs.storedDNS`) removes the values. Wildcard and apex share
+  one acme set.
+- Moving a zone to another DNS provider: the new provider's records are
+  written first; records Eridian kept at the previous provider stay, shown
+  in `GET /api/v1/zones/{id}/dns` with role `stale`, state `removing` and a
+  reason naming the previous provider, until `POST
+  /api/v1/zones/{id}/dns/sync?remove_previous=true` (refused with
+  `failed_precondition`, details `reason=not_in_sync`, while a replacement
+  record is not `in_sync`; audit `zone.dns_previous_removed`). Moving back
+  takes the kept records over. Stored as `dns_managed_records` rows with
+  zone ID `<zone>|<previous provider>`.
+- Deleting a hosted domain an eridian provider lists stays refused; the
+  error names the zone routes and certificates using it through the
+  provider (details `zones`, `certificates`, `providers`).
 
 ## 12. Port 53 (card D5)
 

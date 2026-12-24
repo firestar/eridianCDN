@@ -13,7 +13,12 @@ import (
 // DNS-01 (card PD5): the controller never needs to be reached. It
 // publishes _acme-challenge TXT records through a DNS provider's API,
 // waits until the zone's nameservers answer them, lets the CA validate
-// and removes them again.
+// and removes them again. With a provider of kind eridian (card D4) the
+// records go into a hosted domain as sets owned by acme and Present returns
+// only once every assigned nameserver reports the new serial and answers
+// the values over DNS; a nameserver that is off or offline fails the
+// attempt with its name (backoff retries it), and the cleanup below and
+// after a restart (storedDNS) removes the values from the hosted domain.
 
 // dnsGroup is the values one provider publishes at one record name
 // (example.com and *.example.com share _acme-challenge.example.com).

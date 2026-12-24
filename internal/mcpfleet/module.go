@@ -122,11 +122,29 @@ func get(ctx context.Context, c *mcpserver.Call, path string, q url.Values, out 
 }
 
 func send(ctx context.Context, c *mcpserver.Call, method, path string, rev uint64, body, out any) error {
-	r := mcpserver.Request{Method: method, Path: path, Body: body}
+	return sendQ(ctx, c, method, path, nil, rev, body, out)
+}
+
+// sendQ is send with a query.
+func sendQ(ctx context.Context, c *mcpserver.Call, method, path string, q url.Values, rev uint64, body, out any) error {
+	r := mcpserver.Request{Method: method, Path: path, Query: q, Body: body}
 	if rev > 0 {
 		r.IfMatch = apiv1.ETag(rev)
 	}
 	return c.Controller.Call(ctx, r, out)
+}
+
+// dnsConfirmNameserver is the controller's query parameter confirming that
+// an assigned nameserver of a hosted DNS domain is taken out of service
+// (dnshost.ConfirmNameserver, contract v48).
+const dnsConfirmNameserver = "confirm_nameserver"
+
+// nameserverQuery is the query confirming nameserver removal, or nil.
+func nameserverQuery(confirm bool) url.Values {
+	if !confirm {
+		return nil
+	}
+	return url.Values{dnsConfirmNameserver: {"true"}}
 }
 
 func esc(s string) string { return mcpserver.PathEscape(s) }

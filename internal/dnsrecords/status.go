@@ -93,6 +93,8 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 			Found: nonNil(r.found), State: state, Reason: r.reason, Managed: true, CheckedAt: timePtr(r.check), ChangedAt: timePtr(r.changed)})
 		last = maxTime(last, r.check)
 	}
+	// Card D4: records kept at the zone's previous DNS provider.
+	out.Records = append(out.Records, s.retiredRecords(ctx, cur, id)...)
 	slices.SortFunc(out.Records, func(a, b apiv1.ZoneDNSRecord) int {
 		if d := roleOrder[a.Role] - roleOrder[b.Role]; d != 0 {
 			return d
