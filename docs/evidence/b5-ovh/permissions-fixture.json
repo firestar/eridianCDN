@@ -1,0 +1,13 @@
+{
+  "_comment": "Card B5: ovh entry for web/src/cloud/guides/permissions.json (owned by card B6; generated there by TestGuidePermissionsFixture from ovh.RequiredPermissions()).",
+  "providers": {
+    "ovh": {
+      "permissions": [
+        "Compute Operator",
+        "Network Operator",
+        "Network Security Operator",
+        "Image Operator"
+      ]
+    }
+  }
+}
