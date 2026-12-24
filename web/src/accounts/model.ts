@@ -224,6 +224,8 @@ export const permissionText: Record<Permission, string> = {
   "credentials.secret_write": "Store and rotate secrets without a password",
   "share_content.read": "Read the contents of share files",
   "service_log.read": "Read access logs",
+  "dns.read": "Read DNS domains, records and nameservers",
+  "dns.edit": "Change DNS domains, records and nameservers",
 };
 
 export function permissionLabel(p: string): string {

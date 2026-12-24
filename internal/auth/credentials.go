@@ -28,7 +28,7 @@ import (
 const credentialRetention = 30 * 24 * time.Hour
 
 // readOnlyGrants is the default grant set of a new credential.
-var readOnlyGrants = []Permission{PermAuditRead, PermTeamRead, PermClusterRead, PermCustomerRead, PermServiceRead}
+var readOnlyGrants = []Permission{PermAuditRead, PermTeamRead, PermClusterRead, PermCustomerRead, PermServiceRead, PermDNSRead}
 
 // grantable permissions may be put on a credential. Team management and
 // grantable permissions may be put on a credential. Team management and
@@ -41,7 +41,7 @@ var grantable = map[Permission]bool{
 	PermAuditRead: true, PermTeamRead: true, PermClusterRead: true, PermClusterEdit: true,
 	PermCustomerRead: true, PermCustomerEdit: true, PermCustomerManage: true,
 	PermServiceRead: true, PermServiceEdit: true, PermCredentialSecretWrite: true,
-	PermShareContentRead: true, PermServiceLogRead: true,
+	PermShareContentRead: true, PermServiceLogRead: true, PermDNSRead: true, PermDNSEdit: true,
 }
 
 // GrantablePermissions lists the permissions a credential may carry, in

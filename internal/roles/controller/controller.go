@@ -33,6 +33,7 @@ import (
 	"eridian/internal/config"
 	"eridian/internal/console"
 	"eridian/internal/control"
+	"eridian/internal/dnshost"
 	"eridian/internal/dnsrecords"
 	"eridian/internal/enroll"
 	"eridian/internal/enroll/remote"
@@ -411,6 +412,17 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// records written through the DNS provider (outbound only); conflicts
 	// and provider errors are ops alerts.
 	zdns = dnsrecords.New(st, dnsrecords.Options{Logger: log.With("component", "zone_dns"), DNS: dnsp, Alerts: opsSvc, Reach: reach.Read})
+	// DNS domains and nameservers (contract v48, card D2): hosted domains
+	// go to nameservers over the control stream (the controller never
+	// dials them for delivery); delegation and move checks are outbound
+	// DNS queries; alerts go to the ops inbox. Provider domains use the
+	// DNS provider adapters once they can list and edit records (D3).
+	dnshOpts := dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
+		Reach: reach.Read, AgentSettings: agentsettings.Read}
+	if p, ok := any(dnsp).(dnshost.Providers); ok {
+		dnshOpts.Providers = p
+	}
+	dnsh := dnshost.New(st, dnshOpts)
 	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
 	// routes are always mounted and gated by the live mcp.enabled setting,
 	// so turning MCP on or off needs no restart.
@@ -473,7 +485,9 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// End open remote MCP event streams at once so they do not hold
 	// shutdown until the drain timeout (nil-safe when MCP is off).
 	api.Health, api.OnShutdown = health, rm.BeginShutdown
-	api.Handler = HandlerMCP(health, a, rm, func(mux *http.ServeMux) {
+	// Card D2: taking an assigned nameserver out of service (decommission,
+	// revoke, drain, nameserver.enabled off) needs ?confirm_nameserver=true.
+	api.Handler = dnsh.Guard(a, HandlerMCP(health, a, rm, func(mux *http.ServeMux) {
 		en.Routes(mux, a)
 		ctl.Routes(mux, a)
 		sh.Routes(mux, a)
@@ -492,6 +506,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		dnsp.Routes(mux, a)
 		// Managed zone DNS records (v41).
 		zdns.Routes(mux, a)
+		// DNS domains and nameservers (contract v48).
+		dnsh.Routes(mux, a)
 		// IP geolocation database status (contract v44).
 		geo.Routes(mux, a)
 		tel.Routes(mux, a)
@@ -507,13 +523,13 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		// Node reachability (card PD1).
 		rsvc.Routes(mux, a)
 		opsSvc.Routes(mux, a)
-	})
+	}))
 	// Telemetry starts before (and stops after) the control stream feeding it;
 	// the rollout runner (card 28) follows the control stream's acks; ops
 	// (card 37) evaluates both.
 	// Settings (card ST1) import file values once the store is open; the
 	// listen settings (card ST5) load before either listener binds.
-	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns, geo}
+	svcs := []lifecycle.Service{st, a, en, tel, lp, ctl, cset, lsvc, rd, rsvc, ten, rem, cl, crt, pub, opsSvc, zdns, geo, dnsh}
 	if rm != nil {
 		svcs = append(svcs, rm)
 	}

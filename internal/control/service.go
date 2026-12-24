@@ -200,6 +200,8 @@ type Service struct {
 	lops   logOpTable
 	alerts Alerts
 	drops  map[string]*dropWatch
+	// dns are the nameserver reports (contract v48, dns.go; guarded by mu).
+	dns dnsState
 }
 
 // nodeState is the controller's in-memory view of one node; the
@@ -524,6 +526,9 @@ func (s *Service) load(ctx context.Context) error {
 		if err := s.loadEdgeReportsLocked(ctx, r); err != nil {
 			return err
 		}
+		if err := s.loadDNSReportsLocked(ctx, r); err != nil {
+			return err
+		}
 		return s.loadPeerSets(ctx, r)
 	})
 }
@@ -602,13 +607,18 @@ func (s *Service) flush(ctx context.Context) error {
 		}
 	}
 	edges := s.takeEdgeRowsLocked()
+	dnsRows := s.takeDNSRowsLocked()
 	s.mu.Unlock()
 	var extra []func(*store.Tx) error
 	if len(edges) > 0 {
 		extra = append(extra, saveEdgeRows(edges, now))
 	}
+	if len(dnsRows) > 0 {
+		extra = append(extra, saveDNSRows(dnsRows))
+	}
 	if err := s.write(ctx, rows, nil, extra...); err != nil {
 		s.retryEdgeRows(edges)
+		s.retryDNSRows(dnsRows)
 		s.mu.Lock()
 		for _, ns := range dirty {
 			ns.dirty = true
@@ -726,6 +736,8 @@ type clusterState struct {
 	// urlKeys are the stored signing keys by ID, without the keys.
 	edge    *publish.EdgePolicy
 	urlKeys map[string]apiv1.NodeURLKey
+	// dns are the hosted domains' delivery to nameservers (contract v48).
+	dns *dnsDelivery
 }
 
 func readState(r *store.ReadTx, creds map[string][]string, reports publish.EdgeReports) (clusterState, error) {
@@ -981,6 +993,8 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		if needsGeoIP(&cs, n, &snap) {
 			snap.GeoIP = cs.geoip
 		}
+		// Hosted DNS domains (contract v48, dns.go).
+		snap.Nameserver = nodeNameserver(&cs, n)
 	}
 	content, _ := json.Marshal(struct {
 		Node   apiv1.NodeIdentity `json:"node"`
@@ -1019,8 +1033,11 @@ func buildMode(cs clusterState, n apiv1.NodeIdentity, peerSets bool) (apiv1.Clus
 		GeoIP *apiv1.NodeGeoIP `json:"geoip,omitempty"`
 		// And the signing key references (contract v47).
 		URLKeys []apiv1.NodeURLKey `json:"url_keys,omitempty"`
+		// And the nameserver (contract v48).
+		Nameserver *apiv1.NodeNameserver `json:"nameserver,omitempty"`
 	}{snap.Node, snap.Site, snap.Groups, snap.Shares, snap.Services, snap.Routes, snap.Certificates, snap.Challenges, snap.Transport, snap.Actions, snap.Agent,
-		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks, snap.GeoIP, snap.URLKeys})
+		snap.LinkPolicies, snap.Settings, snap.NodeSettings, snap.OriginCredentials, snap.CredentialUploads, snap.Controller, snap.Reach, snap.PeerLinks, snap.GeoIP, snap.URLKeys,
+		snap.Nameserver})
 	sum := sha256.Sum256(content)
 	return snap, hex.EncodeToString(sum[:])
 }
@@ -1201,6 +1218,9 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 			reg = s.opts.CredentialRegistry()
 		}
 		cs, err = readState(r, reg, reports)
+		if err == nil {
+			err = s.readDNS(r, &cs) // hosted DNS delivery (contract v48)
+		}
 		if err == nil && s.opts.TLS != nil {
 			cs.tls, err = s.opts.TLS(r)
 		}

@@ -559,6 +559,9 @@ type DNSChangeSet struct {
 	// UndoOf is the history entry this change set reverses (from POST
 	// .../history/{seq}/undo).
 	UndoOf uint64 `json:"undo_of,omitempty"`
+	// Kind is ChangeKindImport for a change set from POST .../import (its
+	// history entry has kind import), else empty (additive, dns_move.go).
+	Kind string `json:"kind,omitempty"`
 }
 
 // Validate checks the form of a change set. Names and values are checked
@@ -572,6 +575,12 @@ func (c *DNSChangeSet) Validate() error {
 	}
 	if !validText(c.Comment, MaxDNSCommentLen) {
 		return Errorf(CodeInvalidArgument, "comment must be at most %d printable bytes", MaxDNSCommentLen).WithField("comment")
+	}
+	if c.Kind != ChangeKindEdit && c.Kind != ChangeKindImport {
+		return Errorf(CodeInvalidArgument, "kind must be empty or %q", ChangeKindImport).WithField("kind")
+	}
+	if c.Kind == ChangeKindImport && c.UndoOf != 0 {
+		return NewError(CodeInvalidArgument, "an import is not an undo").WithField("undo_of")
 	}
 	for i, ch := range c.Changes {
 		f := indexed("changes", i)

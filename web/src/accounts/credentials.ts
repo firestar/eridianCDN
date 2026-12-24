@@ -22,6 +22,8 @@ export const GRANTABLE = [
   "credentials.secret_write",
   "share_content.read",
   "service_log.read",
+  "dns.read",
+  "dns.edit",
 ] as const;
 
 /**
@@ -29,7 +31,7 @@ export const GRANTABLE = [
  * permission is never a default just because it reads: share_content.read
  * opens the files themselves.
  */
-export const DEFAULT_GRANTS = ["audit.read", "team.read", "cluster.read", "customer.read", "service.read"] as const;
+export const DEFAULT_GRANTS = ["audit.read", "team.read", "cluster.read", "customer.read", "service.read", "dns.read"] as const;
 
 /** Reads the contents of share files; offered, never preselected, warned about. */
 export const SHARE_CONTENT_READ = "share_content.read";

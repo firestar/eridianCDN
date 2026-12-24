@@ -32,7 +32,7 @@ func TestBuildOrderAndPrepare(t *testing.T) {
 	want := []string{"controller.store", "controller.auth", "controller.enroll", "controller.telemetry", "controller.link_policy", "controller.control", "controller.settings",
 		"controller.listen", "controller.reach_dialer", "controller.reach", // card PD1: controller-dialed nodes
 		"controller.tenancy", "controller.remote_enroll", // card ST5: listen settings load before the listeners bind
-		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.zone_dns", "controller.geoip", "controller.mcp",
+		"controller.cloud", "controller.certificates", "controller.rollouts", "controller.ops", "controller.zone_dns", "controller.geoip", "controller.dns", "controller.mcp",
 		"controller.api", "controller.nodes",
 		"node.enroll", "node.control", "node.geoip",
 		"node.nameserver", // contract v48 (card D1): every node process; idle until the snapshot switches it on
