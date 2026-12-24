@@ -336,6 +336,18 @@ func setupNameservers(c *client, nodes []*node, listens map[string]string, next 
 		fnet.mu.Unlock()
 		fmt.Fprintf(w, "%s now delegated to %v\n", dom, ns)
 	})
+	// The DNS provider mock: refuse writes (?deny=1|0), or change a set as
+	// another client would just before the next write (?name=&type=&value=),
+	// so a change set of a provider domain stops part way.
+	mux.HandleFunc("POST /provider/deny", func(w http.ResponseWriter, r *http.Request) {
+		mock.DenyWrites(r.URL.Query().Get("deny") == "1")
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("POST /provider/concurrent", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		mock.ConcurrentChange(q.Get("name"), q.Get("type"), 300, q["value"]...)
+		fmt.Fprintln(w, "ok")
+	})
 	go func() {
 		if err := (&http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe(); err != nil {
 			log.Printf("registrar: %v", err)

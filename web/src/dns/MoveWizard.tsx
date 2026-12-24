@@ -82,7 +82,7 @@ export function MoveWizard({ ctx }: { ctx: DnsContext }) {
   return (
     <div className="dns-move dns-stack">
       <Stepper steps={STEPS} current={s.step} onStep={(id) => go(id as StepId)} label="Move steps" />
-      {s.proxied?.length && s.step !== "import" ? <ProxyLoss list={s.proxied} /> : null}
+      {s.proxied?.length && s.step !== "import" && s.step !== "done" ? <ProxyLoss list={s.proxied} domain={s.name} /> : null}
       {s.step === "import" ? (
         <ImportStep ctx={ctx} saved={s} onDone={(patch) => go("assign", patch)} />
       ) : !domain ? (
@@ -111,7 +111,7 @@ export function MoveWizard({ ctx }: { ctx: DnsContext }) {
   );
 }
 
-function ProxyLoss({ list }: { list: DnsWarning[] }) {
+function ProxyLoss({ list, domain }: { list: DnsWarning[]; domain: string }) {
   return (
     <Note tone="warn">
       <b>
@@ -121,7 +121,7 @@ function ProxyLoss({ list }: { list: DnsWarning[] }) {
       <ul className="dns-plain-list">
         {list.map((w, i) => (
           <li key={i} className="mono">
-            {w.name} {w.type}
+            {w.name ? fullName(w.name, domain) : domain} {w.type}
           </li>
         ))}
       </ul>
@@ -176,7 +176,8 @@ function ImportStep({ ctx, saved, onDone }: { ctx: DnsContext; saved: Saved; onD
   if (preview) {
     const changes = preview.p.items.filter((i) => i.action !== "unchanged");
     const proxied = [...(preview.p.warnings ?? []), ...preview.p.items.flatMap((i) => i.warnings ?? [])].filter((w) => w.code === "proxied_exposes_address");
-    const other = (preview.p.warnings ?? []).filter((w) => w.code !== "proxied_exposes_address");
+    // Too few nameservers is expected here: they are chosen in the next step.
+    const other = (preview.p.warnings ?? []).filter((w) => w.code !== "proxied_exposes_address" && w.code !== "few_nameservers");
     return (
       <section className="ui-card dns-pad">
         <h2>Records found at the provider</h2>
@@ -184,7 +185,7 @@ function ImportStep({ ctx, saved, onDone }: { ctx: DnsContext; saved: Saved; onD
           {changes.length} record set{changes.length === 1 ? "" : "s"} will be copied to {zone} on your servers. Nothing changes at the provider or for
           visitors yet.
         </p>
-        {proxied.length ? <ProxyLoss list={proxied} /> : null}
+        {proxied.length ? <ProxyLoss list={proxied} domain={zone} /> : null}
         <ul className="dns-diff-list dns-scroll-box">
           {changes.map((it, i) => (
             <li key={i} className="dns-diff">

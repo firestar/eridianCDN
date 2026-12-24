@@ -93,6 +93,11 @@ export function RecordPanel({
           {title} {shown ? <span className="dns-type">{shown.type}</span> : null}
         </h3>
         {shown ? <p className="muted dns-panel-what">{describe(shown)}</p> : null}
+        {(ws.problems?.[selectedKey] ?? []).map((m, i) => (
+          <p key={i} className="form-error" role="alert">
+            The controller refused this change: {m}
+          </p>
+        ))}
         {shown && !isEditable(shown) ? (
           <Locked set={shown} hosted={domain.backend === "eridian"} ttlDefault={domain.default_ttl || 3600} />
         ) : st === "deleted" ? (
@@ -124,6 +129,8 @@ export function RecordPanel({
                 delete forms[selectedKey];
                 return { ...w, forms, staged: shown ? stageDelete(w.staged, base ?? shown) : w.staged };
               });
+              // A record that was only added here is gone now: back to the list.
+              if (!base) select("");
             }}
           />
         )}
@@ -244,7 +251,11 @@ function EditForm({
       // A new set renamed before applying: drop its old key.
       let staged = w.staged;
       if (!base && current && formKey !== "+new" && formKey !== `${after.name}/${after.type}`) staged = unstage(staged, formKey);
-      return { ...w, forms, staged: stage(staged, byKey, base, after) };
+      // The controller's last word on this record is stale once it changes.
+      const problems = { ...(w.problems ?? {}) };
+      delete problems[formKey];
+      delete problems[`${after.name}/${after.type}`];
+      return { ...w, forms, problems, staged: stage(staged, byKey, base, after) };
     });
     onStaged(`${after.name}/${after.type}`);
   };

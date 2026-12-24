@@ -6,6 +6,7 @@ import { linkHandler, navigate } from "../router";
 import { ErrorState, Loading } from "../components/States";
 import { useSticky } from "./useSticky";
 import { StatusBadge } from "../ui";
+import { acmeDns } from "../delivery/acmeDns";
 import { dnsApi } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
 import { HistoryTab } from "./History";
@@ -130,7 +131,7 @@ export function DomainView({ ctx, domain, tab, selectedKey }: { ctx: DnsContext;
           <button
             type="button"
             onClick={() => {
-              if (window.confirm("Discard every unsaved change and typed text of this domain?")) setWs((w) => ({ ...w, staged: {}, forms: {} }));
+              if (window.confirm("Discard every unsaved change and typed text of this domain?")) setWs((w) => ({ ...w, staged: {}, forms: {}, problems: {} }));
             }}
           >
             Discard
@@ -168,14 +169,12 @@ function useProviderName(d: DnsDomain): string {
   useEffect(() => {
     if (d.backend !== "provider" || !d.provider_id) return;
     let live = true;
-    import("../delivery/acmeDns").then(({ acmeDns }) =>
-      acmeDns.providers().then(
-        (ps) => {
-          const p = ps.find((x) => x.id === d.provider_id);
-          if (live && p) setName(`${p.name} (${kindName(p.kind)})`);
-        },
-        () => undefined,
-      ),
+    acmeDns.providers().then(
+      (ps) => {
+        const p = ps.find((x) => x.id === d.provider_id);
+        if (live && p) setName(`${p.name} (${kindName(p.kind)})`);
+      },
+      () => undefined,
     );
     return () => {
       live = false;

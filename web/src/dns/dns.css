@@ -3,8 +3,11 @@
 .dns-page {
   padding-bottom: 96px; /* room for the floating unsaved bar */
 }
+.ui-card.dns-pad {
+  padding: var(--pad-card);
+}
 .dns-page button[aria-disabled="true"],
-.ui-dialog button[aria-disabled="true"],
+.dns-node-card button[aria-disabled="true"] {
   opacity: 0.55;
   cursor: not-allowed;
 }

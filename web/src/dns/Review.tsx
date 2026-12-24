@@ -58,6 +58,9 @@ export function ReviewDialog({
       try {
         const p = await dnsApi.preview(domain.id, { expected_revision: cs.expected_revision, changes: cs.changes });
         setPhase({ kind: "preview", p, keys: cs.keys });
+        // The record panel shows each record's problems inline.
+        const by = problemsByKey(p.problems, cs.keys);
+        updateWorkspace(domain.id, (w) => ({ ...w, problems: Object.fromEntries(Object.entries(by).map(([k, ps]) => [k, ps.map((x) => x.message)])) }));
       } catch (e) {
         setPhase({ kind: "error", msg: e instanceof Error ? e.message : String(e) });
       }
@@ -84,7 +87,7 @@ export function ReviewDialog({
         if (!s.after && !cur) continue; // deleted already
         staged[s.key] = { key: s.key, ...(cur ? { base: cur } : {}), ...(s.after ? { after: s.after } : {}) };
       }
-      updateWorkspace(domain.id, (w) => ({ ...w, staged, revision: list.revision }));
+      updateWorkspace(domain.id, (w) => ({ ...w, staged, problems: {}, revision: list.revision }));
       setRev(list.revision);
       onReload();
       setPhase({ kind: "conflict", changed });
@@ -105,7 +108,7 @@ export function ReviewDialog({
         r.items.forEach((it, i) => {
           if (!it.error) delete staged[cs.keys[i] ?? ""];
         });
-        return { ...w, staged: failed ? staged : {}, revision: r.revision };
+        return { ...w, staged: failed ? staged : {}, problems: {}, revision: r.revision };
       });
       onApplied();
       setPhase(failed ? { kind: "partial", r, keys: cs.keys } : { kind: "done", r });
@@ -145,15 +148,34 @@ export function ReviewDialog({
       const probs = problemsByKey(p.problems, keys);
       const blocked = (p.problems?.length ?? 0) > 0;
       const changes = p.items.filter((i) => i.action !== "unchanged").length;
+      const conflict = p.problems?.some((x) => x.code === "revision_mismatch");
+      // Problems of changes the preview has no item for (it stopped early).
+      const orphans = keys.flatMap((k, i) => (i >= p.items.length && probs[k] ? probs[k]!.map((pr) => ({ k, pr })) : []));
       body = (
         <>
           <p className="muted">
             {changes} change{changes === 1 ? "" : "s"} to {domain.name}. Nothing is live until you apply.
           </p>
+          {conflict ? (
+            <Note tone="warn">
+              Someone changed records you edited after you opened them.{" "}
+              <button type="button" className="link" onClick={() => void rebase()}>
+                Read the latest records and keep my changes
+              </button>
+            </Note>
+          ) : null}
           {probs[""]?.map((pr, i) => (
             <Note key={i} tone="bad">
               {pr.message}
             </Note>
+          ))}
+          {orphans.map(({ k, pr }, i) => (
+            <p key={`o${i}`} className="field-error" role="alert">
+              <b className="mono">{keyLabel(k, domain.name)}</b>: {pr.message}{" "}
+              <button type="button" className="link" onClick={() => onFix(k)}>
+                Fix
+              </button>
+            </p>
           ))}
           <ul className="dns-diff-list">
             {p.items.map((it, i) => (
@@ -248,7 +270,7 @@ export function ReviewDialog({
                 {phase.changed.map((c) => (
                   <li key={c.key} className="dns-diff">
                     <div className="dns-diff-head">
-                      <b>{c.key}</b>
+                      <b>{keyLabel(c.key, domain.name)}</b>
                     </div>
                     <p className="mono small">
                       <span className="muted">When you read it: </span>
@@ -290,6 +312,11 @@ export function ReviewDialog({
   );
 }
 
+/** "www/A" as "www.example.com A". */
+function keyLabel(key: string, domain: string): string {
+  const i = key.lastIndexOf("/");
+  return `${fullName(key.slice(0, i), domain)} ${key.slice(i + 1)}`;
+}
 function setLine(s: DnsRecordSet | undefined): string {
   if (!s) return "";
   return `${s.values.join(", ")}${s.ttl ? ` · ${s.ttl} s` : ""}${s.proxied === undefined ? "" : s.proxied ? " · proxied" : " · DNS only"}`;

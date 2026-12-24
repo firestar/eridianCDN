@@ -15,9 +15,11 @@ export interface Workspace {
   q: string;
   type: string;
   scroll: number;
+  /** Controller problems of the last preview, by staged key (shown in the record panel). */
+  problems?: Record<string, string[]>;
 }
 
-export const emptyWorkspace = (): Workspace => ({ staged: {}, forms: {}, revision: 0, q: "", type: "", scroll: 0 });
+export const emptyWorkspace = (): Workspace => ({ staged: {}, forms: {}, revision: 0, q: "", type: "", scroll: 0, problems: {} });
 
 const KEY = "eridian.dns.workspaces";
 let all: Record<string, Workspace> = load();

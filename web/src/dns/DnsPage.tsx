@@ -25,6 +25,7 @@ import { domainState, matchesDomain } from "./model";
 import { toTone } from "./parts";
 import { useDirtyDomains } from "./state";
 import type { DnsDomain, DnsNameserver } from "./types";
+import { usePoll } from "../servers/common";
 import { useSticky } from "./useSticky";
 import "./dns.css";
 
@@ -67,6 +68,9 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
   const ns = useSticky((s) => dnsApi.nameservers(s), []);
   const reloadDomains = domains.reload;
   const reloadNs = ns.reload;
+  // States, serials and record counts move on their own (checks, other people).
+  usePoll(reloadDomains, 30_000);
+  usePoll(reloadNs, 30_000);
   const [sites, setSites] = useState<{ nodes: Record<string, string>; names: Record<string, string> }>({ nodes: {}, names: {} });
   useEffect(() => {
     const ctl = new AbortController();
@@ -123,14 +127,16 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
   }
 
   const selectedId = view === "d" ? decodeURIComponent(parts[1] ?? "") : "";
+  // Phone with a domain open: the page title only, so its records start high.
+  const compact = phone && !!selectedId;
   return (
     <div className="dns-page">
       <PageHeader
         ref={headingRef}
         title={section.title}
-        summary="Domains on your servers and at your DNS providers."
+        summary={compact ? undefined : "Domains on your servers and at your DNS providers."}
         actions={
-          <>
+          compact ? undefined : <>
             <a className="button" href={`${DNS}/servers`} onClick={linkHandler(`${DNS}/servers`)}>
               Nameserver servers
             </a>
@@ -154,7 +160,7 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
       ) : list.length === 0 ? (
         <EmptyDns canEdit={ctx.canEdit} />
       ) : (
-        <Workspace ctx={ctx} selectedId={selectedId} dirty={dirty} search={loc.search} hash={loc.hash} />
+        <Workspace ctx={ctx} selectedId={selectedId} dirty={dirty} search={loc.search} hash={loc.hash} autoPick={view === ""} />
       )}
       {view === "new" ? <NewDomainDialog ctx={ctx} onClose={() => navigate(DNS)} /> : null}
     </div>
@@ -193,7 +199,22 @@ function EmptyDns({ canEdit }: { canEdit: boolean }) {
   );
 }
 
-function Workspace({ ctx, selectedId, dirty, search, hash }: { ctx: DnsContext; selectedId: string; dirty: string[]; search: string; hash: string }) {
+function Workspace({
+  ctx,
+  selectedId,
+  dirty,
+  search,
+  hash,
+  autoPick,
+}: {
+  ctx: DnsContext;
+  selectedId: string;
+  dirty: string[];
+  search: string;
+  hash: string;
+  /** /dns itself: desktop opens the first domain (not under /dns/new). */
+  autoPick: boolean;
+}) {
   const { domains, phone } = ctx;
   const selected = domains.find((d) => d.id === selectedId);
   const rec = new URLSearchParams(search).get("r") ?? "";
@@ -201,7 +222,7 @@ function Workspace({ ctx, selectedId, dirty, search, hash }: { ctx: DnsContext; 
   // search link's #tab is kept; #move opens the move wizard).
   useEffect(() => {
     if (hash === "move") navigate(`${DNS}/move`, { replace: true });
-    else if (!phone && !selectedId && domains[0]) navigate(domainPath(domains[0].id, hash), { replace: true });
+    else if (autoPick && !phone && !selectedId && domains[0]) navigate(domainPath(domains[0].id, hash), { replace: true });
   }, [phone, selectedId, domains]);
   const pane = !selected ? "domains" : rec ? "record" : "records";
   return (

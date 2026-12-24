@@ -119,8 +119,8 @@ export function ImportDialog({
               <li key={i} className={`dns-diff dns-diff-${it.action}`}>
                 <b>{fullName(it.name, domain.name)}</b> <span className="dns-type">{it.type}</span>{" "}
                 <span className="muted">{{ create: "add", update: "change", delete: "delete", unchanged: "" }[it.action]}</span>
-                {it.after ? <p className="dns-new mono">+ {it.after.values.join(", ")}</p> : null}
                 {it.before && it.action !== "create" ? <p className="dns-old mono">− {it.before.values.join(", ")}</p> : null}
+                {it.after && it.action !== "delete" ? <p className="dns-new mono">+ {it.after.values.join(", ")}</p> : null}
               </li>
             ))}
           </ul>
