@@ -1,0 +1,10 @@
+{
+  "_comment": "Card B1: hetzner entry for web/src/cloud/guides/permissions.json (owned by card B6; generated there by TestGuidePermissionsFixture from hetzner.RequiredPermissions()).",
+  "providers": {
+    "hetzner": {
+      "permissions": [
+        "Read & Write"
+      ]
+    }
+  }
+}
