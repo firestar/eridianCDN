@@ -6,7 +6,8 @@
 import { api } from "../api/client";
 
 export type ChallengeType = "http-01" | "dns-01";
-export type DnsProviderKind = "cloudflare" | "route53" | "azure_dns" | "google_dns" | "rfc2136";
+/** eridian (contract v48 section 11): domains hosted on Eridian nameservers, no credential. */
+export type DnsProviderKind = "cloudflare" | "route53" | "azure_dns" | "google_dns" | "rfc2136" | "eridian";
 export type CheckStatus = "ok" | "warning" | "blocking";
 
 export interface CertificateChallenge {
@@ -131,6 +132,21 @@ export const acmeDns = {
   async test(p: DnsProvider): Promise<DnsProvider> {
     return (await api.request<DnsProvider>("POST", `/api/v1/dns-providers/${enc(p.id)}/test`, { schema: AcmeSchemas.provider })).data;
   },
+  /**
+   * Hosted domains (backend eridian, contract v48 section 8.1): the zones an
+   * eridian provider may list. Pages through every domain (at most 1000).
+   */
+  async hostedDomains(signal?: AbortSignal): Promise<HostedDomain[]> {
+    const out: HostedDomain[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const p = await api.get<{ items: HostedDomain[]; next_cursor?: string }>("/api/v1/dns/domains", { query: { backend: "eridian", limit: 500, cursor }, ...(signal ? { signal } : {}) });
+      out.push(...(p.items ?? []));
+      cursor = p.next_cursor || undefined;
+    } while (cursor && ++pages < 4);
+    return out;
+  },
   async readinessList(signal?: AbortSignal): Promise<CertificateReadiness[]> {
     return (await api.get<{ items: CertificateReadiness[] }>("/api/v1/certificates/readiness", { schema: AcmeSchemas.readinessList, ...(signal ? { signal } : {}) })).items ?? [];
   },
@@ -223,3 +239,50 @@ export const settingLabel: Record<keyof DnsProviderSettings, string> = {
 
 /** Optional credential fields (not required to store). */
 export const optionalCredentialFields = new Set(["session_token"]);
+
+/** A hosted domain as the provider form needs it (api/v1 DNSDomain). */
+export interface HostedDomain {
+  id: string;
+  name: string;
+  display_name?: string;
+  backend: string;
+  record_sets?: number;
+}
+
+/**
+ * Whether a kind stores its API secret as a credential. Kind eridian has
+ * no credential_kind and no credential_fields: the provider is created
+ * with auth_ref "" and nothing is stored first.
+ */
+export function needsCredential(info: Pick<DnsKindInfo, "credential_kind" | "credential_fields"> | undefined): boolean {
+  return !!info && (!!info.credential_kind || (info.credential_fields ?? []).length > 0);
+}
+
+/** The provider form's inputs that decide whether it can be submitted. */
+export interface ProviderFormInput {
+  name: string;
+  zones: readonly string[];
+  settings: DnsProviderSettings;
+  mode: "new" | "stored";
+  stored: string;
+  secret: Record<string, string>;
+  password: string;
+}
+
+/** The provider form can be submitted: name, zones, required settings and, for kinds with a credential, a stored one or a new secret plus your password. */
+export function providerFormReady(info: DnsKindInfo | undefined, f: ProviderFormInput): boolean {
+  if (!info || !f.name.trim() || f.zones.length === 0) return false;
+  if ((info.required_settings ?? []).some((s) => !f.settings[s]?.trim())) return false;
+  if (!needsCredential(info)) return true;
+  if (f.mode === "stored") return !!f.stored;
+  const missing = (info.credential_fields ?? []).some((k) => !optionalCredentialFields.has(k) && !f.secret[k]?.trim());
+  return !missing && !!f.password;
+}
+
+/** Hosted domains as combobox options: the Unicode name shown, the ASCII name stored as the zone. */
+export function hostedZoneOptions(domains: readonly HostedDomain[]): { value: string; label: string; hint: string }[] {
+  return domains
+    .filter((d) => d.backend === "eridian")
+    .map((d) => ({ value: d.name, label: d.display_name || d.name, hint: d.display_name ? `${d.name} · ${d.id}` : d.id }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}

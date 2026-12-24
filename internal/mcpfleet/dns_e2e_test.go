@@ -23,7 +23,8 @@ func (v dnsViews) Nameserver(id string) control.NameserverView { return v[id] }
 
 // dnsFixture is the fleet fixture behind the controller's nameserver
 // removal guard (card D2) with a hosted domain whose nameserver is ns.
-func dnsFixture(t *testing.T) (*fixture, apiv1.NodeIdentity) {
+// extra wraps more routes inside the guard (they see the hosted domains).
+func dnsFixture(t *testing.T, extra ...func(a *auth.Service, st *store.Store, hosted *dnshost.Service, next http.Handler) http.Handler) (*fixture, apiv1.NodeIdentity) {
 	t.Helper()
 	views := dnsViews{}
 	var nsID string
@@ -34,7 +35,11 @@ func dnsFixture(t *testing.T) (*fixture, apiv1.NodeIdentity) {
 				return map[string]apiv1.NodeReach{nsID: {Schema: apiv1.SchemaNodeReach, Scope: apiv1.ReachScopeNode, ID: nsID,
 					Addresses: []apiv1.ReachAddress{{Role: apiv1.ReachRoleDNS, Public: "203.0.113.1:53"}}}}, nil
 			}})
-		return svc.Guard(a, next)
+		h := next
+		for _, x := range extra {
+			h = x(a, st, svc, h)
+		}
+		return svc.Guard(a, h)
 	})
 	ns := f.enroll("ns-a")
 	nsID = ns.ID

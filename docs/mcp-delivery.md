@@ -37,7 +37,7 @@ test seam.
 | `eridian_zone_route_preview` | cluster.read | `POST /zones/{id}/route-preview` (eridian.route_preview_request/v1 → eridian.route_preview/v1; lookup computes on a private copy, no edge request) | — |
 | `eridian_zone_files` | cluster.read | `GET /zones/{id}/files?dir=&lookup_node_id=` (card W4; one lookup's replica index, live) | — |
 | `eridian_zone_dns` | cluster.read | `GET /zones/{id}/dns` (eridian.zone_dns_status/v1: records, states, counts) | — |
-| `eridian_zone_dns_change` | cluster.edit | `POST /zones/{id}/dns/sync` (action `sync`), `POST /zones/{id}/dns/adopt` (action `adopt`, eridian.zone_dns_adopt/v1) | adopt only |
+| `eridian_zone_dns_change` | cluster.edit | `POST /zones/{id}/dns/sync` (action `sync`), `POST /zones/{id}/dns/adopt` (action `adopt`, eridian.zone_dns_adopt/v1), `POST /zones/{id}/dns/sync?remove_previous=true` (action `remove_previous`: records kept at the previous DNS provider; refused with details `reason=not_in_sync` while a replacement is not in sync) | adopt, remove_previous |
 | `eridian_geoip` | cluster.read | `GET /geoip` (eridian.geoip_status/v1: state, version, digest, age, last error, next check; "IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0") | — |
 | `eridian_geoip_refresh` | cluster.edit | `POST /geoip/refresh` (eridian.geoip_refresh/v1 → 202; background download, last good copy kept) | no (applies at once) |
 | `eridian_customers`, `eridian_customer` | customer.read | `GET /customers[/{id}]`, `/usage?period=` | — |

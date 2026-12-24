@@ -31,10 +31,16 @@ type CertificateChangeInput struct {
 	PrivateKeyPEM string `json:"private_key_pem,omitempty" jsonschema:"imported certificates: the PEM private key of fields.certificate_pem. Write-only: never shown in previews, results or logs."`
 }
 
+// dnsKinds lists the DNS provider kinds the tools accept: the provider
+// APIs, and eridian (hosted domains, contract v48 section 11; no auth_ref)
+// once the build has it.
 func dnsKinds() []string {
 	var out []string
 	for _, k := range apiv1.DNSProviderKinds() {
 		out = append(out, string(k))
+	}
+	if apiv1.DNSEridianBuilt {
+		out = append(out, string(apiv1.DNSEridian))
 	}
 	return out
 }

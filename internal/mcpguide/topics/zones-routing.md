@@ -78,6 +78,16 @@ wanted are removed, as are all records of a zone that is deleted or whose `dns`
 is cleared. It checks on every change and at least every 5 minutes;
 `eridian_zone_dns_change action=sync` checks now.
 
+Moving a zone to another DNS provider (for example from Cloudflare to a domain
+hosted on Eridian nameservers, provider kind `eridian`) writes the new
+provider's records first; the records at the previous provider stay, listed by
+`eridian_zone_dns` with role `stale` and a reason naming the previous provider,
+because resolvers ask it until the domain's delegation moves. Once it has,
+`eridian_zone_dns_change action=remove_previous` deletes them (confirmation
+required); the controller refuses (`failed_precondition`, details
+`reason=not_in_sync` and `records`) while a replacement record is not
+`in_sync`: sync or adopt it first.
+
 The records also appear in the DNS editor (`eridian_dns_records`) as owner
 `zone` with the zone's ID; they cannot be edited there, and the editor refuses
 a user set at the same name and type. With a domain hosted on Eridian

@@ -14,6 +14,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/acmedns"
 	"eridian/internal/acmedns/dnstest"
+	"eridian/internal/acmedns/hostedtest"
 	"eridian/internal/auth"
 	"eridian/internal/dnsrecords"
 	"eridian/internal/httpapi"
@@ -212,4 +213,76 @@ func TestZoneDNSTools(t *testing.T) {
 	reason(t, reader.fail("eridian_zone_test", map[string]any{"zone_id": g.ID, "path": "/a.jpg", "client_latitude": 50.11,
 		"client_longitude": 8.68}), apiv1.CodeUnavailable, "")
 	reason(t, reader.fail("eridian_zone_test", map[string]any{"zone_id": g.ID, "path": "/a.jpg", "client_latitude": 50.11}), apiv1.CodeInvalidArgument, "")
+
+	// Card D4 gaps: the global zone moves from Cloudflare to a hosted
+	// domain (provider kind eridian, no credential). The Cloudflare records
+	// stay until remove_previous, which the controller refuses while a
+	// replacement record is not in sync (here: a user set with other
+	// values in the hosted domain), then removes them.
+	env := hostedtest.New(t, st, "example.test", 1)
+	dnsp.UseHosted(env.Hosted)
+	must(t, env.UserSet("www", apiv1.RecordA, "198.51.100.99"))
+	if _, err := zdns.Sync(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := dns.Address("www.example.test", "A"); !slices.Equal(got, []string{"192.0.2.10"}) {
+		t.Fatalf("cloudflare record before the move: %v", got)
+	}
+	hp, err := dnsp.Create(ctx, user, apiv1.DNSProviderRequest{Schema: apiv1.SchemaDNSProviderRequest, Name: "hosted", Kind: apiv1.DNSEridian,
+		Zones: []string{"example.test"}})
+	must(t, err)
+	mv := map[string]any{"zone_id": g.ID, "dns": map[string]any{"provider_id": hp.ID}}
+	var moved change
+	ed.call("eridian_zone_save", mv, &moved)
+	if !moved.Applied {
+		ed.confirm("eridian_zone_save", mv, moved, nil)
+	}
+	if _, err := zdns.Sync(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	reader.call("eridian_zone_dns", map[string]any{"zone_id": g.ID}, &zs)
+	kept := 0
+	for _, r := range zs.Records {
+		if r.Role == apiv1.ZoneDNSRoleStale && strings.Contains(r.Reason, "previous DNS provider cf") {
+			kept++
+		}
+	}
+	if kept != 2 || zs.ProviderKind != apiv1.DNSEridian {
+		t.Fatalf("kept records after the move: %+v", zs)
+	}
+	rp := map[string]any{"zone_id": g.ID, "action": "remove_previous"}
+	pv = ed.preview("eridian_zone_dns_change", rp)
+	if s, w := strings.Join(pv.Impact.Summary, " "), strings.Join(pv.Impact.Warnings, " "); !pv.Impact.Disruptive ||
+		!strings.Contains(s, "www.example.test A") || !strings.Contains(s, "sfo-edge-01.cdn.example.test A") || !strings.Contains(w, "www.example.test A (conflict)") {
+		t.Fatalf("remove_previous impact %+v", pv.Impact)
+	}
+	reason(t, ed.fail("eridian_zone_dns_change", map[string]any{"zone_id": g.ID, "action": "remove_previous", "name": "www.example.test"}), apiv1.CodeInvalidArgument, "")
+	// Confirmed while not in sync: refused with the records, nothing removed.
+	refused := ed.fail("eridian_zone_dns_change", with(rp, "confirm", pv.Confirmation.Code))
+	reason(t, refused, apiv1.CodeFailedPrecondition, "not_in_sync")
+	if !strings.Contains(refused.Details["records"], "www.example.test A (conflict)") {
+		t.Fatalf("refusal details %+v", refused)
+	}
+	if got := dns.Address("www.example.test", "A"); !slices.Equal(got, []string{"192.0.2.10"}) {
+		t.Fatalf("refused removal touched cloudflare: %v", got)
+	}
+	// Take over the hosted set; the same approval then goes through.
+	ad := map[string]any{"zone_id": g.ID, "action": "adopt", "name": "www.example.test", "type": "A"}
+	ed.confirm("eridian_zone_dns_change", ad, ed.preview("eridian_zone_dns_change", ad), &zs)
+	ed.confirm("eridian_zone_dns_change", rp, pv, &zs)
+	for _, r := range zs.Records {
+		if r.Role == apiv1.ZoneDNSRoleStale {
+			t.Fatalf("kept record still listed: %+v", r)
+		}
+	}
+	for _, n := range []string{"www.example.test", "sfo-edge-01.cdn.example.test"} {
+		if got := dns.Address(n, "A"); len(got) != 0 {
+			t.Fatalf("%s kept at cloudflare after remove_previous: %v", n, got)
+		}
+	}
+	if rs := env.Set("www", apiv1.RecordA); rs == nil || rs.Owner != apiv1.OwnerZone || !slices.Equal(rs.Values, []string{"192.0.2.10"}) {
+		t.Fatalf("hosted record %+v", rs)
+	}
+	// Nothing left to remove.
+	reason(t, ed.fail("eridian_zone_dns_change", rp), apiv1.CodeFailedPrecondition, "")
 }

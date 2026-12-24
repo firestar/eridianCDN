@@ -65,7 +65,9 @@ func (s *Service) retiredRecords(ctx context.Context, cur state, id string) []ap
 		}
 		state, reason := apiv1.ZoneDNSRemoving, retiredReason(name, r.provider, id)
 		if r.state == apiv1.ZoneDNSError {
-			state, reason = r.state, r.reason
+			// Keep the "previous DNS provider" wording: the console and MCP
+			// tell kept records from ordinary stale ones by it.
+			state, reason = r.state, fmt.Sprintf("kept at the previous DNS provider %s (%s); removing it failed: %s", name, r.provider, r.reason)
 		}
 		out = append(out, apiv1.ZoneDNSRecord{Name: k.name, Type: k.typ, Role: apiv1.ZoneDNSRoleStale, Wanted: []string{},
 			Found: nonNil(r.found), State: state, Reason: reason, Managed: true, CheckedAt: timePtr(r.check), ChangedAt: timePtr(r.changed)})
