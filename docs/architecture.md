@@ -2201,6 +2201,88 @@ site), (hostname, service path prefix) unique. Audit `zone.created|updated|delet
 - Bounds: TTL changes apply on the next write of a set (equal values are
   not rewritten); records are compared as value sets only.
 
+## DNS domains and nameservers (v48, `internal/dnshost`, `internal/nameserver`, `internal/mcpdns`)
+
+Release 1.3.0. Binding contract: `docs/dns-contract.md` (types in
+`api/v1/dns.go`, `api/v1/dns_names.go`, `api/v1/dns_move.go`).
+
+- **Two backends, one resource.** `dns_domain` (`dnsd_`) is `eridian`
+  (hosted: records in the controller store, served by Eridian servers acting
+  as authoritative nameservers) or `provider` (records stay at Cloudflare,
+  Route 53, Azure DNS, Google Cloud DNS or RFC 2136 and are read and written
+  live through `internal/acmedns` adapters). Name and backend never change;
+  moving is a new domain plus an import.
+- **Record sets** keyed by relative name + type; values canonical
+  (`NormalizeRecordValue`). Owners `user` (editable), `zone` (managed zone
+  records), `acme` (DNS-01), `system` (derived apex SOA/NS and in-domain
+  nameserver addresses; never stored). Rules between sets:
+  `CheckRecordSets`.
+- **One write path.** Every change is a change set: preview (before/after,
+  problems, warnings) then apply with `expected_revision` (hosted) and
+  optional per-set `version`. Import (zone file or provider zone) and undo
+  produce a change set applied the same way. Hosted apply is one store
+  transaction: `dns_records`, domain revision + serial
+  (`max(prev+1, YYYYMMDD00)`), `dns_zone_content` (the `NameserverZone`
+  document and its SHA-256), `dns_history` (1000 entries kept) and the
+  audit event; then `control.Service.Notify` rebuilds the nameservers'
+  snapshots. Provider apply runs change by change and stops at the first
+  failure; no history.
+- **Delivery.** Nameserver settings are node settings `nameserver.enabled`,
+  `nameserver.public_name`, `nameserver.listen` (default `:53`), resolved
+  server → group → cluster → built-in, but never sent in
+  `node_settings` (1.2.x nodes refuse unknown keys): the snapshot field
+  `nameserver` carries the resolved values and per domain only ID, serial,
+  digest and size, and only to servers whose heartbeat reports feature
+  `nameserver`. The node fetches each content over its control connection
+  (`GET /node/v1/dns/zones/{id}/{sha256}`, works for node-dialed and
+  controller-dialed servers), checks the digest, keeps it under
+  `<data_dir>/node/dns/` and answers from it after a restart without the
+  controller; after SOA `expire` without contact it answers SERVFAIL.
+- **Answering** (`internal/nameserver`, every node process): authoritative
+  only, never recursive; UDP + TCP; EDNS 1232; truncation; AXFR/IXFR and
+  names outside delivered domains REFUSED; minimal ANY; wildcards, CNAME
+  chains inside the domain, delegations with glue; ALIAS from the node's own
+  data or the system resolver (cached); rate limit 200 answers/s per /24
+  (IPv4) or /56 (IPv6). Reports `Heartbeat.nameserver` (features,
+  listening, per-domain state and serial, counters, `last_error`).
+- **Controller views and checks.** Domain status per assigned server
+  (`serving`, `loading`, `stale`, `expired`, `error`, `not_serving`,
+  `offline`, `unsupported`); nameserver list with problems (no public name,
+  internal exposure, port 53 checks from `internal/dnsports`, "address
+  already in use"). Delegation check and move check send DNS queries out
+  only (parent without recursion, then each nameserver; `dnshost.Resolver`);
+  delegation checks run every 6 h and 10 min after a nameserver change.
+  Glue addresses come from the reach role `dns` (else the other roles'
+  public host). Alerts (source `dns`): `dns_nameserver_down`,
+  `dns_delegation`, `dns_provider_error`, `dns_copy_stale`,
+  `dns_nameserver_address`.
+- **Taking a nameserver out of service** (decommission, revoke, drain,
+  `nameserver.enabled` resolving to off) is refused while it is assigned to
+  a hosted domain unless the request carries `?confirm_nameserver=true`
+  (`dnshost.Guard` in front of the API handler; the console asks first).
+- **API and permissions.** `/api/v1/dns/...` (contract 8.1 plus
+  `POST .../move-check`); `dns.read` (viewers, operators, owners) and
+  `dns.edit` (operators, owners); not customer-scopable in v48.
+- **MCP** (`internal/mcpdns`, 11 tools, group delivery):
+  `eridian_dns_domains`, `eridian_dns_domain_change`, `eridian_dns_records`
+  (paged locally), `eridian_dns_changes` (preview → confirmation code →
+  apply with the previewed revision; `undo_of` applies an undo),
+  `eridian_dns_history`, `eridian_dns_import`, `eridian_dns_zonefile` (in
+  parts), `eridian_dns_delegation`, `eridian_dns_delegation_check` (check,
+  move_check), `eridian_dns_nameservers`, `eridian_dns_nameserver_change`
+  (node settings of one server; sends `confirm_nameserver=true` only after
+  the user confirmed). Deletes, replacements, dropping a nameserver and
+  taking one out of service need a confirmation code as in the console.
+  Record values are returned with an untrusted-data notice. Guide topics
+  `dns-hosting`, `dns-editor`, `troubleshoot-dns`; keys
+  `node_settings.nameserver.*`.
+- **Not supported in 1.3.0** (room left in the types): DNSSEC signing,
+  secondaries and zone transfers, location-aware answers, DDoS protection
+  beyond the rate limit, PTR/reverse zones and other record types
+  (read-only), customer-owned domains. A hosted domain needs at least two
+  nameservers with fixed public addresses on port 53; delegating a
+  subdomain first is the recommended start.
+
 ## Global zones and nearest-site routing (v44, `internal/routing/geo.go`, `internal/geoip`)
 
 IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0.
@@ -3891,7 +3973,7 @@ v1.ErrNotFound)`, `v1.CodeOf(err)`.
 | `internal/setup` | first-install wizard |
 | `internal/mcp*` | MCP server, remote transport, guide, fleet and delivery tools |
 | `internal/e2e` (end-to-end tests driving real `eridian` processes; `docs/milestone-18.md`) | install-to-delivery and MCP checks |
-| `internal/reach` | who dials whom: controller-dialed control connections, addresses, peer links |
+| `internal/mcp*` | MCP server, remote transport, guide, fleet, delivery and DNS tools (`internal/mcpdns`) |
 | `internal/listenctl`, `internal/listenslot` | controller listen addresses with trial and revert; listeners that can move |
 | `internal/nodesettings`, `internal/nodeactions` | server side of node settings and automation actions |
 | `internal/transport` | cluster-wide peer transport settings |
@@ -3899,7 +3981,8 @@ v1.ErrNotFound)`, `v1.CodeOf(err)`.
 | `internal/secrets`, `internal/origincreds` | stored credentials; object-storage keys for proxy origins |
 | `internal/acmedns`, `internal/dnsrecords` | DNS providers and DNS-01 records; managed zone address records |
 | `internal/geoip` | IP geolocation database for global zones |
-| `internal/hoststat`, `internal/logx`, `internal/winsvc` | host CPU and memory, process logger, Windows service |
+| `internal/acmedns`, `internal/dnsrecords` | DNS providers and DNS-01 records; managed zone address records |
+| `internal/dnshost`, `internal/nameserver`, `internal/dnsports` | DNS domains on the controller (records, history, import/export, delegation and move checks); the authoritative nameserver on nodes; port 53 checks |
 
 Role wiring lives in `internal/roles/<role>`; each feature adds its services there.
 The controller never serves published content; content moves edge↔client and

@@ -418,10 +418,17 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// dials them for delivery); delegation and move checks are outbound
 	// DNS queries; alerts go to the ops inbox. Provider domains are read
 	// and edited through the DNS provider adapters (D3); port 53 checks
-	// (D5, outbound only) feed the nameserver problems.
-	ports := dnsports.New(st, dnsports.Options{Logger: log.With("component", "dns_ports"), Cloud: cl.NameserverProblems})
+	// (D5, outbound only) feed the nameserver problems, reading the last
+	// report error from the control stream's memory (no query per server).
+	ports := dnsports.New(st, dnsports.Options{Logger: log.With("component", "dns_ports"), Cloud: cl.NameserverProblems,
+		LastError: func(id string) string {
+			if v := ctl.Nameserver(id); v.Report != nil {
+				return v.Report.LastError
+			}
+			return ""
+		}})
 	dnsh := dnshost.New(st, dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
-		Reach: reach.Read, AgentSettings: agentsettings.Read, PortProblems: ports.Problems,
+		Reach: reach.Read, AgentSettings: agentsettings.Read, AgentSettingsHistory: agentsettings.ReadHistory, PortProblems: ports.Problems,
 		Providers: dnshost.ProviderFuncs{
 			List: func(ctx context.Context, id, zone string) ([]apiv1.DNSRecordSet, error) {
 				zr, err := dnsp.ListRecords(ctx, id, zone, acmedns.ListOptions{})
@@ -432,6 +439,9 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 				pi, err := dnsp.ImportFromProvider(ctx, id, domain)
 				return pi.Sets, pi.Skipped, pi.Warnings, err
 			}}})
+	// Card D4: DNS providers of kind eridian write zone records and DNS-01
+	// challenges into hosted domains.
+	dnsp.UseHosted(dnsh)
 	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
 	// routes are always mounted and gated by the live mcp.enabled setting,
 	// so turning MCP on or off needs no restart.
@@ -496,7 +506,9 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	api.Health, api.OnShutdown = health, rm.BeginShutdown
 	// Card D2: taking an assigned nameserver out of service (decommission,
 	// revoke, drain, nameserver.enabled off) needs ?confirm_nameserver=true.
-	api.Handler = dnsh.Guard(a, HandlerMCP(health, a, rm, func(mux *http.ServeMux) {
+	// The remote MCP tools call the API in process through the same guard
+	// (HandlerMCPGuarded), so they cannot bypass it.
+	api.Handler = HandlerMCPGuarded(health, a, rm, func(h http.Handler) http.Handler { return dnsh.Guard(a, h) }, func(mux *http.ServeMux) {
 		en.Routes(mux, a)
 		ctl.Routes(mux, a)
 		sh.Routes(mux, a)
@@ -532,7 +544,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		// Node reachability (card PD1).
 		rsvc.Routes(mux, a)
 		opsSvc.Routes(mux, a)
-	}))
+	})
 	// Telemetry starts before (and stops after) the control stream feeding it;
 	// the rollout runner (card 28) follows the control stream's acks; ops
 	// (card 37) evaluates both.
@@ -650,6 +662,14 @@ func Handler(health *httpapi.Health, a *auth.Service, routes ...func(*http.Serve
 // and /mcp, /oauth/* and the .well-known metadata outside /api/ (they
 // carry OAuth tokens, not sessions or API credentials).
 func HandlerMCP(health *httpapi.Health, a *auth.Service, rm *mcpremote.Service, routes ...func(*http.ServeMux)) http.Handler {
+	return HandlerMCPGuarded(health, a, rm, nil, routes...)
+}
+
+// HandlerMCPGuarded is HandlerMCP with wrap (nil: none) around the whole
+// handler, both the one returned and the one the remote MCP tools call in
+// process, so a guard (card D2's nameserver removal guard) covers tool
+// calls as well as HTTP requests.
+func HandlerMCPGuarded(health *httpapi.Health, a *auth.Service, rm *mcpremote.Service, wrap func(http.Handler) http.Handler, routes ...func(*http.ServeMux)) http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteJSON(w, http.StatusOK, buildinfo.Get())
@@ -667,16 +687,20 @@ func HandlerMCP(health *httpapi.Health, a *auth.Service, rm *mcpremote.Service, 
 	})
 
 	mux := http.NewServeMux()
+	var top http.Handler = mux
+	if wrap != nil {
+		top = wrap(mux)
+	}
 	mux.Handle("GET /healthz", health)
 	mux.Handle("/api/", a.Protect(api))
 	if rm != nil {
-		// Tools call the API in process through this same mux.
-		rm.Mount(mux, mux)
+		// Tools call the API in process through this same handler.
+		rm.Mount(mux, top)
 	}
 	// Everything else is the embedded console (static assets + SPA routes,
 	// including the OAuth consent page /oauth/authorize).
 	mux.Handle("/", console.MustNew())
-	return mux
+	return top
 }
 
 // eventsHandler serves the audit/event log:

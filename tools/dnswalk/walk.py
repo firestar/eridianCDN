@@ -297,6 +297,16 @@ def main():
     with sync_playwright() as pw:
         b = pw.chromium.launch(channel="chrome", headless=True)
         for i, w in enumerate(widths):
+            design = os.environ.get("DESIGN_URL")  # previews/dns-editor/index.html served over http
+            if design:
+                # The chosen mockup (design C) at the same width, for a side-by-side look.
+                dctx = b.new_context(viewport={"width": w, "height": 900 if w > 600 else 844})
+                dp = dctx.new_page()
+                dp.goto(design)
+                dp.get_by_role("button", name="Design C").click()
+                dp.wait_for_timeout(300)
+                dp.screenshot(path=f"{OUT}/{w}-00-design-c.png")
+                dctx.close()
             ctx = b.new_context(viewport={"width": w, "height": 900 if w > 600 else 844})
             page = ctx.new_page()
             page.set_default_timeout(10000)

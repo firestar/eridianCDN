@@ -139,9 +139,8 @@ func (s *Service) Alerts(ctx context.Context, q AlertQuery) (apiv1.AlertPage, er
 			return apiv1.AlertPage{}, err.(*apiv1.Error).WithField("rule")
 		}
 	}
-	if q.Source != "" && q.Source != apiv1.AlertSourceHeartbeat && q.Source != apiv1.AlertSourceRule && q.Source != apiv1.AlertSourceZoneDNS &&
-		q.Source != apiv1.AlertSourceGeoIP && q.Source != apiv1.AlertSourceAccessLog {
-		return apiv1.AlertPage{}, apiv1.NewError(apiv1.CodeInvalidArgument, "source must be heartbeat, rule, zone_dns, geoip or access_log").WithField("source")
+	if q.Source != "" && !apiv1.ValidAlertSource(q.Source) {
+		return apiv1.AlertPage{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "source must be one of %s", strings.Join(apiv1.AlertSources(), ", ")).WithField("source")
 	}
 	limit := pageLimit(q.Limit)
 	st, err := s.store()

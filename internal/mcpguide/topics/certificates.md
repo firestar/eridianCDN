@@ -4,7 +4,7 @@ title: Certificates and TLS
 category: feature
 summary: Managed ACME certificates (HTTP-01 through the edges or DNS-01 through a DNS provider, per domain), imported certificates and local certificate files, readiness, renewal and rollback.
 keywords: tls, https, certificate, cert, acme, letsencrypt, http-01, dns-01, wildcard, dns provider, cloudflare, route53, azure dns, google cloud dns, rfc2136, tsig, port 80, sni, renewal, import, pem, http3, quic
-related: controller.acme, controller.acme.directory_url, edge.tls_listen, edge.certificates, lookup.certificates, edge.quic_listen, troubleshoot-certificates, cloud-provisioning
+related: controller.acme, controller.acme.directory_url, edge.tls_listen, edge.certificates, lookup.certificates, edge.quic_listen, troubleshoot-certificates, cloud-provisioning, dns-editor
 sources: docs/operator-guide.md, docs/architecture.md, internal/config/tls.go, internal/certs/readiness.go
 ---
 ## Get a certificate over MCP
@@ -44,6 +44,14 @@ picks its challenge (`challenges`; the default is HTTP-01):
   RFC 2136 with TSIG), waits until the zone's nameservers answer it, lets the
   CA validate and removes it. No inbound port. Wildcards work.
 
+DNS-01 records show in the DNS editor as owner `acme` (`eridian_dns_records`)
+while a challenge runs and cannot be edited there. For a domain hosted on
+Eridian nameservers (`dns-hosting`), the provider is a DNS provider of kind
+`eridian` that lists the hosted domain (no credential), when
+`eridian_dns_providers` offers that kind; the controller then asks the
+domain's own nameservers whether the TXT value is answered. A domain with
+DNSSEC at the registrar but hosted on Eridian does not resolve at all, so
+every challenge fails: see `troubleshoot-dns`.
 Start with the Let's Encrypt staging directory. A failed renewal keeps the active
 certificate and backs off from 1 minute, doubling to 12 hours.
 

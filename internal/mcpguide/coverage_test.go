@@ -233,6 +233,10 @@ func TestDefaultsMatchSource(t *testing.T) {
 			want["settings."+k.Key] = string(k.Default)
 		}
 	}
+	// Nameserver node settings (contract v48): the catalog's defaults.
+	for _, k := range apiv1.NameserverSettingKeys() {
+		want["node_settings."+k.Key] = string(k.Default)
+	}
 	// Defaults documented from comments and installer scripts, checked by
 	// other tests or by reading: no exported constant.
 	docOnly := map[string]bool{"controller.smtp.hello_name": true, "controller.remote_enroll.targets[].roles": true, "env.ERIDIAN_ROLES": true}

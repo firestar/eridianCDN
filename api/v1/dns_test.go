@@ -470,15 +470,27 @@ func TestDNSProviderKindEridian(t *testing.T) {
 	req := func() DNSProviderRequest {
 		return DNSProviderRequest{Schema: SchemaDNSProviderRequest, Name: "hosted", Kind: DNSEridian, Zones: []string{"example.com"}}
 	}
+	if !DNSEridianBuilt {
+		t.Fatal("card D4 builds kind eridian")
+	}
+	// The flag still guards the kind (a build may turn it off).
+	DNSEridianBuilt = false
 	r := req()
 	if err := r.Validate(); CodeOf(err) != CodeFailedPrecondition {
-		t.Fatalf("before D4: %v", err)
+		t.Fatalf("flag off: %v", err)
 	}
 	if DNSEridian.Valid() || DNSEridian.Known() || DNSEridian.NeedsCredential() || !DNSCloudflare.NeedsCredential() || slices.Contains(DNSProviderKinds(), DNSEridian) {
 		t.Error("kind predicates")
 	}
+	if slices.ContainsFunc(DNSKinds().Kinds, func(k DNSProviderKindInfo) bool { return k.Kind == DNSEridian }) {
+		t.Error("catalog lists eridian with the flag off")
+	}
 	DNSEridianBuilt = true
-	defer func() { DNSEridianBuilt = false }()
+	l := DNSKinds()
+	i := slices.IndexFunc(l.Kinds, func(k DNSProviderKindInfo) bool { return k.Kind == DNSEridian })
+	if i < 0 || l.Kinds[i].CredentialKind != "" || len(l.Kinds[i].CredentialFields) != 0 || l.Kinds[i].CredentialFields == nil || l.Kinds[0].CredentialKind != "dns.cloudflare" {
+		t.Fatalf("catalog: %+v", l.Kinds)
+	}
 	for name, c := range map[string]struct {
 		mut   func(*DNSProviderRequest)
 		field string

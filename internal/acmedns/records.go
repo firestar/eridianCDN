@@ -362,6 +362,7 @@ func (s *Service) ownersOf(ctx context.Context, id string) (ownerMap, error) {
 			if err := rows.Scan(&zone, &name, &typ); err != nil {
 				return err
 			}
+			zone, _, _ = strings.Cut(zone, "|") // a record kept after the zone moved provider (D4, dnsrecords)
 			o.zone[apiv1.NormalizeDomain(name)+"/"+typ] = zone
 		}
 		return rows.Err()

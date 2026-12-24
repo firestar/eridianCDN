@@ -16,6 +16,9 @@ import (
 type who struct {
 	owner apiv1.RecordOwner
 	ref   string
+	// adopt lets a zone owner take over a user set or another zone's set
+	// (OwnedChange.Adopt); acme and system sets are never taken.
+	adopt bool
 }
 
 var asUser = who{owner: apiv1.OwnerUser}
@@ -116,7 +119,8 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 			p.problems = append(p.problems, apiv1.OwnedProblem(f, before.Owner, before.OwnerRef,
 				fmt.Sprintf("%s %s is kept by %s %s (owner %s); it changes with its owner", n.Name, n.Type, ownerNoun(before.Owner), before.OwnerRef, before.Owner)))
 			continue
-		case has && w.owner != apiv1.OwnerUser && (ownerOf(before) != w.owner || before.OwnerRef != w.ref):
+		case has && w.owner != apiv1.OwnerUser && (ownerOf(before) != w.owner || before.OwnerRef != w.ref) &&
+			!(w.adopt && w.owner == apiv1.OwnerZone && (ownerOf(before) == apiv1.OwnerUser || ownerOf(before) == apiv1.OwnerZone)):
 			p.problems = append(p.problems, apiv1.OwnedProblem(f, ownerOf(before), before.OwnerRef,
 				fmt.Sprintf("%s %s is kept by owner %s %s; %s %s cannot shadow it", n.Name, n.Type, ownerOf(before), before.OwnerRef, w.owner, w.ref)))
 			continue
@@ -564,6 +568,10 @@ type OwnedChange struct {
 	Upserts []apiv1.DNSRecordSet
 	Deletes []apiv1.DNSRecordSet
 	Comment string
+	// Adopt (owner zone only) takes over a set a user or another zone
+	// holds at an upserted key (managed zone DNS: adopt, or equal values
+	// adopted silently). Acme and system sets are never taken.
+	Adopt bool
 }
 
 // WriteOwned writes an owner's record sets into hosted domain id (the
@@ -611,7 +619,7 @@ func (s *Service) WriteOwned(ctx context.Context, actor apiv1.Actor, id string, 
 		if !state.hosted() {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "domain %s is not hosted on Eridian nameservers", state.dom.Name)
 		}
-		w := who{owner: ch.Owner, ref: ch.Ref}
+		w := who{owner: ch.Owner, ref: ch.Ref, adopt: ch.Adopt && ch.Owner == apiv1.OwnerZone}
 		// A delete of a set the owner does not hold is a no-op, not a
 		// conflict with whoever holds it.
 		kept := changes[:0:0]

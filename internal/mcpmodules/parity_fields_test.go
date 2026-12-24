@@ -158,6 +158,15 @@ func routeBodies() map[string]body {
 		"POST /api/v1/cloud-provisions/{id}/cancel":                 none,
 		"POST /api/v1/cloud-provisions/{id}/retry":                  none,
 		"POST /api/v1/cloud-provisions/{id}/servers/{index}/remove": none,
+		// DNS domains (contract v48, card D7)
+		"POST /api/v1/dns/domains":                         {doc: apiv1.DNSDomainRequest{}, at: fieldsAt},
+		"PUT /api/v1/dns/domains/{id}":                     {doc: apiv1.DNSDomainRequest{}, at: fieldsAt},
+		"POST /api/v1/dns/domains/{id}/changes/preview":    {doc: apiv1.DNSChangeSet{}},
+		"POST /api/v1/dns/domains/{id}/changes":            {doc: apiv1.DNSChangeSet{}},
+		"POST /api/v1/dns/domains/{id}/history/{seq}/undo": none,
+		"POST /api/v1/dns/domains/{id}/import":             {doc: apiv1.DNSImportRequest{}},
+		"POST /api/v1/dns/domains/{id}/delegation/check":   none,
+		"POST /api/v1/dns/domains/{id}/move-check":         none, // extra names travel as ?name= (input names)
 	}
 	return b
 }
@@ -196,6 +205,7 @@ var omitted = map[string]string{
 	"POST /api/v1/drafts base_revision":                         "the controller takes the service's current revision",
 	"POST /api/v1/automation/approvals/* rule_revision":         "the tool sends the revision of the rule its preview showed",
 	"PUT /api/v1/drafts/{id} base_revision":                     "kept from the draft; expected_revision guards the edit",
+	"POST /api/v1/dns/domains/{id}/changes* kind":               "eridian_dns_import applies imports with kind import; edits and undos leave it empty",
 }
 
 const (

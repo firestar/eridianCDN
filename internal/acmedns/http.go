@@ -61,7 +61,7 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		}))
 	}
 	mux.Handle("GET /api/v1/dns-provider-kinds", h(auth.PermServiceRead, func(w http.ResponseWriter, r *http.Request) error {
-		httpapi.WriteJSON(w, http.StatusOK, apiv1.DNSKinds())
+		httpapi.WriteJSON(w, http.StatusOK, s.HostedKinds(r.Context())) // kind eridian once a hosted domain exists (D4)
 		return nil
 	}))
 	mux.Handle("GET /api/v1/dns-providers", h(auth.PermServiceRead, func(w http.ResponseWriter, r *http.Request) error {

@@ -111,6 +111,21 @@ export const zoneDns = {
       })
     ).data;
   },
+  /**
+   * Removes the records Eridian kept at the zone's previous DNS provider
+   * (contract v48 section 11.1). The controller refuses (failed_precondition,
+   * details reason not_in_sync and records) while a replacement record at
+   * the new provider is not in sync.
+   */
+  async removePrevious(zoneId: string): Promise<ZoneDnsStatus> {
+    return (
+      await api.request<ZoneDnsStatus>("POST", `/api/v1/zones/${enc(zoneId)}/dns/sync`, {
+        query: { remove_previous: "true" },
+        schema: ZoneDnsSchemas.status,
+        timeoutMs: 60_000,
+      })
+    ).data;
+  },
   /** Every server's port addresses by server ID (reach records), for the editor's record preview. */
   async addresses(signal?: AbortSignal): Promise<Record<string, PortAddress[]>> {
     const out: Record<string, PortAddress[]> = {};
@@ -144,9 +159,40 @@ export const stateInfo: Record<ZoneDnsState, { label: string; tone: DnsTone }> =
 
 const SETTLING: ReadonlySet<ZoneDnsState> = new Set<ZoneDnsState>(["pending", "creating", "updating", "removing"]);
 
-/** A record is still being checked or written: the view polls faster. */
+/**
+ * A record Eridian kept at the zone's previous DNS provider after the zone
+ * moved (contract v48 section 11.1): role stale, reason naming the previous
+ * provider. It stays until the operator removes it (remove_previous).
+ */
+export function keptAtPrevious(r: Pick<ZoneDnsRecord, "role" | "reason">): boolean {
+  return r.role === "stale" && /\bprevious DNS provider\b/.test(r.reason ?? "");
+}
+
+/** The zone's records kept at its previous DNS provider. */
+export function previousRecords(st: Pick<ZoneDnsStatus, "records"> | undefined | null): ZoneDnsRecord[] {
+  return st ? st.records.filter(keptAtPrevious) : [];
+}
+
+/** The previous provider's name from a kept record's reason ("" when not named). */
+export function previousProviderName(r: Pick<ZoneDnsRecord, "reason">): string {
+  return /previous DNS provider (.+?) \(([^)]*)\)/.exec(r.reason ?? "")?.[1] ?? "";
+}
+
+/** The replacement records a refused remove_previous names (details reason not_in_sync); null for any other error. */
+export function notInSyncRecords(e: { details?: Record<string, string> | undefined } | null | undefined): string[] | null {
+  if (!e || e.details?.reason !== "not_in_sync") return null;
+  return (e.details.records ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * A record is still being checked or written: the view polls faster.
+ * Records kept at a previous provider wait for the operator, not a pass.
+ */
 export function settling(st: Pick<ZoneDnsStatus, "records"> | undefined | null): boolean {
-  return !!st && st.records.some((r) => SETTLING.has(r.state));
+  return !!st && st.records.some((r) => SETTLING.has(r.state) && !keptAtPrevious(r));
 }
 
 /**
@@ -160,6 +206,8 @@ export function dnsBadge(dns: ZoneDns | null | undefined, st: ZoneDnsStatus | un
   if (st.last_error) return { tone: "bad", text: "Provider error" };
   if (st.conflicts > 0) return { tone: "warn", text: plural(st.conflicts, "conflict") };
   if (settling(st)) return { tone: "accent", text: "Pending" };
+  const kept = previousRecords(st).length;
+  if (kept) return { tone: "warn", text: `${plural(kept, "record")} at previous provider` };
   if (st.records.length === 0) return { tone: "muted", text: "No records" };
   if (st.in_sync === 0) return { tone: "muted", text: "No address" };
   return { tone: "good", text: "In sync" };
@@ -176,7 +224,8 @@ export function dnsDetail(dns: ZoneDns | null | undefined, st: ZoneDnsStatus | u
   if (st.conflicts > 0) return `${first("conflict")?.name ?? "A record"} has another value${more(st.conflicts)}`;
   // A name nobody has a public address for is in no record: say so beside the count.
   const bare = st.records.filter((r) => r.state === "no_address").length;
-  const count = `${plural(st.records.length, "record")}${bare ? ` (${bare} without an address)` : ""}`;
+  const kept = previousRecords(st).length;
+  const count = `${plural(st.records.length - kept, "record")}${bare ? ` (${bare} without an address)` : ""}${kept ? `, ${kept} kept at the previous provider` : ""}`;
   return [st.provider_name || dns.provider_id, count, st.last_sync ? lastSync(st.last_sync) : "not synced yet"].join(" · ");
 }
 
@@ -204,10 +253,14 @@ export function countsText(st: ZoneDnsStatus): string {
   const parts = [`${st.records.length} checked`, `${st.in_sync} in sync`];
   if (st.conflicts) parts.push(plural(st.conflicts, "conflict"));
   if (st.errors) parts.push(plural(st.errors, "error"));
-  // The controller counts names without an address as pending; they are not waiting for anything.
+  // The controller counts names without an address, and records kept at a
+  // previous provider, as pending; neither waits for a pass.
   const bare = st.records.filter((r) => r.state === "no_address").length;
-  if (st.pending - bare > 0) parts.push(`${st.pending - bare} pending`);
+  const kept = previousRecords(st);
+  const waiting = st.pending - bare - kept.filter((r) => r.state === "removing").length;
+  if (waiting > 0) parts.push(`${waiting} pending`);
   if (bare) parts.push(`${bare} without an address`);
+  if (kept.length) parts.push(`${kept.length} kept at the previous provider`);
   return parts.join(", ");
 }
 
@@ -453,6 +506,10 @@ export function roleText(r: { role: ZoneDnsRole; node_names?: readonly string[] 
 export function recordWhy(r: Pick<ZoneDnsRecord, "state" | "reason" | "role" | "node_names" | "managed">): string {
   if (r.state === "conflict") return "Existing record not created by Eridian; take over is off.";
   if (r.state === "error" || r.state === "no_address") return r.reason || roleText(r);
+  if (keptAtPrevious(r)) {
+    const prev = previousProviderName(r);
+    return `Kept at the previous DNS provider${prev ? ` ${prev}` : ""}: resolvers use it until the domain's delegation moves. Remove it once it has.`;
+  }
   if (r.role === "stale") return r.reason || "Created by Eridian; nothing wants it any more.";
   return roleText(r);
 }

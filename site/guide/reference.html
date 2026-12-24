@@ -77,8 +77,9 @@
 <tr><td>7402</td><td><code>lookup.listen</code></td><td>Clients: zone requests, answered with a 307 redirect. A server that is also an edge answers them on its edge ports too.</td></tr>
 <tr><td>7403</td><td><code>edge.listen</code></td><td>Clients: content over HTTP. Forward 80 here.</td></tr>
 <tr><td>your choice</td><td><code>edge.tls_listen</code>, <code>edge.quic_listen</code></td><td>Clients: HTTPS and HTTP/3. Forward 443 and set <code>edge.public_https_port</code>.</td></tr>
+<tr><td>53</td><td>Server setting <strong>Nameserver listener</strong> (<code>nameserver.listen</code>)</td><td>Resolvers on the internet, over UDP and TCP, on servers whose nameserver is on (1.3.0).</td></tr>
 </tbody></table></div>
-<p class="fine" data-src="docs/operator-guide.md|| 7402 | `lookup.listen` |">Source: <code>docs/operator-guide.md</code> §3. The service binds no privileged ports.</p>
+<p class="fine" data-src="docs/operator-guide.md|| 7402 | `lookup.listen` |" data-src-2="docs/operator-guide.md|| 53 | node setting `nameserver.listen`">Source: <code>docs/operator-guide.md</code> §3. Only the nameserver binds a privileged port (53).</p>
 
 <h2 id="paths">Paths</h2>
 <ul>
@@ -121,6 +122,8 @@ sudo systemctl start eridian</code></pre>
 <tr><td>Site zone</td><td>One hostname for one site. If no local edge can serve, one fallback site can take over.</td></tr>
 <tr><td>Global zone</td><td>One hostname for all sites. Each visitor goes to the nearest site that has the file, located by IP address. If that site is down, the next nearest answers. IP geolocation by DB-IP (db-ip.com), CC BY 4.0.</td></tr>
 <tr><td>Managed DNS records</td><td>Eridian keeps a zone's A and AAAA records up to date at Cloudflare, Route 53, Azure DNS, Google Cloud DNS or an RFC 2136 server.</td></tr>
+<tr><td>DNS editor (1.3.0)</td><td>Edit the records of domains at Cloudflare, Route 53, Azure DNS, Google Cloud DNS or an RFC 2136 server: every change is previewed first and applies only to the version you saw.</td></tr>
+<tr><td>Your own nameservers (1.3.0)</td><td>Servers you choose answer DNS for a domain, with history, undo, zone file import and export and help for the registrar. Not yet: DNSSEC signing, secondary nameservers and zone transfers, location-aware answers, DDoS protection. Needs at least two servers with fixed public addresses on port 53. Start with a subdomain.</td></tr>
 <tr><td>Certificates, HTTP-01</td><td>The certificate authority checks port 80 on your edge. Works for exact names, not for wildcards. A zone hostname works if its servers are both lookup and edge.</td></tr>
 <tr><td>Certificates, DNS-01</td><td>Eridian writes a DNS record instead. Needs no open port. Works for wildcards and zone hostnames.</td></tr>
 <tr><td>Cache sync</td><td>For proxy services: when one edge fetches a file from your origin, the other edges copy it from that edge.</td></tr>
@@ -128,7 +131,7 @@ sudo systemctl start eridian</code></pre>
 <tr><td>File upload</td><td>Upload or delete files on a share's <strong>Files</strong> tab or through the API, up to 512 MiB per file by default. The controller passes the file to a member server and keeps no copy.</td></tr>
 <tr><td>File list and download</td><td>List a share's files or download one through the API or an <a href="mcp.html">AI assistant</a>. Reading contents needs the permission <code>share_content.read</code>, which owners and operators have and API credentials get only if you grant it.</td></tr>
 </tbody></table></div>
-<p class="fine" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>.</p>
+<p class="fine" data-src="api/v1/geo.go|IP geolocation by DB-IP (https://db-ip.com), CC BY 4.0" data-src-2="internal/certs/readiness.go|Wildcards need DNS-01" data-src-3="docs/operator-guide.md|What hosted DNS does not do (1.3.0).">Source: <code>api/v1/geo.go</code>, <code>api/v1/cachesync.go</code>, <code>api/v1/cacheshare.go</code>, <code>api/v1/sharefile.go</code>, <code>internal/certs/readiness.go</code>, <code>docs/operator-guide.md</code> §5a.</p>
 
 <h2 id="edge-settings">Service delivery and access</h2>
 <p>Optional settings of a service, in the console's service editor and as fields of the service in the API. The <a href="index.html#edge">tutorial</a> says what each one does and where it stops. Without them nothing changes; a service the console creates starts with compression on.</p>

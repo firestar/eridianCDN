@@ -4,7 +4,7 @@ title: Zones, lookups and routing
 category: feature
 summary: Zone hostnames answered by lookup nodes that redirect clients to the best healthy edge, with strategies, fallback site, managed DNS and route tests.
 keywords: zone, lookup, route, routing, redirect, 307, dns, cname, edge_domain, fallback, strategy, least_utilization, round robin, consistent hash, route test, managed dns, dns provider, a record, aaaa, adopt, conflict
-related: global-zones, lookup.listen, lookup.tls_listen, edge.capacity_bytes_per_second, agent.listen, publishing, troubleshoot-routing
+related: global-zones, lookup.listen, lookup.tls_listen, edge.capacity_bytes_per_second, agent.listen, publishing, troubleshoot-routing, dns-editor
 sources: docs/architecture.md, docs/operator-guide.md, internal/routing/edge.go, internal/routing/colocated.go, internal/routing/geo.go, internal/mcpdelivery/zones.go
 ---
 A **zone route** binds one service to a zone hostname (for example
@@ -77,3 +77,21 @@ record (`eridian_zone_dns_change action=adopt`). Records that are no longer
 wanted are removed, as are all records of a zone that is deleted or whose `dns`
 is cleared. It checks on every change and at least every 5 minutes;
 `eridian_zone_dns_change action=sync` checks now.
+
+Moving a zone to another DNS provider (for example from Cloudflare to a domain
+hosted on Eridian nameservers, provider kind `eridian`) writes the new
+provider's records first; the records at the previous provider stay, listed by
+`eridian_zone_dns` with role `stale` and a reason naming the previous provider,
+because resolvers ask it until the domain's delegation moves. Once it has,
+`eridian_zone_dns_change action=remove_previous` deletes them (confirmation
+required); the controller refuses (`failed_precondition`, details
+`reason=not_in_sync` and `records`) while a replacement record is not
+`in_sync`: sync or adopt it first.
+
+The records also appear in the DNS editor (`eridian_dns_records`) as owner
+`zone` with the zone's ID; they cannot be edited there, and the editor refuses
+a user set at the same name and type. With a domain hosted on Eridian
+nameservers (`dns-hosting`), use a DNS provider of kind `eridian` listing that
+domain, when `eridian_dns_providers` offers that kind: the records are then
+written into the hosted domain (history kind `zone`) and served by its
+nameservers.

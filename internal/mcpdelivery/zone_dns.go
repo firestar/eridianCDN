@@ -2,6 +2,8 @@ package mcpdelivery
 
 import (
 	"context"
+	"net/http"
+	"net/url"
 	"strings"
 
 	apiv1 "eridian/api/v1"
@@ -11,7 +13,7 @@ import (
 // ZoneDNSChangeIn runs a managed DNS action on a zone route (v41).
 type ZoneDNSChangeIn struct {
 	ZoneID  string `json:"zone_id" jsonschema:"zone route ID (zone_...)"`
-	Action  string `json:"action" jsonschema:"sync: check and write the zone's records now; adopt: take over one record that holds other values (name and type)"`
+	Action  string `json:"action" jsonschema:"sync: check and write the zone's records now; adopt: take over one record that holds other values (name and type); remove_previous: delete the records kept at the zone's previous DNS provider"`
 	Name    string `json:"name,omitempty" jsonschema:"adopt: record name, e.g. sfo-edge-01.cdn.example.com"`
 	Type    string `json:"type,omitempty" jsonschema:"adopt: A or AAAA"`
 	Confirm string `json:"confirm,omitempty"`
@@ -40,13 +42,17 @@ func (m *module) zoneDNS(r *mcpserver.Registry) {
 			err := get(ctx, c, "/api/v1/zones/"+esc(in.ZoneID)+"/dns", nil, &st)
 			return st, err
 		})
-	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_dns_change", Title: "Sync or adopt zone DNS records", Group: g,
+	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_zone_dns_change", Title: "Sync, adopt or remove previous zone DNS records", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "sync checks the zone's records at the DNS provider and writes what is missing or wrong now (applies at once; " +
 			"conflicts stay conflicts). adopt takes over one conflicting record (name, type): its current values are replaced by the " +
 			"wanted ones and Eridian manages it from then on; returns the found and wanted values and a confirmation code first; call " +
-			"again with confirm=<code> after the user approved. Both return the zone's DNS status.",
-		Schema: schemas(confirmSchema, enumOf("action", "sync", "adopt"), enumOf("type", "A", "AAAA"))}, m.zoneDNSChange)
+			"again with confirm=<code> after the user approved. remove_previous deletes the records Eridian kept at the zone's previous " +
+			"DNS provider after the zone moved to another one (eridian_zone_dns role stale, reason naming the previous provider; for " +
+			"example from Cloudflare to a hosted domain): confirm-gated like adopt; do it once the domain's delegation moved; the " +
+			"controller refuses (failed_precondition, details reason not_in_sync and records) while a replacement record is not in " +
+			"sync. All return the zone's DNS status.",
+		Schema: schemas(confirmSchema, enumOf("action", "sync", "adopt", "remove_previous"), enumOf("type", "A", "AAAA"))}, m.zoneDNSChange)
 }
 
 func (m *module) zoneDNSChange(ctx context.Context, c *mcpserver.Call, in ZoneDNSChangeIn) (Change[ZoneDNSChangePreview, apiv1.ZoneDNSStatus], error) {
@@ -103,6 +109,55 @@ func (m *module) zoneDNSChange(ctx context.Context, c *mcpserver.Call, in ZoneDN
 				err := post(ctx, c, p+"/adopt", 0, req, &st)
 				return st, err
 			}})
+	case "remove_previous":
+		if in.Name != "" || in.Type != "" {
+			return out{}, apiv1.NewError(apiv1.CodeInvalidArgument, "name and type apply to adopt").WithField("name")
+		}
+		kept, blocked := previousRecords(pv.Status)
+		if len(kept) == 0 {
+			return out{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "zone %s keeps no records at a previous DNS provider (see eridian_zone_dns: role stale, "+
+				"reason naming the previous provider)", in.ZoneID)
+		}
+		imp := Impact{Action: "remove the records zone " + in.ZoneID + " kept at its previous DNS provider", Disruptive: true,
+			Summary: []string{"delete " + strings.Join(kept, ", ") + " at the previous DNS provider",
+				"do this once the domain's delegation points at the new provider: resolvers still asking the previous one get no answer for these names"}}
+		if len(blocked) > 0 {
+			imp.Warnings = append(imp.Warnings, "not in sync at the new provider yet: "+strings.Join(blocked, ", ")+
+				"; the controller refuses (failed_precondition, details reason not_in_sync) until they are: run action sync and try again")
+		}
+		return run(ctx, m, c, in.Confirm, plan[ZoneDNSChangePreview, apiv1.ZoneDNSStatus]{impact: imp, preview: pv,
+			bind: []any{in.ZoneID, "remove_previous", strings.Join(kept, ",")},
+			apply: func(ctx context.Context, _ string) (apiv1.ZoneDNSStatus, error) {
+				var st apiv1.ZoneDNSStatus
+				err := c.Controller.Call(ctx, mcpserver.Request{Method: http.MethodPost, Path: p + "/sync",
+					Query: url.Values{"remove_previous": {"true"}}}, &st)
+				return st, err
+			}})
 	}
-	return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q (sync or adopt)", in.Action).WithField("action")
+	return out{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "unknown action %q (sync, adopt or remove_previous)", in.Action).WithField("action")
+}
+
+// previousRecords lists the records a zone kept at its previous DNS
+// provider (contract v48 section 11.1: role stale, reason naming the
+// previous provider) as "name type", and the replacement records at the
+// new provider that are not in sync yet as "name type (state)", which make
+// the controller refuse remove_previous.
+func previousRecords(st apiv1.ZoneDNSStatus) (kept, blocked []string) {
+	cur := map[string]apiv1.ZoneDNSState{}
+	for _, r := range st.Records {
+		if r.Role != apiv1.ZoneDNSRoleStale {
+			cur[r.Name+" "+r.Type] = r.State
+		}
+	}
+	for _, r := range st.Records {
+		if r.Role != apiv1.ZoneDNSRoleStale || !strings.Contains(r.Reason, "previous DNS provider") {
+			continue
+		}
+		k := r.Name + " " + r.Type
+		kept = append(kept, k)
+		if s, ok := cur[k]; ok && s != apiv1.ZoneDNSInSync {
+			blocked = append(blocked, k+" ("+string(s)+")")
+		}
+	}
+	return kept, blocked
 }

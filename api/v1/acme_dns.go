@@ -82,10 +82,11 @@ const (
 const DNSEridian DNSProviderKind = "eridian"
 
 // DNSEridianBuilt says whether this build can use DNSEridian providers.
-// Card D4 sets it when the adapter is done; until then requests with the
-// kind are refused, so a half-finished build cannot appear to manage
-// records. A variable so tests can turn it on.
-var DNSEridianBuilt = false
+// Card D4 turned it on with the adapter (internal/acmedns/eridian.go);
+// before, requests with the kind were refused so a half-finished build
+// could not appear to manage records. A variable so tests can turn it
+// off.
+var DNSEridianBuilt = true
 
 // DNSProviderKinds lists the kinds in display order.
 func DNSProviderKinds() []DNSProviderKind {
@@ -597,10 +598,20 @@ func DNSKinds() DNSProviderKindList {
 			Required: []string{"server", "tsig_key_name"},
 			Help:     "TSIG key allowed to update TXT records under _acme-challenge in the zones; the controller sends updates over TCP to the primary."},
 	}}
+	if DNSEridianBuilt {
+		l.Kinds = append(l.Kinds, DNSProviderKindInfo{Kind: DNSEridian, Title: "Eridian nameservers (hosted domains)", Settings: []string{}, Required: []string{},
+			Help: "Domains hosted on Eridian nameservers (DNS > Domains, backend eridian): records are written into the controller's own store, " +
+				"so there is no credential. Zones must be hosted domains; DNS-01 waits until every assigned nameserver answers the record."})
+	}
 	for i := range l.Kinds {
 		k := &l.Kinds[i]
-		k.CredentialKind = k.Kind.CredentialKind()
 		k.CredentialFields = slices.Clone(DNSCredentialFields[k.Kind])
+		if k.CredentialFields == nil {
+			k.CredentialFields = []string{}
+		}
+		if k.Kind.NeedsCredential() {
+			k.CredentialKind = k.Kind.CredentialKind()
+		}
 	}
 	return l
 }

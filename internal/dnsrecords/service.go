@@ -30,7 +30,11 @@ import (
 type DNS interface {
 	Get(ctx context.Context, id string) (apiv1.DNSProvider, error)
 	AddressRecords(ctx context.Context, id, name, typ string) ([]string, error)
-	SetAddressRecords(ctx context.Context, id, name, typ string, values []string, ttl int) error
+	// SetZoneAddressRecords replaces (empty values: deletes) the set for
+	// zone route zoneID: providers of kind eridian write it into the
+	// hosted domain as a set owned by the zone (card D4); other kinds
+	// ignore zoneID.
+	SetZoneAddressRecords(ctx context.Context, id, zoneID, name, typ string, values []string, ttl int) error
 }
 
 // Alerts is the ops inbox (ops.Service).
@@ -250,14 +254,40 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 		writes  []row
 		deletes []recKey
 	)
+	kept := map[recKey]bool{} // retired rows taken back or written this pass
 	for _, w := range wants {
 		if only != "" && w.zone != only {
 			continue
 		}
 		touched[w.zone] = true
 		prev, ok := cur.rows[w.key()]
+		if ok && prev.provider != "" && prev.provider != w.provider {
+			// The zone moved to another DNS provider (card D4): the record
+			// at the previous one stays, untouched, until the operator
+			// confirms its removal (resolvers use it until the delegation
+			// changes); the new provider's record is reconciled from scratch.
+			if prev.managed {
+				ret := prev
+				ret.key = retiredKey(prev.key, prev.provider)
+				ret.role, ret.wanted = apiv1.ZoneDNSRoleStale, nil
+				writes = append(writes, ret)
+				kept[ret.key] = true
+				s.log.Info("zone moved to another DNS provider; previous record kept until removal is confirmed", "zone", w.zone,
+					"name", w.name, "type", w.typ, "previous_provider", prev.provider, "provider", w.provider)
+			}
+			ok = false
+		}
 		if !ok {
 			prev = row{key: w.key(), created: now, state: apiv1.ZoneDNSPending}
+			// Moving back to a provider whose record was kept: take it back.
+			if rk := retiredKey(w.key(), w.provider); !kept[rk] {
+				if rr, back := cur.rows[rk]; back {
+					prev = rr
+					prev.key = w.key()
+					deletes = append(deletes, rk)
+					kept[rk] = true
+				}
+			}
 		}
 		writes = append(writes, s.reconcile(ctx, ps, w, prev, now, manual))
 	}
@@ -270,10 +300,19 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 	})
 	for _, k := range keys {
 		r := cur.rows[k]
-		if _, ok := byKey[k]; ok || (only != "" && k.zone != only) {
+		zone, retired := baseZone(k.zone)
+		if _, ok := byKey[k]; ok || kept[k] || (only != "" && zone != only) {
 			continue
 		}
-		touched[k.zone] = true
+		if retired {
+			// Kept at the previous provider until the operator confirms;
+			// removed like any stale record once the zone itself is gone
+			// or manages no DNS any more.
+			if z, ok := cur.zones[zone]; ok && z.DNS != nil {
+				continue
+			}
+		}
+		touched[zone] = true
 		// Not ours, or another zone now manages the same set: forget it.
 		if !r.managed || shared[[3]string{r.provider, k.name, k.typ}] {
 			deletes = append(deletes, k)
@@ -307,8 +346,8 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 		s.lastErr[z] = ""
 	}
 	for _, w := range writes {
-		if w.state == apiv1.ZoneDNSError && s.lastErr[w.key.zone] == "" {
-			s.lastErr[w.key.zone] = w.reason
+		if z, _ := baseZone(w.key.zone); w.state == apiv1.ZoneDNSError && s.lastErr[z] == "" {
+			s.lastErr[z] = w.reason
 		}
 	}
 	if only == "" {
@@ -361,9 +400,18 @@ func (s *Service) reconcile(ctx context.Context, ps *providers, w want, r row, n
 	r.found, r.check, r.reason = found, now, ""
 	switch {
 	case slices.Equal(found, w.values):
-		r.state, r.managed = apiv1.ZoneDNSInSync, true // equal values are adopted silently
+		// Equal values are adopted silently. In a hosted domain (kind
+		// eridian) adopting moves the set to owner zone, so it is locked
+		// in the records editor like every other managed set (a no-op when
+		// the zone owns it already).
+		if p.Kind == apiv1.DNSEridian {
+			if err := s.opts.DNS.SetZoneAddressRecords(ctx, w.provider, w.zone, w.name, w.typ, w.values, w.ttl); err != nil {
+				return s.failed(r, err, now)
+			}
+		}
+		r.state, r.managed = apiv1.ZoneDNSInSync, true
 	case len(found) == 0 || r.managed || w.adopt || r.adopt:
-		if err := s.opts.DNS.SetAddressRecords(ctx, w.provider, w.name, w.typ, w.values, w.ttl); err != nil {
+		if err := s.opts.DNS.SetZoneAddressRecords(ctx, w.provider, w.zone, w.name, w.typ, w.values, w.ttl); err != nil {
 			return s.failed(r, err, now)
 		}
 		s.log.Info("managed DNS record written", "zone", k.zone, "name", w.name, "type", w.typ, "values", w.values)
@@ -382,6 +430,9 @@ func (s *Service) reconcile(ctx context.Context, ps *providers, w want, r row, n
 func (s *Service) remove(ctx context.Context, ps *providers, r row, now time.Time, manual bool) (row, bool) {
 	r.role, r.wanted = apiv1.ZoneDNSRoleStale, nil
 	if _, err := ps.get(ctx, r.provider); err != nil {
+		if _, retired := baseZone(r.key.zone); retired && apiv1.CodeOf(err) == apiv1.CodeNotFound {
+			return r, true // the previous provider is gone: nothing left to remove
+		}
 		r.state, r.reason, r.check = apiv1.ZoneDNSError, fmt.Sprintf("DNS provider %s: %v", r.provider, err), now
 		return r, false
 	}
@@ -393,7 +444,8 @@ func (s *Service) remove(ctx context.Context, ps *providers, r row, now time.Tim
 		return s.failed(r, err, now), false
 	}
 	if len(found) > 0 {
-		if err := s.opts.DNS.SetAddressRecords(ctx, r.provider, r.key.name, r.key.typ, nil, 0); err != nil {
+		zone, _ := baseZone(r.key.zone)
+		if err := s.opts.DNS.SetZoneAddressRecords(ctx, r.provider, zone, r.key.name, r.key.typ, nil, 0); err != nil {
 			r.found = found
 			return s.failed(r, err, now), false
 		}
@@ -444,10 +496,11 @@ func (s *Service) alert(ctx context.Context, cur state, touched map[string]bool,
 	type found struct{ conflicts, errors []string }
 	by := map[string]*found{}
 	for _, w := range writes {
-		f := by[w.key.zone]
+		zone, _ := baseZone(w.key.zone)
+		f := by[zone]
 		if f == nil {
 			f = &found{}
-			by[w.key.zone] = f
+			by[zone] = f
 		}
 		label := w.key.name + " " + w.key.typ
 		switch w.state {
