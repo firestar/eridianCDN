@@ -80,7 +80,11 @@ type fixture struct {
 	links []apiv1.LinkHealth
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { t.Helper(); return newFixtureWrap(t, nil) }
+
+// newFixtureWrap is newFixture with wrap (nil: none) around the server's
+// handler, as the controller wraps its API (card D2's nameserver guard).
+func newFixtureWrap(t *testing.T, wrap func(a *auth.Service, st *store.Store, next http.Handler) http.Handler) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -170,7 +174,11 @@ func newFixture(t *testing.T) *fixture {
 	// Exercise the controller's audit query parsing and permission check.
 	root.Handle("GET /api/v1/events", controller.Handler(health, a))
 	root.Handle("/api/", a.Protect(api))
-	f.srv = httptest.NewServer(root)
+	var top http.Handler = root
+	if wrap != nil {
+		top = wrap(a, st, root)
+	}
+	f.srv = httptest.NewServer(top)
 	t.Cleanup(f.srv.Close)
 	tok, err := a.EnsureBootstrapToken(ctx)
 	if err != nil {

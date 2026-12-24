@@ -22,7 +22,7 @@ type AlertListInput struct {
 	State  string `json:"state,omitempty"`
 	NodeID string `json:"node_id,omitempty"`
 	RuleID string `json:"rule_id,omitempty"`
-	Source string `json:"source,omitempty" jsonschema:"heartbeat (built-in overdue alert), rule (automation rule), zone_dns (managed DNS records), geoip (location database) or access_log (a server drops access log lines)"`
+	Source string `json:"source,omitempty" jsonschema:"heartbeat (built-in overdue alert), rule (automation rule), zone_dns (managed DNS records), geoip (location database), access_log (a server drops access log lines) or dns (hosted DNS domains and nameservers)"`
 	Cursor string `json:"cursor,omitempty"`
 	Limit  int    `json:"limit,omitempty"`
 }
@@ -120,7 +120,7 @@ func (m *module) operations(r *mcpserver.Registry) {
 		Schema: func(in *jsonschema.Schema) {
 			mcpserver.PageSchema(in)
 			enum(in, "state", apiv1.AlertOpen, apiv1.AlertResolved)
-			enum(in, "source", apiv1.AlertSourceHeartbeat, apiv1.AlertSourceRule, apiv1.AlertSourceZoneDNS, apiv1.AlertSourceGeoIP, apiv1.AlertSourceAccessLog)
+			enum(in, "source", apiv1.AlertSources()...)
 			maxLen(in, 64, "node_id", "rule_id")
 		},
 	}, alertList)
