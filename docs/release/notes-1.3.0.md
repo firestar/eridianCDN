@@ -74,4 +74,8 @@ record at your current provider.
 - Three new guide topics: hosting a domain on your own servers (including
   moving a domain and moving back), the DNS editor, and troubleshooting DNS.
 - New permissions `dns.read` (viewers and up) and `dns.edit` (operators and
-  owners).
+  owners). `dns.edit` changes every record of a hosted domain and of every
+  zone your DNS providers list (1.2.x only wrote the managed zone address
+  records and certificate challenges there). A DNS provider of kind
+  `eridian` needs `dns.edit` as well as `cluster.edit`; review API
+  credentials and MCP grants before handing out `dns.edit`.

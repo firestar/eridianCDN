@@ -60,6 +60,19 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 			}
 		}))
 	}
+	// A provider of kind eridian writes records into hosted domains (zone
+	// records, DNS-01): listing a domain in one needs dns.edit as well, or
+	// cluster.edit alone (an API credential or MCP grant without dns.edit)
+	// would change hosted DNS (card D8 security review).
+	hostedEdit := func(r *http.Request, req apiv1.DNSProviderRequest) error {
+		if req.Kind != apiv1.DNSEridian {
+			return nil
+		}
+		if p, _ := auth.PrincipalFrom(r.Context()); !p.Can(auth.PermDNSEdit) {
+			return apiv1.NewError(apiv1.CodePermissionDenied, "a DNS provider of kind eridian writes into hosted domains: it needs permission dns.edit").WithField("kind")
+		}
+		return nil
+	}
 	mux.Handle("GET /api/v1/dns-provider-kinds", h(auth.PermServiceRead, func(w http.ResponseWriter, r *http.Request) error {
 		httpapi.WriteJSON(w, http.StatusOK, s.HostedKinds(r.Context())) // kind eridian once a hosted domain exists (D4)
 		return nil
@@ -75,6 +88,9 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	mux.Handle("POST /api/v1/dns-providers", h(auth.PermClusterEdit, func(w http.ResponseWriter, r *http.Request) error {
 		var req apiv1.DNSProviderRequest
 		if err := readJSON(w, r, apiv1.SchemaDNSProviderRequest, &req); err != nil {
+			return err
+		}
+		if err := hostedEdit(r, req); err != nil {
 			return err
 		}
 		p, err := s.Create(r.Context(), actor(r), req)
@@ -99,6 +115,9 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		}
 		var req apiv1.DNSProviderRequest
 		if err := readJSON(w, r, apiv1.SchemaDNSProviderRequest, &req); err != nil {
+			return err
+		}
+		if err := hostedEdit(r, req); err != nil {
 			return err
 		}
 		p, err := s.Update(r.Context(), actor(r), r.PathValue("id"), rev, req)

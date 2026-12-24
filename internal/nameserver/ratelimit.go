@@ -35,8 +35,9 @@ type rateLimiter struct {
 }
 
 type rlShard struct {
-	mu sync.Mutex
-	m  map[netip.Addr]*rlBucket
+	mu    sync.Mutex
+	m     map[netip.Addr]*rlBucket
+	swept int64 // second of the last sweep of a full shard
 }
 
 type rlBucket struct {
@@ -78,15 +79,22 @@ func (r *rateLimiter) check(client netip.Addr, now time.Time) verdict {
 	defer sh.mu.Unlock()
 	b := sh.m[k]
 	if b == nil {
-		if len(sh.m) >= rlShardLimit {
+		// A full shard is swept at most once a second (not per packet: a
+		// flood of fresh prefixes must not cost a map walk each).
+		if len(sh.m) >= rlShardLimit && sh.swept < sec {
+			sh.swept = sec
 			for p, o := range sh.m {
 				if o.sec < sec {
 					delete(sh.m, p)
 				}
 			}
-			if len(sh.m) >= rlShardLimit {
-				return allow // flooded with fresh prefixes: none of them is near the limit
-			}
+		}
+		if len(sh.m) >= rlShardLimit {
+			// Flooded with fresh prefixes (spoofed sources): an untracked
+			// prefix gets only an empty truncated reply, never a full answer,
+			// so rotating sources cannot bypass the limit (card D8 security
+			// review). Real resolvers retry over TCP.
+			return slip
 		}
 		b = &rlBucket{sec: sec}
 		sh.m[k] = b

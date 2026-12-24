@@ -196,6 +196,34 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 		p.next = append(p.next, rs)
 	}
 	sortSets(p.next)
+	// A delegation (an NS set below the apex) hands every name at and below
+	// it to other nameservers, so it may not cover a set kept by an owner
+	// (zone records, a DNS-01 challenge), in either order: a user could
+	// otherwise take an owned name over without changing it, and an owner
+	// would write records that are only glue (card D8 security review).
+	// Only checked when this change set touches the NS or the owned set.
+	if len(p.problems) == 0 && p.changed {
+		for _, ns := range p.next {
+			if ns.Type != apiv1.RecordNS || ns.Name == apiv1.ApexName {
+				continue
+			}
+			for _, o := range p.next {
+				if ownerOf(o).Editable() || (o.Name != ns.Name && !strings.HasSuffix(o.Name, "."+ns.Name)) {
+					continue
+				}
+				i, byNS := changedBy[ns.Key()]
+				j, byOwned := changedBy[o.Key()]
+				if !byNS && !byOwned {
+					continue
+				}
+				if !byNS {
+					i = j
+				}
+				p.problems = append(p.problems, apiv1.OwnedProblem(fmt.Sprintf("changes[%d]", i), ownerOf(o), o.OwnerRef,
+					fmt.Sprintf("%s %s is kept by %s %s; delegating %s to other nameservers would take it over", o.Name, o.Type, ownerNoun(o.Owner), o.OwnerRef, ns.Name)))
+			}
+		}
+	}
 	if len(p.problems) == 0 && p.changed {
 		check := slices.Clone(p.next)
 		if hosted {
