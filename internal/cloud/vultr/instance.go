@@ -244,6 +244,9 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	if err != nil {
 		cerr := classify(err)
 		if cloud.IsPermanent(cerr) {
+			// The cached group may be gone (deleted by hand): look it up
+			// again on the next call instead of reusing a stale ID.
+			p.forgetGroup(g)
 			return cloud.Instance{}, cerr
 		}
 		// The answer may be lost after Vultr created it: look again.

@@ -475,6 +475,19 @@ func TestGetDeleteClear(t *testing.T) {
 	if len(m.GroupList()) != 1 {
 		t.Fatal("firewall group removed with the server")
 	}
+	// The group deleted by hand: the cached ID is dropped after the
+	// refused create, and the next create makes the group again.
+	m.Set(func(s *vultrmock.Server) {
+		for id := range s.Groups {
+			delete(s.Groups, id)
+		}
+	})
+	if _, err := p.Create(ctx, testCred(), createReq("cp_4-2")); err == nil {
+		t.Fatal("create with a vanished group succeeded")
+	}
+	if _, err := p.Create(ctx, testCred(), createReq("cp_4-2")); err != nil || len(m.GroupList()) != 1 {
+		t.Fatalf("create after group removed by hand: %v (groups %d)", err, len(m.GroupList()))
+	}
 	if err := p.Delete(ctx, testCred(), "ewr", "../x"); apiv1.CodeOf(err) != apiv1.CodeInvalidArgument {
 		t.Fatalf("bad id: %v", err)
 	}

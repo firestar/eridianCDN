@@ -249,6 +249,18 @@ type cachedGroup struct {
 	until time.Time
 }
 
+// forgetGroup drops cached entries for group id, so the next ensureGroup
+// lists the account's groups again.
+func (p *Provider) forgetGroup(id string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for k, c := range p.groups {
+		if c.id == id {
+			delete(p.groups, k)
+		}
+	}
+}
+
 // listGroups lists the account's firewall groups.
 func (p *Provider) listGroups(ctx context.Context, a *account) ([]group, error) {
 	var out []group
