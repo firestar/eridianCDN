@@ -23,11 +23,15 @@ import (
 //
 //   - AWS: managed security group eridian-nodes-dns per VPC (UDP and TCP
 //     53 from 0.0.0.0/0 and ::/0, kept), added to or removed from the
-//     primary network interface's groups (ec2:ModifyNetworkInterfaceAttribute);
+//     primary network interface's groups
+//     (ec2:ModifyNetworkInterfaceAttribute, optional in the guide);
 //   - Azure: security rules eridian-dns-udp and eridian-dns-tcp in the
 //     server's own network security group, added or deleted;
-//   - GCP: rule eridian-dns-<network> (udp:53, tcp:53, target tag
-//     eridian-dns, kept), the tag added to or removed from the instance.
+//   - GCP: rule eridian-dns-<network> (udp:53, tcp:53 from 0.0.0.0/0,
+//     target tag eridian-dns, kept), the tag added to or removed from the
+//     instance. No IPv6 twin: a GCP rule holds IPv4 or IPv6 ranges, not
+//     both, and the adapter creates IPv4-only instances (no
+//     ipv6AccessConfigs), so ::/0 would open nothing (D5 gap 4).
 //
 // Existing rules are never changed: other entries keep protocol tcp. Each
 // call also says whether the server's public address is fixed; a

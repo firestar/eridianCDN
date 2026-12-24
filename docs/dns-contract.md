@@ -637,6 +637,48 @@ and adds the kind to the `DNSKinds()` catalog. With it:
   systemd-resolved) holds port 53: set nameserver.listen to the public
   address (such as 203.0.113.5:53) or turn off its stub listener".
 
+### 12.1 Reach, listeners and firewall plans (v48 addendum, D5 gaps)
+
+Additive clarification; no type changes, v48 stays the version.
+
+- **No listener kind `dns`.** `NodeListenerKind` keeps `lookup_http`,
+  `edge_http`, `edge_https`: a 1.2.x controller (`testdata/v47`
+  `validateListeners`) refuses a heartbeat with an unknown kind, so a 1.3
+  node reporting `dns` there would lose its control connection to an old
+  controller. The nameserver's listener is reported only in
+  `Heartbeat.nameserver` (`listen`, `listening`, `last_error`), which old
+  controllers ignore (section 15). Route tests and `routing.Advertise` never
+  need port 53.
+- **Reach role `dns`** stays controller-side only: reach records are never
+  delivered to nodes (`NodeReachDelivery` carries the mode only) and a
+  1.2.x controller cannot open the migration-15 database, so no old decoder
+  ever sees the role.
+- **Cloud servers** Eridian creates get a reach entry `dns` at
+  `<host>:53` (public or LAN like the other roles) when the nameserver
+  switch is on through the request's placement groups or the cluster
+  default when the server is advertised (`internal/cloud` `reachAddresses`).
+  A switch turned on later keeps the record as it is; glue and port checks
+  then use the fallback of 7.6 (same host as the other roles), which for
+  cloud servers is the same address. Operators can add or edit the entry in
+  the reach editor (D6: role "Nameserver (DNS)").
+- **Unmanaged servers** (not created by Eridian, or a provider without
+  `NameserverFirewall`): no plan exists; `dnsports` problems carry the
+  manual steps (`ManualSteps`: ufw/firewalld/nftables, Windows rules). The
+  CS7 plan of a provisioning request lists UDP/TCP 53 (`FirewallRequest.Nameserver`)
+  and, for providers that do not manage port 53, a note to open it by hand.
+- **GCP IPv6**: rule `eridian-dns-<network>` is IPv4 only (`0.0.0.0/0`).
+  A GCP rule takes IPv4 or IPv6 ranges, not both, and the adapter creates
+  IPv4-only instances (no `ipv6AccessConfigs`), so a `::/0` twin would open
+  nothing. When the adapter gains dual-stack instances it adds
+  `eridian-dns6-<network>` with `::/0`. AWS opens both (security groups mix
+  them).
+- **AWS permission** `ec2:ModifyNetworkInterfaceAttribute`
+  (`NameserverPermissions`) is optional: not in `RequiredPermissions` (the
+  access check does not look for it), listed in `permissions.json` as
+  `optional`, shown in the console guide as "optional, needed for nameserver
+  servers" and granted by a separate policy statement `EridianNameserver`;
+  MCP topic `cloud-provisioning` says the same.
+
 ## 13. Console (card D6)
 
 New area `web/src/dns/` with a DNS entry in the navigation:
