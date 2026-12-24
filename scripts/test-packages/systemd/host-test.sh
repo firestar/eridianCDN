@@ -73,8 +73,19 @@ st=/proc/$pid/status
 [ "$(stat -c %U /proc/$pid)" = eridian ] || fail "runs as $(stat -c %U /proc/$pid)"
 grep -q '^NoNewPrivs:[[:space:]]*1' $st || fail "NoNewPrivs off"
 grep -q '^Seccomp:[[:space:]]*2' $st || fail "no seccomp filter"
-grep -q '^CapEff:[[:space:]]*0000000000000000' $st || fail "has capabilities"
-grep -q '^CapBnd:[[:space:]]*0000000000000000' $st || fail "bounding set not empty"
+# Capabilities: none before 1.3.0; from 1.3.0 on exactly CAP_NET_BIND_SERVICE
+# (bit 10 = 0x400, card D5) in every set the unit grants. v1 may be either.
+caps_ok() { # status-file allowed-mask...
+	local f=$1 k v m
+	shift
+	for k in CapEff CapPrm CapBnd; do
+		v=$(awk -v k="$k:" '$1==k {print $2}' "$f")
+		for m in "$@"; do [ "$v" = "$m" ] && continue 2; done
+		echo "$k=$v"
+		return 1
+	done
+}
+caps_ok $st 0000000000000000 0000000000000400 || fail "unexpected capabilities: $(grep ^Cap $st | tr '\n' ' ')"
 [ "$(systemctl show -p MemoryDenyWriteExecute --value eridian)" = yes ] || fail "MemoryDenyWriteExecute not active"
 [ "$(systemctl show -p ProtectSystem --value eridian)" = strict ] || fail "ProtectSystem not strict"
 [ -n "$(systemctl show -p SystemCallFilter --value eridian)" ] || fail "SystemCallFilter empty"
@@ -146,6 +157,95 @@ curl -s $base/api/v1/setup | grep -q '"bootstrapped":true' || fail "owner lost o
 [ "$(systemctl is-enabled eridian)" = enabled ] || fail "upgrade disabled unit"
 sandbox_clean
 ok "upgrade -> $want2 restarts service, keeps config and state ($newver)"
+# 6b. Card D5: the 1.3.0 unit holds CAP_NET_BIND_SERVICE and nothing else,
+# and it lets user eridian bind UDP and TCP 53 under NoNewPrivileges and the
+# syscall filter. A drop-in replaces only ExecStart with tools/portprobe (a
+# static helper mounted at /pp when ERIDIAN_PORT_PROBE is set; the
+# nameserver itself is card D1), keeping every other line of the unit.
+st=/proc/$(mainpid)/status
+if caps_ok $st 0000000000000400 >/dev/null; then
+	# Ambient capabilities must also be inheritable (kernel rule), so every
+	# set is exactly 0x400.
+	for k in CapInh CapPrm CapEff CapBnd CapAmb; do
+		grep -q "^$k:[[:space:]]*0000000000000400" $st || fail "$k is not exactly CAP_NET_BIND_SERVICE: $(grep "^$k" $st)"
+	done
+	grep -q '^NoNewPrivs:[[:space:]]*1' $st || fail "v2 NoNewPrivs off"
+	grep -q '^Seccomp:[[:space:]]*2' $st || fail "v2 without seccomp filter"
+	ok "v2 unit: every capability set is exactly 0x400 (CAP_NET_BIND_SERVICE), NoNewPrivs, seccomp"
+else
+	caps_ok $st 0000000000000000 >/dev/null || fail "v2 capabilities: $(grep ^Cap $st | tr '\n' ' ')"
+	echo "note: v2 is a build before 1.3.0 (no capabilities); port 53 checks skipped"
+fi
+probe=$(ls /pp/portprobe 2>/dev/null)
+if [ -n "$probe" ] && grep -q '^CapAmb:[[:space:]]*0000000000000400' $st; then
+	install -m 0755 "$probe" /usr/local/bin/eridian-portprobe
+	# Container runtimes set net.ipv4.ip_unprivileged_port_start=0 in the
+	# container's network namespace, which lets anyone bind 53; real hosts
+	# keep the kernel default 1024. Use the host default so the checks below
+	# prove the capability is what allows the bind.
+	ups=/proc/sys/net/ipv4/ip_unprivileged_port_start
+	ups_was=$(cat $ups)
+	echo 1024 >$ups || fail "cannot set $ups"
+	setpriv --reuid=eridian --regid=eridian --init-groups /usr/local/bin/eridian-portprobe hold 127.0.0.1:53 >/tmp/noprobe.out 2>&1 &
+	np=$!
+	sleep 0.5
+	if kill -0 $np 2>/dev/null; then kill $np; fail "user eridian binds 53 without the capability (ip_unprivileged_port_start=$(cat $ups))"; fi
+	grep -q 'permission denied' /tmp/noprobe.out || fail "plain eridian process: $(cat /tmp/noprobe.out)"
+	ok "without the unit, user eridian cannot bind 53 (ip_unprivileged_port_start=1024, as on real hosts)"
+	dd=/run/systemd/system/eridian.service.d
+	mkdir -p $dd
+	probe_unit() { # extra drop-in lines
+		printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/eridian-portprobe serve :53\n%s\n' "$1" >$dd/zz-portprobe.conf
+		systemctl daemon-reload
+		systemctl reset-failed eridian 2>/dev/null
+		mark=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1
+		systemctl restart eridian
+	}
+	probe_log() { journalctl --no-pager -u eridian -o cat --since="$mark" 2>&1; }
+
+	probe_wait() { for _ in $(seq 50); do probe_log | grep -q "$1" && return 0; sleep 0.2; done; return 1; }
+	probe_unit ''
+	probe_wait '^listening udp' || { probe_log | tail -n 5; fail "probe did not bind 53 under the unit"; }
+	pp=$(mainpid) uid=$(id -u eridian)
+	log=$(probe_log)
+	for want in "uid $uid" 'CapEff: 0000000000000400' 'CapBnd: 0000000000000400' 'CapAmb: 0000000000000400' 'CapPrm: 0000000000000400' 'NoNewPrivs: 1' 'Seccomp: 2'; do
+		case $log in *"$want"*) ;; *) echo "$log" | tail -n 9; fail "probe under the unit: missing '$want'" ;; esac
+	done
+	[ "$(stat -c %U /proc/$pp)" = eridian ] || fail "probe runs as $(stat -c %U /proc/$pp)"
+	for net in udp tcp; do
+		out=$(/usr/local/bin/eridian-portprobe query $net 127.0.0.1:53) || fail "no $net answer on 53: $out"
+	done
+	ok "unit binds UDP+TCP 53 as eridian (uid $uid) with CAP_NET_BIND_SERVICE only; queries answered over UDP and TCP"
+	# Port held by another program (systemd-resolved's stub address): the
+	# failure names it and says what to do.
+	systemctl stop eridian
+	/usr/local/bin/eridian-portprobe hold 127.0.0.53:53 >/dev/null 2>&1 &
+	holder=$!
+	sleep 0.5
+	probe_unit ''
+	probe_wait 'address already in use' || { probe_log | tail -n 5; fail "no in-use error with 127.0.0.53:53 held"; }
+	probe_log | grep -q 'systemd-resolved stub listener' || fail "in-use error does not name systemd-resolved: $(probe_log | grep 'in use' | head -n1)"
+	probe_log | grep -q 'nameserver.listen' || fail "in-use error gives no advice"
+	kill $holder; wait $holder 2>/dev/null
+	ok "port 53 held by 127.0.0.53: clear error naming systemd-resolved and nameserver.listen"
+	# Without the capability (a drop-in clearing it) binding fails with
+	# the permission advice.
+	systemctl stop eridian
+	probe_unit $'AmbientCapabilities=\nCapabilityBoundingSet='
+	probe_wait 'permission denied' || { probe_log | tail -n 5; fail "no permission error without the capability"; }
+	probe_log | grep -q 'CAP_NET_BIND_SERVICE' || fail "permission error gives no advice"
+	ok "without the capability: clear permission error naming CAP_NET_BIND_SERVICE"
+	systemctl stop eridian
+	rm -f $dd/zz-portprobe.conf /usr/local/bin/eridian-portprobe
+	echo "$ups_was" >$ups
+	systemctl daemon-reload
+	systemctl reset-failed eridian 2>/dev/null
+	systemctl restart eridian && wait_http || fail "restart after port 53 checks"
+	allowed=$(systemctl show -p NRestarts --value eridian)
+	sleep 1; since=$(date '+%Y-%m-%d %H:%M:%S'); sleep 1 # the deliberate failures above are not sandbox kills
+elif [ -z "$probe" ]; then
+	echo "note: ERIDIAN_PORT_PROBE not set; port 53 bind checks skipped"
+fi
 # 7. Remove stops/disables, retains config, state and user.
 remove_pkg >/tmp/remove.out 2>&1 || { cat /tmp/remove.out; fail "remove"; }
 [ ! -e /usr/bin/eridian ] || fail "binary left"

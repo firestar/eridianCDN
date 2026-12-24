@@ -206,7 +206,10 @@ func (s *Service) Estimate(ctx context.Context, req apiv1.CloudProvisionRequest)
 	// operators see which ports open to which sources before paying. The
 	// controller's own access opens to its egress addresses only (PD2).
 	img, _ := findOption(c.Images, req.Image)
-	e.Firewall = planFirewall(ctx, ss.p, ss.cred, req, img.OS, ControlAccess{Sources: s.Egress().Addresses, ControlPort: s.controlPort()})
+	// Card D5: servers whose nameserver switch will be on (placement
+	// groups or the cluster default) also list UDP and TCP 53.
+	ns := s.nameserverPlanned(ctx, req.Placement)
+	e.Firewall = planFirewall(ctx, ss.p, ss.cred, req, img.OS, ControlAccess{Sources: s.Egress().Addresses, ControlPort: s.controlPort()}, ns)
 	return e, nil
 }
 

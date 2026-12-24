@@ -309,6 +309,11 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 			e.Name, e.Action = "eridian-"+w.rule+"-<network>", apiv1.CloudFirewallUnknown
 			plan.Entries = append(plan.Entries, e)
 		}
+		if req.Nameserver {
+			for _, e := range p.patternNameserver() {
+				plan.Entries = append(plan.Entries, e)
+			}
+		}
 		plan.Note = "could not look up the subnetwork's network (" + cloud.ErrorMessage(err) + "); missing rules are created when the servers are"
 		plan.MarkPublic()
 		return plan, nil
@@ -317,6 +322,9 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 	ports := portsFor(req.Roles)
 	if proj != "" && proj != a.project {
 		plan.Note = "Shared VPC network " + network + " of project " + proj + ": Eridian creates no firewall rules there; ask the host project's administrators to allow TCP " + portList(ports) + " to the servers (network tags " + tagList(ports) + ") and TCP 22/5986 and " + strconv.Itoa(req.Control.Ports("")[1]) + " from the controller (tag " + ControlTag + ")"
+		if req.Nameserver {
+			plan.Note += ", and udp:53 and tcp:53 from 0.0.0.0/0 to nameservers (tag " + DNSTag + ")"
+		}
 		return plan, nil
 	}
 	var failed error
@@ -344,6 +352,9 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 			e.Action, failed = apiv1.CloudFirewallUnknown, err
 		}
 		plan.Entries = append(plan.Entries, e)
+	}
+	if req.Nameserver {
+		plan.Entries = append(plan.Entries, p.nameserverPlan(ctx, a, network)...)
 	}
 	if failed != nil {
 		plan.Note = "could not read existing firewall rules (" + cloud.ErrorMessage(classify(failed)) + "); missing rules are created when the servers are"

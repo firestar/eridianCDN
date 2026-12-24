@@ -113,6 +113,9 @@ type Options struct {
 	// the node control listener port (default 7405).
 	ReachTimeout time.Duration
 	ControlPort  int
+	// NameserverPoll is how often the engine follows the nameserver
+	// switch of cloud servers (card D5; default 30 s).
+	NameserverPoll time.Duration
 }
 
 // NodeSetup applies placement and share assignments to a newly enrolled
@@ -137,6 +140,7 @@ type Service struct {
 	egress    egressCache
 	pkgs      packageStore
 	vault     *bootVault
+	ns        nsTracker // card D5: port 53 per cloud server
 
 	mu      sync.Mutex
 	running map[string]context.CancelFunc // provision ID -> attempt cancel
@@ -161,7 +165,8 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 		opts.CallTimeout = DefaultCallTimeout
 	}
 	s := &Service{src: src, en: en, opts: opts, log: opts.Logger, wake: make(chan struct{}, 1), cat: newCatalogCache(),
-		providers: map[apiv1.CloudProvider]Provider{}, running: map[string]context.CancelFunc{}, vault: &bootVault{dir: opts.BootstrapDir}}
+		providers: map[apiv1.CloudProvider]Provider{}, running: map[string]context.CancelFunc{}, vault: &bootVault{dir: opts.BootstrapDir},
+		ns: nsTracker{nodes: map[string]nsState{}}}
 	s.idle = sync.NewCond(&s.mu)
 	if cfg != nil {
 		s.cfg = *cfg
@@ -270,6 +275,12 @@ func (s *Service) Run(ctx context.Context) error {
 			s.worker(ctx, i)
 		}()
 	}
+	// Card D5: port 53 follows each cloud server's nameserver switch.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.nameserverLoop(ctx)
+	}()
 	wg.Wait()
 	return nil
 }

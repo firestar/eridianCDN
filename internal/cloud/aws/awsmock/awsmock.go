@@ -90,6 +90,13 @@ type Inst struct {
 	// AssociatePublicIpAddress); Platform is "windows" for Windows images;
 	// Console is what GetConsoleOutput returns (set with SetConsole).
 	PublicIP, Platform, Console string
+	// VPC and Groups are the instance's VPC and the security groups of
+	// its primary network interface (RunInstances, then
+	// ModifyNetworkInterfaceAttribute); ElasticIP marks PublicIP as an
+	// Elastic IP (owned by the account, kept on stop).
+	VPC       string
+	Groups    []string
+	ElasticIP bool
 }
 
 // Fail is a queued failure answer.
@@ -102,6 +109,8 @@ type Fail struct {
 type Group struct {
 	ID, Name, VPC, Region string
 	Ports                 []int
+	// UDPPorts are UDP ports open to 0.0.0.0/0 and ::/0 (card D5).
+	UDPPorts []int
 	Tags                  map[string]string
 	// Sources replaces the 0.0.0.0/0 + ::/0 ranges DescribeSecurityGroups
 	// reports for every port (an operator narrowed them).
@@ -658,6 +667,9 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 				}
 				fmt.Fprintf(&b, `<item><ipProtocol>tcp</ipProtocol><fromPort>%d</fromPort><toPort>%d</toPort>%s</item>`, p, p, ranges)
 			}
+			for _, p := range g.UDPPorts {
+				fmt.Fprintf(&b, `<item><ipProtocol>udp</ipProtocol><fromPort>%d</fromPort><toPort>%d</toPort><ipRanges><item><cidrIp>0.0.0.0/0</cidrIp></item></ipRanges><ipv6Ranges><item><cidrIpv6>::/0</cidrIpv6></item></ipv6Ranges></item>`, p, p)
+			}
 			b.WriteString(`</ipPermissions></item>`)
 		}
 		m.Mu.Unlock()
@@ -686,9 +698,14 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 		v4, v6 := form.Get("IpPermissions.1.IpRanges.1.CidrIp"), form.Get("IpPermissions.1.Ipv6Ranges.1.CidrIpv6")
 		public := v4 == "0.0.0.0/0" && v6 == "::/0"
 		src := v4 + v6
-		dup := g != nil && ((public && containsInt(g.Ports, port)) || (!public && contains(g.Rules[port], src)))
+		udp := form.Get("IpPermissions.1.IpProtocol") == "udp"
+		dup := g != nil && ((udp && containsInt(g.UDPPorts, port)) || (!udp && public && containsInt(g.Ports, port)) || (!udp && !public && contains(g.Rules[port], src)))
 		switch {
 		case g == nil || dup:
+		case udp && public:
+			g.UDPPorts = append(g.UDPPorts, port)
+		case udp:
+			// Narrow UDP rules are not modelled.
 		case public:
 			g.Ports = append(g.Ports, port)
 		default:
@@ -805,6 +822,40 @@ func (m *Server) query(w http.ResponseWriter, service, region string, form url.V
 			return
 		}
 		fmt.Fprintf(&b, `<TerminateInstancesResponse><instancesSet><item><instanceId>%s</instanceId><currentState><name>shutting-down</name></currentState></item></instancesSet></TerminateInstancesResponse>`, id)
+	case "ModifyNetworkInterfaceAttribute":
+		// Card D5: replaces the groups of an instance's primary interface
+		// (eni-<instance ID suffix>).
+		eni := form.Get("NetworkInterfaceId")
+		groups := values(form, "SecurityGroupId.")
+		m.Mu.Lock()
+		var inst *Inst
+		for _, x := range m.Insts {
+			if ENIOf(x.ID) == eni && x.Region == region {
+				inst = x
+			}
+		}
+		bad := ""
+		for _, g := range groups {
+			if grp := m.Groups[g]; grp == nil || inst == nil || grp.VPC != inst.VPC {
+				bad = g
+			}
+		}
+		if inst != nil && bad == "" && len(groups) > 0 {
+			inst.Groups = groups
+		}
+		m.Mu.Unlock()
+		switch {
+		case inst == nil:
+			xmlErr(w, service, 400, "InvalidNetworkInterfaceID.NotFound", "The networkInterface ID '"+eni+"' does not exist")
+			return
+		case len(groups) == 0:
+			xmlErr(w, service, 400, "MissingParameter", "missing SecurityGroupId")
+			return
+		case bad != "":
+			xmlErr(w, service, 400, "InvalidGroup.NotFound", "security group "+bad+" not in the interface's VPC")
+			return
+		}
+		b.WriteString(`<ModifyNetworkInterfaceAttributeResponse><return>true</return></ModifyNetworkInterfaceAttributeResponse>`)
 	default:
 		xmlErr(w, service, 400, "InvalidAction", "unknown action "+action)
 		return
@@ -963,9 +1014,30 @@ func instXML(i Inst) string {
 	if i.Platform != "" {
 		extra += "<platform>" + i.Platform + "</platform>"
 	}
+	if i.VPC != "" {
+		// Card D5: the VPC and the primary interface with its groups
+		// and the owner of its public address.
+		extra += "<vpcId>" + i.VPC + "</vpcId><networkInterfaceSet><item><networkInterfaceId>" + ENIOf(i.ID) +
+			"</networkInterfaceId><attachment><deviceIndex>0</deviceIndex></attachment><groupSet>"
+		for _, g := range i.Groups {
+			extra += "<item><groupId>" + g + "</groupId></item>"
+		}
+		extra += "</groupSet>"
+		if i.PublicIP != "" {
+			owner := "amazon"
+			if i.ElasticIP {
+				owner = Account
+			}
+			extra += "<association><publicIp>" + i.PublicIP + "</publicIp><ipOwnerId>" + owner + "</ipOwnerId></association>"
+		}
+		extra += "</item></networkInterfaceSet>"
+	}
 	return fmt.Sprintf(`<item><instanceId>%s</instanceId><instanceState><name>%s</name></instanceState>%s<privateIpAddress>10.0.1.%d</privateIpAddress>%s<clientToken>%s</clientToken></item>`,
 		i.ID, i.State, reason, len(i.ID)%200+1, extra, html.EscapeString(i.Token))
 }
+
+// ENIOf is the primary network interface ID of instance id.
+func ENIOf(id string) string { return "eni-" + strings.TrimPrefix(id, "i-") }
 
 // SetConsole sets what GetConsoleOutput returns for id.
 func (m *Server) SetConsole(id, text string) {
@@ -1039,7 +1111,8 @@ func (m *Server) run(region string, form url.Values) (code, msg string, ok bool)
 		return "", "", true
 	}
 	m.Serial++
-	inst := &Inst{ID: fmt.Sprintf("i-0%016x", m.Serial), Region: region, State: "pending", Token: token, Params: form, UserData: string(ud)}
+	inst := &Inst{ID: fmt.Sprintf("i-0%016x", m.Serial), Region: region, State: "pending", Token: token, Params: form, UserData: string(ud),
+		VPC: sub.vpc, Groups: values(form, "NetworkInterface.1.SecurityGroupId.")}
 	if (sub.mapPublic && form.Get("NetworkInterface.1.AssociatePublicIpAddress") != "false") || form.Get("NetworkInterface.1.AssociatePublicIpAddress") == "true" {
 		inst.PublicIP = fmt.Sprintf("203.0.113.%d", m.Serial%250+1)
 		if m.PublicIPFor != nil {

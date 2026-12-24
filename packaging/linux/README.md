@@ -48,11 +48,14 @@ config and `systemctl restart eridian`.
 
 ## Least privilege
 
-The service runs as `eridian` with no capabilities, `NoNewPrivileges`, a
-read-only system (`ProtectSystem=strict`), private /tmp and devices, a syscall
-filter and restricted address families. It can write only `/var/lib/eridian`
-and `/srv/eridian` (created by the package, owned by `eridian`; put share
-folders below it). For share roots elsewhere add a drop-in:
+The service runs as `eridian` with one capability, `CAP_NET_BIND_SERVICE`
+(binding ports below 1024, so a server whose nameserver is turned on can
+answer DNS on port 53 over UDP and TCP; it grants nothing else), plus
+`NoNewPrivileges`, a read-only system (`ProtectSystem=strict`), private /tmp
+and devices, a syscall filter and restricted address families. It can write
+only `/var/lib/eridian` and `/srv/eridian` (created by the package, owned by
+`eridian`; put share folders below it). For share roots elsewhere add a
+drop-in:
 
     sudo systemctl edit eridian
     # in the editor:
@@ -71,8 +74,29 @@ for every share folder, whether its mount is writable for the service and
 which mount holds it; the console marks members outside the writable paths
 on the share page ("Not writable for the service") with this fix.
 
-## Upgrade, remove, purge
+## Port 53 (nameserver)
 
+A server answers DNS only when its nameserver is turned on in the console
+(node setting `nameserver.enabled`); it then listens on
+`nameserver.listen` (default `:53`, UDP and TCP). Check the port before
+turning it on:
+
+    sudo ss -ulpn 'sport = :53'; sudo ss -tlpn 'sport = :53'
+
+systemd-resolved's stub listener holds `127.0.0.53:53` and keeps `:53` from
+binding on most distributions: set `nameserver.listen` to the server's
+public address (for example `203.0.113.5:53`), or set `DNSStubListener=no` in
+`/etc/systemd/resolved.conf` and `systemctl restart systemd-resolved`. Stop
+other DNS servers (bind/named, dnsmasq, unbound) on that address. Open UDP
+and TCP 53 in the host firewall (`firewall-cmd --permanent
+--add-port=53/udp --add-port=53/tcp && firewall-cmd --reload`, or `ufw allow
+53/udp && ufw allow 53/tcp`) and in any network firewall in front of the
+server. A drop-in that clears `AmbientCapabilities=` or
+`CapabilityBoundingSet=` makes binding fail with "permission denied"; the
+console shows either failure as a nameserver problem. Replacing a nameserver
+server: `docs/nameserver-servers.md`.
+
+## Upgrade, remove, purge
 Upgrades keep configuration and state and restart the service. Run
 `eridian upgrade check` with the new binary first, and take a backup
 (`docs/backup-upgrade-recovery.md`). `remove` and `purge` stop and disable the

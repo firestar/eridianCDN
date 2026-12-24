@@ -620,6 +620,9 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 	}
 	unknown := func(why string, err error) (apiv1.CloudFirewallPlan, error) {
 		plan.Note = why + " (" + cloud.ErrorMessage(err) + "); groups missing in the VPC are created when the servers are"
+		if req.Nameserver {
+			plan.Entries = append(plan.Entries, nameserverPlan("", nil)...)
+		}
 		return plan, nil
 	}
 	sub, err := p.subnet(ctx, k, req.Region, req.Network)
@@ -630,6 +633,9 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 	for i := range plan.Entries {
 		plan.Entries[i].Scope = "vpc " + sub.VPC
 		all = append(all, plan.Entries[i].Name)
+	}
+	if req.Nameserver {
+		all = append(all, DNSGroup)
 	}
 	found, err := p.findGroups(ctx, k, req.Region, sub.VPC, all)
 	if err != nil {
@@ -676,6 +682,9 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 		default:
 			e.Action, e.Note = apiv1.CloudFirewallCreate, "adds the rules to existing group "+g.ID
 		}
+	}
+	if req.Nameserver {
+		plan.Entries = append(plan.Entries, nameserverPlan(sub.VPC, found)...)
 	}
 	plan.MarkPublic()
 	return plan, nil

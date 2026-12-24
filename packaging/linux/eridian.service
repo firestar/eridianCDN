@@ -20,13 +20,16 @@ UMask=0027
 StateDirectory=eridian
 StateDirectoryMode=0750
 
-# Least privilege. Every Eridian listener uses an unprivileged port, so the
-# service needs no capabilities. Share roots outside /var/lib/eridian need a
-# drop-in with ReadWritePaths= (see /usr/share/doc/eridian/README.md). The
-# second /srv entry keeps share roots of an adopted install writable.
+# Least privilege. The only capability is CAP_NET_BIND_SERVICE, so a
+# server whose nameserver is turned on can answer DNS on port 53 (UDP and
+# TCP) as user eridian; it allows binding ports below 1024 and nothing
+# else, and every other Eridian listener uses an unprivileged port. Share
+# roots outside /var/lib/eridian need a drop-in with ReadWritePaths= (see
+# /usr/share/doc/eridian/README.md). The second /srv entry keeps share
+# roots of an adopted install writable.
 NoNewPrivileges=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=yes
 ReadWritePaths=-/srv/eridian

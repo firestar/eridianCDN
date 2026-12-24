@@ -17,6 +17,10 @@
 #              to runtime settings, shadowed seeds, downgrade from file,
 #              roll forward. Needs ERIDIAN_SETTINGS_DRILL = a static
 #              linux/amd64 build of tools/settingsdrill.
+#      ERIDIAN_PORT_PROBE  a static linux build of tools/portprobe for the
+#              arch (card D5): the lifecycle suite then proves the v2 unit
+#              binds UDP+TCP 53 as eridian with CAP_NET_BIND_SERVICE only,
+#              and checks the in-use and permission messages (amd64).
 #      V1_VERSION / V2_VERSION  semver the v1 / v2 binaries print
 #              (default 0.9.0 / 0.9.1).
 #      ERIDIAN_RESULTS  directory for per-suite logs
@@ -84,7 +88,8 @@ one() { # kind image suite script args...
 	name=eridian-systemd-test-$kind-$suite-$arch-$$
 	drillmount=
 	[ -n "${ERIDIAN_SETTINGS_DRILL:-}" ] && drillmount="-v $(cd "$(dirname "$ERIDIAN_SETTINGS_DRILL")" && pwd):/d:ro"
-	# shellcheck disable=SC2086 # drillmount is empty or one -v pair
+	[ -n "${ERIDIAN_PORT_PROBE:-}" ] && drillmount="$drillmount -v $(cd "$(dirname "$ERIDIAN_PORT_PROBE")" && pwd)/$(basename "$ERIDIAN_PORT_PROBE"):/pp/portprobe:ro"
+	# shellcheck disable=SC2086 # drillmount is empty or -v pairs
 	docker run -d --rm --name "$name" --privileged --cgroupns=private \
 		--network none --tmpfs /run --tmpfs /run/lock $drillmount \
 		-v "$v1:/v1:ro" -v "$v2:/v2:ro" -v "$here:/t:ro" "$img" >/dev/null
