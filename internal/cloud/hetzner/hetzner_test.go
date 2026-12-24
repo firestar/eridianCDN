@@ -279,6 +279,36 @@ func TestCreateHeldUntilFirewallsApplied(t *testing.T) {
 	}
 }
 
+// A power-on refused as locked keeps the server held and off; a later Get
+// powers it on (the held label is not cleared before the server starts).
+func TestHeldServerLockedPowerOnStaysHeld(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	m.set(func(m *mockHZ) {
+		for i := 0; i < 10; i++ {
+			m.Fail["servers.poweron"] = append(m.Fail["servers.poweron"], mockFail{Status: 423, Code: "locked", Message: "server is locked"})
+		}
+	})
+	p := m.provider()
+	inst, err := p.Create(ctx, goodCred, createReq(t, "cprv_locked-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live := m.Live(); inst.State != cloud.InstancePending || live[0].Status != "off" || live[0].Labels[HeldLabel] == "" {
+		t.Fatalf("locked power-on: %+v %+v", inst, live[0])
+	}
+	for i := 0; i < 12 && inst.State != cloud.InstanceRunning; i++ {
+		got, err := p.Get(ctx, goodCred, "fsn1", inst.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst = *got
+	}
+	if live := m.Live(); inst.State != cloud.InstanceRunning || live[0].Labels[HeldLabel] != "" {
+		t.Fatalf("after the lock cleared: %+v %+v", inst, live[0])
+	}
+}
+
 // A held server whose firewalls were removed is never started.
 func TestHeldServerWithoutFirewallStaysOff(t *testing.T) {
 	ctx := context.Background()

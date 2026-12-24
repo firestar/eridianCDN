@@ -338,7 +338,9 @@ func (p *Provider) release(ctx context.Context, a *account, s *hServer) (*hServe
 		var r struct {
 			Action hAction `json:"action"`
 		}
-		if err := a.c.Do(ctx, http.MethodPost, "/servers/"+id+"/actions/poweron", nil, nil, &r); err != nil && hcode(err) != "locked" {
+		if err := a.c.Do(ctx, http.MethodPost, "/servers/"+id+"/actions/poweron", nil, nil, &r); hcode(err) == "locked" || restapi.Status(err) == http.StatusLocked {
+			return s, nil // another action runs: still off and held, powered on on the next Get
+		} else if err != nil {
 			return nil, classify(err)
 		}
 		p.log.Info("hetzner: firewalls applied; powering on", "server", s.Name, "id", s.ID)
