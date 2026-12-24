@@ -432,6 +432,9 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 				pi, err := dnsp.ImportFromProvider(ctx, id, domain)
 				return pi.Sets, pi.Skipped, pi.Warnings, err
 			}}})
+	// Card D4: DNS providers of kind eridian write zone records and DNS-01
+	// challenges into hosted domains.
+	dnsp.UseHosted(dnsh)
 	// Remote MCP over Streamable HTTP with OAuth (card MCP5). Card ST2: the
 	// routes are always mounted and gated by the live mcp.enabled setting,
 	// so turning MCP on or off needs no restart.

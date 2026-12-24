@@ -25,7 +25,9 @@ func handler(f func(w http.ResponseWriter, r *http.Request) error) http.HandlerF
 // routes):
 //
 //	GET  /api/v1/zones/{id}/dns        eridian.zone_dns_status/v1
-//	POST /api/v1/zones/{id}/dns/sync   (no body) -> eridian.zone_dns_status/v1 after a pass
+//	POST /api/v1/zones/{id}/dns/sync   (no body) -> eridian.zone_dns_status/v1 after a pass;
+//	                                   ?remove_previous=true removes the records kept at the
+//	                                   zone's previous DNS provider (card D4) instead
 //	POST /api/v1/zones/{id}/dns/adopt  eridian.zone_dns_adopt/v1 -> eridian.zone_dns_status/v1 after a pass
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	read := func(f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
@@ -47,6 +49,11 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 		return write(w, st, err)
 	}))
 	mux.Handle("POST /api/v1/zones/{id}/dns/sync", edit(func(w http.ResponseWriter, r *http.Request) error {
+		if r.URL.Query().Get("remove_previous") == "true" {
+			p, _ := auth.PrincipalFrom(r.Context())
+			st, err := s.RemovePrevious(r.Context(), p.Actor(), r.PathValue("id"))
+			return write(w, st, err)
+		}
 		st, err := s.Sync(r.Context(), r.PathValue("id"))
 		return write(w, st, err)
 	}))
