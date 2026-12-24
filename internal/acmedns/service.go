@@ -52,6 +52,9 @@ type Service struct {
 	log    *slog.Logger
 	env    env
 	tokens tokenCache
+	// challenges are the DNS-01 records being published now (records
+	// editor: owner acme, locked).
+	challenges challengeSet
 }
 
 // New returns a Service.
@@ -615,7 +618,9 @@ func (s *Service) Present(ctx context.Context, id, domain string, values []strin
 		return err
 	}
 	name := apiv1.ACMERecordName(domain)
+	s.challenges.begin(id, name, s.challengeCert(ctx, id, name))
 	if err := api.Add(ctx, z, name, values, p.RecordTTL()); err != nil {
+		s.challenges.end(id, name)
 		return fmt.Errorf("publish TXT %s: %w", name, err)
 	}
 	s.log.Info("ACME DNS-01 record published", "provider", p.ID, "record", name, "values", len(values))
@@ -633,6 +638,7 @@ func (s *Service) CleanUp(ctx context.Context, id, domain string, values []strin
 	if err := api.Remove(ctx, z, name, values); err != nil {
 		return fmt.Errorf("remove TXT %s: %w", name, err)
 	}
+	s.challenges.end(id, name)
 	s.log.Info("ACME DNS-01 record removed", "provider", id, "record", name)
 	return nil
 }

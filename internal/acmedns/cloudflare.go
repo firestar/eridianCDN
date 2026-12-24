@@ -18,9 +18,19 @@ type cloudflare struct {
 }
 
 type cfEnvelope struct {
-	Success bool            `json:"success"`
-	Errors  []cfMessage     `json:"errors"`
-	Result  json.RawMessage `json:"result"`
+	Success    bool            `json:"success"`
+	Errors     []cfMessage     `json:"errors"`
+	Result     json.RawMessage `json:"result"`
+	ResultInfo *cfResultInfo   `json:"result_info,omitempty"`
+}
+
+// cfResultInfo is the paging of a list answer.
+type cfResultInfo struct {
+	Page       int `json:"page"`
+	PerPage    int `json:"per_page"`
+	TotalPages int `json:"total_pages"`
+	Count      int `json:"count"`
+	TotalCount int `json:"total_count"`
 }
 
 type cfMessage struct {
@@ -41,6 +51,12 @@ func cfError(b []byte) string {
 }
 
 func (c *cloudflare) do(ctx context.Context, method, path string, body any, out any) error {
+	_, err := c.doEnv(ctx, method, path, body, out)
+	return err
+}
+
+// doEnv is do that also returns the envelope (paging).
+func (c *cloudflare) doEnv(ctx context.Context, method, path string, body any, out any) (cfEnvelope, error) {
 	hdr := http.Header{"Authorization": {"Bearer " + c.token}}
 	var b []byte
 	if body != nil {
@@ -49,15 +65,15 @@ func (c *cloudflare) do(ctx context.Context, method, path string, body any, out 
 	}
 	var env cfEnvelope
 	if _, err := c.env.call(ctx, method, c.env.ep.Cloudflare+path, hdr, b, &env, cfError); err != nil {
-		return fmt.Errorf("cloudflare: %w", err)
+		return env, fmt.Errorf("cloudflare: %w", err)
 	}
 	if !env.Success {
-		return fmt.Errorf("cloudflare: %s", cfError(mustMarshal(env)))
+		return env, fmt.Errorf("cloudflare: %s", cfError(mustMarshal(env)))
 	}
 	if out != nil && len(env.Result) > 0 {
-		return json.Unmarshal(env.Result, out)
+		return env, json.Unmarshal(env.Result, out)
 	}
-	return nil
+	return env, nil
 }
 
 func mustMarshal(v any) []byte { b, _ := json.Marshal(v); return b }

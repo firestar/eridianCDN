@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"hash"
 	"io"
@@ -315,19 +314,30 @@ func exchangeTCP(ctx context.Context, dial func(ctx context.Context, network, ad
 	return out, err
 }
 
+// rcodeErr is a DNS server's refusal (a response code, not a network
+// failure).
+type rcodeErr struct {
+	rc  dnsmessage.RCode
+	msg string
+}
+
+func (e *rcodeErr) Error() string { return e.msg }
+
 // rcodeError describes a DNS response code.
 func rcodeError(rc dnsmessage.RCode) error {
 	switch rc {
 	case dnsmessage.RCodeSuccess:
 		return nil
 	case 5:
-		return errors.New("REFUSED: the server does not accept updates from this key or for this zone")
+		return &rcodeErr{rc, "REFUSED: the server does not accept updates from this key or for this zone"}
 	case 9:
-		return errors.New("NOTAUTH: the TSIG signature was rejected (wrong key name, secret or algorithm, or clock skew)")
+		return &rcodeErr{rc, "NOTAUTH: the TSIG signature was rejected (wrong key name, secret or algorithm, or clock skew)"}
 	case 10:
-		return errors.New("NOTZONE: the name is outside the zone")
+		return &rcodeErr{rc, "NOTZONE: the name is outside the zone"}
+	case 7, 8: // YXRRSET, NXRRSET
+		return errPrereq
 	}
-	return fmt.Errorf("DNS error %s", rc)
+	return &rcodeErr{rc, fmt.Sprintf("DNS error %s", rc)}
 }
 
 // sendUpdate signs and sends an update and checks the response code.

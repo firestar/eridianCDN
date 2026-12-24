@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,22 +106,49 @@ func statusOf(err error) int {
 }
 
 // call sends a request and decodes a JSON reply into out (when set) and
-// returns the raw body; msg extracts a provider error message.
+// returns the raw body; msg extracts a provider error message. A rate
+// limited request (HTTP 429) is sent again up to rateRetries times, after
+// the Retry-After the provider asks for (at most maxRetryWait).
 func (e *env) call(ctx context.Context, method, u string, hdr http.Header, body []byte, out any, msg func([]byte) string) ([]byte, error) {
+	for attempt := 0; ; attempt++ {
+		b, wait, err := e.callOnce(ctx, method, u, hdr, body, out, msg)
+		if statusOf(err) != http.StatusTooManyRequests || attempt >= rateRetries {
+			return b, err
+		}
+		if wait < 0 {
+			wait = time.Duration(attempt+1) * 500 * time.Millisecond
+		}
+		select {
+		case <-ctx.Done():
+			return b, err
+		case <-time.After(min(wait, maxRetryWait)):
+		}
+	}
+}
+
+// Rate limit retries of call.
+const (
+	rateRetries  = 3
+	maxRetryWait = 10 * time.Second
+)
+
+// callOnce is one attempt of call; wait is the Retry-After of a 429
+// (negative: none given).
+func (e *env) callOnce(ctx context.Context, method, u string, hdr http.Header, body []byte, out any, msg func([]byte) string) ([]byte, time.Duration, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, u, rd)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
 	for k, vs := range hdr {
 		req.Header[k] = vs
 	}
 	resp, err := e.hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach %s: %w", req.URL.Host, unwrapURL(err))
+		return nil, -1, fmt.Errorf("cannot reach %s: %w", req.URL.Host, unwrapURL(err))
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -129,14 +157,18 @@ func (e *env) call(ctx context.Context, method, u string, hdr http.Header, body 
 		if msg != nil {
 			m = msg(b)
 		}
-		return b, &apiError{Status: resp.StatusCode, Message: truncate(m, 300)}
+		wait := time.Duration(-1)
+		if s, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && s >= 0 {
+			wait = time.Duration(s) * time.Second
+		}
+		return b, wait, &apiError{Status: resp.StatusCode, Message: truncate(m, 300)}
 	}
 	if out != nil && len(b) > 0 {
 		if err := json.Unmarshal(b, out); err != nil {
-			return b, fmt.Errorf("unexpected reply from %s", req.URL.Host)
+			return b, -1, fmt.Errorf("unexpected reply from %s", req.URL.Host)
 		}
 	}
-	return b, nil
+	return b, -1, nil
 }
 
 func unwrapURL(err error) error {
