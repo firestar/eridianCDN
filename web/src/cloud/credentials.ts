@@ -44,7 +44,7 @@ export interface SecretForm {
   ovhUser: string;
   ovhPassword: string;
   ovhProject: string;
-  /** OVHcloud subsidiary (account country); picks the Keystone endpoint. */
+  /** OVHcloud subsidiary (account country; api/v1 OVHSubsidiaries): sent as data.subsidiary (price catalog) and picks the Keystone endpoint. */
   ovhSubsidiary: string;
 }
 
@@ -134,7 +134,10 @@ export function buildSecret(provider: SecretProvider, f: SecretForm): { data?: C
     if (!OVH_SUBSIDIARIES.some((s) => s.value === f.ovhSubsidiary)) errors.ovhSubsidiary = "Choose the country of your OVHcloud account.";
     if (Object.keys(errors).length) return { errors };
     const auth = ovhAuthURL(f.ovhSubsidiary);
-    return { errors, data: { user_name: user, password: f.ovhPassword, project_id: project, ...(auth ? { auth_url: auth } : {}) } };
+    return {
+      errors,
+      data: { user_name: user, password: f.ovhPassword, project_id: project, ...(auth ? { auth_url: auth } : {}), subsidiary: f.ovhSubsidiary },
+    };
   }
   if (shape === "aws") {
     const id = f.awsKeyId.trim();
@@ -215,7 +218,7 @@ const FIELD_MAP: Record<SecretShape, Record<string, keyof SecretForm>> = {
   },
   gcp: { service_account_key: "gcpKey" },
   token: { api_token: "apiToken" },
-  ovh: { user_name: "ovhUser", password: "ovhPassword", project_id: "ovhProject", auth_url: "ovhSubsidiary" },
+  ovh: { user_name: "ovhUser", password: "ovhPassword", project_id: "ovhProject", auth_url: "ovhSubsidiary", subsidiary: "ovhSubsidiary" },
 };
 
 export function formField(provider: SecretProvider, field: string | undefined): keyof SecretForm | undefined {

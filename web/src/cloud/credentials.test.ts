@@ -17,6 +17,7 @@ import {
   type SecretErrors,
   type SecretProvider,
 } from "./credentials";
+import { OVH_SUBSIDIARIES } from "./providers";
 
 const AWS_SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
 const AZURE_SECRET = "azure~client.secret-value-123";
@@ -233,17 +234,29 @@ describe("budget provider credentials (v49)", () => {
   });
   it("OVHcloud: user, password, project and subsidiary; US uses OVHcloud US, others the default auth URL", () => {
     const f = { ...emptySecretForm(), ovhUser: "user-AbC123xyz", ovhPassword: "s3cret-pass", ovhProject: "0123456789ABCDEF0123456789abcdef" };
+    // The subsidiary (B5) is always sent: it picks the OVH price catalog.
     expect(buildSecret("ovh", f)).toEqual({
       errors: {},
-      data: { user_name: "user-AbC123xyz", password: "s3cret-pass", project_id: "0123456789abcdef0123456789abcdef" },
+      data: { user_name: "user-AbC123xyz", password: "s3cret-pass", project_id: "0123456789abcdef0123456789abcdef", subsidiary: "FR" },
     });
-    expect(buildSecret("ovh", { ...f, ovhSubsidiary: "US" }).data).toMatchObject({ auth_url: "https://auth.cloud.ovh.us/v3" });
+    const ie = buildSecret("ovh", { ...f, ovhSubsidiary: "IE" }).data as { subsidiary?: string; auth_url?: string };
+    expect(ie.subsidiary).toBe("IE");
+    expect(ie.auth_url).toBeUndefined();
+    expect(buildSecret("ovh", { ...f, ovhSubsidiary: "EU" }).data).toMatchObject({ subsidiary: "EU" });
+    expect(buildSecret("ovh", { ...f, ovhSubsidiary: "US" }).data).toMatchObject({ auth_url: "https://auth.cloud.ovh.us/v3", subsidiary: "US" });
     const bad = buildSecret("ovh", { ...f, ovhUser: "admin", ovhPassword: "short", ovhProject: "xyz", ovhSubsidiary: "ZZ" });
     expect(Object.keys(bad.errors).sort()).toEqual(["ovhPassword", "ovhProject", "ovhSubsidiary", "ovhUser"]);
     expect(JSON.stringify(bad.errors)).not.toContain("short");
     expect(formField("ovh", "data.password")).toBe("ovhPassword");
     expect(formField("ovh", "data.project_id")).toBe("ovhProject");
     expect(formField("ovh", "data.auth_url")).toBe("ovhSubsidiary");
+    expect(formField("ovh", "data.subsidiary")).toBe("ovhSubsidiary");
+  });
+  it("OVHcloud subsidiaries match api/v1 OVHSubsidiaries (25 IDs)", () => {
+    const ids = OVH_SUBSIDIARIES.map((s) => s.value).sort();
+    expect(ids).toEqual(
+      ["ASIA", "AU", "CA", "CZ", "DE", "ES", "EU", "FI", "FR", "GB", "IE", "IN", "IT", "LT", "MA", "NL", "PL", "PT", "QC", "SG", "SN", "TN", "US", "WE", "WS"].sort(),
+    );
   });
   it("token and OVH secrets are password inputs and wiped by withoutSecrets", () => {
     const html = fields("hetzner", "h");

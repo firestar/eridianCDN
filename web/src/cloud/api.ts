@@ -130,6 +130,8 @@ export interface OvhSecretData {
   password: string;
   project_id: string;
   auth_url?: string;
+  /** B5: OVHcloud subsidiary ID (api/v1 OVHSubsidiaries); picks the public price catalog. US only with the US auth URL. */
+  subsidiary?: string;
 }
 export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData | TokenSecretData | OvhSecretData;
 
