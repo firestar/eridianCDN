@@ -51,8 +51,8 @@ test seam.
 | `eridian_cloud_account_action` | cluster.edit | `POST /cloud-accounts/{id}/{check,reconnect,disconnect}`, `DELETE` | disconnect, delete |
 | `eridian_cloud_account_settings` | cluster.edit | `PUT /cloud-accounts/{id}/settings` (If-Match; `allowed_regions`, `allowed_sizes`) | yes |
 | `eridian_cloud_account_options` | cluster.edit | `GET /credentials/{ref}/options`; with fields `PATCH /credentials/{ref}/options` (v32, If-Match; Azure `vm_sizes`, `disk_sku`, `public_ip`, `locations`, `ssh_public_key`; the client secret never passes and is kept) | yes (when changing) |
-| `eridian_cloud_settings` | cluster.edit | `GET /cloud-settings`; with fields `PUT /cloud-settings` (If-Match; high-cost threshold, catalog/price TTLs) | yes (when changing) |
-| `eridian_cloud_provision` | cluster.edit | `POST /cloud-provisions/estimate`, `POST /cloud-provisions` (`confirm_high_cost=true` needed above the high-cost threshold). The preview lists the inbound firewall (v34 `estimate.firewall`; `impact.summary` lines `inbound firewall: <create\|reuse\|unknown> <security_group\|nsg\|firewall_rule> <name>: tcp <port> from <sources> (open to the internet)`; a planning note becomes a warning) | yes (billable) |
+| `eridian_cloud_settings` | cluster.edit | `GET /cloud-settings`; with fields `PUT /cloud-settings` (If-Match; high-cost threshold, catalog/price TTLs, v49 `currency_rates` merged per currency, `""` removes one) | yes (when changing) |
+| `eridian_cloud_provision` | cluster.edit | `POST /cloud-provisions/estimate`, `POST /cloud-provisions` (`confirm_high_cost=true` needed above the high-cost threshold). The preview lists the inbound firewall (v34 `estimate.firewall`; `impact.summary` lines `inbound firewall: <create\|reuse\|unknown> <security_group\|nsg\|firewall_rule\|cloud_firewall> <name>: tcp <port> from <sources> (open to the internet)`; a planning note becomes a warning). v49: summary lines `provider price <n> EUR per month in total (converted at <rate> USD per EUR)` or `no USD rate set … cannot provision yet`, `the size includes its <n> GiB disk`, `includes <n> TiB of traffic per server per month` | yes (billable) |
 | `eridian_cloud_provisions`, `eridian_cloud_provision_status` | cluster.read | `GET /cloud-provisions[/{id}]`; `firewall` is the plan reviewed at creation (v34) | — |
 | `eridian_cloud_provision_action` | cluster.edit | `POST /cloud-provisions/{id}/{cancel,retry}`, `/servers/{n}/remove` (If-Match) | yes |
 | `eridian_origin_credentials` | cluster.read | `GET /origin-credentials`: stored `origin.s3` credentials (metadata, services and edges using each), names edges still hold in local files, import requests. Create, rotate and import with `eridian_credential_change` ([mcp-fleet.md](mcp-fleet.md)) | — |
@@ -140,7 +140,9 @@ if the code verifies; the answer is `applied: true` with `result`.
 - Codes are per process: a restarted server or another replica asks for a new
   preview.
 - Cloud provisioning also sends `confirm_monthly_usd_micros` = the previewed
-  estimate (the controller refuses with `cost_changed` if prices moved) and an
+  estimate (the controller refuses with `cost_changed` if prices moved),
+  `confirm_currency_rate` = the previewed USD rate of a non-USD provider
+  (`currency_rate_changed` if the rate setting moved; v49) and an
   `idempotency_key` derived from the code.
 
 ## Versions and tenancy

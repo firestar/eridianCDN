@@ -139,7 +139,11 @@ func session(t *testing.T, base string, res []byte, hdr http.Header) *client {
 // credentials service (console-entered credentials; v32 options).
 func withAzure(c *fixtureCfg) { c.azure = true }
 
-type fixtureCfg struct{ azure bool }
+// withBudget adds a budget-style fake registered as hetzner (EUR prices,
+// included disk and traffic; contract v49) with credential "hz-main".
+func withBudget(c *fixtureCfg) { c.budget = true }
+
+type fixtureCfg struct{ azure, budget bool }
 
 func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 	t.Helper()
@@ -180,11 +184,18 @@ func newFixture(t *testing.T, opts ...func(*fixtureCfg)) *fixture {
 			}})
 		pub.RegisterURLKeys(sec)
 	}
+	creds := []config.CloudCredential{{Name: "fake-main", Provider: apiv1.CloudFake, File: credFile}}
+	if cfg.budget {
+		hz := fake.NewBudget("s3cret-fake", apiv1.CloudHetzner)
+		t.Cleanup(hz.Close)
+		providers = append(providers, hz)
+		creds = append(creds, config.CloudCredential{Name: "hz-main", Provider: apiv1.CloudHetzner, File: credFile})
+	}
 	// Card PD2: a private controller dials new servers (simulated); nothing
 	// is provisioned here (no worker runs: Poll is an hour).
 	ctl := cloudtest.NewController(t, filepath.Join(dir, "cloudtest"), st, en)
 	cl := cloud.New(auth.Static(st), en, &config.Cloud{EgressAddresses: []string{"198.51.100.7/32"},
-		Credentials: []config.CloudCredential{{Name: "fake-main", Provider: apiv1.CloudFake, File: credFile}}},
+		Credentials: creds},
 		ctl.Options(cloud.Options{Providers: providers, Secrets: sec, Poll: time.Hour, BootPoll: time.Hour, EnrollTimeout: time.Minute}))
 	logs := &fakeLogs{}
 	health := httpapi.NewHealth(apiv1.RoleController)

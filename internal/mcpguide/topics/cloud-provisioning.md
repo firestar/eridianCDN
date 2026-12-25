@@ -2,8 +2,8 @@
 id: cloud-provisioning
 title: Cloud accounts and provisioning
 category: feature
-summary: Provision AWS, Azure or GCP servers the private controller dials over SSH/WinRM, installs and enrolls over their control listener, with mandatory cost review and cleanup.
-keywords: cloud, aws, azure, gcp, provision, instance, cost, estimate, billing, credentials, egress, ssh, winrm, host key, enroll_timeout, reach_timeout, packages, permissions, nameserver
+summary: Provision AWS, Azure, GCP, Hetzner Cloud, DigitalOcean, Vultr, Akamai Linode or OVHcloud servers the private controller dials over SSH/WinRM, installs and enrolls over their control listener, with mandatory cost review (USD and the provider's own currency) and cleanup.
+keywords: cloud, aws, azure, gcp, hetzner, digitalocean, vultr, linode, akamai, ovh, ovhcloud, budget, provision, instance, cost, estimate, billing, currency, eur, currency_rates, included disk, included traffic, credentials, api token, egress, ssh, winrm, host key, generated host key, enroll_timeout, reach_timeout, packages, permissions, nameserver
 related: controller.cloud, controller.cloud.credentials, controller.cloud.packages, controller.cloud.enroll_timeout, control_listener, workflow-enroll-node
 sources: docs/operator-guide.md, internal/config/cloud.go, docs/architecture.md
 ---
@@ -13,10 +13,17 @@ user has not seen and accepted.
 **Connect an account over MCP:**
 
 1. The user creates the cloud identity and its key. The console's Add account
-   wizard shows how.
 2. Store the key: `eridian_credential_change` with `action: "create"` and kind
-   `cloud.aws`, `cloud.azure` or `cloud.gcp`. It needs
-   `credentials.secret_write`. `eridian_credentials` lists the stored
+   `cloud.<provider>`. It needs `credentials.secret_write`.
+   `eridian_credentials` lists the stored credentials and the fields of each
+   kind:
+   - `cloud.aws`, `cloud.azure`, `cloud.gcp`: the provider's key file fields.
+   - `cloud.hetzner`, `cloud.digitalocean`, `cloud.vultr`, `cloud.linode`:
+     one API token, `{"api_token": "…"}`.
+   - `cloud.ovh`: an OpenStack user of the Public Cloud project,
+     `{"user_name", "password", "project_id", "auth_url"}`; `auth_url` must
+     be an OVHcloud Keystone URL (`https://auth.cloud.ovh.net/v3`, US:
+     `https://auth.cloud.ovh.us/v3`). The secret is only ever sent there.
    credentials and the fields of each kind.
 3. `eridian_cloud_account_connect` with `provider`, `name` and `auth_ref` (the
    stored credential's `scred_…` ID): preview, ask, `confirm`. The controller
@@ -28,6 +35,47 @@ nameserver servers (it adds the security group `eridian-nodes-dns`, UDP and
 TCP 53, to a server while its nameserver switch is on). The access check does
 not look for it; without it the nameserver shows a `permission_denied` problem
 naming the action. Azure and GCP need nothing extra.
+
+**Budget providers (1.4.0): Hetzner Cloud, DigitalOcean, Vultr, Akamai
+Linode, OVHcloud.** What differs from AWS, Azure and GCP:
+
+- **Linux only.** Windows images are not offered and are refused.
+- **Token scope.** Hetzner Cloud: a project token with Read & Write.
+  DigitalOcean: a custom-scoped token (account, regions, sizes, image, vpc,
+  ssh_key, tag, firewall and droplet read/create/delete; optional
+  droplet:update and reserved_ip:read). Vultr: an API key of a user with
+  subscriptions, provisioning and firewall, and the key's access control
+  list must allow the controller's egress address. Linode: a personal access
+  token with Linodes and Firewalls read/write and Images read. OVHcloud: an
+  OpenStack user with Compute, Network, Network Security and Image Operator
+  roles. The console's Add account wizard has the steps.
+- **Disk comes with the size** (`included_disk_gib`): `disk_gib` follows the
+  size and the estimate adds no disk cost. **Included traffic**
+  (`included_traffic_bytes`) is shown when the provider lists it; absent
+  means unknown, never zero (OVHcloud: not metered in most regions).
+- **Currency.** Hetzner Cloud and OVHcloud bill in EUR. Set the USD rate
+  first: `eridian_cloud_settings` with `currency_rates: {"EUR": "1.08"}`
+  (no outside rate service is used). Without it the catalog shows EUR only
+  and creating fails with `reason=currency_rate_missing`. A changed rate
+  after the preview fails with `reason=currency_rate_changed`: preview
+  again. The high-cost threshold and limits stay in USD.
+- **SSH host key.** Hetzner Cloud, DigitalOcean, Vultr and Linode have no
+  readable console: the controller makes the server's first host key,
+  passes it in the first-boot data, pins it before connecting, then has the
+  server make a new one and re-pins it (`host_key_source: generated`,
+  `host_key_rotation: replaced`). OVHcloud prints its keys on the Nova
+  console log (`host_key_source: console_output`). A server presenting
+  another key is refused and deleted.
+- **Nameserver servers** (UDP and TCP 53 while the switch is on): Hetzner
+  Cloud and DigitalOcean attach the firewall `eridian-dns`, Vultr moves the
+  server to a firewall group with 53 added, Linode adds `eridian-dns-*`
+  rules to the server's own firewall, OVHcloud adds the security group
+  `eridian-dns` to the server's port. No extra permission is needed
+  (DigitalOcean: reserved_ip:read to see a fixed address).
+- **Tested only against mocks** in 1.4.0: no real Hetzner Cloud,
+  DigitalOcean, Vultr, Linode or OVHcloud account was used yet. Tell the
+  user so before the first real create, and ask them to check the
+  provider's console after deleting.
 
 **Create servers over MCP:**
 

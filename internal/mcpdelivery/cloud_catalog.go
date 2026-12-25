@@ -132,7 +132,11 @@ func (m *module) cloudCatalog(r *mcpserver.Registry) {
 			"its allow-list are listed unavailable with the reason). With region, one page of that region's sizes (every type, GPU and large " +
 			"ones included, sorted by monthly list price; price_state loading until prices are known), images (curated official families, " +
 			"the account's own and shared images; disabled ones carry the reason, e.g. no_package) and networks, filtered server-side. " +
-			"With image_ref, validate a specific image ID in the region."},
+			"With image_ref, validate a specific image ID in the region. Budget providers (v49: Hetzner Cloud, DigitalOcean, Vultr, Akamai " +
+			"Linode, OVHcloud) offer Linux images only; their sizes carry included_disk_gib (the boot disk comes with the size: disk_gib " +
+			"follows it, no disk cost), included_traffic_bytes when the provider lists it (absent = unknown, never zero) and, when the " +
+			"provider bills in another currency (Hetzner Cloud and OVHcloud: EUR), native_currency and monthly_native_micros next to USD at " +
+			"the cloud settings rate (currency_rate_missing when no rate is set)."},
 		func(ctx context.Context, c *mcpserver.Call, in CloudCatalogIn) (CloudCatalogOut, error) {
 			var out CloudCatalogOut
 			if err := validID(in.AccountID, apiv1.PrefixCloudAccount, "account_id"); err != nil {
@@ -173,9 +177,11 @@ func (m *module) cloudCatalog(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_settings", Title: "Cloud settings", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Show or change the controller-wide cloud settings: the high-cost threshold (provisions estimated above it need an extra " +
-			"explicit confirmation, default $1,000/month) and the catalog and price cache TTLs. With no fields, returns the current settings " +
-			"without changing anything (eridian_cloud_accounts shows them too, with cluster.read only); with fields, returns the change and " +
-			"a confirmation code first; call again with confirm=<code>.",
+			"explicit confirmation, default $1,000/month), the catalog and price cache TTLs, and currency_rates: the USD value of one unit of " +
+			"each non-USD billing currency (EUR for Hetzner Cloud and OVHcloud; no outside rate service is used; without a rate such a " +
+			"provider shows its own prices and cannot provision; a changed rate needs reviewed estimates confirmed again). With no fields, " +
+			"returns the current settings without changing anything (eridian_cloud_accounts shows them too, with cluster.read only); with " +
+			"fields, returns the change and a confirmation code first; call again with confirm=<code>.",
 		Schema: schemas(confirmSchema)}, m.cloudSettings)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_settings", Title: "Cloud account allow-lists", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
