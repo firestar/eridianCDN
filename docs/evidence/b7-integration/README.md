@@ -202,6 +202,12 @@ Residual risks (accepted, documented):
 - The fixture controller still tries its egress probe
   (`https://checkip.amazonaws.com`); unreachable from the test host, logged
   as a warning (pre-existing; no provider API involved).
-- Console dist not rebuilt for the DigitalOcean guide copy change
-  (`web/src/cloud/guides/digitalocean.ts`) unless the parallel B6 card's
-  rebuild includes it.
+
+## 8. Review (2026-12-25)
+
+- Reviewer reran `go test ./... -count=1 -timeout 40m` at c7f7f73: all ok,
+  `tools/cloudfixture` 575 s (budget e2e incl.); `TestUpgradeFrom130` on
+  `wt/up130/.fixture/up130` ok; vitest 52 files / 561 tests passed.
+- The embedded dist still had the old DigitalOcean guide copy; rebuilt
+  (`npm run build`, 26a6f9c) and checked in the browser at 1280 and 375
+  width (Add cloud account picker shows the new copy).
