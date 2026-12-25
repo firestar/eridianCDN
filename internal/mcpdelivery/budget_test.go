@@ -23,7 +23,7 @@ func TestBudgetProvidersOverMCP(t *testing.T) {
 	// Provider enum and descriptions.
 	var enum []string
 	var connectDesc, catalogDesc, settingsDesc string
-	for _, tool := range f.reg.Tools() {
+	for _, tool := range f.reg.ToolDocs() {
 		switch tool.Name {
 		case "eridian_cloud_account_connect":
 			connectDesc = tool.Description
@@ -32,8 +32,7 @@ func TestBudgetProvidersOverMCP(t *testing.T) {
 					Enum []string `json:"enum"`
 				} `json:"properties"`
 			}
-			b, _ := json.Marshal(tool.InputSchema)
-			must(t, json.Unmarshal(b, &s))
+			must(t, json.Unmarshal(tool.InputSchema, &s))
 			enum = s.Properties["provider"].Enum
 		case "eridian_cloud_catalog":
 			catalogDesc = tool.Description

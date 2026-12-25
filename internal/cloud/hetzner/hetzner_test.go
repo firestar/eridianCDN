@@ -336,9 +336,10 @@ func TestCreateIdempotent(t *testing.T) {
 	m := newMock(t)
 	p := m.provider()
 	m.set(func(m *mockHZ) { m.Lose["servers.create"] = 1 })
-	_, err := p.Create(ctx, goodCred, createReq(t, "cprv_lost-1"))
-	if err == nil || cloud.IsPermanent(err) {
-		t.Fatalf("lost response must be a retryable error: %v", err)
+	// B7: the lost answer is recovered in the same call (lookup by token).
+	first, err := p.Create(ctx, goodCred, createReq(t, "cprv_lost-1"))
+	if err != nil || first.ID == "" {
+		t.Fatalf("lost response not recovered: %+v %v", first, err)
 	}
 	if len(m.Live()) != 1 {
 		t.Fatal("the lost create did not create the server")

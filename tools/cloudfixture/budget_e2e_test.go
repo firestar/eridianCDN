@@ -24,7 +24,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -69,8 +68,10 @@ func freePort(t *testing.T) string {
 
 func newBudgetHarness(t *testing.T) *budgetHarness {
 	h := &budgetHarness{t: t, dir: t.TempDir(), listen: freePort(t)}
-	if err := os.MkdirAll(filepath.Join(h.dir, "creds"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{"creds", filepath.Join("data", "controller")} {
+		if err := os.MkdirAll(filepath.Join(h.dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h.pkgs = cloudtest.NewPackages(t)
 	h.vms = cloudtest.NewVMs(t, filepath.Join(h.dir, "vms"), "")
@@ -117,16 +118,36 @@ func newBudgetHarness(t *testing.T) *budgetHarness {
 	h.c.csrf = sess.CSRFToken
 	finishSetup(h.c)
 	setEgress(h.c, []string{cloudtest.Egress})
+	// A server presenting another host key than the controller-made one is
+	// waited for until cloud.reach_timeout (its image key shows before
+	// cloud-init installs ours; no credential is sent meanwhile): shorten
+	// it so the mitm case ends in a minute.
+	var s apiv1.Settings
+	h.ok("GET", "/api/v1/settings/cluster", nil, &s)
+	sd := s.Current
+	if sd.Values == nil {
+		sd.Values = map[string]json.RawMessage{}
+	}
+	sd.Values["cloud.reach_timeout"] = json.RawMessage(`"1m"`)
+	h.okRev(t, "PUT", "/api/v1/settings/cluster", sd.Revision, sd, nil)
 	return h
 }
 
 // start runs the real controller on h.listen with the mocked adapters.
 func (h *budgetHarness) start() {
 	ctx, stop := context.WithCancel(context.Background())
-	svcs := controller.ServicesExtra(h.cfg, slog.New(slog.DiscardHandler), controller.Extras{CloudProviders: h.mocks.Providers(),
+	// Controller log: ERIDIAN_E2E_LOG names a file (debugging); else discarded.
+	clog := slog.New(slog.DiscardHandler)
+	if p := os.Getenv("ERIDIAN_E2E_LOG"); p != "" {
+		if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			h.t.Cleanup(func() { f.Close() })
+			clog = slog.New(slog.NewTextHandler(f, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		}
+	}
+	svcs := controller.ServicesExtra(h.cfg, clog, controller.Extras{CloudProviders: h.mocks.Providers(),
 		CloudInstaller: h.vms, CloudHTTPClient: h.pkgs.Client()})
 	h.stop, h.done = stop, make(chan error, 1)
-	go func() { h.done <- (&lifecycle.Group{Logger: slog.New(slog.DiscardHandler), ShutdownTimeout: 10 * time.Second}).Run(ctx, svcs...) }()
+	go func() { h.done <- (&lifecycle.Group{Logger: clog, ShutdownTimeout: 10 * time.Second}).Run(ctx, svcs...) }()
 	base := "http://" + h.listen
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		err := newClient(base).do("GET", "/healthz", nil, nil, nil)
@@ -345,12 +366,12 @@ func TestBudgetCloudsEndToEnd(t *testing.T) {
 	cs.CurrencyRates = map[string]string{"EUR": "1.08"}
 	h.okRev(t, "PUT", "/api/v1/cloud-settings", cs.Revision, cs, nil)
 
-	// Full flow per provider, in parallel (the nameserver loop polls every
-	// 30 s).
+	// Full flow per provider, one after the other: the Hetzner,
+	// DigitalOcean and Vultr mocks hand out addresses from the same
+	// 203.0.113.0/24, and the simulated servers are keyed by address.
 	t.Run("flow", func(t *testing.T) {
 		for _, c := range cases {
 			t.Run(string(c.Provider), func(t *testing.T) {
-				t.Parallel()
 				acc := accounts[c.Provider]
 				// The create answer is lost once: the adapter finds the
 				// server by its token instead of making a second one.
@@ -406,45 +427,35 @@ func TestBudgetCloudsEndToEnd(t *testing.T) {
 			})
 		}
 	})
-
-	// Controller restart in the middle of five creates.
-	ids := map[apiv1.CloudProvider]string{}
+	// Controller restart in the middle of a create, per provider (the mock
+	// empty first, so a second server would show).
 	for _, c := range cases {
-		_, p := h.create(t, h.request(c, accounts[c.Provider].ID, "rs-"+string(c.Provider), "restart-"+string(c.Provider)))
-		ids[c.Provider] = p.ID
-	}
-	eventuallyT(t, "creates under way", time.Minute, func() bool {
-		for _, c := range cases {
-			p := h.provision(t, ids[c.Provider])
-			if p.Servers[0].InstanceID == "" && h.mocks.Live(c.Provider) == 0 {
-				return false
-			}
-		}
-		return true
-	})
-	h.halt()
-	h.start()
-	var wg sync.WaitGroup
-	for _, c := range cases {
-		wg.Add(1)
 		t.Run("restart/"+string(c.Provider), func(t *testing.T) {
-			defer wg.Done()
-			h.waitFor(t, ids[c.Provider], "completed after restart", func(p apiv1.CloudProvision) bool { return p.State == apiv1.CloudCompleted })
+			eventuallyT(t, "no server left", 2*time.Minute, func() bool { return h.mocks.Live(c.Provider) == 0 })
+			_, p := h.create(t, h.request(c, accounts[c.Provider].ID, "rs-"+string(c.Provider), "restart-"+string(c.Provider)))
+			eventuallyT(t, "create under way", time.Minute, func() bool {
+				return h.provision(t, p.ID).Servers[0].InstanceID != "" || h.mocks.Live(c.Provider) > 0
+			})
+			h.halt()
+			h.start()
+			h.waitFor(t, p.ID, "completed after restart", func(p apiv1.CloudProvision) bool { return p.State == apiv1.CloudCompleted })
 			if n := h.mocks.Live(c.Provider); n != 1 {
 				t.Fatalf("%d servers after a restart mid-create, want 1", n)
 			}
-			h.removeServer(t, c, ids[c.Provider])
+			h.removeServer(t, c, p.ID)
 		})
 	}
-	wg.Wait()
 
 	// Delete the accounts and credentials; nothing is left anywhere.
 	for _, c := range cases {
 		var a apiv1.CloudAccount
 		h.ok("GET", "/api/v1/cloud-accounts/"+accounts[c.Provider].ID, nil, &a)
 		h.okRev(t, "DELETE", "/api/v1/cloud-accounts/"+a.ID, a.Revision, nil, nil)
+		// Deleting the last account using a stored credential deletes it.
 		sc := creds[c.Provider]
-		h.okRev(t, "DELETE", "/api/v1/credentials/"+sc.ID, sc.Revision, nil, nil)
+		if err := h.c.do("GET", "/api/v1/credentials/"+sc.ID, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "404") {
+			t.Fatalf("%s stored credential after its account was deleted: %v", c.Provider, err)
+		}
 		if n, left := h.mocks.Live(c.Provider), h.mocks.Leftovers(c.Provider); n != 0 || len(left) != 0 {
 			t.Fatalf("%s at the end: %d servers, %v", c.Provider, n, left)
 		}

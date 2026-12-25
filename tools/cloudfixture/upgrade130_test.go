@@ -53,6 +53,19 @@ func TestUpgradeFrom130(t *testing.T) {
 	if err := os.CopyFS(dir, os.DirFS(from)); err != nil {
 		t.Fatal(err)
 	}
+	// os.CopyFS does not keep modes: restore owner-only files (credential
+	// files must be 0600) and directories.
+	if err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return os.Chmod(p, 0o700)
+		}
+		return os.Chmod(p, 0o600)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	// The 1.3.0 configuration, pointed at the copy, plus the budget
 	// mocks' credentials.
 	var doc map[string]any
@@ -63,10 +76,11 @@ func TestUpgradeFrom130(t *testing.T) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
 	}
-	listen := freePort(t)
+	// The listen address stays the 1.3.0 one: the console-set listener
+	// (runtime setting in the database, card ST5) wins over the file.
 	doc["data_dir"] = filepath.Join(dir, "data")
 	ctl := doc["controller"].(map[string]any)
-	ctl["listen"], ctl["public_url"] = listen, "http://"+listen
+	listen, _ := ctl["listen"].(string)
 	cc := ctl["cloud"].(map[string]any)
 	var creds []any
 	for _, c := range cc["credentials"].([]any) {
@@ -111,8 +125,22 @@ func TestUpgradeFrom130(t *testing.T) {
 
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	svcs := controller.ServicesExtra(cfg, slog.New(slog.DiscardHandler), controller.Extras{CloudProviders: providers, CloudInstaller: vms})
-	go func() { done <- (&lifecycle.Group{Logger: slog.New(slog.DiscardHandler), ShutdownTimeout: 10 * time.Second}).Run(ctx, svcs...) }()
+	logPath := filepath.Join(dir, "controller.log")
+	lf, err := os.Create(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lf.Close() })
+	clog := slog.New(slog.NewTextHandler(lf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logTail := func() string {
+		b, _ := os.ReadFile(logPath)
+		if len(b) > 3000 {
+			b = b[len(b)-3000:]
+		}
+		return string(b)
+	}
+	svcs := controller.ServicesExtra(cfg, clog, controller.Extras{CloudProviders: providers, CloudInstaller: vms})
+	go func() { done <- (&lifecycle.Group{Logger: clog, ShutdownTimeout: 10 * time.Second}).Run(ctx, svcs...) }()
 	t.Cleanup(func() {
 		stop()
 		select {
@@ -125,14 +153,18 @@ func TestUpgradeFrom130(t *testing.T) {
 		}
 	})
 	c := newClient("http://" + listen)
-	for deadline := time.Now().Add(30 * time.Second); c.do("GET", "/healthz", nil, nil, nil) != nil; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		err := c.do("GET", "/healthz", nil, nil, nil)
+		if err == nil {
+			break
+		}
+		select {
+		case e := <-done:
+			t.Fatalf("1.4.0 controller on the 1.3.0 data directory stopped: %v\n%s", e, logTail())
+		default:
+		}
 		if time.Now().After(deadline) {
-			select {
-			case err := <-done:
-				t.Fatalf("1.4.0 controller on the 1.3.0 data directory stopped: %v", err)
-			default:
-			}
-			t.Fatal("1.4.0 controller on the 1.3.0 data directory is not healthy")
+			t.Fatalf("1.4.0 controller on the 1.3.0 data directory is not healthy: %v\n%s", err, logTail())
 		}
 	}
 	var sess apiv1.Session
@@ -173,10 +205,17 @@ func TestUpgradeFrom130(t *testing.T) {
 	servers := 0
 	for _, p := range before.Provisions {
 		g, found := gotP[p.ID]
-		if !found || g.State != p.State || len(g.Servers) != len(p.Servers) || g.Estimate.MonthlyUSDMicros != p.Estimate.MonthlyUSDMicros ||
+		// A provision still running in 1.3.0 resumes in 1.4.0 (its job was
+		// interrupted by the stop) and may move on: only finished ones must
+		// be unchanged.
+		same := g.State == p.State || !p.State.Terminal()
+		if !found || !same || len(g.Servers) != len(p.Servers) || g.Estimate.MonthlyUSDMicros != p.Estimate.MonthlyUSDMicros ||
 			g.Estimate.NativeCurrency != "" {
 			t.Errorf("provision %s after upgrade: %+v", p.ID, g)
 			continue
+		}
+		if !p.State.Terminal() {
+			t.Logf("provision %s was %s in 1.3.0, resumed in 1.4.0: %s (%s)", p.ID, p.State, g.State, g.Error)
 		}
 		for i, s := range p.Servers {
 			gs := g.Servers[i]

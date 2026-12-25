@@ -450,6 +450,21 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		}
 		return p.settle(ctx, a, s)
 	}
+	if err != nil && (restapi.Status(err) == 0 || restapi.Status(err) >= 500) {
+		// Card B7: the answer may be lost after Hetzner created the
+		// server (broken connection, gateway timeout). Look it up by its
+		// token before failing the attempt, as the other budget adapters
+		// do; the name is unique, so a later POST could not add a second.
+		for i := 0; i < 3; i++ {
+			if s, ferr := p.findServer(ctx, a, req.Token); ferr == nil && s != nil {
+				p.log.Info("hetzner: create answer lost; found the token's server", "server", name, "id", s.ID)
+				return p.settle(ctx, a, s)
+			}
+			if serr := p.sleep(ctx, p.opts.ActionPoll); serr != nil {
+				break
+			}
+		}
+	}
 	if err != nil {
 		if apiv1.CodeOf(classify(err)) == apiv1.CodeFailedPrecondition {
 			p.forgetAll(a)

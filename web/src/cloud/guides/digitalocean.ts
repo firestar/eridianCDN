@@ -45,7 +45,7 @@ export const DIGITALOCEAN_FIREWALLS = [
 const scopeList = (scopes: string[]) => scopes.map((s) => `- ${s}`).join("\n");
 
 export const digitalocean: ProviderGuide = {
-  identity: "A personal access token with custom scopes, made in the DigitalOcean team that will pay for the Droplets.",
+  identity: "a personal access token with custom scopes, made in the DigitalOcean team that pays for the Droplets",
   steps: [
     "Sign in to the DigitalOcean control panel and switch to the team the servers belong to.",
     "Open API > Tokens and choose Generate New Token. Name it eridian-controller and pick an expiry you will renew.",
