@@ -60,7 +60,12 @@ mocks (`tools/cloudfixture/budgetmocks.go`, also used by
 - accounts deleted (stored credentials go with them), request log has
   calls for all five and no token, password, boot data or private key.
 
-Result: see the final run recorded in the card summary.
+Result (2026-12-25, commit 5288656): **PASS, 10/10 subtests, 583 s**.
+flow: hetzner 121 s, digitalocean 123 s, vultr 115 s, linode 120 s, ovh
+60 s (each includes the 1 min wrong-host-key wait except OVH); restart:
+all five ~8 s, one server each; 462 provider calls logged. Earlier runs
+found the restart bug (section 6, item 3) and the harness address-reuse
+issue; both fixed before this run.
 
 ## 4. Upgrade from 1.3.0 (`TestUpgradeFrom130`)
 
@@ -113,6 +118,23 @@ Fixed here:
    (`internal/cloud/hetzner/servers.go`), like the other four.
 2. **OVH subsidiary not sent by the console** (EU accounts had no prices):
    fixed by the parallel B5/B6 card (c8f2928), verified in the browser.
+3. **Controller restart during the last attempt left a live server behind
+   a dead job** (all providers; found by the e2e restart case). A shutdown
+   counted as an attempt: with `max_attempts: 1`, `RecoverJobs` failed the
+   job while the provision said "will resume" and its server kept running.
+   Now the worker hands the job back without spending the attempt
+   (`store.Release`, `internal/store/jobs.go`; called from the shutdown
+   branches of `processProvision` and `processCleanup` in
+   `internal/cloud/run.go`), workers stop claiming once shutdown starts,
+   and on start `reconcileEnded` (`internal/cloud/reconcile.go`) fails and
+   cleans any provision whose job already ended (crash with no release).
+   Test: `internal/store/release_test.go`, e2e restart ×5.
+
+Test harness fix: the budget mocks reuse 203.0.113.x addresses and the
+simulated node's state dir is keyed by address, so a reused address kept
+the old node identity and enrollment stalled (Vultr). The boot hook now
+stops the old simulated node and wipes its dir (`startBudgetMocks` new
+`vmDir` argument).
 
 Checked, no change needed:
 
@@ -177,3 +199,9 @@ Residual risks (accepted, documented):
 - After decommission + remove, the provision card still says "Awaiting
   approval" and the node "Rejected" (pre-existing wording).
 - Windows MSI for 1.3.0/1.4.0 nameserver still pending (unchanged).
+- The fixture controller still tries its egress probe
+  (`https://checkip.amazonaws.com`); unreachable from the test host, logged
+  as a warning (pre-existing; no provider API involved).
+- Console dist not rebuilt for the DigitalOcean guide copy change
+  (`web/src/cloud/guides/digitalocean.ts`) unless the parallel B6 card's
+  rebuild includes it.
