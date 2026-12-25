@@ -177,6 +177,11 @@ func TestRegionsAndNetworkChecks(t *testing.T) {
 	if lz := got["EU-WEST-LZ-BRU-A"]; lz.Available || lz.Reason != apiv1.RegionRestricted || !strings.Contains(lz.Detail, "security groups") {
 		t.Fatalf("local zone: %+v", lz)
 	}
+	// A region without security groups is listed unavailable, so the
+	// console does not preselect it (B6 follow-up).
+	if b := got["BHS5"]; b.Available || b.Reason != apiv1.RegionRestricted || !strings.HasPrefix(b.Detail, "the network service has no security groups") {
+		t.Fatalf("BHS5: %+v", b)
+	}
 	if _, ok := got["SBG5"]; ok {
 		t.Fatal("a region whose endpoints are not OVHcloud hosts must not be offered")
 	}

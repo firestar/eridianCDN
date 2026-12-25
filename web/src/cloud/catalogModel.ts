@@ -82,6 +82,13 @@ export function priceLabel(s: CloudSize, currency = "USD"): string {
 
 export const priceKnown = (s: CloudSize) => !s.price_state || s.price_state === "known";
 
+/**
+ * Whether a size has a monthly price to sort and estimate by: known, or
+ * (v49) priced in its own currency while no USD rate is set. Such a size
+ * is estimated natively; only creating it waits for the rate.
+ */
+export const pricedSize = (s: CloudSize) => priceKnown(s) || (!!s.currency_rate_missing && (s.monthly_native_micros ?? 0) > 0);
+
 /** Bytes as TB/TiB-style text (binary units, as the API reports bytes). */
 export function bytesText(b: number): string {
   const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
@@ -182,13 +189,13 @@ export const DEFAULT_SIZE_MIN_MEMORY_MIB = 1024;
 
 /**
  * The size to preselect from a page sorted by price: the cheapest usable
- * one for image with a known price and at least
- * DEFAULT_SIZE_MIN_MEMORY_MIB (any priced usable one when none has that
- * much). Nothing while prices load: sorting is by ID then, and the first
- * size could be an expensive one.
+ * one for image with a price (pricedSize: also a native price without a
+ * USD rate) and at least DEFAULT_SIZE_MIN_MEMORY_MIB (any priced usable
+ * one when none has that much). Nothing while prices load: sorting is by
+ * ID then, and the first size could be an expensive one.
  */
 export function defaultSize(items: CloudSize[], image: CloudOption | null | undefined): CloudSize | undefined {
-  const priced = items.filter((s) => !s.disabled && fits(s, image) && (!s.price_state || s.price_state === "known"));
+  const priced = items.filter((s) => !s.disabled && fits(s, image) && pricedSize(s));
   return priced.find((s) => (s.memory_mib ?? 0) >= DEFAULT_SIZE_MIN_MEMORY_MIB) ?? priced[0];
 }
 

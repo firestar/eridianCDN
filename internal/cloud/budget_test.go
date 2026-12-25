@@ -1,6 +1,7 @@
 package cloud_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"path/filepath"
@@ -160,6 +161,13 @@ func TestBudgetCurrencyRateMissingAndChanged(t *testing.T) {
 		if !z.CurrencyRateMissing || z.MonthlyUSDMicros != 0 || z.MonthlyNativeMicros == 0 || z.PriceState != apiv1.PriceUnavailable {
 			t.Errorf("size without a rate: %+v", z)
 		}
+	// Still sorted by monthly price: the native one without a USD rate.
+	if !slices.IsSortedFunc(cat.Sizes.Items, func(x, y apiv1.CloudSize) int { return cmp.Compare(x.MonthlyNativeMicros, y.MonthlyNativeMicros) }) {
+		t.Errorf("sizes without a rate not in native price order: %+v", cat.Sizes.Items)
+	}
+	if len(cat.Sizes.Items) < 2 || cat.Sizes.Items[0].MonthlyNativeMicros == cat.Sizes.Items[len(cat.Sizes.Items)-1].MonthlyNativeMicros {
+		t.Errorf("fixture needs sizes of different prices: %+v", cat.Sizes.Items)
+	}
 	}
 	est, err := b.svc.Estimate(b.ctx, budgetRequest(a.ID, "cx22"))
 	if err != nil {

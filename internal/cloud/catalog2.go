@@ -412,15 +412,27 @@ func formatSuffix(f string) string {
 }
 
 // sortSizes orders by known monthly price, unknown prices last, then ID.
+// v49: sizes priced only in their own currency (no USD rate set) sort by
+// that native price; one region's sizes share one currency.
 func sortSizes(list []apiv1.CloudSize) {
+	priced := func(z apiv1.CloudSize) (int64, bool) {
+		if z.PriceIsKnown() {
+			return z.MonthlyUSDMicros, true
+		}
+		if z.CurrencyRateMissing && z.MonthlyNativeMicros > 0 {
+			return z.MonthlyNativeMicros, true
+		}
+		return 0, false
+	}
 	sort.SliceStable(list, func(i, j int) bool {
 		a, b := list[i], list[j]
-		ka, kb := a.PriceIsKnown(), b.PriceIsKnown()
+		pa, ka := priced(a)
+		pb, kb := priced(b)
 		if ka != kb {
 			return ka
 		}
-		if ka && a.MonthlyUSDMicros != b.MonthlyUSDMicros {
-			return a.MonthlyUSDMicros < b.MonthlyUSDMicros
+		if ka && pa != pb {
+			return pa < pb
 		}
 		return a.ID < b.ID
 	})

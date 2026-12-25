@@ -1,0 +1,119 @@
+[
+ {
+  "check": "OVH form opens on an offered region: 'EU-WEST-PAR (Paris, France) \u00b7 3-AZ'",
+  "ok": true
+ },
+ {
+  "check": "BHS5 listed unavailable with its reason",
+  "ok": true
+ },
+ {
+  "step": "01-region-list",
+  "file": "mobile-01-region-list.png"
+ },
+ {
+  "check": "eridian-node 1.4.0: no 'No size runs this image here.' without a rate",
+  "ok": true
+ },
+ {
+  "check": "cheapest flavor preselected without a rate: 'd2-2 \u00b7 \u20ac7.23/mo \u00b7 no USD rate'",
+  "ok": true
+ },
+ {
+  "step": "02-own-image-no-rate",
+  "file": "mobile-02-own-image-no-rate.png"
+ },
+ {
+  "flavors": [
+   "AWS Allow-lists \u00b7 123456789012",
+   "AWS Sandbox \u00b7 123456789012",
+   "Azure Dev \u00b7 00000000-1111-2222-3333-444444444444",
+   "GCP Demo \u00b7 eridian-test-1",
+   "OVH IE mock \u00b7 OVHcloud Public Cloud project eridian-mock (0123456789abcdef0123456789abcdef), OpenStack user user-MockOvh01, prices of subsidiary IE",
+   "Any family",
+   "debian-12",
+   "rocky-9",
+   "ubuntu-24.04",
+   "Any source",
+   "Official",
+   "Your image",
+   "Shared with you",
+   "Any family",
+   "b3",
+   "c3",
+   "d2",
+   "l4",
+   "r3",
+   "Any vCPU",
+   "\u2265 2 vCPU",
+   "\u2265 4 vCPU",
+   "\u2265 8 vCPU",
+   "\u2265 16 vCPU",
+   "Any memory",
+   "\u2265 2 GiB",
+   "\u2265 4 GiB",
+   "\u2265 8 GiB",
+   "\u2265 16 GiB",
+   "\u2265 32 GiB",
+   "\u2265 64 GiB",
+   "Any price",
+   "\u2264 $25/mo",
+   "\u2264 $50/mo",
+   "\u2264 $100/mo",
+   "\u2264 $250/mo",
+   "\u2264 $500/mo",
+   "\u2264 $1,000/mo",
+   "\u2264 $2,500/mo",
+   "\u2264 $5,000/mo",
+   "d2-2\n\u20ac7.23/mo \u00b7 no USD rate\n1 vCPU \u00b7 2 GiB \u00b7 amd64 \u00b7 linux pricing \u00b7 25 GiB disk included \u00b7 included traffic unknown \u00b7 family d2",
+   "r3-16\n\u20ac32.85/mo \u00b7 no USD rate\n2 vCPU \u00b7 16 GiB \u00b7 amd64 \u00b7 linux pricing \u00b7 50 GiB disk included \u00b7 included traffic unknown \u00b7 family r3",
+   "b3-8\n\u20ac37.38/mo \u00b7 no USD rate\n2 vCPU \u00b7 8 GiB \u00b7 amd64 \u00b7 linux pricing \u00b7 50 GiB disk included \u00b7 included traffic unknown \u00b7 family b3",
+   "b3-16\n\u20ac74.75/mo \u00b7 no USD rate\n4 vCPU \u00b7 16 GiB \u00b7 amd64 \u00b7 linux pricing \u00b7 100 GiB disk included \u00b7 included traffic unknown \u00b7 family b3",
+   "l4-90\n\u20ac547.50/mo \u00b7 no USD rate\n22 vCPU \u00b7 90 GiB \u00b7 amd64 \u00b7 1\u00d7 L4 \u00b7 linux pricing \u00b7 400 GiB disk included \u00b7 included traffic unknown \u00b7 family l4",
+   "c3-4\nno list price\n2 vCPU \u00b7 4 GiB \u00b7 amd64 \u00b7 linux pricing \u00b7 50 GiB disk included \u00b7 included traffic unknown \u00b7 family c3",
+   "1",
+   "2",
+   "3",
+   "4",
+   "5",
+   "6",
+   "7",
+   "8",
+   "9",
+   "10",
+   "Manual: approve each fingerprint",
+   "Automatic: approve the verified key"
+  ]
+ },
+ {
+  "check": "flavors in native price order without a rate: [7.23, 32.85, 37.38, 74.75, 547.5]",
+  "ok": true
+ },
+ {
+  "step": "03-flavors-no-rate",
+  "file": "mobile-03-flavors-no-rate.png"
+ },
+ {
+  "overflow": {
+   "page": 0,
+   "aside": 0,
+   "child": 0
+  }
+ },
+ {
+  "check": "no horizontal page scroll: {'page': 0, 'aside': 0, 'child': 0}",
+  "ok": true
+ },
+ {
+  "check": "estimate content stays inside the panel: {'page': 0, 'aside': 0, 'child': 0}",
+  "ok": true
+ },
+ {
+  "step": "04-estimate",
+  "file": "mobile-04-estimate.png"
+ },
+ {
+  "step": "05-estimate-full",
+  "file": "mobile-05-estimate-full.png"
+ }
+]

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/ssh"
 
@@ -226,7 +228,12 @@ func (p *Provider) writeCheckKeypair(ctx context.Context, a *account, region, na
 // ---- catalog v2 ----
 
 // Regions lists the project's regions with compute, network and image
-// services. Local Zones are listed unavailable (LocalZoneDetail).
+// services. Local Zones are listed unavailable (LocalZoneDetail), and so
+// are regions whose public network security groups cannot filter
+// (publicNetwork), so the console never preselects a region whose
+// catalog would be refused. Other probe failures (a missing role, a
+// transient error) leave the region available: its catalog then shows
+// the real error.
 func (p *Provider) Regions(ctx context.Context, cred cloud.Credential) ([]apiv1.CloudRegionInfo, error) {
 	a, err := p.account(cred)
 	if err != nil {
@@ -236,16 +243,53 @@ func (p *Provider) Regions(ctx context.Context, cred cloud.Credential) ([]apiv1.
 	if err != nil {
 		return nil, err
 	}
-	var out []apiv1.CloudRegionInfo
-	for _, r := range s.regions() {
+	list := s.regions()
+	out := make([]apiv1.CloudRegionInfo, len(list))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, regionProbes)
+	for i, r := range list {
 		name, geo := describeRegion(r)
-		info := apiv1.CloudRegionInfo{ID: r, Name: name, Geography: geo, Available: true}
+		out[i] = apiv1.CloudRegionInfo{ID: r, Name: name, Geography: geo, Available: true}
 		if regionKind(r) == kindLocal {
-			info.Available, info.Reason, info.Detail = false, apiv1.RegionRestricted, LocalZoneDetail
+			out[i].Available, out[i].Reason, out[i].Detail = false, apiv1.RegionRestricted, LocalZoneDetail
+			continue
 		}
-		out = append(out, info)
+		wg.Add(1)
+		go func(info *apiv1.CloudRegionInfo) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if why := unusableRegion(p.publicNetwork(ctx, a, info.ID)); why != "" {
+				info.Available, info.Reason, info.Detail = false, apiv1.RegionRestricted, why
+			}
+		}(&out[i])
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, classify(err, "")
 	}
 	return out, nil
+}
+
+// regionProbes bounds the concurrent network checks of Regions.
+const regionProbes = 8
+
+// unusableRegion is why publicNetwork refused a region for good (no
+// security groups, port security off, no single public network), ""
+// for success and for errors that do not describe the region itself.
+func unusableRegion(_ netInfo, err error) string {
+	var e *apiv1.Error
+	if err == nil || !errors.As(err, &e) || e.Code != apiv1.CodeFailedPrecondition || e.Field != "region" {
+		return ""
+	}
+	// "ovh: <region>: <why>" -> "<why>": the region list names the region.
+	msg := e.Message
+	if rest, ok := strings.CutPrefix(msg, "ovh: "); ok {
+		if _, why, ok := strings.Cut(rest, ": "); ok {
+			msg = why
+		}
+	}
+	return msg
 }
 
 // Network is the only network the adapter offers: OVHcloud's public
