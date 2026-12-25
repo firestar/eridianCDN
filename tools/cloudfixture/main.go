@@ -210,7 +210,7 @@ func main() {
 		extra = mocks.Providers()
 		log.Printf("mock provider APIs: aws %s  azure %s  gcp %s  requests: %s", mocks.URLs["aws"], mocks.URLs["azure"], mocks.URLs["gcp"], mocks.Log.Path)
 		// Card B7: the five budget adapters against their mocks.
-		bm, err := startBudgetMocks(ctx, mocks.Log, vms, false)
+		bm, err := startBudgetMocks(ctx, mocks.Log, vms, filepath.Join(abs, "vms"), false)
 		must(err)
 		defer bm.Close()
 		extra = append(extra, bm.Providers()...)

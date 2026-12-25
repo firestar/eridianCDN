@@ -394,6 +394,22 @@ func (s *Store) FailFinal(ctx context.Context, id, owner, message string) (j Job
 	return j, err
 }
 
+// Release hands owner's running job back to the queue at once without
+// spending the attempt: for work interrupted by a graceful shutdown (the
+// next start or another worker resumes it). A crash still counts the
+// attempt (lease expiry / RecoverJobs), which bounds crash loops.
+func (s *Store) Release(ctx context.Context, id, owner, message string) error {
+	return s.Update(ctx, func(tx *Tx) error {
+		j, err := tx.owned(id, owner)
+		if err != nil {
+			return err
+		}
+		_, err = tx.q.ExecContext(ctx, `UPDATE jobs SET state = 'queued', attempts = ?, run_after = ?, lease_owner = '', lease_expires = 0,
+			last_error = ?, updated_at = ? WHERE id = ?`, max(j.Attempts-1, 0), nanos(tx.now), message, nanos(tx.now), id)
+		return dbErr(ctx, err, "release job")
+	})
+}
+
 func backoff(attempts int) time.Duration {
 	d := time.Second
 	for i := 1; i < attempts && d < 5*time.Minute; i++ {

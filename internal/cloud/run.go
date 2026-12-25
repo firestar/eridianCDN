@@ -20,6 +20,11 @@ import (
 func (s *Service) worker(ctx context.Context, n int) {
 	owner := fmt.Sprintf("cloud/%d", n)
 	for {
+		// Shutting down: claim nothing more (a job released by an
+		// interrupted attempt must stay queued for the next start).
+		if ctx.Err() != nil {
+			return
+		}
 		// Workers above the live concurrency idle (card ST2 pool resize).
 		if st := s.src.Store(); st != nil && n < s.concurrency() {
 			job, err := st.Claim(ctx, owner, s.opts.Lease, JobProvision, JobCleanup)
@@ -112,8 +117,13 @@ func (s *Service) processProvision(parent context.Context, st *store.Store, owne
 		_ = st.Complete(bg, job.ID, owner, mustJSON(map[string]string{"outcome": "failed", "code": string(apiv1.CodeOf(err))}))
 		s.nudge()
 	case parent.Err() != nil:
-		// Controller shutdown: leave the job leased; lease expiry or
-		// RecoverJobs on the next start resumes it.
+		// Controller shutdown: hand the job back without spending the
+		// attempt (card B7: with the last attempt in flight, recovery used
+		// to fail the job while the provision still said "will resume").
+		// If the release fails, lease expiry / RecoverJobs resumes it.
+		if err := st.Release(bg, job.ID, owner, "interrupted by controller shutdown"); err != nil {
+			s.log.Warn("release interrupted provisioning job", "id", id, "err", err)
+		}
 		_, _ = s.mutate(bg, id, systemActor, 0, true, "provisioning interrupted by shutdown", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
 			d.State, d.Step = apiv1.CloudQueued, "interrupted by controller shutdown; will resume"
 			return nil, nil
@@ -1063,6 +1073,9 @@ func (s *Service) processCleanup(parent context.Context, st *store.Store, owner 
 		select {
 		case <-ctx.Done():
 			finish()
+			if parent.Err() != nil {
+				_ = st.Release(bg, job.ID, owner, "interrupted by controller shutdown")
+			}
 			return // shutdown or lost lease: resumes after lease expiry
 		case <-time.After(20 * time.Millisecond):
 		}
@@ -1091,7 +1104,9 @@ func (s *Service) processCleanup(parent context.Context, st *store.Store, owner 
 		return
 	}
 	if parent.Err() != nil {
-		return // shutdown: resumes after lease expiry
+		// Shutdown: back to the queue without spending the attempt (B7).
+		_ = st.Release(bg, job.ID, owner, "interrupted by controller shutdown")
+		return
 	}
 	msg := fmt.Sprintf("%d servers could not be deleted", failures)
 	if cerr != nil {

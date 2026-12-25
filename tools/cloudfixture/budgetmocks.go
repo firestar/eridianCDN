@@ -114,8 +114,9 @@ func init() {
 
 // startBudgetMocks serves the five mocks on 127.0.0.1 (logged in rl when
 // not nil) and returns the real adapters wired to them. Servers boot in
-// vms. fast shortens the adapters' polls and retries (tests).
-func startBudgetMocks(ctx context.Context, rl *requestLog, vms *cloudtest.VMs, fast bool) (*budgetMocks, error) {
+// vms, whose node state lives in vmDir (one directory per address). fast
+// shortens the adapters' polls and retries (tests).
+func startBudgetMocks(ctx context.Context, rl *requestLog, vms *cloudtest.VMs, vmDir string, fast bool) (*budgetMocks, error) {
 	m := &budgetMocks{HZ: hetznermock.New(), DO: digitaloceanmock.New(), VU: vultrmock.New(), LI: linodemock.New(), OV: ovhmock.New(),
 		URL: map[apiv1.CloudProvider]string{}}
 	for _, p := range []struct {
@@ -176,6 +177,14 @@ func startBudgetMocks(ctx context.Context, rl *requestLog, vms *cloudtest.VMs, f
 		if ctx.Err() != nil || address == "" {
 			return ""
 		}
+		// The Hetzner, DigitalOcean and Vultr mocks hand out addresses from
+		// the same 203.0.113.0/24 and reuse them: a new server at an
+		// address starts with an empty node (no identity left from an
+		// earlier, deleted server there).
+		if old := vms.Get(address); old != nil && old.Node != nil {
+			old.Node.Close()
+		}
+		_ = os.RemoveAll(filepath.Join(vmDir, strings.NewReplacer(".", "-", ":", "-").Replace(address)))
 		_, console := vms.Boot(address, "linux", userData)
 		if strings.Contains(userData, "\nname='mitm") {
 			vms.Set(address, func(v *cloudtest.VM) { v.PresentKey = "SHA256:" + strings.Repeat("M", 43) })

@@ -256,6 +256,11 @@ func (s *Service) Run(ctx context.Context) error {
 	} else if n > 0 {
 		s.log.Info("cleared allowed regions copied from credentials", "accounts", n)
 	}
+	// Card B7: provisions whose job ended for good while the controller
+	// was down (a crash in the last attempt) are failed and cleaned up.
+	if n := s.reconcileEnded(ctx); n > 0 {
+		s.log.Warn("failed provisions whose job ended while the controller was down", "provisions", n)
+	}
 	select {
 	case <-s.en.Ready():
 	case <-ctx.Done():

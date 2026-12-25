@@ -116,7 +116,7 @@ func TestUpgradeFrom130(t *testing.T) {
 		providers = append(providers, fp)
 	}
 	mctx, mstop := context.WithCancel(context.Background())
-	bm, err := startBudgetMocks(mctx, nil, vms, true)
+	bm, err := startBudgetMocks(mctx, nil, vms, filepath.Join(dir, "vms14"), true)
 	if err != nil {
 		t.Fatal(err)
 	}

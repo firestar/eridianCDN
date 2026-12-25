@@ -100,7 +100,7 @@ func newBudgetHarness(t *testing.T) *budgetHarness {
 		t.Fatal(err)
 	}
 	mctx, mstop := context.WithCancel(context.Background())
-	if h.mocks, err = startBudgetMocks(mctx, h.rl, h.vms, true); err != nil {
+	if h.mocks, err = startBudgetMocks(mctx, h.rl, h.vms, filepath.Join(h.dir, "vms"), true); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { mstop(); h.mocks.Close(); h.rl.Close() })
