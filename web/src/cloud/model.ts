@@ -157,6 +157,13 @@ export const bootstrapText: Record<NonNullable<CloudServer["bootstrap"]>, string
   revoke_failed: "Removing one-time access failed",
 };
 
+/** What the install opened in the server's own firewall (B9; "" = installed before 1.4.0). */
+export function hostFirewallText(v: string): string {
+  if (v === "none") return "None active; nothing changed";
+  if (v === "windows") return "Windows Firewall rules added by the installer";
+  return `${v.split(" ").join(" and ")}: control, role ports and UDP/TCP 53 opened (the provider firewall decides what is reachable)`;
+}
+
 // ---- job controls (the controller re-checks every one) ----
 
 const terminal = (s: ProvisionState) => s === "awaiting_approval" || s === "completed" || s === "failed" || s === "canceled";

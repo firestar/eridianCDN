@@ -122,9 +122,15 @@ func (c *CloudInstaller) Install(ctx context.Context, req cloud.InstallRequest) 
 		if err != nil {
 			return res, fmt.Errorf("host firewall: %w", err)
 		}
-		if req.Progress != nil && did != "" && did != "none" {
+		if did == "" {
+			did = apiv1.HostFirewallNone
+		}
+		res.HostFirewall = did
+		if req.Progress != nil && did != apiv1.HostFirewallNone {
 			req.Progress(hostFirewallStep(hostFirewallPorts(req.ControlListen, req.Roles), did))
 		}
+	} else {
+		res.HostFirewall = apiv1.HostFirewallWindows
 	}
 	if req.WebRedirect == nil {
 		return res, nil

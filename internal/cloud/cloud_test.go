@@ -467,6 +467,56 @@ func TestRemoveServerRequiresNodeOutOfService(t *testing.T) {
 	}
 }
 
+// TestRemovingEveryServerEndsAwaitingApproval (B8 follow-up, seen on a
+// real Vultr run): once the last server of a provision waiting for
+// approval is removed nothing is left to approve, so the provision is
+// canceled (terminal, retryable) instead of staying awaiting_approval.
+// With an approved server left it reads completed.
+func TestRemovingEveryServerEndsAwaitingApproval(t *testing.T) {
+	f := newFixture(t)
+	f.start()
+	a := f.account("Sandbox", "fake-main")
+	p := f.waitState(f.provision(request(a.ID, 2)).ID, apiv1.CloudAwaitingApproval)
+	p, err := f.svc.RemoveServer(f.ctx, f.owner, p.ID, 1, p.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = f.waitCleanup(p.ID, "done")
+	if p.State != apiv1.CloudAwaitingApproval || p.Servers[0].State != apiv1.CloudServerDeleted {
+		t.Fatalf("one of two removed: %s %+v", p.State, p.Servers)
+	}
+	if p, err = f.svc.RemoveServer(f.ctx, f.owner, p.ID, 2, p.Revision); err != nil {
+		t.Fatal(err)
+	}
+	p = f.waitCleanup(p.ID, "done")
+	if p.State != apiv1.CloudCanceled || p.Step != "every server removed" || !p.State.Terminal() {
+		t.Fatalf("every server removed: %s %q %+v", p.State, p.Step, p.Servers)
+	}
+	if f.fp.Live() != 0 || len(f.events("cloud_provision.canceled")) != 1 {
+		t.Fatalf("live %d canceled events %d", f.fp.Live(), len(f.events("cloud_provision.canceled")))
+	}
+	// Canceled provisions can be retried: both servers are created again.
+	if _, err := f.svc.Retry(f.ctx, f.owner, p.ID, p.Revision); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	p = f.waitState(p.ID, apiv1.CloudAwaitingApproval)
+	if p.Servers[0].Generation != 1 || p.Servers[1].Generation != 1 || f.fp.Live() != 2 {
+		t.Fatalf("after retry: %+v live %d", p.Servers, f.fp.Live())
+	}
+
+	// One approved, the other removed: completed, not canceled.
+	q := f.waitState(f.provision(request(a.ID, 2)).ID, apiv1.CloudAwaitingApproval)
+	f.approve(q.Servers[0].NodeID)
+	q, _ = f.svc.GetProvision(f.ctx, q.ID)
+	if q, err = f.svc.RemoveServer(f.ctx, f.owner, q.ID, 2, q.Revision); err != nil {
+		t.Fatal(err)
+	}
+	q = f.waitCleanup(q.ID, "done")
+	if q.State != apiv1.CloudCompleted {
+		t.Fatalf("approved one kept: %s %+v", q.State, q.Servers)
+	}
+}
+
 func TestRestartResumesInterruptedProvision(t *testing.T) {
 	f := newFixture(t)
 	block := make(chan struct{})

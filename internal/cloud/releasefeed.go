@@ -75,13 +75,27 @@ type ReleaseFeed struct {
 
 // Feed file names of version v.
 func feedFiles(v string) map[string]Package {
+	rpm := "eridian-" + rpmVersionRelease(v)
 	return map[string]Package{
-		"eridian_" + v + "_amd64.deb":     {OS: "linux", Arch: "amd64", Format: "deb"},
-		"eridian_" + v + "_arm64.deb":     {OS: "linux", Arch: "arm64", Format: "deb"},
-		"eridian-" + v + "-1.x86_64.rpm":  {OS: "linux", Arch: "amd64", Format: "rpm"},
-		"eridian-" + v + "-1.aarch64.rpm": {OS: "linux", Arch: "arm64", Format: "rpm"},
-		"Eridian-Node-" + v + "-x64.msi":  {OS: "windows", Arch: "amd64", Format: "msi"},
+		"eridian_" + v + "_amd64.deb":    {OS: "linux", Arch: "amd64", Format: "deb"},
+		"eridian_" + v + "_arm64.deb":    {OS: "linux", Arch: "arm64", Format: "deb"},
+		rpm + ".x86_64.rpm":              {OS: "linux", Arch: "amd64", Format: "rpm"},
+		rpm + ".aarch64.rpm":             {OS: "linux", Arch: "arm64", Format: "rpm"},
+		"Eridian-Node-" + v + "-x64.msi": {OS: "windows", Arch: "amd64", Format: "msi"},
 	}
+}
+
+// rpmVersionRelease is the "version-release" part of the rpm file name
+// tools/mkpkg writes (Spec.upstreamRelease, B8 follow-up): a final
+// version gets release 1 (1.4.0 -> 1.4.0-1), a pre-release keeps its
+// suffix as the release with further dashes made dots (1.4.0-rc1 ->
+// 1.4.0-rc1, 1.4.0-rc-1 -> 1.4.0-rc.1). Before, the feed expected
+// eridian-1.4.0-rc1-1.x86_64.rpm, so rc rpms were never offered.
+func rpmVersionRelease(v string) string {
+	if up, rel, ok := strings.Cut(v, "-"); ok && rel != "" {
+		return up + "-" + strings.ReplaceAll(rel, "-", ".")
+	}
+	return v + "-1"
 }
 
 func (f *ReleaseFeed) cacheKey() (string, string, []string) {
@@ -193,8 +207,11 @@ func (f *ReleaseFeed) get(ctx context.Context, u string, max int64) ([]byte, err
 }
 
 func (f *ReleaseFeed) fetch(ctx context.Context, base string, keys []string) ([]Package, error) {
-	if !strings.HasPrefix(base, "https://") && !strings.HasPrefix(base, "http://127.0.0.1") {
-		return nil, fmt.Errorf("the feed URL must use https")
+	// Same rule as cloud.packages (config.CheckFetchURL): https, or http to
+	// a loopback host only. A prefix check let http://127.0.0.1.example
+	// through and refused http://[::1] (B8 follow-up).
+	if err := config.CheckFetchURL(base); err != nil {
+		return nil, fmt.Errorf("the feed URL %v", err)
 	}
 	dir := base + "/" + f.Version + "/"
 	sums, err := f.get(ctx, dir+"SHA256SUMS", 1<<20)

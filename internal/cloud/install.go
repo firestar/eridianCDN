@@ -104,6 +104,10 @@ type InstallResult struct {
 	// ControlAddress overrides where the controller dials the control
 	// listener ("": the server's address with the control port).
 	ControlAddress string
+	// HostFirewall (B9) is apiv1.CloudServer.HostFirewall: the host
+	// firewall the installer opened ("ufw", "firewalld"),
+	// apiv1.HostFirewallNone or apiv1.HostFirewallWindows.
+	HostFirewall string
 }
 
 // Installer reaches new servers over SSH or WinRM.

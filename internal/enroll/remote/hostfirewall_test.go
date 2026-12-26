@@ -61,7 +61,9 @@ func TestHostFirewallUFW(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "opened: ufw") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	for _, want := range []string{"ufw allow 7405/tcp comment eridian", "ufw allow 7401/tcp comment eridian", "ufw allow 7403/tcp comment eridian"} {
+	for _, want := range []string{"ufw allow 7405/tcp comment eridian", "ufw allow 7401/tcp comment eridian", "ufw allow 7403/tcp comment eridian",
+		// B8 follow-up: nameserver port 53, gated by the provider firewall.
+		"ufw allow 53/udp comment eridian", "ufw allow 53/tcp comment eridian"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("missing %q in:\n%s", want, log)
 		}
@@ -73,16 +75,21 @@ func TestHostFirewallUFW(t *testing.T) {
 
 func TestHostFirewallFirewalld(t *testing.T) {
 	log, out, code := runHostFirewall(t, false, true)
-	if code != 0 || !strings.Contains(out, "opened: firewalld") {
+	if code != 0 || strings.TrimSpace(out) != "opened: firewalld" {
 		t.Fatalf("exit %d: %s", code, out)
 	}
-	for _, want := range []string{"firewall-cmd -q --permanent --add-port=7405/tcp", "firewall-cmd -q --add-port=7401/tcp"} {
+	for _, want := range []string{"firewall-cmd -q --permanent --add-port=7405/tcp", "firewall-cmd -q --add-port=7401/tcp",
+		"firewall-cmd -q --permanent --add-port=53/udp", "firewall-cmd -q --add-port=53/udp", "firewall-cmd -q --permanent --add-port=53/tcp", "firewall-cmd -q --add-port=53/tcp"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("missing %q in:\n%s", want, log)
 		}
-	}
-	if strings.Contains(log, "ufw allow") {
-		t.Errorf("ufw touched although inactive:\n%s", log)
+		if strings.Contains(log, "ufw allow") {
+			t.Errorf("ufw touched although inactive:\n%s", log)
+		}
+		// Each rule once (a leftover second firewalld block ran every TCP port twice).
+		if n := strings.Count(log, "firewall-cmd -q --add-port=7405/tcp"); n != 1 {
+			t.Errorf("7405/tcp added %d times:\n%s", n, log)
+		}
 	}
 }
 
@@ -110,7 +117,7 @@ func TestHostFirewallPorts(t *testing.T) {
 			t.Errorf("%s %v: %v, want %v", c.listen, c.roles, got, c.want)
 		}
 	}
-	if s := hostFirewallStep([]int{7405, 7401}, "ufw"); s != "opened TCP 7405, 7401 in the host firewall (ufw)" {
+	if s := hostFirewallStep([]int{7405, 7401}, "ufw"); s != "opened TCP 7405, 7401 and UDP/TCP 53 (nameserver; the provider firewall opens it only while the switch is on) in the host firewall (ufw)" {
 		t.Errorf("step %q", s)
 	}
 }

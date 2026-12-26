@@ -202,8 +202,13 @@ func TestCloudInstallerOverSSH(t *testing.T) {
 	}
 	// Card B8: after installing, the control and role ports are opened in
 	// an active host firewall (Vultr's Ubuntu image runs ufw).
-	if len(vm.hostFirewall) != 1 || !strings.Contains(vm.hostFirewall[0], `ports="7405 7401"`) {
+	// B8 follow-up: nameserver port 53 too (the provider firewall gates it).
+	if len(vm.hostFirewall) != 1 || !strings.Contains(vm.hostFirewall[0], `ports="7405 7401"`) || !strings.Contains(vm.hostFirewall[0], `53/udp 53/tcp`) {
 		t.Fatalf("host firewall scripts: %q", vm.hostFirewall)
+	}
+	// B9: the result records what was opened (CloudServer.HostFirewall).
+	if res.HostFirewall != "ufw" {
+		t.Fatalf("host firewall result %q", res.HostFirewall)
 	}
 
 	// Preinstalled image: configure only, no package needed.

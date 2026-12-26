@@ -751,6 +751,7 @@ func (s *Service) install(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 	}
 	return s.setServer(ctx, p.ID, sv.Index, "server installed", func(x *apiv1.CloudServer) []apiv1.Event {
 		x.Fingerprint, x.ControlAddress, x.State = fp, addr, apiv1.CloudServerEnrolling
+		x.HostFirewall = res.HostFirewall
 		x.Step = "installed; the controller dials the control listener at " + addr
 		return []apiv1.Event{{Type: "cloud_provision.server_installed",
 			Data: mustJSON(map[string]any{"index": sv.Index, "fingerprint": fp, "os": res.Platform.OS, "arch": res.Platform.Arch})}}
@@ -1265,8 +1266,36 @@ func (s *Service) deleteServer(ctx context.Context, p apiv1.CloudProvision, sv a
 			return nil, nil
 		}
 		x.State, x.InstanceID, x.ErrorCode, x.Error = apiv1.CloudServerDeleted, instanceID, "", ""
-		return []apiv1.Event{{Type: "cloud_provision.server_deleted", Actor: systemActor,
-			Data: mustJSON(map[string]any{"index": sv.Index, "instance_id": instanceID, "node_id": nodeID})}}, nil
+		ev := []apiv1.Event{{Type: "cloud_provision.server_deleted", Actor: systemActor,
+			Data: mustJSON(map[string]any{"index": sv.Index, "instance_id": instanceID, "node_id": nodeID})}}
+		if settleRemoved(d) {
+			ev = append(ev, apiv1.Event{Type: "cloud_provision.canceled", Actor: systemActor,
+				Data: mustJSON(map[string]any{"reason": "every server removed"})})
+		}
+		return ev, nil
 	})
 	return err
+}
+
+// settleRemoved ends a provision that waited for approval once its last
+// server is gone (B8 follow-up, B9): with no server enrolled (stored
+// enrolled covers pending, approved and rejected nodes) or still being
+// deleted nothing is left to approve, so the provision is canceled (an
+// operator removed every server) and may be retried. With servers left
+// it stays awaiting_approval while a node waits for approval and reads
+// completed (present) once every server left is approved. It runs when a
+// server's delete finished (removal through the API, the console and MCP
+// all end in deleteServer) and once at start for records an older
+// controller left stuck (settleStuck).
+func settleRemoved(d *apiv1.CloudProvision) bool {
+	if d.State != apiv1.CloudAwaitingApproval {
+		return false
+	}
+	for _, sv := range d.Servers {
+		if sv.State == apiv1.CloudServerEnrolled || sv.State == apiv1.CloudServerDeleting {
+			return false
+		}
+	}
+	d.State, d.Step = apiv1.CloudCanceled, "every server removed"
+	return true
 }

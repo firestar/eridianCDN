@@ -291,6 +291,9 @@ type VM struct {
 	RotateLies       bool
 	RotateFails      bool
 	Rotations        int
+	// HostFirewall is the host firewall the install reports opened (B9;
+	// "": none on Linux, windows on Windows).
+	HostFirewall string
 }
 
 // VMs is the Installer over simulated servers, keyed by address.
@@ -521,8 +524,15 @@ func (v *VMs) Install(ctx context.Context, req cloud.InstallRequest) (cloud.Inst
 	v.mu.Lock()
 	vm.Node, vm.Fingerprint, vm.WebRedirect = n, fp, req.WebRedirect
 	v.installs++
+	hostFW := vm.HostFirewall
 	v.mu.Unlock()
-	res.Fingerprint, res.ControlAddress = fp, n.Listen
+	res.Fingerprint, res.ControlAddress, res.HostFirewall = fp, n.Listen, hostFW
+	if res.HostFirewall == "" {
+		res.HostFirewall = apiv1.HostFirewallNone
+		if vm.OS == "windows" {
+			res.HostFirewall = apiv1.HostFirewallWindows
+		}
+	}
 	return res, nil
 }
 

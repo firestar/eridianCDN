@@ -197,18 +197,74 @@ Linode runs (all on the controller built from 7853ac9).
 - Suites at 7853ac9: `go test ./...` green; web `vitest --run` 52 files,
   561 tests passed.
 
-## Open points (not fixed here)
+## Open points
+
+Fixed after the run (B8 follow-up and card B9, branch r17-cloud; **not
+re-run against a real provider**: the test tokens were revoked, so the
+port 53 fix was not tested again on a real Vultr server):
 
 - Port 53 in a host firewall: with ufw active (Vultr Ubuntu), turning the
-  nameserver switch on opens UDP/TCP 53 in the provider firewall only; the
-  host firewall step covers the control and role ports, not 53.
-- After a server is removed from a provision that waited for approval, the
-  provision stays `awaiting_approval` (server `deleted`).
-- Release feed and pre-releases: the rpm of version `1.4.0-rc1` is named
-  `eridian-1.4.0-rc1.x86_64.rpm` (mkpkg splits at the first `-`), the feed
-  expects `eridian-1.4.0-rc1-1.x86_64.rpm`, so rc rpms are never offered.
-- `cloud.packages` refuses `http://127.0.0.1` URLs while the release feed
-  accepts them; fixtures can only use the feed for loopback packages.
+  nameserver switch on opened UDP/TCP 53 in the provider firewall only.
+  Options compared (B9): (a) open UDP and TCP 53 in the host firewall at
+  install and leave the provider firewall as the gate; (b) a narrow
+  privileged helper on the node (sudoers rule or root unit the node
+  service triggers); (c) `CAP_NET_ADMIN` or firewall rights for the node
+  service; (d) keeping the bootstrap SSH access to follow the switch.
+  Chosen: (a), the only one that adds no privilege: (b) adds a root path
+  the node service can reach, (c) is broad, (d) is a standing root
+  credential. The install step now opens UDP and TCP 53 in an active
+  ufw and/or firewalld together with the control and role ports, never
+  closes it there, and records what it found (`CloudServer.host_firewall`:
+  `none`, `ufw`, `firewalld`, `windows`). The provider firewall follows
+  the switch (every adapter implements `NameserverFirewall`); off closes
+  53 at the provider and nothing listens on 53 while it is off. ufw:
+  `ufw allow 53/udp`, `53/tcp` (comment eridian); firewalld: runtime and
+  permanent `--add-port`; none: nothing changed. Every cloud server
+  Eridian creates has a provider firewall; one whose provider firewall was
+  removed by hand has 53 reachable only while the switch is on (nothing
+  answers while off). Servers enrolled without the cloud installer are not
+  touched. Servers installed before (1.4.0-rc1 and earlier, no
+  `host_firewall`): with the switch on, the nameserver problems (console
+  DNS page, MCP) show `host firewall: <server> was installed before
+  Eridian 1.4.0 ...` with the exact commands (`sudo ufw allow 53/udp &&
+  sudo ufw allow 53/tcp`, or `sudo firewall-cmd --permanent
+  --add-port=53/udp --add-port=53/tcp && sudo firewall-cmd --reload`), and
+  the server page shows the same hint; the problem clears once the
+  controller's port check gets UDP and TCP answers. Tests:
+  `TestHostFirewallUFW`, `TestHostFirewallFirewalld`, `TestHostFirewallNone`
+  (stub ufw / firewall-cmd), `TestCloudInstallerOverSSH` (result `ufw`),
+  `TestHostFirewallWarningForOlderInstalls` (warning on, off, not for new
+  installs), dnsports `TestHostFirewallWarningClearsWhenAnswered`, web
+  `hostFirewall.test.ts`.
+- After the last server of a provision waiting for approval is removed,
+  the provision stayed `awaiting_approval` (server `deleted`). Now it is
+  `canceled` with step "every server removed" (retryable). With servers
+  left it stays `awaiting_approval` while one waits for approval and reads
+  `completed` once every server left is approved (`settleRemoved` in
+  `internal/cloud/run.go`). Console, API and MCP removals all end in the
+  same cleanup (`POST .../servers/{index}/remove`); records an older
+  controller left stuck are canceled once at start (`settleStuck`,
+  `internal/cloud/reconcile.go`, event `cloud_provision.canceled` with
+  `found_at_start`). Tests: `TestRemovingEveryServerEndsAwaitingApproval`,
+  `TestRemovalWithSeveralServers` (three servers: approved, removed,
+  pending), `TestRemovalQueuedBeforeRestart`, `TestStuckRecordSettlesAtStart`,
+  `TestRemovingServersThroughRoutesSettlesProvision` (HTTP routes the
+  console uses), `TestRemoveServerThroughMCPSettlesProvision` (MCP
+  `eridian_cloud_provision_action` remove_server).
+  servers left it reads `completed` as before (`settleRemoved` in
+  `internal/cloud/run.go`). Test: `TestRemovingEveryServerEndsAwaitingApproval`.
+  convention); the feed expected `eridian-1.4.0-rc1-1.x86_64.rpm`. The feed
+  now computes the same name (`rpmVersionRelease`,
+  `internal/cloud/releasefeed.go`). Test: `TestReleaseFeedPrereleaseRPM`,
+  mkpkg `TestRPMFileName` (same table).
+- `cloud.packages` refused `http://127.0.0.1` while the feed accepted it
+  (by a prefix check that also let `http://127.0.0.1.example.com` through).
+  Both now use `config.CheckFetchURL`: https, or http only to a loopback
+  host. Test: `TestCloudPackagesLoopbackHTTP` (file and settings
+  validation), `TestReleaseFeedURLRule`.
+
+Still open:
+
 - IPv6 was not probed on any provider (no IPv6 at the test machine).
 - Hetzner Cloud and an OVHcloud create are still untested against the
   real API.

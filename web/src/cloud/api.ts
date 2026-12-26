@@ -531,6 +531,8 @@ export interface CloudServer {
   error?: string;
   setup?: "" | "applied" | "failed";
   setup_error?: string;
+  /** What the install opened in the server's own firewall: none, ufw, firewalld, windows; absent = installed before 1.4.0 (B9). */
+  host_firewall?: string;
 }
 
 export interface CloudProvision {

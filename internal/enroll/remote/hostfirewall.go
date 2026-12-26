@@ -22,6 +22,35 @@ import (
 // the cloud installer opens the control port and the role ports in ufw
 // or firewalld when one is active. The provider firewall stays the gate:
 // it limits the control port to the controller's egress addresses.
+// Nameserver port 53 (B8 follow-up, B9). UDP and TCP 53 are opened in the
+// host firewall at install too, whatever the nameserver switch says, and
+// never closed there; the provider firewall is the gate that follows the
+// switch (every adapter implements cloud.NameserverFirewall and opens 53
+// only while the switch is on; off closes it there, cloud.SyncNameservers).
+// either (the nameserver engine binds only when enabled), so off is
+// closed twice over. Options weighed (B9):
+//
+//   - open 53 in the host firewall at install, provider firewall as the
+//     gate (chosen): no new privilege anywhere, works the same for ufw,
+//     firewalld and none;
+//   - a narrow privileged helper on the node (sudoers rule or a root
+//     systemd unit the node service triggers): a new root-run path the
+//     node service can reach, two firewall front ends to drive, and a
+//     compromised node could still flip it; rejected;
+//   - giving the node service CAP_NET_ADMIN or firewall rights: broad
+//     rights over all host networking; rejected;
+//   - keeping the bootstrap SSH access to follow the switch later: a
+//     standing root credential on every server; rejected.
+//
+// The node service runs as user eridian with CAP_NET_BIND_SERVICE only,
+// and the bootstrap credential is revoked after enrollment. Every cloud
+// server Eridian creates has a provider firewall (no provision skips it);
+// a server whose provider firewall was removed by hand would have 53
+// reachable while the switch is on, and nothing answering while it is
+// off. Servers enrolled without the cloud installer are not touched.
+// Servers installed before 1.4.0 have no CloudServer.HostFirewall: the
+// controller then shows cloud.HostFirewallProblem with the exact command
+// while their switch is on, until its port check gets answers.
 
 // rolePortNumbers are the role listener ports (config example).
 var rolePortNumbers = map[apiv1.Role]int{apiv1.RoleAgent: 7401, apiv1.RoleLookup: 7402, apiv1.RoleEdge: 7403}
@@ -53,21 +82,25 @@ func hostFirewallLinux(ports []int) string {
 	for i, p := range ports {
 		ps[i] = strconv.Itoa(p)
 	}
+	ns := strconv.Itoa(apiv1.NameserverPort)
 	return `# eridian:host-firewall
 set -u
 ports="` + strings.Join(ps, " ") + `"
+rules=""
+for p in $ports; do rules="$rules $p/tcp"; done
+rules="$rules ` + ns + `/udp ` + ns + `/tcp"
 did=
 if command -v ufw >/dev/null 2>&1; then
 	case "$(ufw status 2>/dev/null)" in
 	*"Status: active"*)
-		for p in $ports; do ufw allow "$p/tcp" comment eridian >/dev/null 2>&1 || ufw allow "$p/tcp" >/dev/null 2>&1 || echo "ufw allow $p/tcp failed" >&2; done
+		for r in $rules; do ufw allow "$r" comment eridian >/dev/null 2>&1 || ufw allow "$r" >/dev/null 2>&1 || echo "ufw allow $r failed" >&2; done
 		did="$did ufw" ;;
 	esac
 fi
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
-	for p in $ports; do
-		firewall-cmd -q --permanent --add-port="$p/tcp" || echo "firewall-cmd --permanent $p/tcp failed" >&2
-		firewall-cmd -q --add-port="$p/tcp" || echo "firewall-cmd $p/tcp failed" >&2
+	for r in $rules; do
+		firewall-cmd -q --permanent --add-port="$r" || echo "firewall-cmd --permanent $r failed" >&2
+		firewall-cmd -q --add-port="$r" || echo "firewall-cmd $r failed" >&2
 	done
 	did="$did firewalld"
 fi
@@ -108,5 +141,6 @@ func hostFirewallStep(ports []int, did string) string {
 	if did == "" || did == "none" {
 		return "no host firewall active"
 	}
-	return fmt.Sprintf("opened TCP %s in the host firewall (%s)", strings.Trim(strings.ReplaceAll(fmt.Sprint(ports), " ", ", "), "[]"), did)
+	return fmt.Sprintf("opened TCP %s and UDP/TCP %d (nameserver; the provider firewall opens it only while the switch is on) in the host firewall (%s)",
+		strings.Trim(strings.ReplaceAll(fmt.Sprint(ports), " ", ", "), "[]"), apiv1.NameserverPort, did)
 }

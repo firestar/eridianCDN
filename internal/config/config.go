@@ -657,6 +657,16 @@ func checkURL(raw string, requireTLS bool) error {
 	return nil
 }
 
+// CheckFetchURL is the rule for URLs the controller downloads release
+// material from (cloud.packages and the signed release feed, B8
+// follow-up): https, or plain http only to a loopback host (local
+// fixtures and mirrors on the controller itself), never credentials in
+// the URL. Both use it so a loopback feed and loopback packages are
+// accepted or refused alike.
+func CheckFetchURL(raw string) error {
+	return checkURL(raw, true)
+}
+
 func isLoopback(host string) bool {
 	if host == "localhost" {
 		return true

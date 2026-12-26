@@ -53,7 +53,7 @@ type CloudCredential struct {
 type CloudPackage struct {
 	OS     string `json:"os"`   // linux, windows
 	Arch   string `json:"arch"` // amd64, arm64
-	URL    string `json:"url"`  // https
+	URL    string `json:"url"`  // https (http only to a loopback host, CheckFetchURL)
 	SHA256 string `json:"sha256"`
 }
 
@@ -131,10 +131,8 @@ func (c *Config) validateCloud(ve *ValidationError) {
 		if pk.Arch != "amd64" && pk.Arch != "arm64" {
 			ve.add(f+".arch", "must be amd64 or arm64")
 		}
-		if err := checkURL(pk.URL, true); err != nil {
+		if err := CheckFetchURL(pk.URL); err != nil {
 			ve.add(f+".url", "%v", err)
-		} else if !strings.HasPrefix(pk.URL, "https://") {
-			ve.add(f+".url", "must use https")
 		} else if fm := pk.Format(); (pk.OS == "linux" && fm != "deb" && fm != "rpm") || (pk.OS == "windows" && fm != "msi") {
 			ve.add(f+".url", "must name a .deb or .rpm (linux) or .msi (windows) file")
 		}

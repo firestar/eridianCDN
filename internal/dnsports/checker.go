@@ -261,9 +261,35 @@ func (c *Checker) Problems(nodeID string) []string {
 		out = append(out, describe(t, results)...)
 	}
 	if c.opts.Cloud != nil {
-		out = append(out, c.opts.Cloud(nodeID)...)
+		answered := checked && answersEverywhere(t, results)
+		for _, p := range c.opts.Cloud(nodeID) {
+			if answered && strings.HasPrefix(p, HostFirewallPrefix) {
+				continue // the port check proves the host firewall lets 53 through
+			}
+			out = append(out, p)
+		}
 	}
 	return out
+}
+
+// HostFirewallPrefix starts the cloud problem about a server's own
+// firewall possibly dropping port 53 (B9, cloud.HostFirewallProblem).
+// Problems leaves it out while the port check gets UDP and TCP answers
+// at every address, so it clears once the operator opened the port.
+const HostFirewallPrefix = "host firewall: "
+
+// answersEverywhere reports whether every address of t answered over UDP
+// and TCP in the last pass.
+func answersEverywhere(t Target, results []Result) bool {
+	if t.NodeID == "" || len(t.Addresses) == 0 || len(results) < len(t.Addresses) {
+		return false
+	}
+	for _, r := range results {
+		if !r.UDP || !r.TCP {
+			return false
+		}
+	}
+	return true
 }
 
 // describe turns one server's results into problems.

@@ -1111,7 +1111,7 @@ const (
 	CloudAwaitingApproval CloudProvisionState = "awaiting_approval"
 	CloudCompleted        CloudProvisionState = "completed" // derived: every kept server's node was approved
 	CloudFailed           CloudProvisionState = "failed"    // out of attempts or a permanent error
-	CloudCanceled         CloudProvisionState = "canceled"  // canceled by an operator
+	CloudCanceled         CloudProvisionState = "canceled"  // canceled by an operator, or awaiting approval and every server removed
 )
 
 // Terminal reports whether the provision no longer runs.
@@ -1178,6 +1178,13 @@ const (
 	HostKeyConsole   = "console_output" // published by the server on its serial console, read through the provider API
 	HostKeyGenerated = "generated"      // the controller generated the identity (WinRM certificate; v49 also the first SSH host key) and injected it
 	HostKeyFirstUse  = "first_use"      // trusted on first use: recorded and shown, not verified out of band
+)
+
+// Host firewall results (CloudServer.HostFirewall, B9). Other values name
+// the Linux firewalls found active and opened ("ufw", "firewalld").
+const (
+	HostFirewallNone    = "none"    // no active ufw or firewalld; nothing changed on the server
+	HostFirewallWindows = "windows" // Windows Firewall: the MSI adds the Eridian rules (53 included)
 )
 
 // Host key rotation results (CloudServer.HostKeyRotation, v49).
@@ -1255,6 +1262,13 @@ type CloudServer struct {
 	// the server's page).
 	Setup      string `json:"setup,omitempty"`
 	SetupError string `json:"setup_error,omitempty"`
+	// HostFirewall (B9) is what the install found and opened in the
+	// server's own firewall: HostFirewallNone, "ufw", "firewalld" (or
+	// both, space-separated) with the control, role and nameserver ports
+	// opened, or HostFirewallWindows (the MSI adds the rules). "" means
+	// the server was installed by a controller before 1.4.0, which did
+	// not open UDP/TCP 53 there.
+	HostFirewall string `json:"host_firewall,omitempty"`
 }
 
 // CloudProvision is one provisioning request (eridian.cloud_provision/v1,

@@ -261,6 +261,11 @@ func (s *Service) Run(ctx context.Context) error {
 	if n := s.reconcileEnded(ctx); n > 0 {
 		s.log.Warn("failed provisions whose job ended while the controller was down", "provisions", n)
 	}
+	// Card B9: provisions an older controller left awaiting approval after
+	// every server was removed are canceled (retryable).
+	if n := s.settleStuck(ctx); n > 0 {
+		s.log.Info("canceled provisions whose servers were all removed", "provisions", n)
+	}
 	select {
 	case <-s.en.Ready():
 	case <-ctx.Done():

@@ -59,6 +59,7 @@ import {
   serverStateText,
   hostKeySourceText,
   bootstrapText,
+  hostFirewallText,
   serverTone,
   terms,
   toRequest,
@@ -1281,6 +1282,19 @@ function ServerItem({
             <div>
               <dt>Bootstrap</dt>
               <dd className={sv.bootstrap === "revoke_failed" ? "bad-text" : sv.bootstrap === "active" ? "warn-text" : "muted"}>{bootstrapText[sv.bootstrap]}</dd>
+            </div>
+          ) : null}
+          {sv.transport !== "winrm" && sv.control_address ? (
+            <div>
+              <dt>Host firewall</dt>
+              {sv.host_firewall ? (
+                <dd className="muted">{hostFirewallText(sv.host_firewall)}</dd>
+              ) : (
+                <dd className="warn-text">
+                  Installed before 1.4.0: port 53 may be closed in the server's own firewall. If ufw is active, run{" "}
+                  <code>sudo ufw allow 53/udp && sudo ufw allow 53/tcp</code> on the server.
+                </dd>
+              )}
             </div>
           ) : null}
         </dl>

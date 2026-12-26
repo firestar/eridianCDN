@@ -66,6 +66,67 @@ func TestReleaseFeed(t *testing.T) {
 	}
 }
 
+// TestReleaseFeedPrereleaseRPM (B8 follow-up): the feed of a pre-release
+// offers the rpm under the name tools/mkpkg writes
+// (eridian-1.4.0-rc1.x86_64.rpm, release = the pre-release suffix), not
+// eridian-1.4.0-rc1-1.x86_64.rpm. Same table as mkpkg TestRPMFileName.
+func TestReleaseFeedPrereleaseRPM(t *testing.T) {
+	for v, want := range map[string]string{"1.4.0": "1.4.0-1", "1.4.0-rc1": "1.4.0-rc1", "1.4.0-rc-1": "1.4.0-rc.1"} {
+		if got := rpmVersionRelease(v); got != want {
+			t.Errorf("%s: %s, want %s", v, got, want)
+		}
+	}
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	sums := []byte(strings.Repeat("a", 64) + "  eridian_1.4.0-rc1_amd64.deb\n" +
+		strings.Repeat("b", 64) + "  eridian-1.4.0-rc1.x86_64.rpm\n" +
+		strings.Repeat("c", 64) + "  eridian-1.4.0-rc1.aarch64.rpm\n")
+	sig := ed25519.Sign(priv, sums)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/d/1.4.0-rc1/SHA256SUMS":
+			_, _ = w.Write(sums)
+		case "/d/1.4.0-rc1/SHA256SUMS.ed25519.sig":
+			_, _ = w.Write(sig)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	keys := []string{"ed25519:" + base64.StdEncoding.EncodeToString(pub)}
+	f := &ReleaseFeed{Version: "1.4.0-rc1", Base: func() string { return srv.URL + "/d" }, Keys: func() []string { return keys }}
+	if err := f.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rpms := map[string]string{}
+	for _, p := range f.Packages() {
+		if p.Format == "rpm" {
+			rpms[p.Arch] = p.URL
+		}
+	}
+	if rpms["amd64"] != srv.URL+"/d/1.4.0-rc1/eridian-1.4.0-rc1.x86_64.rpm" || rpms["arm64"] != srv.URL+"/d/1.4.0-rc1/eridian-1.4.0-rc1.aarch64.rpm" {
+		t.Fatalf("rc rpms not offered: %+v", f.Packages())
+	}
+}
+
+// TestReleaseFeedURLRule (B8 follow-up): the feed URL follows
+// config.CheckFetchURL like cloud.packages: loopback http only.
+func TestReleaseFeedURLRule(t *testing.T) {
+	f := &ReleaseFeed{Version: "1.4.0"}
+	for _, base := range []string{"http://127.0.0.1.example.com/d", "http://pkg.example.internal/d", "ftp://127.0.0.1/d"} {
+		if _, err := f.fetch(context.Background(), base, nil); err == nil || !strings.HasPrefix(err.Error(), "the feed URL must") {
+			t.Errorf("%s: %v", base, err)
+		}
+	}
+	for _, base := range []string{"http://127.0.0.1:1/d", "http://[::1]:1/d"} {
+		if config.CheckFetchURL(base) != nil {
+			t.Errorf("%s refused by config.CheckFetchURL", base)
+		}
+		if _, err := f.fetch(context.Background(), base, nil); err != nil && strings.HasPrefix(err.Error(), "the feed URL must") {
+			t.Errorf("%s refused by the feed: %v", base, err)
+		}
+	}
+}
+
 // TestConcurrencyLive: the worker gate follows the live setting.
 func TestConcurrencyLive(t *testing.T) {
 	n := 3

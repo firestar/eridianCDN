@@ -331,6 +331,17 @@ Implemented by `internal/enroll/remote.CloudInstaller.RotateHostKey` and
 the test simulator `cloudtest.VMs.RotateHostKey` (`RotateLies`,
 `RotateFails`, `PresentKey` for MITM).
 
+Host firewall (B8 fix, B9): after a Linux install the installer opens the
+control port, the role ports and UDP/TCP 53 in an active ufw and/or
+firewalld (never closed there; the provider firewall follows the
+nameserver switch) and `InstallResult.HostFirewall` is stored as
+`CloudServer.host_firewall` (additive, omitempty): `none`, `ufw`,
+`firewalld`, `ufw firewalld`, or `windows` (MSI rules). Absent = installed
+before 1.4.0; with the switch on, `NameserverProblems` adds a problem
+starting `host firewall: ` with the commands to run, which
+`dnsports.Checker.Problems` drops while the port check gets UDP and TCP
+answers at every address.
+
 ### 7.3 Per provider
 
 | Provider | Console text via API? | Mode | Note for the adapter card |

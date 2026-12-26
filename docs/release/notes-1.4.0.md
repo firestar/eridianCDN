@@ -42,12 +42,38 @@ was not tested; to go back, restore the backup.
   and TCP 53 while their nameserver switch is on (approved servers only).
 - **Host firewalls.** Some images turn on a firewall inside the server
   (Vultr's Ubuntu runs ufw with only SSH open). After installing, Eridian
-  opens its control and role ports in an active ufw or firewalld; the
-  provider firewall still decides who may connect.
+  opens its control and role ports and UDP and TCP 53 in an active ufw or
+  firewalld (nothing is changed when neither is active); the provider
+  firewall still decides who may connect, and opens 53 only while the
+  nameserver switch is on. Turning the switch off closes 53 at the
+  provider, and nothing listens on 53 while it is off. Eridian cannot
+  change the server's own firewall later: the node service has no rights
+  on it and the setup access is removed after enrollment. Each server's
+  page shows what was opened (Host firewall).
+- **Servers installed before 1.4.0** (release candidates included) did not
+  get port 53 in their own firewall. When the nameserver switch of such a
+  Linux server is on, the console and MCP show a warning with the command
+  to run once on the server: `sudo ufw allow 53/udp && sudo ufw allow
+  53/tcp` (ufw) or `sudo firewall-cmd --permanent --add-port=53/udp
+  --add-port=53/tcp && sudo firewall-cmd --reload` (firewalld). The warning
+  goes away once the controller's port check gets answers. **This fix was
+  not tested again on a real Vultr server**; it was tested with simulated
+  servers and a stub ufw and firewalld only.
 - **Cleanup.** Deleting a server removes it and the resources made for it
   (addresses, per-server firewalls, ports, and its own tags on DigitalOcean
   and Linode). Shared Eridian firewalls and tags are kept for the next
   server. Eridian only touches resources it created.
+- **Removing every server ends the provision.** A provision waiting for
+  approval whose last server was removed (from the console, the API or
+  MCP) is now canceled with "every server removed" (it was left waiting for
+  approval with no server); retry it to create the servers again. With
+  servers left it keeps waiting while one awaits approval and is completed
+  once every server left is approved. Provisions an earlier version left
+  stuck are canceled when the controller starts on 1.4.0.
+  the `.rpm` of a pre-release (`eridian-1.4.0-rc1.x86_64.rpm`, the name the
+  package build writes). Custom packages (`cloud.packages`) and the release
+  feed follow one URL rule: https, or http only to a loopback address of the
+  controller (`127.0.0.1`, `::1`, `localhost`).
 
 ## What was and was not tested
 
