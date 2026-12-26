@@ -101,8 +101,10 @@ func (p *Provider) writeProbe(ctx context.Context, a *account) error {
 	_, _ = rand.Read(rnd[:])
 	label := "eridian-check-" + hex.EncodeToString(rnd[:])
 	var fw firewall
-	body := map[string]any{"label": label, "rules": map[string]any{"inbound_policy": "DROP", "outbound_policy": "DROP"},
-		"tags": []string{"eridian-check"}}
+	// No tags: Linode keeps a tag after the last object carrying it is
+	// deleted, so a tagged probe left an eridian-check tag in the account
+	// on every check (card B8, real account).
+	body := map[string]any{"label": label, "rules": map[string]any{"inbound_policy": "DROP", "outbound_policy": "DROP"}}
 	if err := c.Do(ctx, http.MethodPost, "/networking/firewalls", nil, body, &fw); err != nil {
 		return classify(err)
 	}

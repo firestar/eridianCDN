@@ -225,6 +225,10 @@ type Server struct {
 	RunningAfter int
 	// OnCreate runs (lock released) for every stored Linode.
 	OnCreate func(l Linode)
+	// Tags is the account's tag registry (card B8, real Linode): a tag
+	// given to a Linode or firewall is created and stays after the last
+	// object carrying it is deleted, until DELETE /v4/tags/{label}.
+	Tags map[string]bool
 
 	calls  map[string]int
 	nextID int
@@ -239,7 +243,7 @@ func New() *Server {
 		"Premium Plans", "Placement Group", "Linode Interfaces"}
 	return &Server{Token: FixtureToken, Scopes: "*", Username: "eridian-test", Generation: "legacy_config_only",
 		Grants: map[string]bool{}, SoldOut: map[string]bool{}, ReservedIPs: map[int]bool{}, UniqueLabels: true,
-		Linodes: map[int]*Linode{}, Firewalls: map[int]*Firewall{}, Fail: map[string][]Fail{}, Lose: map[string]int{},
+		Linodes: map[int]*Linode{}, Firewalls: map[int]*Firewall{}, Fail: map[string][]Fail{}, Lose: map[string]int{}, Tags: map[string]bool{},
 		calls: map[string]int{}, nextID: 1000, nextFW: 500, RunningAfter: 1,
 		Regions: []Region{
 			{ID: "us-east", Label: "Newark, NJ", Country: "us", Capabilities: append(all, "GPU Linodes"), Status: "ok", SiteType: "core"},
@@ -391,6 +395,8 @@ var routes = []route{
 	{"GET", `/v4/linode/instances/(\d+)/firewalls`, "instances.firewalls", "linodes:read_only", false, (*Server).linodeFirewalls},
 	{"GET", `/v4/networking/firewalls`, "firewalls.list", "firewall:read_only", false, (*Server).listFirewalls},
 	{"POST", `/v4/networking/firewalls`, "firewalls.create", "firewall:read_write", false, (*Server).createFirewall},
+	{"GET", `/v4/tags/([A-Za-z0-9=._:-]+)`, "tags.get", "", false, (*Server).getTag},
+	{"DELETE", `/v4/tags/([A-Za-z0-9=._:-]+)`, "tags.delete", "", false, (*Server).deleteTag},
 	{"GET", `/v4/networking/firewalls/(\d+)`, "firewalls.get", "firewall:read_only", false, (*Server).getFirewall},
 	{"PUT", `/v4/networking/firewalls/(\d+)`, "firewalls.update", "firewall:read_write", false, (*Server).updateFirewall},
 	{"DELETE", `/v4/networking/firewalls/(\d+)`, "firewalls.delete", "firewall:read_write", false, (*Server).deleteFirewall},
@@ -711,6 +717,7 @@ func (s *Server) createLinode(w http.ResponseWriter, r *http.Request, _ []string
 		l.Label = fmt.Sprintf("linode%d", id)
 	}
 	s.Linodes[id] = l
+	s.noteTags(l.Tags)
 	if fw := s.Firewalls[fwID]; fw != nil && !s.DropFirewall {
 		fw.Devices = append(fw.Devices, id)
 	}
@@ -1012,6 +1019,7 @@ func (s *Server) createFirewall(w http.ResponseWriter, r *http.Request, _ []stri
 	s.nextFW++
 	f := &Firewall{ID: s.nextFW, Label: b.Label, Status: "enabled", Tags: b.Tags, Rules: b.Rules}
 	s.Firewalls[f.ID] = f
+	s.noteTags(f.Tags)
 	writeJSON(w, http.StatusOK, f)
 }
 
@@ -1053,6 +1061,7 @@ func (s *Server) updateFirewall(w http.ResponseWriter, r *http.Request, a []stri
 	}
 	if b.Tags != nil {
 		f.Tags = *b.Tags
+		s.noteTags(f.Tags)
 	}
 	writeJSON(w, http.StatusOK, f)
 }

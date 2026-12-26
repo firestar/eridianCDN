@@ -443,7 +443,8 @@ func TestDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Create(ctx, testCred(), createReq(t, "del-2")); err != nil {
+	inst2, err := p.Create(ctx, testCred(), createReq(t, "del-2"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Delete(ctx, testCred(), "nyc3", inst.ID); err != nil {
@@ -458,6 +459,32 @@ func TestDelete(t *testing.T) {
 	if tokenTagLeft || !nodeTag || len(m.FirewallList()) == 0 || len(m.Live()) != 1 {
 		t.Fatalf("delete removed too little or too much: token tag %v node tag %v firewalls %d live %d",
 			tokenTagLeft, nodeTag, len(m.FirewallList()), len(m.Live()))
+	}
+	// Card B8 (real DigitalOcean keeps tags after their last Droplet): the
+	// server's own label tag goes with it; the provision tag stays while
+	// another Droplet of the provision carries it, then goes too.
+	serverTag1 := tagValue("eridian-server") + ":" + tagValue("do-del-1")
+	provTag := tagValue("eridian-provision") + ":" + tagValue("cprv_test")
+	m.Mu.Lock()
+	serverLeft, provKept := m.Tags[serverTag1], m.Tags[provTag]
+	m.Mu.Unlock()
+	if serverLeft || !provKept {
+		t.Fatalf("label tags after first delete: server tag left %v, provision tag kept %v", serverLeft, provKept)
+	}
+	if err := p.Delete(ctx, testCred(), "nyc3", inst2.ID); err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Lock()
+	var left []string
+	for tg := range m.Tags {
+		if ownLabelTag(tg) || strings.HasPrefix(tg, TokenTagPrefix) {
+			left = append(left, tg)
+		}
+	}
+	nodeTag = m.Tags[NodeTag]
+	m.Mu.Unlock()
+	if len(left) != 0 || !nodeTag {
+		t.Fatalf("per-server tags left after the last delete: %v (shared node tag kept %v)", left, nodeTag)
 	}
 	// Deleting a missing Droplet succeeds.
 	if err := p.Delete(ctx, testCred(), "nyc3", inst.ID); err != nil {

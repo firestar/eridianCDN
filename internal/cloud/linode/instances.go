@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -480,8 +481,9 @@ func (p *Provider) checkAttached(ctx context.Context, c *restapi.Client, fw *fir
 
 // Delete implements cloud.Provider: the server, then its own firewall
 // (found by its token label or the eridian-linode-<id> tag) unless another
-// server still uses it. Deleting a missing server succeeds and still
-// removes a firewall left behind.
+// server still uses it, then the server's own tags no other object carries
+// (card B8: Linode keeps a tag after its last object is deleted). Deleting
+// a missing server succeeds and still removes a firewall left behind.
 func (p *Provider) Delete(ctx context.Context, cred cloud.Credential, region, id string) error {
 	a, err := p.account(cred)
 	if err != nil {
@@ -500,33 +502,82 @@ func (p *Provider) Delete(ctx context.Context, cred cloud.Credential, region, id
 		return err
 	}
 	label := ""
+	var own []string
 	if l != nil {
 		if t := l.tokenTagOf(); t != "" {
 			label = "eridian-" + strings.TrimPrefix(t, "eridian-t-")
 		}
+		own = append(own, l.Tags...)
 		if err := c.Do(ctx, http.MethodDelete, "/linode/instances/"+itoa(n), nil, nil, nil); err != nil && restapi.Status(err) != http.StatusNotFound {
 			return classify(err)
 		}
 		p.log.Info("linode: deleted server", "linode", n)
 	}
 	fw, err := findFirewall(ctx, c, label, n)
-	if err != nil || fw == nil {
+	if err != nil {
 		return err
 	}
-	devices, err := list[fwDevice](ctx, c, "/networking/firewalls/"+itoa(fw.ID)+"/devices")
-	if err != nil {
-		return classify(err)
-	}
-	for _, d := range devices {
-		if d.Entity.Type == "linode" && d.Entity.ID != n {
-			return nil // still protects another server of the token (kept)
+	fwID := 0
+	if fw != nil {
+		devices, err := list[fwDevice](ctx, c, "/networking/firewalls/"+itoa(fw.ID)+"/devices")
+		if err != nil {
+			return classify(err)
+		}
+		shared := slices.ContainsFunc(devices, func(d fwDevice) bool { return d.Entity.Type == "linode" && d.Entity.ID != n })
+		if !shared {
+			if err := c.Do(ctx, http.MethodDelete, "/networking/firewalls/"+itoa(fw.ID), nil, nil, nil); err != nil && restapi.Status(err) != http.StatusNotFound {
+				return classify(err)
+			}
+			p.log.Info("linode: deleted firewall", "firewall", fw.Label)
+			fwID = fw.ID
+			own = append(own, fw.Tags...)
 		}
 	}
-	if err := c.Do(ctx, http.MethodDelete, "/networking/firewalls/"+itoa(fw.ID), nil, nil, nil); err != nil && restapi.Status(err) != http.StatusNotFound {
-		return classify(err)
-	}
-	p.log.Info("linode: deleted firewall", "firewall", fw.Label)
+	p.cleanTags(ctx, c, own, n, fwID)
 	return nil
+}
+
+// sharedTag reports whether t is a tag servers share (kept on delete):
+// the eridian marker and the account tag.
+func sharedTag(t string) bool { return t == "eridian" || strings.HasPrefix(t, "eridian-account=") }
+
+// taggedObject is one entry of GET /tags/{label}.
+type taggedObject struct {
+	Type string `json:"type"`
+	Data struct {
+		ID int `json:"id"`
+	} `json:"data"`
+}
+
+// cleanTags deletes the per-server tags (token, server, provision,
+// firewall link) of a deleted server once nothing but the deleted server
+// (linode, which may still be listed while it is being deleted) and its
+// deleted firewall (fwID) carries them. Tags cost nothing: failures are
+// logged, never returned.
+func (p *Provider) cleanTags(ctx context.Context, c *restapi.Client, tags []string, linode, fwID int) {
+	seen := map[string]bool{}
+	for _, t := range tags {
+		if seen[t] || sharedTag(t) || !strings.HasPrefix(t, "eridian") {
+			continue
+		}
+		seen[t] = true
+		objs, err := list[taggedObject](ctx, c, "/tags/"+url.PathEscape(t))
+		if restapi.Status(err) == http.StatusNotFound {
+			continue
+		}
+		if err != nil {
+			p.log.Warn("linode: could not check the tag; kept", "tag", t, "error", cloud.ErrorMessage(classify(err)))
+			continue
+		}
+		if slices.ContainsFunc(objs, func(o taggedObject) bool {
+			return !(o.Type == "linode" && o.Data.ID == linode) && !(o.Type == "firewall" && o.Data.ID == fwID && fwID != 0)
+		}) {
+			continue // another object still carries it
+		}
+		if err := c.Do(ctx, http.MethodDelete, "/tags/"+url.PathEscape(t), nil, nil, nil); err != nil && restapi.Status(err) != http.StatusNotFound {
+			p.log.Warn("linode: could not delete the server's tag", "tag", t, "error", cloud.ErrorMessage(classify(err)))
+		}
+	}
 }
 
 // fwDevice is one firewall device (a Linode, a Linode interface, a

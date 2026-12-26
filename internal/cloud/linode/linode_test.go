@@ -48,6 +48,10 @@ func TestValidate(t *testing.T) {
 	}
 
 	// A token without the firewall scope.
+	// Card B8: the probe leaves no tag in the account (Linode keeps tags).
+	if tags := m.TagLabels(); len(tags) != 0 {
+		t.Fatalf("validate left tags: %v", tags)
+	}
 	m.set(func(s *linodemock.Server) { s.Scopes = "linodes:read_write images:read_only" })
 	acc, err = p.Validate(ctx, testCred())
 	if err != nil || !slices.Equal(acc.Missing, []string{"token scope " + ScopeFirewalls}) || len(acc.Help) != 1 {
@@ -558,6 +562,12 @@ func TestGetDelete(t *testing.T) {
 	if len(m.LiveLinodes()) != 0 || len(m.LiveFirewalls()) != 0 {
 		t.Fatalf("left: %v %v", m.LiveLinodes(), m.LiveFirewalls())
 	}
+	// Card B8: the server's own tags go too; only shared ones stay.
+	for _, tg := range m.TagLabels() {
+		if !sharedTag(tg) {
+			t.Fatalf("tag %q left after delete (all: %v)", tg, m.TagLabels())
+		}
+	}
 	if g, err := p.Get(ctx, testCred(), "us-east", inst.ID); err != nil || g != nil {
 		t.Fatalf("get deleted: %+v %v", g, err)
 	}
@@ -591,6 +601,9 @@ func TestGetDelete(t *testing.T) {
 	bid, _ := strconv.Atoi(b.ID)
 	if fw := m.FirewallOf(bid); fw == nil || len(m.LiveLinodes()) != 1 {
 		t.Fatalf("other server's firewall gone: %+v", fw)
+		if !slices.Contains(m.TagLabels(), "eridian-provision=cp_test") {
+			t.Fatalf("provision tag of the other server removed: %v", m.TagLabels())
+		}
 	}
 }
 

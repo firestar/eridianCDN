@@ -222,6 +222,13 @@ func requestTags(req cloud.CreateRequest) []string {
 	return tags
 }
 
+// ownLabelTag reports whether t is a per-server or per-provision label tag
+// (eridian-server:<name>, eridian-provision:<id>): Delete removes it once
+// no other Droplet carries it. The account tag is shared and kept.
+func ownLabelTag(t string) bool {
+	return strings.HasPrefix(t, "eridian-server:") || strings.HasPrefix(t, "eridian-provision:")
+}
+
 func imageRef(ref string) any {
 	if idRe.MatchString(ref) {
 		n, _ := strconv.Atoi(ref)
@@ -367,9 +374,12 @@ func (p *Provider) Get(ctx context.Context, cred cloud.Credential, region, id st
 }
 
 // Delete deletes the Droplet (its plan disk goes with it) and then its own
-// token tag, the only thing made for this server alone (firewalls, the
-// shared tags and the no-password key are kept for the others). A Droplet
-// that no longer exists succeeds.
+// tags: the token tag, and the eridian-server:/eridian-provision: label
+// tags once no other Droplet carries them (card B8: DigitalOcean keeps a
+// tag after its last Droplet is gone, so every deleted server used to
+// leave two tags behind). Firewalls, the shared role tags, the account
+// tag and the no-password key are kept for the others. A Droplet that no
+// longer exists succeeds.
 func (p *Provider) Delete(ctx context.Context, cred cloud.Credential, region, id string) error {
 	a, err := p.account(cred)
 	if err != nil {
@@ -389,13 +399,23 @@ func (p *Provider) Delete(ctx context.Context, cred cloud.Credential, region, id
 		return classify(err)
 	}
 	for _, t := range d.Tags {
-		if !strings.HasPrefix(t, TokenTagPrefix) {
+		if !strings.HasPrefix(t, TokenTagPrefix) && !ownLabelTag(t) {
 			continue
+		}
+		if ownLabelTag(t) {
+			others, err := p.listDroplets(ctx, a, url.Values{"tag_name": {t}, "per_page": {"200"}})
+			if err != nil {
+				p.log.Warn("digitalocean: could not check who else carries the tag; kept", "tag", t, "error", cloud.ErrorMessage(classify(err)))
+				continue
+			}
+			if slices.ContainsFunc(others, func(o doDroplet) bool { return strconv.Itoa(o.ID) != id }) {
+				continue
+			}
 		}
 		if err := a.c.Do(ctx, http.MethodDelete, "/tags/"+url.PathEscape(t), nil, nil, nil); err != nil && restapi.Status(err) != http.StatusNotFound {
 			// Tags cost nothing; the Droplet is gone, so the deletion
 			// succeeded. Say so for operators.
-			p.log.Warn("digitalocean: could not delete the server's token tag", "tag", t, "error", cloud.ErrorMessage(classify(err)))
+			p.log.Warn("digitalocean: could not delete the server's tag", "tag", t, "error", cloud.ErrorMessage(classify(err)))
 		}
 	}
 	return nil

@@ -108,12 +108,26 @@ New-NetFirewallRule -Name 'eridian-web' -DisplayName 'Eridian web (TCP 80, 443)'
 [Console]::Out.Write('redirected')
 `
 
-// Install installs Eridian (install) and, for edges created with
-// open_web, redirects ports 80 and 443 to the edge listeners.
+// Install installs Eridian (install), opens the control and role ports
+// in an active host firewall on Linux (hostfirewall.go, card B8) and, for
+// edges created with open_web, redirects ports 80 and 443 to the edge
+// listeners.
 func (c *CloudInstaller) Install(ctx context.Context, req cloud.InstallRequest) (cloud.InstallResult, error) {
 	res, err := c.install(ctx, req)
-	if err != nil || req.WebRedirect == nil {
+	if err != nil {
 		return res, err
+	}
+	if req.Target.Transport != cloud.TransportWinRM {
+		did, err := c.openHostFirewall(ctx, req)
+		if err != nil {
+			return res, fmt.Errorf("host firewall: %w", err)
+		}
+		if req.Progress != nil && did != "" && did != "none" {
+			req.Progress(hostFirewallStep(hostFirewallPorts(req.ControlListen, req.Roles), did))
+		}
+	}
+	if req.WebRedirect == nil {
+		return res, nil
 	}
 	if req.Progress != nil {
 		req.Progress(fmt.Sprintf("redirecting public ports 80 and 443 to the edge listeners %d and %d", req.WebRedirect.HTTPPort, req.WebRedirect.HTTPSPort))
