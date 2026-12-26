@@ -21,17 +21,11 @@ import (
 // controllers also copied the region list into allowed_regions;
 // ReleaseLegacyRegions clears such an unchanged copy once.
 
-// legacyKeys are the credential keys of a provider's region and size lists.
+// legacyKeys are the credential keys of a provider's region and size lists
+// (registry, v49; none for the budget providers).
 func legacyKeys(p apiv1.CloudProvider) (regions, sizes string) {
-	switch p {
-	case apiv1.CloudAWS:
-		return "regions", "instance_types"
-	case apiv1.CloudAzure:
-		return "locations", "vm_sizes"
-	case apiv1.CloudGCP:
-		return "zones", "machine_types"
-	}
-	return "", ""
+	s, _ := apiv1.CloudProviderSpecOf(p)
+	return s.LegacyRegionKey, s.LegacySizeKey
 }
 
 // legacyAllowLists returns the region and size lists of credential data

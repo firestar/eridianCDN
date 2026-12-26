@@ -245,6 +245,18 @@ func TestVersionSplit(t *testing.T) {
 		}
 	}
 }
+
+// TestRPMFileName (B8 follow-up): the rpm file name of a pre-release is
+// eridian-<version>-<pre>.<arch>.rpm; internal/cloud feedFiles
+// (rpmVersionRelease, TestReleaseFeedPrereleaseRPM) expects the same.
+func TestRPMFileName(t *testing.T) {
+	for in, want := range map[string]string{"1.4.0": "1.4.0-1", "1.4.0-rc1": "1.4.0-rc1", "1.4.0-rc-1": "1.4.0-rc.1"} {
+		v, r := (&Spec{Version: in}).upstreamRelease()
+		if v+"-"+r != want {
+			t.Errorf("%s: %s-%s, want %s", in, v, r, want)
+		}
+	}
+}
 func TestDebVersionOrdersPrereleaseFirst(t *testing.T) {
 	for in, want := range map[string]string{"1.0.0": "1.0.0", "1.0.0-rc.1": "1.0.0~rc.1", "0.0.0-dev": "0.0.0~dev"} {
 		if got := (&Spec{Version: in}).debVersion(); got != want {

@@ -37,29 +37,21 @@ func secretData(p apiv1.CloudProvider, file []byte) (json.RawMessage, error) {
 	bad := func() error {
 		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "the %s credential file is not in a format that can be imported; enter the credential in the console instead", p)
 	}
-	switch p {
-	case apiv1.CloudAWS:
-		var a apiv1.CloudAWSSecret
-		if decodeStrict(file, &a) != nil || a.Validate() != nil {
-			return nil, bad()
-		}
-		return file, nil
-	case apiv1.CloudAzure:
-		var a apiv1.CloudAzureSecret
-		if decodeStrict(file, &a) != nil || a.Validate() != nil {
-			return nil, bad()
-		}
-		return file, nil
-	case apiv1.CloudGCP:
-		var key map[string]any
-		if json.Unmarshal(file, &key) != nil {
-			return nil, bad()
-		}
-		delete(key, "zones") // legacy zone list: no longer kept
-		k, _ := json.Marshal(key)
-		return json.Marshal(apiv1.CloudGCPSecret{ServiceAccountKey: string(k)})
+	sec := apiv1.NewCloudSecret(p)
+	if sec == nil {
+		return nil, bad()
 	}
-	return nil, bad()
+	if im, ok := sec.(apiv1.CloudSecretImport); ok {
+		data, err := im.FromCredentialFile(file)
+		if err != nil {
+			return nil, bad()
+		}
+		return data, nil
+	}
+	if decodeStrict(file, sec) != nil || sec.Validate() != nil {
+		return nil, bad()
+	}
+	return file, nil
 }
 
 // ImportFileCredential stores file credential name as storedName and

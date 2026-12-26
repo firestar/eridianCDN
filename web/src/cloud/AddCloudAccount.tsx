@@ -1,11 +1,14 @@
-// Add cloud account (v25): pick provider → setup instructions → credentials
-// → name → Test connection → confirm with password → Save. Secrets are typed
-// or pasted here, stored by the controller as a stored credential (generic
-// /api/v1/credentials, kind cloud.<provider>; encrypted 0600 file) and never
-// shown or returned again; the form forgets them after a save or cancel.
+// Add cloud account (v25; v49 every provider of the registry): pick provider
+// → setup instructions → credentials → name → Test connection → confirm
+// with password → Save. Secrets are typed or pasted here, stored by the
+// controller as a stored credential (generic /api/v1/credentials, kind
+// cloud.<provider>; encrypted 0600 file) and never shown or returned again;
+// the form forgets them after a save or cancel. Only providers the
+// controller lists (GET /cloud-providers) are offered.
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { ApiError } from "../api/client";
+import { Combobox } from "../components/Combobox";
 import { CopyButton, Field, fieldError, InlineError, toApiError } from "../setup";
 import { cloud, credentialKind, type AccessHelp, type CloudAccount, type CloudProviderInfo, type CloudReadiness, type ReadinessCheck } from "./api";
 import { credentials, type CredentialCheck, type Reauth } from "./credentialsApi";
@@ -17,10 +20,10 @@ import {
   emptySecretForm,
   formField,
   gcpKeySummary,
-  GUIDES,
+  guideFor,
   isSecretProvider,
-  SECRET_FIELDS,
-  SECRET_PROVIDERS,
+  secretFields,
+  secretShape,
   withoutSecrets,
   type CopyBlock,
   type SecretErrors,
@@ -28,6 +31,8 @@ import {
   type SecretProvider,
 } from "./credentials";
 import { providerLabel } from "./model";
+import { consoleProviders, OVH_SUBSIDIARIES, providerMeta } from "./providers";
+import "./cloud.css";
 
 type Step = "provider" | "guide" | "credentials" | "name";
 const STEPS: { id: Step; title: string }[] = [
@@ -118,13 +123,51 @@ export function SecretFields({
   );
   // No region list here: every region the provider offers is used; the
   // account's Settings (Allowed regions) is the only limit.
-  const word = provider === "aws" ? "region" : provider === "azure" ? "location" : "zone";
+  const meta = providerMeta(provider);
+  const word = meta.region;
+  const shape = secretShape(provider);
   const places = (
     <p className="muted small">
       Every {word} the provider offers is available. To limit them, use the account&apos;s Settings (Allowed regions); no keys are needed for that.
     </p>
   );
-  if (provider === "aws") {
+  if (shape === "token") {
+    const tk = meta.token;
+    return (
+      <>
+        {text("apiToken", tk?.label ?? "API token", { secret: true, placeholder: tk?.placeholder, hint: tk?.hint })}
+        {places}
+      </>
+    );
+  }
+  if (shape === "ovh") {
+    return (
+      <>
+        {text("ovhUser", "OpenStack user name", { placeholder: "user-…", hint: "Public Cloud > Users & Roles > Add user (role Compute Operator and Network Operator); the name starts with user-." })}
+        {text("ovhPassword", "OpenStack password", { secret: true, hint: "Shown once when the user is created." })}
+        {text("ovhProject", "Project ID", { placeholder: "32 hex digits", hint: "Public Cloud > the project name > copy its ID (OpenStack tenant ID)." })}
+        <Field
+          label="OVHcloud subsidiary"
+          hint="The country your OVHcloud account belongs to. United States accounts sign in at OVHcloud US; every other one at auth.cloud.ovh.net."
+          error={errors.ovhSubsidiary}
+        >
+          {(p) => (
+            <Combobox
+              id={p.id}
+              value={form.ovhSubsidiary}
+              options={OVH_SUBSIDIARIES}
+              onChange={(v) => set({ ovhSubsidiary: v })}
+              placeholder="Search countries"
+              {...(p["aria-describedby"] ? { describedBy: p["aria-describedby"] } : {})}
+              {...(p["aria-invalid"] ? { invalid: true } : {})}
+            />
+          )}
+        </Field>
+        {places}
+      </>
+    );
+  }
+  if (shape === "aws") {
     return (
       <>
         {text("awsKeyId", "Access key ID", { placeholder: AWS_KEY_HINT, hint: "AKIA… for an IAM user; ASIA… for temporary keys (then the session token is required)." })}
@@ -134,7 +177,7 @@ export function SecretFields({
       </>
     );
   }
-  if (provider === "azure") {
+  if (shape === "azure") {
     return (
       <>
         {text("azureTenant", "Directory (tenant) ID", { placeholder: "GUID or contoso.onmicrosoft.com" })}
@@ -446,9 +489,16 @@ export function AddCloudAccount({
   onCancel: () => void;
   onUseConfig?: () => void;
 }) {
-  const available = SECRET_PROVIDERS.filter((p) => providers.some((x) => x.provider === p && x.available));
+  const listed = consoleProviders(providers);
+  const available = listed.filter((x) => x.available).map((x) => x.meta.id);
   const [step, setStep] = useState<Step>("provider");
-  const [provider, setProvider] = useState<SecretProvider>(available[0] ?? "aws");
+  const [provider, setProviderState] = useState<SecretProvider>(available[0] ?? "aws");
+  const setProvider = (p: SecretProvider) => {
+    setProviderState(p);
+    setErrors({});
+    setTested(null);
+    setError(null);
+  };
   const [form, setForm] = useState<SecretForm>(emptySecretForm);
   const [errors, setErrors] = useState<SecretErrors>({});
   const [name, setName] = useState("");
@@ -477,7 +527,7 @@ export function AddCloudAccount({
     setTested(null);
     setError(null);
   };
-  const guide = GUIDES[provider];
+  const guide = guideFor(provider);
   const kind = credentialKind(provider);
   const dupName = accounts.some((a) => a.provider === provider && a.name.toLowerCase() === name.trim().toLowerCase());
   const passed = !!tested && tested.at === edits && tested.chk.ok;
@@ -541,7 +591,7 @@ export function AddCloudAccount({
         await credentials.remove(stored).catch(() => undefined);
         setEdits((n) => n + 1); // invalidates the passed test
         setTested(null);
-        const secret = SECRET_FIELDS[provider][0]!;
+        const secret = secretFields(provider)[0]!;
         setErrors((x) => ({ ...mergedErrors(provider, x, ae), [secret]: "Enter it again: it was cleared after the failed save." }));
         const why = /[.!?]$/.test(ae.message) ? ae.message : `${ae.message}.`;
         setNotice(`Connecting the account failed: ${why} For safety the secret was cleared. Enter it again, then test and save.`);
@@ -589,18 +639,21 @@ export function AddCloudAccount({
                 Which provider?
               </h4>
             </legend>
-            {SECRET_PROVIDERS.map((p) => {
-              const ok = available.includes(p);
-              return (
-                <label key={p} className={`choice${ok ? "" : " disabled"}`}>
-                  <input type="radio" name="cloud-provider" value={p} checked={provider === p} disabled={!ok} onChange={() => setProvider(p)} />
-                  <span>
-                    <strong>{providerLabel(p)}</strong>
-                    <span className="muted small">{ok ? `Uses ${GUIDES[p].identity}` : "Not in this build"}</span>
-                  </span>
-                </label>
-              );
-            })}
+            <div className="provider-choices">
+              {listed.map(({ meta: m, available: ok }) => {
+                const facts = [`Uses ${guideFor(m.id).identity}`, m.linuxOnly ? "Linux only" : "", m.currency !== "USD" ? `bills in ${m.currency}` : ""].filter(Boolean);
+                return (
+                  <label key={m.id} className={`choice provider-choice${ok ? "" : " disabled"}`}>
+                    <input type="radio" name="cloud-provider" value={m.id} checked={provider === m.id} disabled={!ok} onChange={() => setProvider(m.id)} />
+                    <span>
+                      <strong>{m.label}</strong>
+                      <span className="muted small">{ok ? facts.join(" \u00b7 ") : "Not in this build"}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            {listed.length === 0 ? <p className="muted">This controller offers no cloud provider for console credentials.</p> : null}
             {onUseConfig ? (
               <p className="muted small">
                 Credentials already in a file on the controller?{" "}
@@ -618,8 +671,8 @@ export function AddCloudAccount({
               Prepare {providerLabel(provider)} access
             </h4>
             <p>
-              Create {guide.identity} for Eridian with the permissions below. The controller checks access before saving and never creates anything
-              during the check.
+              Create {guide.identity} for Eridian{guide.permissions.length ? " with the permissions below" : ""}. The controller checks access before saving and
+              never creates anything billable during the check.
             </p>
             {readiness ? (
               <section className="stack-tight" aria-labelledby="cloud-ready-h">
@@ -646,18 +699,20 @@ export function AddCloudAccount({
                 </ul>
               </section>
             ) : null}
-            <section aria-labelledby="cloud-guide-perms">
-              <h5 id="cloud-guide-perms">
-                Permissions ({guide.permissions.length}) <span className="muted small">the access check looks for exactly these</span>
-              </h5>
-              <ul className="perm-list">
-                {guide.permissions.map((p) => (
-                  <li key={p}>
-                    <code>{p}</code>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            {guide.permissions.length ? (
+              <section aria-labelledby="cloud-guide-perms">
+                <h5 id="cloud-guide-perms">
+                  Permissions ({guide.permissions.length}) <span className="muted small">the access check looks for exactly these</span>
+                </h5>
+                <ul className="perm-list">
+                  {guide.permissions.map((p) => (
+                    <li key={p}>
+                      <code>{p}</code>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {guide.optionalPermissions?.length ? (
               <section aria-labelledby="cloud-guide-optional">
                 <h5 id="cloud-guide-optional">

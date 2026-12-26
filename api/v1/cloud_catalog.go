@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"math/big"
 	"net/url"
 	"path"
 	"regexp"
@@ -204,8 +205,17 @@ type CloudRegionCatalog struct {
 	AccountID string        `json:"account_id"`
 	Provider  CloudProvider `json:"provider"`
 	Region    string        `json:"region"`
-	Currency  string        `json:"currency"`
-	Disk      CloudDisk     `json:"disk"`
+	// Currency is the unit of every *_usd_micros amount: always USD.
+	Currency string    `json:"currency"`
+	Disk     CloudDisk `json:"disk"`
+	// v49: NativeCurrency is the provider's billing currency when it is not
+	// USD (sizes then carry monthly_native_micros), CurrencyRate the
+	// controller's USD rate for it (cloud settings currency_rates) and
+	// CurrencyRateMissing set when there is none: prices show natively,
+	// USD amounts are unknown and nothing can be provisioned.
+	NativeCurrency      string `json:"native_currency,omitempty"`
+	CurrencyRate        string `json:"currency_rate,omitempty"`
+	CurrencyRateMissing bool   `json:"currency_rate_missing,omitempty"`
 	// Prices is "known" when every size's price is known, "loading" while
 	// the controller fetches them, "unavailable" when the last fetch
 	// failed (PricesError says why; retried automatically).
@@ -498,9 +508,16 @@ type CloudSettings struct {
 	// networks) and the region list are cached.
 	CatalogTTLSeconds int `json:"catalog_ttl_seconds"`
 	// PriceTTLSeconds is how long a region's prices are cached.
-	PriceTTLSeconds int        `json:"price_ttl_seconds"`
-	UpdatedAt       *time.Time `json:"updated_at,omitempty"`
-	UpdatedBy       string     `json:"updated_by,omitempty"`
+	PriceTTLSeconds int `json:"price_ttl_seconds"`
+	// CurrencyRates (v49) are the USD value of one unit of each currency a
+	// provider bills in other than USD ("EUR": "1.08"; decimal, at most
+	// 6 fractional digits). Estimates and limits use USD; a provider whose
+	// currency has no rate shows its own prices and cannot provision until
+	// one is set. No outside rate service is used. On PUT an absent
+	// currency_rates keeps the stored rates (older clients); {} clears them.
+	CurrencyRates map[string]string `json:"currency_rates,omitempty"`
+	UpdatedAt     *time.Time        `json:"updated_at,omitempty"`
+	UpdatedBy     string            `json:"updated_by,omitempty"`
 }
 
 // DefaultCloudSettings returns the built-in settings (revision 0).
@@ -522,7 +539,76 @@ func (s *CloudSettings) Validate() error {
 	case s.PriceTTLSeconds < MinPriceTTLSeconds || s.PriceTTLSeconds > MaxPriceTTLSeconds:
 		return Errorf(CodeInvalidArgument, "price_ttl_seconds must be %d-%d", MinPriceTTLSeconds, MaxPriceTTLSeconds).WithField("price_ttl_seconds")
 	}
+	if len(s.CurrencyRates) > MaxCurrencyRates {
+		return Errorf(CodeInvalidArgument, "currency_rates: at most %d currencies", MaxCurrencyRates).WithField("currency_rates")
+	}
+	for cur, v := range s.CurrencyRates {
+		if !currencyRe.MatchString(cur) || cur == "USD" {
+			return Errorf(CodeInvalidArgument, "currency_rates: %q is not a three-letter currency code other than USD", cur).WithField("currency_rates")
+		}
+		if _, err := ParseCurrencyRate(v); err != nil {
+			return Errorf(CodeInvalidArgument, "currency_rates.%s: %s", cur, err.Error()).WithField("currency_rates." + cur)
+		}
+	}
 	return nil
+}
+
+// CurrencyRateSetting names the setting operators edit (console Settings >
+// Cloud provisioning > Currency rates; MCP eridian_cloud_settings).
+const CurrencyRateSetting = "cloud settings currency_rates"
+
+// MaxCurrencyRates bounds CloudSettings.CurrencyRates.
+const MaxCurrencyRates = 32
+
+var (
+	currencyRe     = regexp.MustCompile(`^[A-Z]{3}$`)
+	currencyRateRe = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,6})?$`)
+)
+
+// ValidCurrency reports whether c is an ISO 4217-shaped code.
+func ValidCurrency(c string) bool { return currencyRe.MatchString(c) }
+
+// ParseCurrencyRate parses a rate (USD per unit) into millionths: "1.08"
+// is 1_080_000. It must be above 0 and at most 1,000,000.
+func ParseCurrencyRate(s string) (int64, error) {
+	if !currencyRateRe.MatchString(s) {
+		return 0, fmt.Errorf("must be a decimal number such as 1.08 (at most 6 digits after the point)")
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	w, _ := strconv.ParseInt(whole, 10, 64)
+	frac += strings.Repeat("0", 6-len(frac))
+	f, _ := strconv.ParseInt(frac, 10, 64)
+	ppm := w*1_000_000 + f
+	if ppm <= 0 || ppm > 1_000_000*1_000_000 {
+		return 0, fmt.Errorf("must be above 0 and at most 1000000")
+	}
+	return ppm, nil
+}
+
+// ConvertToUSDMicros converts native micro-units at ppm (ParseCurrencyRate),
+// rounding half away from zero; ok is false on overflow.
+func ConvertToUSDMicros(native, ppm int64) (int64, bool) {
+	p := new(big.Int).Mul(big.NewInt(native), big.NewInt(ppm))
+	half := big.NewInt(500_000)
+	if p.Sign() < 0 {
+		half.Neg(half)
+	}
+	p.Add(p, half).Quo(p, big.NewInt(1_000_000))
+	if !p.IsInt64() {
+		return 0, false
+	}
+	return p.Int64(), true
+}
+
+// RateFor returns the rate of currency ("" for USD, which needs none)
+// and whether it is set.
+func (s *CloudSettings) RateFor(currency string) (string, int64, bool) {
+	v, ok := s.CurrencyRates[currency]
+	if !ok {
+		return "", 0, false
+	}
+	ppm, err := ParseCurrencyRate(v)
+	return v, ppm, err == nil
 }
 
 // CloudAccountSettings limit what one account offers

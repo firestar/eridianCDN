@@ -58,6 +58,26 @@ func TestCloudCatalogAndSettingsTools(t *testing.T) {
 		t.Fatalf("saved = %s", jsonOf(saved))
 	}
 	reason(t, ed.fail("eridian_cloud_settings", map[string]any{"price_ttl_seconds": 5}), apiv1.CodeInvalidArgument, "")
+	// v49: USD rates are merged; another change keeps them; "" removes one.
+	ra := map[string]any{"currency_rates": map[string]any{"EUR": "1.08", "GBP": "1.27"}}
+	rp := ed.preview("eridian_cloud_settings", ra)
+	if !strings.Contains(strings.Join(rp.Impact.Summary, " "), "USD rates none → EUR 1.08, GBP 1.27") {
+		t.Fatalf("rates preview = %+v", rp.Impact)
+	}
+	ed.confirm("eridian_cloud_settings", ra, rp, &saved)
+	sb := map[string]any{"catalog_ttl_seconds": 900}
+	ed.confirm("eridian_cloud_settings", sb, ed.preview("eridian_cloud_settings", sb), &saved)
+	rd := map[string]any{"currency_rates": map[string]any{"GBP": ""}}
+	rdp := ed.preview("eridian_cloud_settings", rd)
+	if !strings.Contains(strings.Join(rdp.Impact.Summary, " "), "→ EUR 1.08") {
+		t.Fatalf("remove preview = %+v %s", rdp.Impact, rdp.Preview)
+	}
+	saved = apiv1.CloudSettings{} // json.Unmarshal merges into a non-nil map
+	ed.confirm("eridian_cloud_settings", rd, rdp, &saved)
+	if len(saved.CurrencyRates) != 1 || saved.CurrencyRates["EUR"] != "1.08" || saved.CatalogTTLSeconds != 900 {
+		t.Fatalf("rates = %s", jsonOf(saved))
+	}
+	reason(t, ed.fail("eridian_cloud_settings", map[string]any{"currency_rates": map[string]any{"USD": "1"}}), apiv1.CodeInvalidArgument, "")
 
 	// A provision above the $50 threshold needs confirm_high_cost too.
 	pa := map[string]any{"account_id": acc.ID, "region": "us-west-1", "image": "ubuntu-24.04", "size": "small", "network": "edge-net",

@@ -120,7 +120,7 @@ func main() {
 			map[string]any{"instance_types": []string{"t3.medium", "m7g.large"}, "regions": []string{"us-east-1", "eu-central-1"}})},
 	}
 	if *mockAPI {
-		creds = mockCredentials(abs)
+		creds = append(mockCredentials(abs), budgetMockCredentials(abs)...)
 	}
 	// The package store's sources: real files the controller downloads
 	// from 127.0.0.1 and verifies (servers never download anything).
@@ -201,13 +201,24 @@ func main() {
 		if *largeN > 0 {
 			log.Fatal("-mock-apis and -large-catalog cannot be combined")
 		}
+		if *budgetList != "" {
+			log.Fatal("-mock-apis already runs the real budget adapters against their mocks; drop -budget")
+		}
 		mocks, err := startMockAPIs(ctx, abs, vms)
 		must(err)
 		defer mocks.Close()
 		extra = mocks.Providers()
 		log.Printf("mock provider APIs: aws %s  azure %s  gcp %s  requests: %s", mocks.URLs["aws"], mocks.URLs["azure"], mocks.URLs["gcp"], mocks.Log.Path)
+		// Card B7: the five budget adapters against their mocks.
+		bm, err := startBudgetMocks(ctx, mocks.Log, vms, filepath.Join(abs, "vms"), false)
+		must(err)
+		defer bm.Close()
+		extra = append(extra, bm.Providers()...)
+		log.Printf("budget mock APIs: %v", bm.URL)
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	// Card B6: budget cloud fakes (-budget), before the services register credential kinds.
+	extra = append(extra, budgetProviders(abs)...)
 	svcs := controller.ServicesExtra(cfg, logger, controller.Extras{CloudProviders: extra, CloudInstaller: vms, CloudHTTPClient: pkgs.Client()})
 	done := make(chan error, 1)
 	go func() {

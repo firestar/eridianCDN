@@ -2637,6 +2637,19 @@ kinds later without API changes.
 Service `controller.cloud` (after `controller.enroll`). Provider-neutral:
 adapters implement `cloud.Provider` (`Validate`, `Catalog`, `Create`
 `cloud.Options.Providers` (AWS, Azure and GCP
+wired in the controller; from 1.4.0 also the budget adapters registered
+through the provider registry `api/v1/cloud_providers.go` and
+`internal/roles/controller/cloud_<id>.go`: `internal/cloud/{hetzner,
+digitalocean,vultr,linode,ovh}` over the shared HTTP client
+`internal/cloud/restapi`, contract v49 `docs/budget-clouds-contract.md`).
+Budget adapters are Linux only, price in the offer's currency (EUR for
+Hetzner Cloud and OVHcloud; USD via the `currency_rates` cloud setting),
+mark plan-sized disks (`included_disk_gib`) and included traffic, and use
+host key mode `generated` (controller-made first host key, replaced over the
+pinned connection before bootstrap revoke) except OVHcloud (Nova console
+log). Their mocks (`<id>/<id>mock`) are served by `tools/cloudfixture
+-mock-apis` and driven end to end by
+`tools/cloudfixture/budget_e2e_test.go`.
 wired in the controller). Sizes may carry `os` (license-included price):
 estimate refuses an image of another OS. Disks may list billing `tiers`
 (`{name, max_gib, monthly_usd_micros}`): the estimate then prices the

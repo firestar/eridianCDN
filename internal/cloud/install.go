@@ -104,6 +104,10 @@ type InstallResult struct {
 	// ControlAddress overrides where the controller dials the control
 	// listener ("": the server's address with the control port).
 	ControlAddress string
+	// HostFirewall (B9) is apiv1.CloudServer.HostFirewall: the host
+	// firewall the installer opened ("ufw", "firewalld"),
+	// apiv1.HostFirewallNone or apiv1.HostFirewallWindows.
+	HostFirewall string
 }
 
 // Installer reaches new servers over SSH or WinRM.
@@ -122,6 +126,16 @@ type Installer interface {
 	// Revoke removes the bootstrap access from the server: the bootstrap
 	// user, its key or password, sudo rule and WinRM listener.
 	Revoke(ctx context.Context, t InstallTarget) error
+}
+
+// HostKeyRotator is implemented by installers that can replace a Linux
+// server's SSH host key (v49): RotateHostKey connects over t (pinned to
+// t.HostKey, the controller-made key), has the server make a new ed25519
+// host key, reloads sshd and returns the new key's SHA256 fingerprint as
+// the server reported it over that pinned connection. The engine probes
+// again and pins the new key only when the server presents exactly it.
+type HostKeyRotator interface {
+	RotateHostKey(ctx context.Context, t InstallTarget) (string, error)
 }
 
 // HostKeyMismatch is the error installers return when the server's

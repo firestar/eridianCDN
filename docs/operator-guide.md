@@ -664,7 +664,27 @@ pending invitations; changing the team stays in the console.
 
 ## 8. Cloud accounts and costs
 
-Provisioning creates real cloud servers for AWS, Azure or GCP.
+Provisioning creates real cloud servers for AWS, Azure, GCP and, from 1.4.0,
+Hetzner Cloud, DigitalOcean, Vultr, Akamai Linode and OVHcloud.
+
+**Budget providers (1.4.0).** Hetzner Cloud, DigitalOcean, Vultr and Linode
+are connected with one API token, OVHcloud with an OpenStack user of the
+Public Cloud project (user name, password, project ID and the subsidiary of
+the account, which picks the price list). They create **Linux servers only**.
+Their sizes include the boot disk (the disk size follows the size, no disk
+cost) and, where the provider lists it, monthly traffic. Hetzner Cloud and
+OVHcloud bill in **EUR**: set the USD rate under Settings → Cloud
+provisioning → Currency rates (no outside rate service is used); without a
+rate the console shows the provider's price only and creating is refused.
+Costs are shown in the provider's currency and in USD; the high-cost
+threshold stays in USD. These providers have no readable server console,
+so the controller makes each new server's first SSH host key itself, pins
+it before connecting and has the server replace it before the bootstrap
+access is removed (OVHcloud: read from the console log). The token or
+password is only sent to the provider's API host. **In 1.4.0 these five
+providers were tested against simulated provider APIs only, not real
+accounts**; check the provider's console after deleting servers.
+`docs/budget-clouds-runbook.md` has a short manual check per provider.
 
 - Credentials are entered in the console or kept in files on the controller:
   - **Add cloud account** (Accounts → Cloud accounts): pick the provider,

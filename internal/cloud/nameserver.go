@@ -88,6 +88,9 @@ type nsState struct {
 	err      string
 	access   NameserverAccess
 	managed  bool // the adapter implements NameserverFirewall
+	// os and hostFirewall are the server's (CloudServer.HostFirewall, B9).
+	os           string
+	hostFirewall string
 }
 
 type nsTracker struct {
@@ -211,7 +214,7 @@ func (s *Service) SyncNameservers(ctx context.Context) error {
 		if !due {
 			continue
 		}
-		next := nsState{provider: x.p.Provider, server: x.sv.Name, want: x.want, at: now}
+		next := nsState{provider: x.p.Provider, server: x.sv.Name, want: x.want, at: now, os: osOf(x.sv), hostFirewall: x.sv.HostFirewall}
 		a, ok := accounts[x.p.AccountID]
 		pr, perr := s.provider(x.p.Provider)
 		nf, managed := pr.(NameserverFirewall)
@@ -299,12 +302,30 @@ func (s *Service) NameserverProblems(nodeID string) []string {
 	if st.access.Note != "" {
 		out = append(out, "cloud firewall: "+st.access.Note)
 	}
+	if st.os == "linux" && st.hostFirewall == "" {
+		out = append(out, HostFirewallProblem(st.server))
+	}
 	if st.applied && st.access.Address != "" && !st.access.AddressFixed {
 		lost := cmpOr(st.access.AddressLost, "stopped or replaced")
 		out = append(out, fmt.Sprintf("public address %s of %s is not fixed: it changes when the server is %s, and glue records and NS answers would then point to the old address; give the server a fixed address (%s) and see docs/nameserver-servers.md before replacing it",
 			st.access.Address, st.server, lost, fixedHint(st.provider)))
 	}
 	return out
+}
+
+// HostFirewallProblem is the warning for a Linux cloud server installed
+// before 1.4.0 (B9): that install did not open UDP/TCP 53 in the
+// server's own firewall, so with ufw or firewalld active the provider
+// firewall is open and the server still drops DNS. The controller cannot
+// fix it (the bootstrap access is revoked and the node service has no
+// rights on the host firewall); the operator runs the command once.
+// dnsports drops it while the controller's port check gets answers.
+func HostFirewallProblem(server string) string {
+	return dnsports.HostFirewallPrefix + server + " was installed before Eridian 1.4.0, which did not open port 53 in the server's own firewall; " +
+		"if ufw or firewalld is active there, DNS is dropped although the provider firewall allows it. On the server run " +
+		"`sudo ufw allow 53/udp && sudo ufw allow 53/tcp` (ufw) or " +
+		"`sudo firewall-cmd --permanent --add-port=53/udp --add-port=53/tcp && sudo firewall-cmd --reload` (firewalld); " +
+		"check first with `sudo ufw status` or `sudo firewall-cmd --state`"
 }
 
 func cmpOr(a, b string) string {
@@ -315,13 +336,8 @@ func cmpOr(a, b string) string {
 }
 
 func fixedHint(p apiv1.CloudProvider) string {
-	switch p {
-	case apiv1.CloudAWS:
-		return "an Elastic IP associated with the instance"
-	case apiv1.CloudAzure:
-		return "a static public IP address of your own on its network interface, which Eridian does not delete with the server"
-	case apiv1.CloudGCP:
-		return "a reserved static external address on its network interface"
+	if s, ok := apiv1.CloudProviderSpecOf(p); ok && s.FixedAddressHint != "" {
+		return s.FixedAddressHint
 	}
 	return "a reserved static address"
 }

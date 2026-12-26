@@ -181,7 +181,9 @@ func (m *module) cloud(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_connect", Title: "Connect a cloud account", Group: g,
 		Permissions: []string{permClusterRead, permClusterEdit},
 		Description: "Connect a cloud account with a credential already stored on the controller (auth_ref; store its secret first with " +
-			"eridian_credential_change kind cloud.aws, cloud.azure or cloud.gcp, which needs credentials.secret_write). Returns what will be " +
+			"eridian_credential_change kind cloud.<provider>, which needs credentials.secret_write; cloud.aws, cloud.azure and cloud.gcp " +
+			"take their key files, cloud.hetzner, cloud.digitalocean, cloud.vultr and cloud.linode one API token {api_token}, cloud.ovh an " +
+			"OpenStack user {user_name, password, project_id, auth_url (an OVHcloud Keystone URL only)}). Returns what will be " +
 			"stored and a confirmation code; call again with confirm=<code>. The controller then checks the access with the provider and " +
 			"stores nothing when the check fails (details name missing permissions). Connecting creates no servers and costs nothing.",
 		Schema: schemas(confirmSchema, enumOf("provider", cloudProviders()...))}, m.accountConnect)
@@ -218,7 +220,7 @@ func (m *module) cloud(r *mcpserver.Registry) {
 				}
 				out.Dependents = orEmpty(dp.Items)
 			}
-			if out.Account.Provider == apiv1.CloudAzure && out.Account.CredentialSource == apiv1.CredentialFromConsole {
+			if hasCredentialOptions(out.Account.Provider) && out.Account.CredentialSource == apiv1.CredentialFromConsole {
 				if o, err := credentialOptions(ctx, c, out.Account); err == nil {
 					out.Options = &o
 				}
@@ -243,7 +245,10 @@ func (m *module) cloud(r *mcpserver.Registry) {
 			"explicitly accepted that amount. The preview also lists the inbound firewall the servers get (impact.summary lines " +
 			"'inbound firewall', estimate.firewall: security groups, NSG or firewall rules created or reused, ports and sources; " +
 			"'open to the internet' marks 0.0.0.0/0; SSH/WinRM and the control listener open only to the controller's egress address). " +
-			"Pick region, image and size from eridian_cloud_catalog. A confirmed call is idempotent: repeating it returns the same provision.",
+			"Pick region, image and size from eridian_cloud_catalog. Budget providers (Hetzner Cloud, DigitalOcean, Vultr, Akamai Linode, " +
+			"OVHcloud) create Linux servers only; their sizes include the disk (disk_gib follows the size); a provider billing in EUR needs " +
+			"a USD rate in eridian_cloud_settings currency_rates first (else the preview says so and a confirmed call fails with " +
+			"currency_rate_missing; nothing is created), and the preview shows the provider's own price next to USD. A confirmed call is idempotent: repeating it returns the same provision.",
 		Schema: schemas(confirmSchema, enumOf("roles", string(apiv1.RoleAgent), string(apiv1.RoleEdge), string(apiv1.RoleLookup)),
 			enumOf("approval", apiv1.CloudApprovalManual, apiv1.CloudApprovalAuto), shareRoleEnum)}, m.provision)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_provisions", Title: "List cloud provisions", Group: g,
@@ -291,10 +296,15 @@ func (m *module) cloud(r *mcpserver.Registry) {
 		Schema: schemas(confirmSchema, enumOf("disk_sku", apiv1.AzureDiskSKUs...))}, m.cloudAccountOptions)
 }
 
-// cloudProviders are the providers accounts can be connected for; tests
-// also use the fake one.
+// cloudProviders are the providers accounts can be connected for: the
+// registry's built providers (v49; an unfinished adapter is never
+// offered); tests also use the fake one.
 func cloudProviders() []string {
-	return []string{string(apiv1.CloudAWS), string(apiv1.CloudAzure), string(apiv1.CloudGCP), string(apiv1.CloudFake)}
+	var out []string
+	for _, p := range apiv1.OfferedCloudProviders(true) {
+		out = append(out, string(p))
+	}
+	return out
 }
 
 func (m *module) accountConnect(ctx context.Context, c *mcpserver.Call, in CloudAccountConnectIn) (Change[CloudConnectPreview, apiv1.CloudAccount], error) {
@@ -470,6 +480,21 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 			fmt.Sprintf("image %s, %d GiB disk, network %s, roles %s, nodes named %s-<n>", req.Image, req.DiskGiB, req.Network, strings.Join(rs, ","), req.Prefix()),
 			approval,
 		}}
+	// v49: the provider's own currency and rate, an included disk and
+	// included traffic.
+	if e.NativeCurrency != "" {
+		rate := "no USD rate set (cloud settings currency_rates): cannot provision yet"
+		if !e.CurrencyRateMissing {
+			rate = "converted at " + e.CurrencyRate + " USD per " + e.NativeCurrency
+		}
+		imp.Summary = append(imp.Summary, fmt.Sprintf("provider price %.2f %s per month in total (%s)", float64(e.MonthlyNativeMicros)/1e6, e.NativeCurrency, rate))
+	}
+	if e.DiskIncluded {
+		imp.Summary = append(imp.Summary, fmt.Sprintf("the size includes its %d GiB disk (disk_gib follows the size)", e.DiskGiB))
+	}
+	if e.IncludedTrafficBytes != nil {
+		imp.Summary = append(imp.Summary, fmt.Sprintf("includes %.1f TiB of traffic per server per month", float64(*e.IncludedTrafficBytes)/(1<<40)))
+	}
 	// The inbound firewall the servers get (card CS7): ports opened and to
 	// which sources, before anything is paid for.
 	imp.Summary = append(imp.Summary, firewallLines(e.Firewall)...)
@@ -490,10 +515,10 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 		imp.Warnings = append(imp.Warnings, w.Message)
 	}
 	return run(ctx, m, c, in.Confirm, plan[ProvisionPreview, apiv1.CloudProvision]{impact: imp, preview: pv,
-		bind: []any{req, e.MonthlyUSDMicros, e.Currency},
+		bind: []any{req, e.MonthlyUSDMicros, e.Currency, e.CurrencyRate},
 		apply: func(ctx context.Context, code string) (apiv1.CloudProvision, error) {
 			r := req
-			r.ConfirmMonthlyUSDMicros, r.ConfirmHighCost = e.MonthlyUSDMicros, in.ConfirmHighCost
+			r.ConfirmMonthlyUSDMicros, r.ConfirmHighCost, r.ConfirmCurrencyRate = e.MonthlyUSDMicros, in.ConfirmHighCost, e.CurrencyRate
 			r.IdempotencyKey = idempotencyKey(code)
 			var p apiv1.CloudProvision
 			err := post(ctx, c, "/api/v1/cloud-provisions", 0, r, &p)

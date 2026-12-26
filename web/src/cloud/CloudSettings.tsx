@@ -10,6 +10,7 @@ import type { ApiError } from "../api/client";
 import { Combobox, type ComboOption } from "../components/Combobox";
 import { ErrorState, Loading } from "../components/States";
 import { VirtualCombobox } from "../components/VirtualCombobox";
+import { linkHandler } from "../router";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import { ReviewDialog } from "../ui";
 import { cloud, type CloudAccount, type CloudRegionInfo, type CloudSettings, type CloudSize } from "./api";
@@ -24,9 +25,11 @@ import {
   settingsFromForm,
   settingsProblems,
   sizeAllowOptions,
+  ratesText,
   type CloudSettingsForm,
 } from "./catalogModel";
 import { legacyListsNote, money } from "./model";
+import { CURRENCY_RATES_PATH } from "./currency";
 
 const ttlText = (s: number) => (s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`);
 
@@ -67,7 +70,9 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
       setBusy(false);
     }
   };
-  const fe = (k: keyof CloudSettingsForm) => problems[k] ?? fieldError(saveError, { thresholdUSD: "high_cost_threshold_usd_micros", catalogMinutes: "catalog_ttl_seconds", priceHours: "price_ttl_seconds" }[k]);
+  const fe = (k: keyof CloudSettingsForm) =>
+    problems[k] ?? fieldError(saveError, { thresholdUSD: "high_cost_threshold_usd_micros", catalogMinutes: "catalog_ttl_seconds", priceHours: "price_ttl_seconds", rates: "currency_rates" }[k]);
+  const ratesChanged = !!(cur && next && ratesText(cur.currency_rates) !== ratesText(next.currency_rates ?? cur.currency_rates));
   return (
     <section className="ui-card cloud-settings" aria-labelledby="cloud-settings-h">
       <h3 id="cloud-settings-h">Cloud settings</h3>
@@ -95,6 +100,15 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
               <dd>{ttlText(cur.price_ttl_seconds)}</dd>
             </div>
             <div>
+              <dt>USD rates</dt>
+              <dd>
+                {ratesText(cur.currency_rates)} ·{" "}
+                <a href={CURRENCY_RATES_PATH} onClick={linkHandler(CURRENCY_RATES_PATH)}>
+                  Currency rates
+                </a>
+              </dd>
+            </div>
+            <div>
               <dt>Saved</dt>
               <dd>{cur.revision ? `revision ${cur.revision}` : "built-in defaults"}</dd>
             </div>
@@ -110,7 +124,8 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
                 type="button"
                 onClick={() => {
                   setSaved(false);
-                  setForm(settingsForm(cur));
+                  // Rates have their own page (Settings > Currency rates); absent keeps them.
+                  setForm({ ...settingsForm(cur), rates: undefined });
                 }}
               >
                 Edit cloud settings
@@ -144,6 +159,13 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
               )}
             </Field>
           </div>
+          <p className="muted small">
+            USD rates of billing currencies are set under{" "}
+            <a href={CURRENCY_RATES_PATH} onClick={linkHandler(CURRENCY_RATES_PATH)}>
+              Settings › Currency rates
+            </a>
+            ; saving here keeps them.
+          </p>
           <div className="actions">
             <button type="submit" className="primary" disabled={!next}>
               Review changes
@@ -170,9 +192,11 @@ export function CloudSettingsCard({ edit }: { edit: boolean }) {
             { label: "Price cache", before: ttlText(cur.price_ttl_seconds), after: ttlText(next.price_ttl_seconds) },
           ]}
           impact={
-            next.high_cost_threshold_usd_micros > cur.high_cost_threshold_usd_micros
-              ? "Raising the threshold lets larger provisions through with a single cost confirmation."
-              : "Applies to the next catalog request and estimate."
+            ratesChanged
+              ? "Changed rates apply to estimates at once; estimates already reviewed in those currencies must be reviewed again."
+              : next.high_cost_threshold_usd_micros > cur.high_cost_threshold_usd_micros
+                ? "Raising the threshold lets larger provisions through with a single cost confirmation."
+                : "Applies to the next catalog request and estimate."
           }
         />
       ) : null}

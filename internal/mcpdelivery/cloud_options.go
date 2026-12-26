@@ -56,12 +56,19 @@ func credentialOptions(ctx context.Context, c *mcpserver.Call, a apiv1.CloudAcco
 		return o, apiv1.Errorf(apiv1.CodeFailedPrecondition, "cloud account %s uses the configured credential reference %q; its options are not editable "+
 			"(only a stored credential's are: store one with eridian_credential_change and connect the account with it)", a.ID, a.CredentialRef).WithField("account_id").WithDetail("reason", "not_stored")
 	}
-	if a.Provider != apiv1.CloudAzure {
+	if !hasCredentialOptions(a.Provider) {
 		return o, apiv1.Errorf(apiv1.CodeFailedPrecondition, "cloud account %s (%s) has no editable server options; only Azure credentials do",
 			a.ID, a.Provider).WithField("account_id").WithDetail("reason", "no_options")
 	}
 	err := get(ctx, c, "/api/v1/credentials/"+esc(a.CredentialRef)+"/options", nil, &o)
 	return o, err
+}
+
+// hasCredentialOptions reports whether p's stored credentials have
+// editable server options (registry capability, v49: Azure only).
+func hasCredentialOptions(p apiv1.CloudProvider) bool {
+	s, ok := apiv1.CloudProviderSpecOf(p)
+	return ok && s.Caps.CredentialOptions
 }
 
 func (m *module) cloudAccountOptions(ctx context.Context, c *mcpserver.Call, in CloudAccountOptionsIn) (Change[CloudAccountOptionsPreview, apiv1.CredentialOptions], error) {

@@ -183,6 +183,7 @@ func New(src auth.StoreSource, en *enroll.Service, cfg *config.Cloud, opts Optio
 // SetReach attaches the reach service (created after the engine on the
 // controller). Call before Run.
 func (s *Service) SetReach(r Reach) { s.opts.Reach = r }
+
 // Name implements lifecycle.Service.
 func (s *Service) Name() string { return "controller.cloud" }
 
@@ -254,6 +255,16 @@ func (s *Service) Run(ctx context.Context) error {
 		s.log.Warn("release cloud regions copied from credentials failed", "err", err)
 	} else if n > 0 {
 		s.log.Info("cleared allowed regions copied from credentials", "accounts", n)
+	}
+	// Card B7: provisions whose job ended for good while the controller
+	// was down (a crash in the last attempt) are failed and cleaned up.
+	if n := s.reconcileEnded(ctx); n > 0 {
+		s.log.Warn("failed provisions whose job ended while the controller was down", "provisions", n)
+	}
+	// Card B9: provisions an older controller left awaiting approval after
+	// every server was removed are canceled (retryable).
+	if n := s.settleStuck(ctx); n > 0 {
+		s.log.Info("canceled provisions whose servers were all removed", "provisions", n)
 	}
 	select {
 	case <-s.en.Ready():
@@ -391,7 +402,13 @@ func (s *Service) Providers() []apiv1.CloudProviderInfo {
 	byName := map[apiv1.CloudProvider]*apiv1.CloudProviderInfo{}
 	get := func(p apiv1.CloudProvider) *apiv1.CloudProviderInfo {
 		if byName[p] == nil {
-			byName[p] = &apiv1.CloudProviderInfo{Schema: apiv1.SchemaCloudProvider, Provider: p, CredentialRefs: []string{}}
+			info := &apiv1.CloudProviderInfo{Schema: apiv1.SchemaCloudProvider, Provider: p, CredentialRefs: []string{}}
+			// v49: label, region word and capabilities from the registry.
+			if spec, ok := apiv1.CloudProviderSpecOf(p); ok {
+				caps := spec.Caps
+				info.Label, info.RegionWord, info.Capabilities = spec.Label, spec.Region, &caps
+			}
+			byName[p] = info
 		}
 		return byName[p]
 	}

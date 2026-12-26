@@ -20,6 +20,11 @@ import (
 func (s *Service) worker(ctx context.Context, n int) {
 	owner := fmt.Sprintf("cloud/%d", n)
 	for {
+		// Shutting down: claim nothing more (a job released by an
+		// interrupted attempt must stay queued for the next start).
+		if ctx.Err() != nil {
+			return
+		}
 		// Workers above the live concurrency idle (card ST2 pool resize).
 		if st := s.src.Store(); st != nil && n < s.concurrency() {
 			job, err := st.Claim(ctx, owner, s.opts.Lease, JobProvision, JobCleanup)
@@ -112,8 +117,13 @@ func (s *Service) processProvision(parent context.Context, st *store.Store, owne
 		_ = st.Complete(bg, job.ID, owner, mustJSON(map[string]string{"outcome": "failed", "code": string(apiv1.CodeOf(err))}))
 		s.nudge()
 	case parent.Err() != nil:
-		// Controller shutdown: leave the job leased; lease expiry or
-		// RecoverJobs on the next start resumes it.
+		// Controller shutdown: hand the job back without spending the
+		// attempt (card B7: with the last attempt in flight, recovery used
+		// to fail the job while the provision still said "will resume").
+		// If the release fails, lease expiry / RecoverJobs resumes it.
+		if err := st.Release(bg, job.ID, owner, "interrupted by controller shutdown"); err != nil {
+			s.log.Warn("release interrupted provisioning job", "id", id, "err", err)
+		}
 		_, _ = s.mutate(bg, id, systemActor, 0, true, "provisioning interrupted by shutdown", func(_ *store.Tx, d *apiv1.CloudProvision) ([]apiv1.Event, error) {
 			d.State, d.Step = apiv1.CloudQueued, "interrupted by controller shutdown; will resume"
 			return nil, nil
@@ -259,7 +269,7 @@ func (s *Service) createServer(ctx context.Context, p apiv1.CloudProvision, sv a
 			return apiv1.Wrap(apiv1.CodeUnavailable, err, "keep the bootstrap credential")
 		}
 	}
-	boot, err := sec.bootstrap(sv.Name, p.Roles, sources)
+	boot, err := sec.bootstrap(sv.Name, p.Roles, sources, hostKeyMode(pr) == apiv1.HostKeyGenerated)
 	if err != nil {
 		return apiv1.Wrap(apiv1.CodeInternal, err, "bootstrap credential")
 	}
@@ -577,19 +587,39 @@ func (s *Service) connect(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 	t.HostKey = ""
 	limit := s.reachTimeout()
 	deadline := s.now().Add(limit)
-	var seen string
+	// v49: with a controller-made host key (generated mode) the pin is
+	// known before the first connection. sshd may answer with the image's
+	// own key until the first-boot script replaced it, so another key is
+	// waited out (credentials are never sent to it) and only reported as
+	// a mismatch when the deadline passes.
+	want := ""
+	if t.Transport != TransportWinRM && hostKeyMode(pr) == apiv1.HostKeyGenerated {
+		if sec == nil || sec.HostKeyFP == "" {
+			return sv, Permanent(precondition("bootstrap_lost", "the server's controller-made host key is gone; retry the provision to replace the server"))
+		}
+		want = sec.HostKeyFP
+	}
+	var seen, other string
 	var last error
 	for {
 		pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		seen, last = s.opts.Installer.Probe(pctx, t)
 		cancel()
-		if last == nil && seen != "" {
+		if last == nil && seen != "" && (want == "" || seen == want) {
 			break
+		}
+		if last == nil && seen != "" {
+			other = seen
 		}
 		if ctx.Err() != nil {
 			return sv, ctx.Err()
 		}
 		if s.now().After(deadline) {
+			if other != "" {
+				s.log.Warn("server presented another SSH host key than the controller-made one; not connecting",
+					"provision", p.ID, "server", sv.Name, "host_key", other, "want", want)
+				return sv, Permanent(&HostKeyMismatch{Got: other, Want: want})
+			}
 			why := "no answer"
 			if last != nil {
 				why = errorMessage(last)
@@ -610,12 +640,14 @@ func (s *Service) connect(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 		}
 	}
 	pin, source := seen, apiv1.HostKeyFirstUse
-	switch t.Transport {
-	case TransportWinRM:
+	switch {
+	case t.Transport == TransportWinRM:
 		pin, source = sec.winrmPin(), apiv1.HostKeyGenerated
 		if seen != pin {
 			return sv, Permanent(&HostKeyMismatch{Got: seen, Want: pin})
 		}
+	case want != "":
+		pin, source = want, apiv1.HostKeyGenerated
 	default:
 		if hr, ok := pr.(HostKeyReader); ok {
 			s.step(ctx, p.ID, sv.Index, "reading the host keys the server printed on its console")
@@ -719,6 +751,7 @@ func (s *Service) install(ctx context.Context, p apiv1.CloudProvision, sv apiv1.
 	}
 	return s.setServer(ctx, p.ID, sv.Index, "server installed", func(x *apiv1.CloudServer) []apiv1.Event {
 		x.Fingerprint, x.ControlAddress, x.State = fp, addr, apiv1.CloudServerEnrolling
+		x.HostFirewall = res.HostFirewall
 		x.Step = "installed; the controller dials the control listener at " + addr
 		return []apiv1.Event{{Type: "cloud_provision.server_installed",
 			Data: mustJSON(map[string]any{"index": sv.Index, "fingerprint": fp, "os": res.Platform.OS, "arch": res.Platform.Arch})}}
@@ -894,6 +927,30 @@ func (s *Service) revokeBootstrap(ctx context.Context, p apiv1.CloudProvision, s
 	sec, ok := s.vault.get(token)
 	state, msg := apiv1.BootstrapRevoked, ""
 	if ok {
+		// v49: a controller-made host key was in the first-boot data; the
+		// server makes its own before the bootstrap access goes.
+		if sv.HostKeySource == apiv1.HostKeyGenerated && sv.Transport != TransportWinRM && sv.HostKeyRotation != apiv1.HostKeyReplaced {
+			old := sv.HostKey
+			fp, rerr := s.rotateHostKey(ctx, sv, sec)
+			if ctx.Err() != nil {
+				return
+			}
+			if rerr == nil {
+				sv.HostKey, sv.HostKeyRotation = fp, apiv1.HostKeyReplaced
+				_, _ = s.setServer(ctx, p.ID, sv.Index, "server host key replaced", func(x *apiv1.CloudServer) []apiv1.Event {
+					x.HostKey, x.HostKeyRotation = fp, apiv1.HostKeyReplaced
+					return []apiv1.Event{{Type: "cloud_provision.host_key_replaced",
+						Data: mustJSON(map[string]any{"index": sv.Index, "host_key": fp, "previous": old})}}
+				})
+			} else {
+				why := "replacing the controller-made SSH host key failed: " + errorMessage(rerr)
+				s.log.Warn("replace cloud server host key", "provision", p.ID, "server", sv.Name, "err", errorMessage(rerr))
+				_, _ = s.setServer(ctx, p.ID, sv.Index, "server host key replacement failed", func(x *apiv1.CloudServer) []apiv1.Event {
+					x.HostKeyRotation, x.Error = apiv1.HostKeyReplaceFailed, why
+					return []apiv1.Event{{Type: "cloud_provision.host_key_replace_failed", Data: mustJSON(map[string]any{"index": sv.Index})}}
+				})
+			}
+		}
 		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		err := s.opts.Installer.Revoke(rctx, adminTarget(sv, sec))
 		cancel()
@@ -921,6 +978,49 @@ func (s *Service) revokeBootstrap(ctx context.Context, p apiv1.CloudProvision, s
 		}
 		return []apiv1.Event{{Type: "cloud_provision.bootstrap_" + state, Data: mustJSON(map[string]any{"index": sv.Index})}}
 	})
+}
+
+// rotateHostKey has the server replace its controller-made SSH host key
+// with one it makes itself (v49), then verifies the new key: the server
+// reports it over the connection pinned to the old key, and a fresh
+// probe must present exactly that key. Anything else (another key: a
+// man in the middle or a failed reload) is an error and nothing is
+// pinned.
+func (s *Service) rotateHostKey(ctx context.Context, sv apiv1.CloudServer, sec *bootSecret) (string, error) {
+	rot, ok := s.opts.Installer.(HostKeyRotator)
+	if !ok {
+		return "", apiv1.NewError(apiv1.CodeFailedPrecondition, "this controller's installer cannot replace SSH host keys")
+	}
+	rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	fp, err := rot.RotateHostKey(rctx, adminTarget(sv, sec))
+	if err != nil {
+		return "", err
+	}
+	if !hostKeyRe.MatchString(fp) || fp == sv.HostKey {
+		return "", apiv1.NewError(apiv1.CodeUnavailable, "the server reported no new host key")
+	}
+	t := adminTarget(sv, sec)
+	t.HostKey = ""
+	var seen string
+	for i := 0; i < 5; i++ {
+		pctx, pcancel := context.WithTimeout(rctx, 20*time.Second)
+		seen, err = s.opts.Installer.Probe(pctx, t)
+		pcancel()
+		if err == nil && seen == fp {
+			return fp, nil
+		}
+		if err == nil && seen != sv.HostKey {
+			break // neither the old nor the reported key: do not wait
+		}
+		if serr := sleep(rctx, s.opts.BootPoll); serr != nil {
+			return "", serr
+		}
+	}
+	if err != nil {
+		return "", err
+	}
+	return "", &HostKeyMismatch{Got: seen, Want: fp}
 }
 
 // applySetup writes the provision's placement and share assignments to an
@@ -974,6 +1074,9 @@ func (s *Service) processCleanup(parent context.Context, st *store.Store, owner 
 		select {
 		case <-ctx.Done():
 			finish()
+			if parent.Err() != nil {
+				_ = st.Release(bg, job.ID, owner, "interrupted by controller shutdown")
+			}
 			return // shutdown or lost lease: resumes after lease expiry
 		case <-time.After(20 * time.Millisecond):
 		}
@@ -1002,7 +1105,9 @@ func (s *Service) processCleanup(parent context.Context, st *store.Store, owner 
 		return
 	}
 	if parent.Err() != nil {
-		return // shutdown: resumes after lease expiry
+		// Shutdown: back to the queue without spending the attempt (B7).
+		_ = st.Release(bg, job.ID, owner, "interrupted by controller shutdown")
+		return
 	}
 	msg := fmt.Sprintf("%d servers could not be deleted", failures)
 	if cerr != nil {
@@ -1161,8 +1266,36 @@ func (s *Service) deleteServer(ctx context.Context, p apiv1.CloudProvision, sv a
 			return nil, nil
 		}
 		x.State, x.InstanceID, x.ErrorCode, x.Error = apiv1.CloudServerDeleted, instanceID, "", ""
-		return []apiv1.Event{{Type: "cloud_provision.server_deleted", Actor: systemActor,
-			Data: mustJSON(map[string]any{"index": sv.Index, "instance_id": instanceID, "node_id": nodeID})}}, nil
+		ev := []apiv1.Event{{Type: "cloud_provision.server_deleted", Actor: systemActor,
+			Data: mustJSON(map[string]any{"index": sv.Index, "instance_id": instanceID, "node_id": nodeID})}}
+		if settleRemoved(d) {
+			ev = append(ev, apiv1.Event{Type: "cloud_provision.canceled", Actor: systemActor,
+				Data: mustJSON(map[string]any{"reason": "every server removed"})})
+		}
+		return ev, nil
 	})
 	return err
+}
+
+// settleRemoved ends a provision that waited for approval once its last
+// server is gone (B8 follow-up, B9): with no server enrolled (stored
+// enrolled covers pending, approved and rejected nodes) or still being
+// deleted nothing is left to approve, so the provision is canceled (an
+// operator removed every server) and may be retried. With servers left
+// it stays awaiting_approval while a node waits for approval and reads
+// completed (present) once every server left is approved. It runs when a
+// server's delete finished (removal through the API, the console and MCP
+// all end in deleteServer) and once at start for records an older
+// controller left stuck (settleStuck).
+func settleRemoved(d *apiv1.CloudProvision) bool {
+	if d.State != apiv1.CloudAwaitingApproval {
+		return false
+	}
+	for _, sv := range d.Servers {
+		if sv.State == apiv1.CloudServerEnrolled || sv.State == apiv1.CloudServerDeleting {
+			return false
+		}
+	}
+	d.State, d.Step = apiv1.CloudCanceled, "every server removed"
+	return true
 }

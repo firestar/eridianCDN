@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -69,11 +70,19 @@ func (s *Service) PutCloudSettings(ctx context.Context, actor apiv1.Actor, expec
 			}
 		}
 		now := tx.Now().UTC().Truncate(time.Second)
+		// v49: an absent currency_rates (older clients) keeps the stored
+		// rates; {} clears them.
+		if next.CurrencyRates == nil {
+			next.CurrencyRates = cur.CurrencyRates
+		}
 		next.Schema, next.UpdatedAt, next.UpdatedBy, next.Revision = apiv1.SchemaCloudSettings, &now, actor.ID, cur.Revision+1
 		data, _ := json.Marshal(next)
-		ch := store.Change{Actor: actor, Summary: cloudSettingsSummary(cur, next),
-			EventData: mustJSON(map[string]any{"high_cost_threshold_usd_micros": next.HighCostThresholdUSDMicros,
-				"catalog_ttl_seconds": next.CatalogTTLSeconds, "price_ttl_seconds": next.PriceTTLSeconds})}
+		ev := map[string]any{"high_cost_threshold_usd_micros": next.HighCostThresholdUSDMicros,
+			"catalog_ttl_seconds": next.CatalogTTLSeconds, "price_ttl_seconds": next.PriceTTLSeconds}
+		if len(next.CurrencyRates) > 0 || len(cur.CurrencyRates) > 0 {
+			ev["currency_rates"] = next.CurrencyRates
+		}
+		ch := store.Change{Actor: actor, Summary: cloudSettingsSummary(cur, next), EventData: mustJSON(ev)}
 		if cur.Revision == 0 {
 			_, err = tx.Create(apiv1.ResourceCloudSettings, apiv1.CloudSettingsID, data, ch)
 		} else {
@@ -97,6 +106,16 @@ func cloudSettingsSummary(a, b apiv1.CloudSettings) string {
 	}
 	if a.CatalogTTLSeconds != b.CatalogTTLSeconds {
 		parts = append(parts, fmt.Sprintf("catalog cache %ds", b.CatalogTTLSeconds))
+	}
+	if !maps.Equal(a.CurrencyRates, b.CurrencyRates) {
+		var rates []string
+		for _, c := range slices.Sorted(maps.Keys(b.CurrencyRates)) {
+			rates = append(rates, c+" "+b.CurrencyRates[c])
+		}
+		if len(rates) == 0 {
+			rates = []string{"none"}
+		}
+		parts = append(parts, "USD rates "+strings.Join(rates, ", "))
 	}
 	if a.PriceTTLSeconds != b.PriceTTLSeconds {
 		parts = append(parts, fmt.Sprintf("price cache %ds", b.PriceTTLSeconds))

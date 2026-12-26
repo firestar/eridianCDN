@@ -262,7 +262,7 @@ func (s *Service) loadPrices(ss *session, region string, e *priceEntry) {
 // images marked (disabled with a reason when no first-boot package fits).
 type regionView struct {
 	region      string
-	currency    string
+	currency    string // native (offer) currency
 	disk        apiv1.CloudDisk
 	sizes       []apiv1.CloudSize   // allowed sizes
 	excluded    map[string]bool     // size IDs outside allowed_sizes
@@ -273,6 +273,10 @@ type regionView struct {
 	diskPriced  bool
 	fetchedAt   time.Time
 	entry       *cachedOffer
+	// v49: USD rate of a non-USD currency (cloud settings currency_rates)
+	// and whether it is missing.
+	rate        string
+	rateMissing bool
 }
 
 func (s *Service) view(ctx context.Context, ss *session, region string, wait time.Duration) (*regionView, error) {
@@ -324,7 +328,57 @@ func (s *Service) view(ctx context.Context, ss *session, region string, wait tim
 	for _, im := range o.Images {
 		v.images = append(v.images, s.markImage(im))
 	}
+	applyCurrency(v, o.PricesIncluded, ss.set)
 	return v, nil
+}
+
+// applyCurrency converts a non-USD offer (v49). Prices merged from
+// RegionPrices are in the offer's currency, as are the native fields of
+// an offer with PricesIncluded; they move to the native fields, and the
+// USD fields get the equivalent at the controller's rate. Without a rate
+// the USD fields are 0, sizes are unavailable with currency_rate_missing
+// (the native price still shows) and nothing can be provisioned. Rates
+// are read per request: a changed rate applies at once.
+func applyCurrency(v *regionView, included bool, set apiv1.CloudSettings) {
+	if v.currency == "USD" {
+		return
+	}
+	rate, ppm, ok := set.RateFor(v.currency)
+	v.rate, v.rateMissing = rate, !ok
+	conv := func(native int64) int64 {
+		if !ok {
+			return 0
+		}
+		usd, fine := apiv1.ConvertToUSDMicros(native, ppm)
+		if !fine {
+			return 0
+		}
+		return usd
+	}
+	// The tiers may be the cached offer's (or price entry's) slice: copy
+	// before writing so concurrent views never share or mutate the cache.
+	v.disk.Tiers = slices.Clone(v.disk.Tiers)
+	if !included {
+		v.disk.MonthlyNativeMicrosPerGiB = v.disk.MonthlyUSDMicrosPerGiB
+		for i := range v.disk.Tiers {
+			v.disk.Tiers[i].MonthlyNativeMicros = v.disk.Tiers[i].MonthlyUSDMicros
+		}
+	}
+	v.disk.MonthlyUSDMicrosPerGiB = conv(v.disk.MonthlyNativeMicrosPerGiB)
+	for i := range v.disk.Tiers {
+		v.disk.Tiers[i].MonthlyUSDMicros = conv(v.disk.Tiers[i].MonthlyNativeMicros)
+	}
+	for i := range v.sizes {
+		z := &v.sizes[i]
+		z.NativeCurrency = v.currency
+		if !included {
+			z.MonthlyNativeMicros = z.MonthlyUSDMicros
+		}
+		z.MonthlyUSDMicros = conv(z.MonthlyNativeMicros)
+		if !ok && z.PriceIsKnown() {
+			z.PriceState, z.CurrencyRateMissing = apiv1.PriceUnavailable, true
+		}
+	}
 }
 
 // markImage disables images Eridian cannot run on or install onto.
@@ -358,15 +412,27 @@ func formatSuffix(f string) string {
 }
 
 // sortSizes orders by known monthly price, unknown prices last, then ID.
+// v49: sizes priced only in their own currency (no USD rate set) sort by
+// that native price; one region's sizes share one currency.
 func sortSizes(list []apiv1.CloudSize) {
+	priced := func(z apiv1.CloudSize) (int64, bool) {
+		if z.PriceIsKnown() {
+			return z.MonthlyUSDMicros, true
+		}
+		if z.CurrencyRateMissing && z.MonthlyNativeMicros > 0 {
+			return z.MonthlyNativeMicros, true
+		}
+		return 0, false
+	}
 	sort.SliceStable(list, func(i, j int) bool {
 		a, b := list[i], list[j]
-		ka, kb := a.PriceIsKnown(), b.PriceIsKnown()
+		pa, ka := priced(a)
+		pb, kb := priced(b)
 		if ka != kb {
 			return ka
 		}
-		if ka && a.MonthlyUSDMicros != b.MonthlyUSDMicros {
-			return a.MonthlyUSDMicros < b.MonthlyUSDMicros
+		if ka && pa != pb {
+			return pa < pb
 		}
 		return a.ID < b.ID
 	})
@@ -494,9 +560,12 @@ func (s *Service) RegionCatalog(ctx context.Context, id, region string, q apiv1.
 		return apiv1.CloudRegionCatalog{}, err
 	}
 	out := apiv1.CloudRegionCatalog{Schema: apiv1.SchemaCloudRegionCatalog, AccountID: ss.a.ID, Provider: ss.a.Provider,
-		Region: region, Currency: v.currency, Disk: v.disk, Prices: v.prices, PricesError: v.pricesError,
+		Region: region, Currency: "USD", Disk: v.disk, Prices: v.prices, PricesError: v.pricesError,
 		Facets: facets(v), FetchedAt: v.fetchedAt.UTC()}
-	if !v.diskPriced && out.Prices == apiv1.PriceKnown {
+	if v.currency != "USD" {
+		out.NativeCurrency, out.CurrencyRate, out.CurrencyRateMissing = v.currency, v.rate, v.rateMissing
+	}
+	if !v.diskPriced && out.Prices == apiv1.PriceKnown && v.needsDiskPrice() {
 		out.Prices = apiv1.PriceUnavailable
 		out.PricesError = cmp.Or(out.PricesError, "no disk list price")
 	}
@@ -623,8 +692,11 @@ func (s *Service) selection(ctx context.Context, ss *session, req apiv1.CloudPro
 		return apiv1.CloudCatalog{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "size %q is not in this account's allowed sizes", req.Size).
 			WithField("size").WithDetail("reason", apiv1.ReasonNotAllowed)
 	}
-	c := apiv1.CloudCatalog{Currency: v.currency, Regions: []apiv1.CloudRegion{{ID: r.ID, Name: r.Name}},
+	c := apiv1.CloudCatalog{Currency: "USD", Regions: []apiv1.CloudRegion{{ID: r.ID, Name: r.Name}},
 		Images: []apiv1.CloudOption{img}, Networks: v.networks, Disk: v.disk}
+	if v.currency != "USD" {
+		c.NativeCurrency, c.CurrencyRate, c.CurrencyRateMissing = v.currency, v.rate, v.rateMissing
+	}
 	for _, z := range v.sizes {
 		if z.ID != req.Size {
 			continue
@@ -632,15 +704,28 @@ func (s *Service) selection(ctx context.Context, ss *session, req apiv1.CloudPro
 		if z.Disabled {
 			return c, apiv1.Errorf(apiv1.CodeInvalidArgument, "size %q cannot be used in %s: %s", z.ID, req.Region, cmp.Or(z.Detail, z.Reason)).WithField("size")
 		}
-		if !z.PriceIsKnown() {
+		// v49: a size priced only in its own currency (no USD rate yet)
+		// is still estimated natively; creation is refused.
+		if !z.PriceIsKnown() && !(z.CurrencyRateMissing && z.MonthlyNativeMicros > 0) {
 			return c, priceError(z.PriceState, v.pricesError, "size %q", z.ID)
 		}
 		c.Sizes = []apiv1.CloudSize{z}
 	}
-	if len(c.Sizes) > 0 && !v.diskPriced {
+	// Sizes with an included disk (v49) need no disk price.
+	if len(c.Sizes) > 0 && c.Sizes[0].IncludedDiskGiB == 0 && !v.diskPriced {
 		return c, priceError(v.prices, v.pricesError, "the %s disk", v.disk.Type)
 	}
 	return c, nil
+}
+
+// needsDiskPrice reports whether some size is priced without its disk.
+func (v *regionView) needsDiskPrice() bool {
+	for _, z := range v.sizes {
+		if z.IncludedDiskGiB == 0 {
+			return true
+		}
+	}
+	return len(v.sizes) == 0
 }
 
 // priceError refuses cost review without a known price (unavailable,

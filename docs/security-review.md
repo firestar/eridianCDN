@@ -99,3 +99,17 @@ Regression tests: `internal/roles/controller/security_routes_test.go`
   Bearer requests skip CSRF (browsers never attach the header on their
   own) and are not rate limited (256-bit secrets). Read-only credentials
   can still mark the owner's notifications read and run dry-runs.
+
+## Budget cloud providers (1.4.0, card B7)
+
+Review of the r17 diff (Hetzner Cloud, DigitalOcean, Vultr, Akamai Linode,
+OVHcloud adapters, shared `restapi` client, generated SSH host keys,
+currency rates, console). Fixed, checked and residual items with evidence:
+`docs/evidence/b7-integration/README.md` section 6. In short: tokens only
+to fixed https provider hosts with no redirects and redacted errors; OVH
+password only to allow-listed OVHcloud Keystone hosts; controller-made host
+key pinned before the first dial and replaced before bootstrap revoke;
+firewalls in place before traffic except DigitalOcean's asynchronous
+firewall-by-tag (accepted, key-only sshd from the controller during the
+window); IPv6 covered by the same rules; cleanup only by recorded IDs and
+Eridian-labelled resources. All tested against mocks only.

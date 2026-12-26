@@ -86,6 +86,10 @@ func checkBootstrap(b Bootstrap, windows bool) error {
 	if !userRe.MatchString(b.SSHUser) || !pubKeyRe.MatchString(b.SSHAuthorizedKey) {
 		return Permanent(apiv1.NewError(apiv1.CodeInternal, "linux bootstrap key is incomplete"))
 	}
+	if k := strings.TrimSpace(string(b.SSHHostKey)); k != "" && (!strings.HasPrefix(k, "-----BEGIN OPENSSH PRIVATE KEY-----") ||
+		!strings.HasSuffix(k, "-----END OPENSSH PRIVATE KEY-----") || strings.Contains(k, "ERIDIAN_HOSTKEY_EOF") || strings.ContainsAny(k, "'`$\\")) {
+		return Permanent(apiv1.NewError(apiv1.CodeInternal, "linux bootstrap host key is not an OpenSSH private key"))
+	}
 	return nil
 }
 
@@ -109,6 +113,9 @@ func LinuxUserData(b Bootstrap) (string, error) {
 	sb.WriteString("set -eu\numask 022\n")
 	fmt.Fprintf(&sb, "user=%s\nname=%s\n", shQuote(b.SSHUser), shQuote(b.NodeName))
 	fmt.Fprintf(&sb, "exec >>%s 2>&1\n", shQuote(LinuxBootstrapLog))
+	if len(b.SSHHostKey) > 0 {
+		sb.WriteString(hostKeyScript(b.SSHHostKey))
+	}
 	sb.WriteString(`say() { echo "eridian bootstrap: $*"; }
 say "start $(date -u +%Y-%m-%dT%H:%M:%SZ) for $name"
 if ! id "$user" >/dev/null 2>&1; then
@@ -139,6 +146,32 @@ printf '%s\n' "$report"
 say "ready: waiting for the controller to connect"
 `)
 	return sb.String(), nil
+}
+
+// HostKeyFile is where the controller-made host key goes (v49).
+const HostKeyFile = "/etc/ssh/ssh_host_ed25519_key"
+
+// hostKeyScript installs the controller-made SSH host key as the server's
+// only host key (v49, providers without readable console output): every
+// other host key is removed, HostKey lines are dropped from sshd_config
+// and a drop-in (or, without an Include, sshd_config itself) names the
+// one key, so sshd presents exactly the key the controller pins. The
+// controller replaces it with one made on the server after installing.
+func hostKeyScript(pemKey []byte) string {
+	var sb strings.Builder
+	sb.WriteString("# The controller made this server's first SSH host key (it pins it before connecting) and replaces it after installing.\n")
+	sb.WriteString("umask 077\ninstall -d -m 0755 /etc/ssh /etc/ssh/sshd_config.d\n")
+	sb.WriteString("for f in /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub; do [ -e \"$f\" ] && rm -f \"$f\"; done\n")
+	fmt.Fprintf(&sb, "cat >%s <<'ERIDIAN_HOSTKEY_EOF'\n%s\nERIDIAN_HOSTKEY_EOF\n", HostKeyFile, strings.TrimSpace(string(pemKey)))
+	fmt.Fprintf(&sb, "chmod 0600 %[1]s\nssh-keygen -y -f %[1]s >%[1]s.pub\nchmod 0644 %[1]s.pub\n", HostKeyFile)
+	sb.WriteString(`if [ -f /etc/ssh/sshd_config ]; then
+	awk '!/^[[:space:]]*[Hh][Oo][Ss][Tt][Kk][Ee][Yy][[:space:]]/' /etc/ssh/sshd_config >/etc/ssh/sshd_config.eridian && cat /etc/ssh/sshd_config.eridian >/etc/ssh/sshd_config && rm -f /etc/ssh/sshd_config.eridian
+fi
+`)
+	fmt.Fprintf(&sb, "printf 'HostKey %%s\\n' %s >/etc/ssh/sshd_config.d/00-eridian-hostkey.conf\n", HostKeyFile)
+	fmt.Fprintf(&sb, "case \"$(cat /etc/ssh/sshd_config 2>/dev/null)\" in *sshd_config.d*) ;; *) printf 'HostKey %%s\\n' %s >>/etc/ssh/sshd_config ;; esac\n", HostKeyFile)
+	sb.WriteString("umask 022\nif command -v systemctl >/dev/null 2>&1; then\n\tsystemctl restart ssh >/dev/null 2>&1 || systemctl restart sshd >/dev/null 2>&1 || true\nfi\n")
+	return sb.String()
 }
 
 // WindowsUserData renders the first-boot PowerShell script for a Windows

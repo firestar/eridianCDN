@@ -128,18 +128,42 @@ func estimate(a apiv1.CloudAccount, c apiv1.CloudCatalog, req apiv1.CloudProvisi
 	if img.OS != "" && img.OS != "linux" && img.OS != "windows" {
 		return apiv1.CloudEstimate{}, inv("image", "image %q runs %s; Eridian nodes run on linux or windows", img.ID, img.OS)
 	}
-	if req.DiskGiB < c.Disk.MinGiB || (c.Disk.MaxGiB > 0 && req.DiskGiB > c.Disk.MaxGiB) {
-		return apiv1.CloudEstimate{}, inv("disk_gib", "disk_gib must be %d-%d for %s", c.Disk.MinGiB, c.Disk.MaxGiB, c.Disk.Type)
-	}
-	disk, ok := c.Disk.MonthlyUSDMicros(req.DiskGiB)
-	if !ok {
-		return apiv1.CloudEstimate{}, inv("disk_gib", "no %s tier holds %d GiB", c.Disk.Type, req.DiskGiB)
+	if spec, ok := apiv1.CloudProviderSpecOf(a.Provider); ok && img.OS == "windows" && !spec.Caps.Windows {
+		return apiv1.CloudEstimate{}, inv("image", "%s provisions Linux servers only; image %q runs windows", spec.Label, img.ID)
 	}
 	e := apiv1.CloudEstimate{Schema: apiv1.SchemaCloudEstimate, AccountID: a.ID, Provider: a.Provider, Currency: c.Currency,
-		Quantity: req.Quantity, ComputeUSDMicros: size.MonthlyUSDMicros, DiskUSDMicros: disk,
-		Note: "list prices per month, excluding traffic, taxes and discounts"}
-	e.PerServerUSDMicros = e.ComputeUSDMicros + e.DiskUSDMicros
-	e.MonthlyUSDMicros = e.PerServerUSDMicros * int64(req.Quantity)
+		Quantity: req.Quantity, Note: "list prices per month, excluding traffic, taxes and discounts"}
+	// v49: a size whose plan includes its disk sets disk_gib itself and
+	// adds no disk cost.
+	var disk, diskNative int64
+	if size.IncludedDiskGiB > 0 {
+		e.DiskGiB, e.DiskIncluded = size.IncludedDiskGiB, true
+	} else {
+		if req.DiskGiB < c.Disk.MinGiB || (c.Disk.MaxGiB > 0 && req.DiskGiB > c.Disk.MaxGiB) {
+			return apiv1.CloudEstimate{}, inv("disk_gib", "disk_gib must be %d-%d for %s", c.Disk.MinGiB, c.Disk.MaxGiB, c.Disk.Type)
+		}
+		var ok bool
+		if disk, ok = c.Disk.MonthlyUSDMicros(req.DiskGiB); !ok {
+			return apiv1.CloudEstimate{}, inv("disk_gib", "no %s tier holds %d GiB", c.Disk.Type, req.DiskGiB)
+		}
+		diskNative, _ = c.Disk.MonthlyNativeMicros(req.DiskGiB)
+	}
+	if size.IncludedTrafficBytes != nil {
+		t := *size.IncludedTrafficBytes
+		e.IncludedTrafficBytes = &t
+		e.Note = "list prices per month, excluding traffic beyond what the size includes, taxes and discounts"
+	}
+	if c.NativeCurrency != "" {
+		e.NativeCurrency, e.CurrencyRate, e.CurrencyRateMissing = c.NativeCurrency, c.CurrencyRate, c.CurrencyRateMissing
+		e.ComputeNativeMicros, e.DiskNativeMicros = size.MonthlyNativeMicros, diskNative
+		e.PerServerNativeMicros = e.ComputeNativeMicros + e.DiskNativeMicros
+		e.MonthlyNativeMicros = e.PerServerNativeMicros * int64(req.Quantity)
+	}
+	if !e.CurrencyRateMissing {
+		e.ComputeUSDMicros, e.DiskUSDMicros = size.MonthlyUSDMicros, disk
+		e.PerServerUSDMicros = e.ComputeUSDMicros + e.DiskUSDMicros
+		e.MonthlyUSDMicros = e.PerServerUSDMicros * int64(req.Quantity)
+	}
 	return e, nil
 }
 
@@ -202,6 +226,12 @@ func (s *Service) Estimate(ctx context.Context, req apiv1.CloudProvisionRequest)
 	}
 	e.HighCostThresholdUSDMicros = ss.set.HighCostThresholdUSDMicros
 	e.HighCost = e.MonthlyUSDMicros > ss.set.HighCostThresholdUSDMicros
+	if e.CurrencyRateMissing {
+		// v49: shown in the provider's currency; not provisionable yet.
+		e.HighCost = false
+		e.Warnings = append(e.Warnings, apiv1.CloudWarning{Code: "currency_rate_missing", Field: "currency_rates",
+			Message: rateMissingMessage(e.NativeCurrency)})
+	}
 	// The inbound rules the adapter will create or reuse (card CS7):
 	// operators see which ports open to which sources before paying. The
 	// controller's own access opens to its egress addresses only (PD2).
@@ -268,6 +298,7 @@ func requestKey(user, key string) string {
 
 func requestHash(req apiv1.CloudProvisionRequest) string {
 	req.ConfirmMonthlyUSDMicros, req.ConfirmHighCost, req.Roles, req.NamePrefix, req.MaxAttempts = 0, false, req.ServerRoles(), req.Prefix(), req.Attempts()
+	req.ConfirmCurrencyRate = ""
 	h := sha256.Sum256(mustJSON(req))
 	return hex.EncodeToString(h[:])
 }
@@ -325,6 +356,11 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 		return p, false, err
 	}
 	if req.ConfirmMonthlyUSDMicros == 0 {
+		// v49: without a USD rate there is no amount to confirm yet; say
+		// which setting is missing instead.
+		if est, eerr := s.Estimate(ctx, req); eerr == nil && est.CurrencyRateMissing {
+			return p, false, rateMissingError(est.NativeCurrency)
+		}
 		return p, false, apiv1.NewError(apiv1.CodeInvalidArgument,
 			"confirm_monthly_usd_micros is required: review POST /api/v1/cloud-provisions/estimate and repeat its monthly_usd_micros").
 			WithField("confirm_monthly_usd_micros")
@@ -343,6 +379,17 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 	est, err := s.Estimate(ctx, req)
 	if err != nil {
 		return p, false, err
+	}
+	// v49: a provider billing in another currency needs the controller's
+	// USD rate, and the rate the operator reviewed.
+	if est.CurrencyRateMissing {
+		return p, false, rateMissingError(est.NativeCurrency)
+	}
+	if est.NativeCurrency != "" && req.ConfirmCurrencyRate != est.CurrencyRate {
+		return p, false, precondition("currency_rate_changed",
+			"the USD rate for %s is now %s, not the reviewed %q (cloud settings currency_rates); review the estimate again",
+			est.NativeCurrency, est.CurrencyRate, req.ConfirmCurrencyRate).WithField("confirm_currency_rate").
+			WithDetail("currency", est.NativeCurrency).WithDetail("currency_rate", est.CurrencyRate)
 	}
 	if est.MonthlyUSDMicros != req.ConfirmMonthlyUSDMicros {
 		return p, false, precondition("cost_changed", "the estimate is now %d micro-USD per month, not the confirmed %d; review it again",
@@ -395,6 +442,9 @@ func (s *Service) CreateProvision(ctx context.Context, actor apiv1.Actor, req ap
 			Approval: req.ApprovalPolicy(), OpenWeb: req.OpenWeb,
 			State: apiv1.CloudQueued, Step: "queued", MaxAttempts: req.Attempts(), JobID: job.ID,
 			IdempotencyKey: req.IdempotencyKey, CreatedBy: actor.ID, CreatedAt: now, UpdatedAt: now}
+		if est.DiskIncluded {
+			p.DiskGiB = est.DiskGiB // v49: the size's included disk
+		}
 		if !req.Placement.Empty() {
 			p.Placement = req.Placement
 		}

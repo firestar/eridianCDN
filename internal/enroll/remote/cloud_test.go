@@ -35,6 +35,7 @@ type cloudVM struct {
 	installs      int
 	revoked       bool
 	preinstalled  bool
+	hostFirewall  []string // host firewall scripts run (card B8)
 }
 
 func newCloudVM(t *testing.T) (*cloudVM, []byte) {
@@ -132,6 +133,9 @@ func (vm *cloudVM) run(cmd string, in []byte) (string, int) {
 		}
 		vm.installs++
 		return "Node key fingerprint: sha256:" + strings.Repeat("ab", 32) + "\n", 0
+	case cmd == "sudo -n sh -s" && strings.Contains(string(in), "# eridian:host-firewall"):
+		vm.hostFirewall = append(vm.hostFirewall, string(in))
+		return "opened: ufw\n", 0
 	case cmd == "sudo -n sh -s" && strings.Contains(string(in), "# eridian:revoke-bootstrap"):
 		vm.revoked = true
 		return "revoked\n", 0
@@ -195,6 +199,16 @@ func TestCloudInstallerOverSSH(t *testing.T) {
 		if strings.Contains(c, "curl") || strings.Contains(c, "wget") || strings.Contains(c, "controller-url") {
 			t.Fatalf("server asked to reach out: %s", c)
 		}
+	}
+	// Card B8: after installing, the control and role ports are opened in
+	// an active host firewall (Vultr's Ubuntu image runs ufw).
+	// B8 follow-up: nameserver port 53 too (the provider firewall gates it).
+	if len(vm.hostFirewall) != 1 || !strings.Contains(vm.hostFirewall[0], `ports="7405 7401"`) || !strings.Contains(vm.hostFirewall[0], `53/udp 53/tcp`) {
+		t.Fatalf("host firewall scripts: %q", vm.hostFirewall)
+	}
+	// B9: the result records what was opened (CloudServer.HostFirewall).
+	if res.HostFirewall != "ufw" {
+		t.Fatalf("host firewall result %q", res.HostFirewall)
 	}
 
 	// Preinstalled image: configure only, no package needed.

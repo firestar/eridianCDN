@@ -4,15 +4,29 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/mcpserver"
 )
+
+// ratesText lists rates as "EUR 1.08, GBP 1.27" ("none" when empty).
+func ratesText(r map[string]string) string {
+	if len(r) == 0 {
+		return "none"
+	}
+	var parts []string
+	for _, c := range slices.Sorted(maps.Keys(r)) {
+		parts = append(parts, c+" "+r[c])
+	}
+	return strings.Join(parts, ", ")
+}
 
 // Catalog v2 and cloud settings tools (card CS6).
 
@@ -52,7 +66,10 @@ type CloudSettingsIn struct {
 	CatalogTTLSeconds    int      `json:"catalog_ttl_seconds,omitempty" jsonschema:"how long region lists and region catalogs are cached (60-86400)"`
 	PriceTTLSeconds      int      `json:"price_ttl_seconds,omitempty" jsonschema:"how long region prices are cached (600-604800)"`
 	ExpectedRevision     uint64   `json:"expected_revision,omitempty" jsonschema:"fail unless the settings are still at this revision"`
-	Confirm              string   `json:"confirm,omitempty"`
+	// CurrencyRates (v49) sets the USD value of one unit of a provider's
+	// billing currency; merged into the stored rates, "" removes one.
+	CurrencyRates map[string]string `json:"currency_rates,omitempty" jsonschema:"USD per unit of each non-USD billing currency, for example {\"EUR\": \"1.08\"} (decimal, up to 6 digits after the point); merged into the stored rates; an empty string removes a currency. Providers billing in a currency without a rate cannot provision."`
+	Confirm       string            `json:"confirm,omitempty"`
 }
 
 // CloudSettingsPreview is the change.
@@ -115,7 +132,11 @@ func (m *module) cloudCatalog(r *mcpserver.Registry) {
 			"its allow-list are listed unavailable with the reason). With region, one page of that region's sizes (every type, GPU and large " +
 			"ones included, sorted by monthly list price; price_state loading until prices are known), images (curated official families, " +
 			"the account's own and shared images; disabled ones carry the reason, e.g. no_package) and networks, filtered server-side. " +
-			"With image_ref, validate a specific image ID in the region."},
+			"With image_ref, validate a specific image ID in the region. Budget providers (v49: Hetzner Cloud, DigitalOcean, Vultr, Akamai " +
+			"Linode, OVHcloud) offer Linux images only; their sizes carry included_disk_gib (the boot disk comes with the size: disk_gib " +
+			"follows it, no disk cost), included_traffic_bytes when the provider lists it (absent = unknown, never zero) and, when the " +
+			"provider bills in another currency (Hetzner Cloud and OVHcloud: EUR), native_currency and monthly_native_micros next to USD at " +
+			"the cloud settings rate (currency_rate_missing when no rate is set)."},
 		func(ctx context.Context, c *mcpserver.Call, in CloudCatalogIn) (CloudCatalogOut, error) {
 			var out CloudCatalogOut
 			if err := validID(in.AccountID, apiv1.PrefixCloudAccount, "account_id"); err != nil {
@@ -156,9 +177,11 @@ func (m *module) cloudCatalog(r *mcpserver.Registry) {
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_settings", Title: "Cloud settings", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
 		Description: "Show or change the controller-wide cloud settings: the high-cost threshold (provisions estimated above it need an extra " +
-			"explicit confirmation, default $1,000/month) and the catalog and price cache TTLs. With no fields, returns the current settings " +
-			"without changing anything (eridian_cloud_accounts shows them too, with cluster.read only); with fields, returns the change and " +
-			"a confirmation code first; call again with confirm=<code>.",
+			"explicit confirmation, default $1,000/month), the catalog and price cache TTLs, and currency_rates: the USD value of one unit of " +
+			"each non-USD billing currency (EUR for Hetzner Cloud and OVHcloud; no outside rate service is used; without a rate such a " +
+			"provider shows its own prices and cannot provision; a changed rate needs reviewed estimates confirmed again). With no fields, " +
+			"returns the current settings without changing anything (eridian_cloud_accounts shows them too, with cluster.read only); with " +
+			"fields, returns the change and a confirmation code first; call again with confirm=<code>.",
 		Schema: schemas(confirmSchema)}, m.cloudSettings)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_cloud_account_settings", Title: "Cloud account allow-lists", Group: g,
 		Permissions: []string{permClusterEdit}, Destructive: true,
@@ -203,26 +226,45 @@ func (m *module) cloudSettings(ctx context.Context, c *mcpserver.Call, in CloudS
 	if in.PriceTTLSeconds != 0 {
 		next.PriceTTLSeconds = in.PriceTTLSeconds
 	}
+	// v49: currency rates are merged; "" removes a currency's rate.
+	if len(in.CurrencyRates) > 0 {
+		rates := maps.Clone(cur.CurrencyRates)
+		if rates == nil {
+			rates = map[string]string{}
+		}
+		for c, v := range in.CurrencyRates {
+			if v = strings.TrimSpace(v); v == "" {
+				delete(rates, c)
+			} else {
+				rates[c] = v
+			}
+		}
+		next.CurrencyRates = rates
+	}
 	next.Schema, next.UpdatedAt, next.UpdatedBy = apiv1.SchemaCloudSettings, nil, ""
 	if err := next.Validate(); err != nil {
 		return out{}, err
 	}
 	pv := CloudSettingsPreview{Current: cur, Next: next}
 	unchanged := next.HighCostThresholdUSDMicros == cur.HighCostThresholdUSDMicros && next.CatalogTTLSeconds == cur.CatalogTTLSeconds &&
-		next.PriceTTLSeconds == cur.PriceTTLSeconds
+		next.PriceTTLSeconds == cur.PriceTTLSeconds && maps.Equal(next.CurrencyRates, cur.CurrencyRates)
 	if unchanged {
 		return out{Applied: false, Preview: pv, Impact: Impact{Action: "show cloud settings",
-			Summary: []string{fmt.Sprintf("high-cost threshold %s/month; catalog cache %ds; price cache %ds (revision %d)",
-				usd(cur.HighCostThresholdUSDMicros), cur.CatalogTTLSeconds, cur.PriceTTLSeconds, cur.Revision)}}}, nil
+			Summary: []string{fmt.Sprintf("high-cost threshold %s/month; catalog cache %ds; price cache %ds; USD rates %s (revision %d)",
+				usd(cur.HighCostThresholdUSDMicros), cur.CatalogTTLSeconds, cur.PriceTTLSeconds, ratesText(cur.CurrencyRates), cur.Revision)}}}, nil
 	}
 	imp := Impact{Action: "change cloud settings", Summary: []string{
 		fmt.Sprintf("high-cost threshold %s → %s per month", usd(cur.HighCostThresholdUSDMicros), usd(next.HighCostThresholdUSDMicros)),
 		fmt.Sprintf("catalog cache %ds → %ds; price cache %ds → %ds", cur.CatalogTTLSeconds, next.CatalogTTLSeconds, cur.PriceTTLSeconds, next.PriceTTLSeconds)}}
+	if !maps.Equal(next.CurrencyRates, cur.CurrencyRates) {
+		imp.Summary = append(imp.Summary, fmt.Sprintf("USD rates %s → %s", ratesText(cur.CurrencyRates), ratesText(next.CurrencyRates)))
+		imp.Warnings = append(imp.Warnings, "changed rates apply to estimates at once; reviewed estimates in those currencies must be confirmed again")
+	}
 	if next.HighCostThresholdUSDMicros > cur.HighCostThresholdUSDMicros {
 		imp.Warnings = append(imp.Warnings, "raising the threshold lets larger provisions through with a single cost confirmation")
 	}
 	return run(ctx, m, c, in.Confirm, plan[CloudSettingsPreview, apiv1.CloudSettings]{impact: imp, preview: pv,
-		bind: []any{cur.Revision, next.HighCostThresholdUSDMicros, next.CatalogTTLSeconds, next.PriceTTLSeconds},
+		bind: []any{cur.Revision, next.HighCostThresholdUSDMicros, next.CatalogTTLSeconds, next.PriceTTLSeconds, ratesText(next.CurrencyRates)},
 		apply: func(ctx context.Context, _ string) (apiv1.CloudSettings, error) {
 			var res apiv1.CloudSettings
 			err := send(ctx, c, http.MethodPut, "/api/v1/cloud-settings", cur.Revision, next, &res)

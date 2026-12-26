@@ -27,6 +27,7 @@ import {
   type CloudEstimate,
   type CloudOption,
   type CloudProvision,
+  type CloudProviderInfo,
   type CloudReadiness,
   type CloudRegionCatalog,
   type CloudRegionList,
@@ -58,12 +59,16 @@ import {
   serverStateText,
   hostKeySourceText,
   bootstrapText,
+  hostFirewallText,
   serverTone,
   terms,
   toRequest,
   type ProvisionForm,
   type ShareRow,
 } from "./model";
+import { amount, costText, CURRENCY_RATES_PATH, monthlyText, nativeCurrency, rateText, trafficText } from "./currency";
+import { learnProviders, providerMeta, shownProviders } from "./providers";
+import "./cloud.css";
 
 const ROLES: { value: Role; label: string }[] = [
   { value: "agent", label: "Agent (replication)" },
@@ -71,8 +76,6 @@ const ROLES: { value: Role; label: string }[] = [
   { value: "lookup", label: "Lookup (zone routing)" },
 ];
 
-/** Always offered, connected or not; other providers appear once they have an account. */
-const PROVIDERS = ["aws", "azure", "gcp"];
 const ACCOUNTS = "/accounts#cloud";
 const requestLink = (accountId: string) => `${PROVISIONING}?account=${encodeURIComponent(accountId)}#requests`;
 
@@ -100,9 +103,15 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
   // Controller readiness (egress address, installer, packages, firewall); refreshed
   // with the page, failures leave the last known value.
   const [readiness, setReadiness] = useState<CloudReadiness | undefined>(undefined);
+  // Offered providers (v49 registry): only these get a card without an account.
+  const [offered, setOffered] = useState<CloudProviderInfo[] | null>(null);
   const loadReadiness = useCallback(() => {
     cloud.providersPage().then(
-      (p) => setReadiness(p.readiness),
+      (p) => {
+        learnProviders(p.items);
+        setOffered(p.items);
+        setReadiness(p.readiness);
+      },
       () => undefined,
     );
   }, []);
@@ -133,7 +142,7 @@ export function ProvisioningPage({ section, session, headingRef }: { section: Se
       {!accounts && !error ? <Loading label="Loading cloud accounts" /> : null}
       {readiness ? <ReadinessBanner readiness={readiness} /> : null}
       <div className="sv-page">
-        {accounts ? <ProviderCards accounts={accounts} provisions={provisions ?? []} edit={edit} current={current?.provider ?? ""} /> : null}
+        {accounts ? <ProviderCards accounts={accounts} offered={offered} provisions={provisions ?? []} edit={edit} current={current?.provider ?? ""} /> : null}
         {accounts ? <RequestPanel accounts={accounts} asked={current?.id ?? ""} labels={labels} edit={edit} blocked={readiness ? !readiness.ready : false} onCreated={load} /> : null}
         {accounts && provisions ? <JobsPanel accounts={accounts} provisions={provisions} labels={labels} edit={edit} reload={load} /> : null}
       </div>
@@ -166,8 +175,20 @@ function ReadinessBanner({ readiness }: { readiness: CloudReadiness }) {
 
 // ---- providers ----
 
-function ProviderCards({ accounts, provisions, edit, current }: { accounts: CloudAccount[]; provisions: CloudProvision[]; edit: boolean; current: string }) {
-  const providers = [...new Set([...PROVIDERS, ...accounts.map((a) => a.provider)])];
+function ProviderCards({
+  accounts,
+  offered,
+  provisions,
+  edit,
+  current,
+}: {
+  accounts: CloudAccount[];
+  offered: CloudProviderInfo[] | null;
+  provisions: CloudProvision[];
+  edit: boolean;
+  current: string;
+}) {
+  const providers = shownProviders(offered, accounts.map((a) => a.provider));
   return (
     <div className="sv-providers" role="group" aria-label="Cloud providers">
       {providers.map((prov) => {
@@ -386,12 +407,17 @@ function RequestPanel({
     }
   };
 
+  // v49: a size that includes its boot disk fixes the disk size (no disk cost).
+  const included = selSize?.included_disk_gib ?? 0;
   const shape = meta ? { disk: meta.disk, images: selImage ? [selImage] : [] } : null;
   const problems = formProblems(f, shape);
+  if (included) delete problems.disk;
   if (selImage?.disabled) problems.image = `This image cannot be used: ${imageOption(selImage).reason}`;
+  else if (selImage?.os === "windows" && meta && providerMeta(meta.provider).linuxOnly)
+    problems.image = `${providerMeta(meta.provider).label} provisions Linux servers only; choose a Linux image.`;
   if (!f.size && meta?.prices === "loading") problems.size = "List prices are loading: the cheapest size is picked once they are known, or choose one now.";
   const valid = !!meta && Object.keys(problems).length === 0;
-  const req = useMemo(() => toRequest(f), [f]);
+  const req = useMemo(() => ({ ...toRequest(f), ...(included ? { disk_gib: included } : {}) }), [f, included]);
   const key = estimateKey(req);
 
   // Live estimate (debounced): the controller prices it from the catalog.
@@ -427,6 +453,7 @@ function RequestPanel({
         confirm_monthly_usd_micros: fresh.monthly_usd_micros,
         ...(fresh.high_cost ? { confirm_high_cost: true } : {}),
         idempotency_key: review.idem,
+        ...(fresh.currency_rate ? { confirm_currency_rate: fresh.currency_rate } : {}),
       });
       setCreated(r.provision);
       setReview(null);
@@ -438,8 +465,8 @@ function RequestPanel({
     } catch (e) {
       const err = toApiError(e);
       setSubmitError(err);
-      if (err.details?.reason === "cost_changed") {
-        // Re-price; the operator reviews the new amount before confirming.
+      if (err.details?.reason === "cost_changed" || err.details?.reason === "currency_rate_changed" || err.details?.reason === "currency_rate_missing") {
+        // Re-price (v49: also when the USD rate changed); the operator reviews the new amount before confirming.
         setEst(null);
         setReview(null);
         cloud.estimate(req).then((e2) => setEst({ key, e: e2 }), () => undefined);
@@ -451,6 +478,7 @@ function RequestPanel({
 
   const acct = accounts.find((a) => a.id === f.accountId);
   const t = terms(acct?.provider ?? "");
+  const pm = providerMeta(acct?.provider ?? "");
   const regionOpts = useMemo(() => (regions ? regionOptions(regions.regions) : []), [regions]);
   const netOpts = useMemo(() => (meta?.networks?.items ?? []).map((n): ComboOption => ({ value: n.id, label: n.name, hint: n.id })), [meta]);
   const siteOpts = useMemo(
@@ -487,7 +515,7 @@ function RequestPanel({
     <Card title={acct ? `Provision · ${providerLabel(acct.provider)}` : "New servers"} titleId="area-requests" meta={acct?.name}>
       {created ? (
         <p className="notice" role="status">
-          Provision of {created.quantity} server{created.quantity === 1 ? "" : "s"} queued ({money(created.estimate.monthly_usd_micros)}/month). Follow it in{" "}
+          Provision of {created.quantity} server{created.quantity === 1 ? "" : "s"} queued ({costText(created.estimate)}/month). Follow it in{" "}
           <a href={`${PROVISIONING}#jobs`} onClick={linkHandler(`${PROVISIONING}#jobs`)}>
             Provisioning jobs
           </a>
@@ -569,9 +597,7 @@ function RequestPanel({
                     label={t.image}
                     error={fe("image", problems.image)}
                     hint={
-                      acct?.provider === "azure"
-                        ? `${meta.facets.images.toLocaleString("en-US")} in ${regionName} · marketplace plan images (Rocky, some AlmaLinux) stay unavailable until the subscription accepts their terms once: az vm image terms accept --publisher <publisher> --offer <offer> --plan <plan> (each one names its command)`
-                        : `${meta.facets.images.toLocaleString("en-US")} in ${regionName}`
+                      `${meta.facets.images.toLocaleString("en-US")} in ${regionName}${pm.linuxOnly ? " \u00b7 Linux only" : ""}${pm.imageHint ? ` \u00b7 ${pm.imageHint}` : ""}`
                     }
                   >
                     {(p) => (
@@ -585,6 +611,7 @@ function RequestPanel({
                         facets={meta.facets}
                         onChange={pickImage}
                         label={t.image}
+                        linuxOnly={pm.linuxOnly}
                         {...pickerAria(p)}
                       />
                     )}
@@ -656,36 +683,41 @@ function RequestPanel({
                     label={t.network}
                     error={fe("network", problems.network)}
                     hint={
-                      acct?.provider === "gcp"
-                        ? "Servers without an external IP (no_external_ip) are reachable only by a controller inside the VPC or a connected network"
-                        : acct?.provider === "aws"
-                          ? (meta.networks?.items ?? []).find((n) => n.id === f.network)?.detail ??
-                            "Public subnets give servers a public IPv4 address the controller dials; private subnets are reachable only from inside the VPC or a connected network"
-                          : undefined
+                      pm.networkHint?.((meta.networks?.items ?? []).find((n) => n.id === f.network)?.detail)
                     }
                   >
                     {(p) => <Combobox id={p.id} value={f.network} options={netOpts} onChange={(v) => set({ network: v })} placeholder="Search networks" {...comboAria(p)} />}
                   </Field>
-                  <Field
-                    label={`${meta.disk.type} disk (GiB)`}
-                    error={fe("disk_gib", problems.disk)}
-                    hint={
-                      diskTier(meta, f.diskGiB) ||
-                      `${meta.disk.min_gib}\u2013${meta.disk.max_gib} GiB${meta.disk.monthly_usd_micros_per_gib ? ` \u00b7 ${money(meta.disk.monthly_usd_micros_per_gib)}/GiB-month` : ""}`
-                    }
-                  >
-                    {(p) => (
-                      <input
-                        {...p}
-                        type="number"
-                        inputMode="numeric"
-                        min={meta.disk.min_gib}
-                        max={meta.disk.max_gib}
-                        value={f.diskGiB}
-                        onChange={(e) => set({ diskGiB: Number(e.target.value) })}
-                      />
-                    )}
-                  </Field>
+                  {included ? (
+                    <Field label="Disk (GiB)" hint={`Comes with ${selSize?.type || f.size}: ${included} GiB, no separate disk cost. Choose another size to change it.`}>
+                      {(p) => (
+                        <span className="disk-included">
+                          <input {...p} type="number" readOnly aria-readonly="true" value={included} />
+                        </span>
+                      )}
+                    </Field>
+                  ) : (
+                    <Field
+                      label={`${meta.disk.type} disk (GiB)`}
+                      error={fe("disk_gib", problems.disk)}
+                      hint={
+                        diskTier(meta, f.diskGiB) ||
+                        `${meta.disk.min_gib}\u2013${meta.disk.max_gib} GiB${meta.disk.monthly_usd_micros_per_gib ? ` \u00b7 ${money(meta.disk.monthly_usd_micros_per_gib)}/GiB-month` : ""}`
+                      }
+                    >
+                      {(p) => (
+                        <input
+                          {...p}
+                          type="number"
+                          inputMode="numeric"
+                          min={meta.disk.min_gib}
+                          max={meta.disk.max_gib}
+                          value={f.diskGiB}
+                          onChange={(e) => set({ diskGiB: Number(e.target.value) })}
+                        />
+                      )}
+                    </Field>
+                  )}
                   <Field label="Quantity" error={fe("quantity", problems.quantity)}>
                     {(p) => <input {...p} type="number" inputMode="numeric" min={1} max={50} value={f.quantity} onChange={(e) => set({ quantity: Number(e.target.value) })} />}
                   </Field>
@@ -813,8 +845,9 @@ function RequestPanel({
           {regions && !valid ? <p className="muted">Complete the request to see the estimate.</p> : null}
           {valid && !fresh && !estError ? <Loading label="Pricing" /> : null}
           {estError ? <InlineError error={estError} /> : null}
+          {meta?.currency_rate_missing && meta.native_currency ? <RateMissing currency={meta.native_currency} /> : null}
           {valid && fresh && meta ? <EstimateView e={fresh} sizeName={selSize?.name ?? f.size} diskType={meta.disk.type} /> : null}
-          <button type="submit" className="primary sv-provider-go" disabled={!valid || !fresh || blocked}>
+          <button type="submit" className="primary sv-provider-go" disabled={!valid || !fresh || blocked || !!fresh?.currency_rate_missing || !!meta?.currency_rate_missing}>
             Review provisioning
           </button>
           {!review && submitError ? <InlineError error={submitError} /> : null}
@@ -826,7 +859,7 @@ function RequestPanel({
           open
           size="lg"
           title={`Provision ${f.quantity} \u00b7 ${providerLabel(acct?.provider ?? meta.provider)} \u00b7 ${regionName}`}
-          confirmLabel={`Provision ${f.quantity} for ${money(fresh.monthly_usd_micros, fresh.currency)}/month`}
+          confirmLabel={`Provision ${f.quantity} for ${amount(fresh, fresh.monthly_usd_micros, fresh.monthly_native_micros)}/month`}
           busy={busy}
           blocked={!!fresh.high_cost && !ackHigh}
           error={submitError?.message}
@@ -835,7 +868,13 @@ function RequestPanel({
           changes={[
             { label: "Account", after: acct?.name ?? f.accountId },
             { label: t.region, after: regionName },
-            { label: "Servers", after: `${f.quantity} \u00d7 ${selSize?.type || f.size} \u00b7 ${selImage?.name ?? f.image} \u00b7 ${f.diskGiB} GiB ${meta.disk.type}` },
+            {
+              label: "Servers",
+              after: `${f.quantity} \u00d7 ${selSize?.type || f.size} \u00b7 ${selImage?.name ?? f.image} \u00b7 ${
+                fresh.disk_included ? `${fresh.disk_gib ?? included} GiB disk included with the size` : `${f.diskGiB} GiB ${meta.disk.type}`
+              }`,
+            },
+            ...(trafficText(fresh) ? [{ label: "Included traffic", after: trafficText(fresh) }] : []),
             { label: t.network, after: netOpts.find((n) => n.value === f.network)?.label ?? f.network },
             { label: "Names and roles", after: `${f.namePrefix || "cloud"}-01\u2026 \u00b7 ${f.roles.join(", ")}` },
             { label: "Inbound firewall", after: <FirewallList plan={fresh.firewall} label="Inbound firewall rules provisioning creates or reuses" /> },
@@ -844,7 +883,7 @@ function RequestPanel({
               after: `${f.siteId ? labels.siteName(f.siteId) : "No site"}${f.groupIds.length ? ` \u00b7 ${f.groupIds.map(labels.groupName).join(", ")}` : " \u00b7 no groups"}`,
             },
             { label: "Shares", after: f.shares.length ? f.shares.map((s) => `${labels.shareName(s.share_id)} \u2192 ${s.path} (${roleText[s.role]})`).join("; ") : "None" },
-            { label: "Monthly estimate", after: money(fresh.monthly_usd_micros, fresh.currency) },
+            { label: "Monthly estimate", after: costText(fresh) },
           ]}
           impact={
             <>
@@ -857,7 +896,7 @@ function RequestPanel({
                   </strong>
                   <label className="inline-check">
                     <input type="checkbox" checked={ackHigh} onChange={(e) => setAckHigh(e.target.checked)} /> I understand and want to provision servers costing{" "}
-                    {money(fresh.monthly_usd_micros, fresh.currency)} per month
+                    {costText(fresh)} per month
                   </label>
                 </span>
               ) : null}
@@ -875,19 +914,46 @@ function comboAria(p: { "aria-describedby"?: string; "aria-invalid"?: boolean })
 }
 const pickerAria = comboAria;
 
+/** No USD rate for the provider's currency: prices show natively, provisioning is blocked until the rate is set. */
+function RateMissing({ currency }: { currency: string }) {
+  return (
+    <div className="rate-missing" role="alert" aria-labelledby="rate-missing-h">
+      <h4 id="rate-missing-h">No USD rate for {currency}</h4>
+      <p className="small">
+        This provider bills in {currency}. Limits, the high-cost check and the cost confirmation use USD, so nothing can be provisioned until the rate is set.
+      </p>
+      <a href={`${CURRENCY_RATES_PATH}?currency=${currency}`} onClick={linkHandler(`${CURRENCY_RATES_PATH}?currency=${currency}`)}>
+        Set the {currency} rate in Settings › Currency rates
+      </a>
+    </div>
+  );
+}
+
 function EstimateView({ e, sizeName, diskType }: { e: CloudEstimate; sizeName: string; diskType: string }) {
+  const nat = nativeCurrency(e);
+  const traffic = trafficText(e);
   return (
     <>
       <p className="est-total">
-        <strong>{money(e.monthly_usd_micros, e.currency)}</strong> per month
+        <strong>{amount(e, e.monthly_usd_micros, e.monthly_native_micros)}</strong> per month
       </p>
+      {nat && !e.currency_rate_missing ? (
+        <p className="muted small est-usd">
+          ≈ <strong>{money(e.monthly_usd_micros, "USD")}</strong> at {rateText(nat, e.currency_rate)} (
+          <a href={CURRENCY_RATES_PATH} onClick={linkHandler(CURRENCY_RATES_PATH)}>
+            rate setting
+          </a>
+          ). Limits and the high-cost check use USD.
+        </p>
+      ) : null}
       <Pairs
         label="Estimate breakdown"
         rows={[
-          [`Compute \u00b7 ${sizeName}`, money(e.compute_usd_micros, e.currency)],
-          [`Disk \u00b7 ${diskType}`, money(e.disk_usd_micros, e.currency)],
-          ["Per server", money(e.per_server_usd_micros, e.currency)],
-          [`\u00d7 ${e.quantity} server${e.quantity === 1 ? "" : "s"}`, money(e.monthly_usd_micros, e.currency)],
+          [`Compute \u00b7 ${sizeName}`, amount(e, e.compute_usd_micros, e.compute_native_micros)],
+          e.disk_included ? [`Disk \u00b7 ${e.disk_gib ?? ""} GiB`, "included with the size"] : [`Disk \u00b7 ${diskType}`, amount(e, e.disk_usd_micros, e.disk_native_micros)],
+          ["Per server", amount(e, e.per_server_usd_micros, e.per_server_native_micros)],
+          [`\u00d7 ${e.quantity} server${e.quantity === 1 ? "" : "s"}`, amount(e, e.monthly_usd_micros, e.monthly_native_micros)],
+          ...(traffic ? [["Included traffic", traffic] as [string, string]] : []),
         ]}
       />
       {e.note ? <p className="muted small">{e.note}</p> : null}
@@ -901,19 +967,20 @@ function EstimateView({ e, sizeName, diskType }: { e: CloudEstimate; sizeName: s
           <strong>High cost:</strong> above the {money(e.high_cost_threshold_usd_micros ?? 0, e.currency)}/month threshold; you will be asked to confirm it explicitly.
         </p>
       ) : null}
-      {e.warnings?.length ? (
+      {e.warnings?.some((w) => w.code !== "currency_rate_missing") ? (
         <ul className="est-warnings" aria-label="Warnings">
-          {e.warnings.map((w) => (
-            <li key={w.code} className="warn-text small">
-              <strong>Warning:</strong> {w.message}
-            </li>
-          ))}
+          {e.warnings
+            .filter((w) => w.code !== "currency_rate_missing")
+            .map((w) => (
+              <li key={w.code} className="warn-text small">
+                <strong>Warning:</strong> {w.message}
+              </li>
+            ))}
         </ul>
       ) : null}
     </>
   );
 }
-
 // ---- jobs ----
 
 type JobFilter = "open" | "all";
@@ -1045,7 +1112,7 @@ function JobItem({ p, account, labels, edit, reload }: { p: CloudProvision; acco
         <StatusBadge tone={provisionTone(p.state)}>{provisionStateText[p.state]}</StatusBadge>
       </div>
       <p className="muted">
-        {account?.name ?? "Removed account"} · {t.image} {p.image} · {t.network} {p.network} · {p.disk_gib} GiB · {money(p.estimate.monthly_usd_micros, p.estimate.currency)}/mo
+        {account?.name ?? "Removed account"} · {t.image} {p.image} · {t.network} {p.network} · {p.disk_gib} GiB · {monthlyText(p.estimate)}
       </p>
       <p className="muted small">
         {p.placement?.site_id ? labels.siteName(p.placement.site_id) : "No site"}
@@ -1215,6 +1282,19 @@ function ServerItem({
             <div>
               <dt>Bootstrap</dt>
               <dd className={sv.bootstrap === "revoke_failed" ? "bad-text" : sv.bootstrap === "active" ? "warn-text" : "muted"}>{bootstrapText[sv.bootstrap]}</dd>
+            </div>
+          ) : null}
+          {sv.transport !== "winrm" && sv.control_address ? (
+            <div>
+              <dt>Host firewall</dt>
+              {sv.host_firewall ? (
+                <dd className="muted">{hostFirewallText(sv.host_firewall)}</dd>
+              ) : (
+                <dd className="warn-text">
+                  Installed before 1.4.0: port 53 may be closed in the server's own firewall. If ufw is active, run{" "}
+                  <code>sudo ufw allow 53/udp && sudo ufw allow 53/tcp</code> on the server.
+                </dd>
+              )}
             </div>
           ) : null}
         </dl>

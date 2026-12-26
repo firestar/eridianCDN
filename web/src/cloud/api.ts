@@ -28,6 +28,22 @@ export interface CloudProviderInfo {
   provider: string;
   available: boolean;
   credential_refs: string[];
+  /** v49: label, the provider's word for a region and what its adapter can do (absent from older controllers). */
+  label?: string;
+  region_word?: string;
+  capabilities?: CloudProviderCaps;
+}
+
+/** api/v1 CloudProviderCaps (v49). */
+export interface CloudProviderCaps {
+  windows: boolean;
+  host_key: "console_output" | "generated" | "first_use" | string;
+  included_disk?: boolean;
+  included_traffic?: boolean;
+  currency: string;
+  firewall_kind?: string;
+  firewall_lifetime?: string;
+  credential_options?: boolean;
 }
 
 export type ReadinessStatus = "ok" | "warning" | "blocking";
@@ -80,7 +96,7 @@ export interface AccessHelp {
 
 export type CredentialSource = "config" | "console";
 
-/** Provider secret data for stored-credential kinds cloud.aws|azure|gcp (write-only; never returned). */
+/** Provider secret data for stored-credential kinds cloud.<provider> (write-only; never returned). */
 export interface AwsSecretData {
   access_key_id: string;
   secret_access_key: string;
@@ -104,7 +120,20 @@ export interface AzureSecretData {
 export interface GcpSecretData {
   service_account_key: string;
 }
-export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData;
+/** v49 token providers (Hetzner, DigitalOcean, Vultr, Linode). */
+export interface TokenSecretData {
+  api_token: string;
+}
+/** v49 OVHcloud OpenStack user; auth_url omitted = https://auth.cloud.ovh.net/v3. */
+export interface OvhSecretData {
+  user_name: string;
+  password: string;
+  project_id: string;
+  auth_url?: string;
+  /** B5: OVHcloud subsidiary ID (api/v1 OVHSubsidiaries); picks the public price catalog. US only with the US auth URL. */
+  subsidiary?: string;
+}
+export type CloudSecretData = AwsSecretData | AzureSecretData | GcpSecretData | TokenSecretData | OvhSecretData;
 
 /** Stored-credential kind of a provider (api/v1 CloudCredentialKind). */
 export const credentialKind = (provider: string) => `cloud.${provider}`;
@@ -196,12 +225,22 @@ export interface CloudSize {
   disabled?: boolean;
   reason?: string;
   detail?: string;
+  /** v49: boot disk that comes with the size (absent/0: priced by the region's disk). */
+  included_disk_gib?: number;
+  /** v49: monthly outbound traffic included (absent: unknown, never "none included"). */
+  included_traffic_bytes?: number;
+  /** v49: the provider's own price when it does not bill in USD; monthly_usd_micros is then converted at the controller's rate. */
+  native_currency?: string;
+  monthly_native_micros?: number;
+  /** v49: no USD rate for native_currency: monthly_usd_micros is 0 and price_state unavailable. */
+  currency_rate_missing?: boolean;
 }
 
 export interface CloudDiskTier {
   name: string;
   max_gib: number;
   monthly_usd_micros: number;
+  monthly_native_micros?: number;
 }
 
 export interface CloudDisk {
@@ -210,6 +249,7 @@ export interface CloudDisk {
   max_gib: number;
   monthly_usd_micros_per_gib: number;
   tiers?: CloudDiskTier[];
+  monthly_native_micros_per_gib?: number;
 }
 
 export interface CloudCatalog {
@@ -222,6 +262,9 @@ export interface CloudCatalog {
   sizes: CloudSize[];
   networks: CloudOption[];
   disk: CloudDisk;
+  native_currency?: string;
+  currency_rate?: string;
+  currency_rate_missing?: boolean;
 }
 
 // ---- catalog v2 (card CS6; api/v1/cloud_catalog.go) ----
@@ -270,6 +313,10 @@ export interface CloudRegionCatalog {
   region: string;
   currency: string;
   disk: CloudDisk;
+  /** v49: billing currency when not USD, the controller's USD rate for it, or that the rate is missing. */
+  native_currency?: string;
+  currency_rate?: string;
+  currency_rate_missing?: boolean;
   prices: PriceState;
   prices_error?: string;
   sizes?: CatalogPage<CloudSize>;
@@ -312,6 +359,8 @@ export interface CloudSettings {
   high_cost_threshold_usd_micros: number;
   catalog_ttl_seconds: number;
   price_ttl_seconds: number;
+  /** USD per unit of each non-USD billing currency, e.g. { EUR: "1.08" } (v49). Absent on PUT keeps the stored rates; {} clears. */
+  currency_rates?: Record<string, string>;
   updated_at?: string;
   updated_by?: string;
 }
@@ -366,6 +415,8 @@ export interface ProvisionRequest {
   confirm_monthly_usd_micros?: number;
   /** Explicit confirmation of an estimate above the high-cost threshold (v29). */
   confirm_high_cost?: boolean;
+  /** Repeats the estimate's currency_rate for providers billing in another currency (v49). */
+  confirm_currency_rate?: string;
   idempotency_key?: string;
   max_attempts?: number;
   placement?: CloudPlacement;
@@ -394,9 +445,20 @@ export interface CloudEstimate {
   high_cost_threshold_usd_micros?: number;
   /** Inbound firewall the servers get (v34, card CS7); absent when the adapter cannot plan it. */
   firewall?: CloudFirewallPlan;
+  /** v49 budget clouds: disk that comes with the size, included traffic, the provider's own currency. */
+  disk_gib?: number;
+  disk_included?: boolean;
+  included_traffic_bytes?: number;
+  native_currency?: string;
+  compute_native_micros?: number;
+  disk_native_micros?: number;
+  per_server_native_micros?: number;
+  monthly_native_micros?: number;
+  currency_rate?: string;
+  currency_rate_missing?: boolean;
 }
 
-export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule";
+export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule" | "cloud_firewall";
 export type CloudFirewallAction = "create" | "reuse" | "unknown";
 
 /** One inbound rule provisioning creates or reuses (api/v1/cloud_firewall.go). */
@@ -469,6 +531,8 @@ export interface CloudServer {
   error?: string;
   setup?: "" | "applied" | "failed";
   setup_error?: string;
+  /** What the install opened in the server's own firewall: none, ufw, firewalld, windows; absent = installed before 1.4.0 (B9). */
+  host_firewall?: string;
 }
 
 export interface CloudProvision {
@@ -573,6 +637,8 @@ export const cloud = {
       high_cost_threshold_usd_micros: s.high_cost_threshold_usd_micros,
       catalog_ttl_seconds: s.catalog_ttl_seconds,
       price_ttl_seconds: s.price_ttl_seconds,
+      // v49: absent keeps the stored rates; an object replaces them ({} clears).
+      ...(s.currency_rates ? { currency_rates: s.currency_rates } : {}),
     };
     return (
       await api.request<CloudSettings>("PUT", "/api/v1/cloud-settings", {

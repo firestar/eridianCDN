@@ -226,4 +226,9 @@ describe("default size", () => {
   it("preselects nothing while prices load", () => {
     expect(defaultSize([{ ...micro, price_state: "loading" }], img)).toBeUndefined();
   });
+  it("preselects a size priced in its own currency while no USD rate is set (B6 follow-up)", () => {
+    const d22: CloudSize = { id: "d2-2", name: "d2-2", arch: "amd64", memory_mib: 2048, native_currency: "EUR", monthly_native_micros: 7_230_000, monthly_usd_micros: 0, price_state: "unavailable", currency_rate_missing: true };
+    expect(defaultSize([d22], img)?.id).toBe("d2-2");
+    expect(defaultSize([{ ...d22, currency_rate_missing: false }], img)).toBeUndefined();
+  });
 });
