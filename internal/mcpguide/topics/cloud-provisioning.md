@@ -72,10 +72,12 @@ Linode, OVHcloud.** What differs from AWS, Azure and GCP:
   rules to the server's own firewall, OVHcloud adds the security group
   `eridian-dns` to the server's port. No extra permission is needed
   (DigitalOcean: reserved_ip:read to see a fixed address).
-- **Tested only against mocks** in 1.4.0: no real Hetzner Cloud,
-  DigitalOcean, Vultr, Linode or OVHcloud account was used yet. Tell the
-  user so before the first real create, and ask them to check the
-  provider's console after deleting.
+- **Real tests in 1.4.0:** Vultr, DigitalOcean and Linode were tested with
+  one real server each; OVHcloud up to the create (a project needs room for
+  one security group per server); Hetzner Cloud only against a mock. Tell
+  the user so before the first real create, and ask them to check the
+  provider's console after deleting. Port 53 opens only for approved
+  servers.
 
 **Create servers over MCP:**
 

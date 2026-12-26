@@ -21,10 +21,11 @@ was not tested; to go back, restore the backup.
   Add account wizard lists the token scopes or roles each provider needs.
   The token or password is only ever sent to that provider's API.
 - **Prices in the provider's currency.** Hetzner Cloud and OVHcloud bill in
-  euros. Set the dollar rate under **Settings → Cloud provisioning →
+  euros (OVHcloud accounts in Canada in Canadian dollars). Set the dollar
+  rate under **Settings → Cloud provisioning →
   Currency rates** (or `eridian_cloud_settings` over MCP); Eridian uses no
-  outside rate service. Without a rate you see the euro price and cannot
-  create servers. Costs are shown in euros and dollars; the high-cost
+  outside rate service. Without a rate you see the native price and cannot
+  create servers. Costs are shown in that currency and in dollars; the high-cost
   threshold stays in dollars. If the rate changes after you reviewed a cost,
   Eridian asks you to review it again.
 - **Disk and traffic included.** Sizes of these providers include their
@@ -38,25 +39,41 @@ was not tested; to go back, restore the backup.
   presenting any other key is refused and deleted.
 - **Firewall first.** Each server gets a firewall that opens SSH and the
   control port only to the controller's address. Nameserver servers get UDP
-  and TCP 53 while their nameserver switch is on.
+  and TCP 53 while their nameserver switch is on (approved servers only).
+- **Host firewalls.** Some images turn on a firewall inside the server
+  (Vultr's Ubuntu runs ufw with only SSH open). After installing, Eridian
+  opens its control and role ports in an active ufw or firewalld; the
+  provider firewall still decides who may connect.
 - **Cleanup.** Deleting a server removes it and the resources made for it
-  (addresses, per-server firewalls, ports). Shared Eridian firewalls are
-  kept for the next server. Eridian only touches resources it created.
+  (addresses, per-server firewalls, ports, and its own tags on DigitalOcean
+  and Linode). Shared Eridian firewalls and tags are kept for the next
+  server. Eridian only touches resources it created.
 
 ## What was and was not tested
 
 Please read this before your first real server:
 
-- **The five new providers were tested against simulated provider APIs
-  only.** Every step ran through the real controller: adding an account,
-  the estimate, creating an edge, the pinned host key, install, enroll, the
-  nameserver switch, deleting, a lost create answer, a controller restart
-  in the middle of a create, a wrong host key and a missing currency rate.
-  **No real Hetzner Cloud, DigitalOcean, Vultr, Linode or OVHcloud account
-  was used yet.** Provider APIs can differ from their documentation.
+- **Vultr, DigitalOcean and Akamai Linode were tested with one real server
+  each** (December 2026): account check, prices against the providers'
+  own price lists, create, the pinned and replaced host key, install,
+  enroll, the nameserver switch, delete and cleanup. No server was
+  reachable on a port its firewall did not open at any point of the boot
+  (IPv4; IPv6 was not probed). The real Vultr API showed three behaviours
+  the simulation did not have (the host firewall, a "stopped" state during
+  setup, "Server is currently locked" on an early delete); all three are
+  fixed in this release, as are tags DigitalOcean and Linode kept after a
+  delete.
+- **OVHcloud** was checked up to the create (account, regions, prices in
+  the account's currency); no server was created because the test
+  project's security group quota was 0. A project needs room for one
+  security group per server.
+- **Hetzner Cloud was tested against a simulated API only.**
+- Every step also runs through the real controller against simulated
+  provider APIs: a lost create answer, a controller restart in the middle
+  of a create, a wrong host key and a missing currency rate.
 - Start with one small server and check the provider's console after you
   delete it. `docs/budget-clouds-runbook.md` describes one manual create and
-  delete per provider (about a cent or less each).
+  delete per provider (about a cent each).
 - Azure keeps trusting the first SSH host key it sees, as in 1.3.0.
 
 ## Console and AI assistants
