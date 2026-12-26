@@ -27,8 +27,9 @@ import (
 // never closed there; the provider firewall is the gate that follows the
 // switch (every adapter implements cloud.NameserverFirewall and opens 53
 // only while the switch is on; off closes it there, cloud.SyncNameservers).
-// either (the nameserver engine binds only when enabled), so off is
-// closed twice over. Options weighed (B9):
+// While the switch is off nothing listens on 53 on the server either (the
+// nameserver engine binds only when enabled), so off is closed twice
+// over. Options weighed (B9):
 //
 //   - open 53 in the host firewall at install, provider firewall as the
 //     gate (chosen): no new privilege anywhere, works the same for ufw,
