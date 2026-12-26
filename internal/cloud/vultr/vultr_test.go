@@ -493,6 +493,41 @@ func TestGetDeleteClear(t *testing.T) {
 	}
 }
 
+// TestSetupIsNotAHalt (card B8, real Vultr): a new instance reports
+// active, power_status stopped, server_status installingbooting while
+// Vultr sets it up. That is pending, not terminated (the engine used to
+// fail the server as "stopped before the controller could install it"),
+// and a delete then answers 409 "Server is currently locked", which is
+// retried, not permanent.
+func TestSetupIsNotAHalt(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	m.Set(func(s *vultrmock.Server) { s.SetupGets = 2 })
+	p := m.provider()
+	in, err := p.Create(ctx, testCred(), createReq("cp_5-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := p.Get(ctx, testCred(), "ewr", in.ID)
+	if err != nil || g == nil || g.State != cloud.InstancePending {
+		t.Fatalf("during setup: %+v %v", g, err)
+	}
+	err = p.Delete(ctx, testCred(), "ewr", in.ID)
+	if apiv1.CodeOf(err) != apiv1.CodeUnavailable || cloud.IsPermanent(err) || len(m.List()) != 1 {
+		t.Fatalf("delete while locked: %v (permanent %v)", err, cloud.IsPermanent(err))
+	}
+	err = nil
+	for i := 0; i < 6 && err == nil && g.State == cloud.InstancePending; i++ {
+		g, err = p.Get(ctx, testCred(), "ewr", in.ID)
+	}
+	if err != nil || g.State != cloud.InstanceRunning || g.Address == "" {
+		t.Fatalf("after setup: %+v %v", g, err)
+	}
+	if err := p.Delete(ctx, testCred(), "ewr", in.ID); err != nil || len(m.List()) != 0 {
+		t.Fatalf("delete after setup: %v", err)
+	}
+}
+
 func TestNameserverFirewall(t *testing.T) {
 	ctx := context.Background()
 	m := newMock(t)

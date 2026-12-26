@@ -38,7 +38,11 @@ func (in instance) hasTag(t string) bool { return slices.Contains(in.Tags, t) }
 
 // state maps Vultr's status fields: pending while being deployed, running
 // once active and powered on, terminated when halted (a stopped instance
-// is not serving; Vultr still bills it), failed when suspended.
+// is not serving; Vultr still bills it), failed when suspended. Card B8
+// (real API): a new instance turns "active" with power_status "stopped"
+// while server_status is still "none", "locked" or "installingbooting";
+// that is setup, not a halt, so it stays pending until server_status is
+// "ok" (the mock went straight from pending to running).
 func (in instance) state() cloud.InstanceState {
 	switch in.Status {
 	case "pending":
@@ -47,6 +51,9 @@ func (in instance) state() cloud.InstanceState {
 		return cloud.InstanceFailed
 	case "active", "resizing":
 		if in.PowerStatus == "stopped" {
+			if in.ServerStatus != "ok" {
+				return cloud.InstancePending
+			}
 			return cloud.InstanceTerminated
 		}
 		return cloud.InstanceRunning

@@ -188,6 +188,7 @@ const (
 	ReasonLimit        = "account_limit"
 	ReasonSoldOut      = "sold_out"
 	ReasonRateLimited  = "rate_limited"
+	ReasonLocked       = "locked"
 )
 
 // classify turns a failed call into the error the engine acts on:
@@ -229,6 +230,11 @@ func classify(err error) error {
 			"an account limit was reached (instance count, monthly fee limit or balance); raise it with Vultr support or remove servers")
 	case (e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity) && soldOutMessage(msg):
 		return perm(apiv1.CodeUnavailable, ReasonSoldOut, "the plan is sold out in this region; pick another plan or region")
+	case e.Status == http.StatusConflict && strings.Contains(msg, "locked"):
+		// Card B8 (real API): "Server is currently locked" while a new
+		// instance is being set up; it clears within minutes.
+		return apiv1.NewError(apiv1.CodeUnavailable, "vultr: the server is locked while Vultr sets it up; retrying ("+e.Message+")").
+			WithDetail("reason", ReasonLocked).WithDetail("http_status", "409")
 	}
 	return e.API()
 }

@@ -138,6 +138,11 @@ type Server struct {
 	ListLag int
 	// ActivateAfter is how many GETs an instance stays pending (default 1).
 	ActivateAfter int
+	// SetupGets (card B8, real API) is how many further GETs an activated
+	// instance reports status active, power_status stopped and
+	// server_status installingbooting before it runs; deleting it then
+	// answers 409 "Server is currently locked" (0: runs at once).
+	SetupGets int
 	// PageSize caps every page (default 100).
 	PageSize int
 	// MaxRules per firewall group (default 50).
@@ -519,9 +524,15 @@ func (m *Server) handle(w http.ResponseWriter, r *http.Request, action string, a
 			return nil
 		}
 		in.Gets++
+		if in.Status == "active" && in.Server == "installingbooting" && in.Gets >= max(m.ActivateAfter, 1)+m.SetupGets {
+			in.Power, in.Server = "running", "ok"
+		}
 		if in.Status == "pending" && in.Gets >= max(m.ActivateAfter, 1) {
 			m.ipSeq++
 			in.Status, in.Power, in.Server = "active", "running", "ok"
+			if m.SetupGets > 0 {
+				in.Power, in.Server = "stopped", "installingbooting"
+			}
 			in.MainIP = fmt.Sprintf("203.0.113.%d", m.ipSeq%250+1)
 			if in.EnableIPv6 {
 				in.V6MainIP = fmt.Sprintf("2001:db8::%x", m.ipSeq)
@@ -568,8 +579,13 @@ func (m *Server) handle(w http.ResponseWriter, r *http.Request, action string, a
 		}
 		w.WriteHeader(http.StatusAccepted)
 	case "instances.delete":
-		if _, ok := m.Instances[args[0]]; !ok {
+		in, ok := m.Instances[args[0]]
+		if !ok {
 			vErr(w, 404, "Invalid instance-id.")
+			return nil
+		}
+		if in.Server == "installingbooting" {
+			vErr(w, 409, "Server is currently locked")
 			return nil
 		}
 		delete(m.Instances, args[0])
