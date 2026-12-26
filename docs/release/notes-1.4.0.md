@@ -70,15 +70,22 @@ was not tested; to go back, restore the backup.
   servers left it keeps waiting while one awaits approval and is completed
   once every server left is approved. Provisions an earlier version left
   stuck are canceled when the controller starts on 1.4.0.
-  the `.rpm` of a pre-release (`eridian-1.4.0-rc1.x86_64.rpm`, the name the
-  package build writes). Custom packages (`cloud.packages`) and the release
-  feed follow one URL rule: https, or http only to a loopback address of the
-  controller (`127.0.0.1`, `::1`, `localhost`).
+- **Release feed.** The controller's package feed now finds the `.rpm` of
+  a pre-release (`eridian-1.4.0-rc1.x86_64.rpm`, the name the package build
+  writes); before, pre-release rpms were never offered. Custom packages
+  (`cloud.packages`) and the release feed follow one URL rule: https, or
+  http only to a loopback address of the controller (`127.0.0.1`, `::1`,
+  `localhost`).
 
 ## What was and was not tested
 
 Please read this before your first real server:
 
+- **In short: DigitalOcean, Akamai Linode and Vultr were tested with real
+  servers. OVHcloud and Hetzner Cloud were tested against simulated APIs
+  only: no real server was created at either.** The port 53 host firewall
+  fix (Host firewalls, above) was not tested again on a real Vultr server.
+  The five new providers create Linux servers only.
 - **Vultr, DigitalOcean and Akamai Linode were tested with one real server
   each** (December 2026): account check, prices against the providers'
   own price lists, create, the pinned and replaced host key, install,
@@ -89,7 +96,8 @@ Please read this before your first real server:
   setup, "Server is currently locked" on an early delete); all three are
   fixed in this release, as are tags DigitalOcean and Linode kept after a
   delete.
-- **OVHcloud** was checked up to the create (account, regions, prices in
+- **OVHcloud**: the real API was used up to the create (account, regions,
+  prices in
   the account's currency); no server was created because the test
   project's security group quota was 0. A project needs room for one
   security group per server.
@@ -116,6 +124,8 @@ Please read this before your first real server:
 ## Packages
 
 - Linux amd64 / arm64: `.deb`, `.rpm` and `.tar.gz`.
-- Windows x64: unchanged from 1.3.0 notes (nodes on 1.2.1 keep working).
+- Windows x64: no 1.4.0 Windows download. The Windows download stays on
+  1.2.1 until a 1.4.0 MSI has been tested on a Windows device; 1.2.1 nodes
+  work with a 1.4.0 controller but cannot be DNS nameservers.
 - Every file has a `.sig` (eridian.package/v1) and a raw Ed25519
   `.ed25519.sig`.
