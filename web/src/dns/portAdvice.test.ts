@@ -14,13 +14,13 @@ const base: DnsNameserver = {
   enabled: true,
   public_name: "ns1.example.com",
   listen: ":53",
-  addresses: ["2001:db8::5", "51.68.10.20"],
+  addresses: ["2001:db8::5", "198.51.100.20"],
   report: { listening: false, features: ["nameserver"] },
 };
 
 describe("suggestedListen", () => {
   it("prefers IPv4, brackets IPv6, falls back to an example", () => {
-    expect(suggestedListen(base)).toBe("51.68.10.20:53");
+    expect(suggestedListen(base)).toBe("198.51.100.20:53");
     expect(suggestedListen({ addresses: ["2001:db8::5"] })).toBe("[2001:db8::5]:53");
     expect(suggestedListen({})).toBe("203.0.113.5:53");
   });
@@ -32,8 +32,8 @@ describe("portAdvice", () => {
     expect(a.switchHint).toMatch(/own firewall \(nftables\)/);
     expect(a.switchHint).toMatch(/no cloud security group to change/);
     expect(a.notListening).toMatch(/systemd-resolved holds 127\.0\.0\.53:53/);
-    expect(a.notListening).toContain("51.68.10.20:53");
-    expect(a.listenHint).toContain("51.68.10.20:53");
+    expect(a.notListening).toContain("198.51.100.20:53");
+    expect(a.listenHint).toContain("198.51.100.20:53");
     expect(a.openListen).toBe(true);
     for (const t of [a.switchHint, a.listenHint, a.notListening]) expect(t).not.toMatch(/open port 53 in|security group:/i);
   });
@@ -60,7 +60,7 @@ describe("portAdvice", () => {
     for (const hf of [undefined, "ufw", "none", "windows"]) {
       const a = portAdvice({ ...base, host_firewall: hf });
       expect(a.switchHint).toBe("Answers on port 53 for the domains assigned to it.");
-      expect(a.listenHint).toMatch(/If another DNS service holds port 53, use the public address, such as 51\.68\.10\.20:53\./);
+      expect(a.listenHint).toMatch(/If another DNS service holds port 53, use the public address, such as 198\.51\.100\.20:53\./);
       expect(a.notListening).toBe("");
       expect(a.openListen).toBe(false);
       expect(a.switchHint + a.listenHint).not.toMatch(/nftables/);
