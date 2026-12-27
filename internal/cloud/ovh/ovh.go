@@ -574,7 +574,7 @@ func classify(err error, role string) error {
 	}
 	switch {
 	case strings.Contains(low, "quota exceeded") || strings.Contains(low, "quota") && (e.Status == 403 || e.Status == 413 || e.Status == 409):
-		return perm(apiv1.CodeResourceExhausted, "a project quota is reached (instances, cores, RAM, ports or security groups); raise it in the OVHcloud Control Panel (Public Cloud > Quota and Regions) or delete unused resources")
+		return perm(apiv1.CodeResourceExhausted, quotaHint(e.Message))
 	case strings.Contains(low, "no valid host"):
 		return perm(apiv1.CodeResourceExhausted, "the flavor is sold out in this region right now; pick another size or region")
 	case e.Status == http.StatusUnauthorized:

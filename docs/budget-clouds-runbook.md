@@ -6,8 +6,10 @@ their API mocks (`internal/cloud/<id>/<id>mock`,
 `tools/cloudfixture/budget_e2e_test.go`). Card B8 (2026-12-26) ran this
 runbook against the real APIs of Vultr, DigitalOcean and Akamai Linode;
 OVHcloud was checked up to the create (blocked by a security group quota of
-0) and Hetzner Cloud was not tested. Results and the fixes they led to:
-`docs/evidence/b8-real-providers/README.md`. **Each run creates one billed
+0) and Hetzner Cloud was not tested. Card B11 (2026-12-27) added the host
+firewall fallback for such projects and ran OVHcloud for real. Results and
+the fixes they led to: `docs/evidence/b8-real-providers/README.md`,
+`docs/evidence/b11-ovh-live/README.md`. **Each run creates one billed
 server. Do not run it without the account owner's approval.**
 
 Prices below were checked on 2026-12-26 against each provider's own public
@@ -105,22 +107,36 @@ only).
   server; Linode keeps tags after their last object, so the shared tags
   `eridian` and `eridian-account=<id>` stay (delete by hand when finished).
 
-## OVHcloud Public Cloud (checked 2026-12-26, create not run)
+## OVHcloud Public Cloud (tested 2026-12-27, card B11)
 
 - Account: a Public Cloud project; Users & Roles → an OpenStack user with
   **Compute Operator, Network Operator, Network Security Operator, Image
   Operator**. Enter user name, password, project ID and the account's
   subsidiary (country). US accounts use `auth.cloud.ovh.us`.
-- The project needs room for at least one more security group (each server
-  gets its own); a quota of 0 blocks every create (Public Cloud > Quota and
-  Regions).
+- Security groups: with room in the region (security_group ≥ 4 and
+  security_group_rule ≥ 34 for one agent with the nameserver check)
+  Eridian uses its own groups. New projects often have **0 / 0 in every
+  region** (the test CA project did, while Nova allowed 3 instances, 6
+  cores, 25 GB; GRA11 8 / 34 / 90 GB). Then the estimate shows a
+  **host firewall** plan (`host_only`, warning "Weaker firewall"): the
+  server gets the default group unchanged and Eridian's rules in nftables
+  on the server, loaded from the first-boot data and on every boot; port 53
+  follows the nameserver switch; the server detail reads
+  `host firewall: eridian-nftables`. The credential check names the quota
+  per region. OVHcloud support or the Control Panel AI Assistant can raise
+  the quota (the Quotas page upgrade does not cover security groups).
+  Results: `docs/evidence/b11-ovh-live/README.md`.
+- Nameserver check on Ubuntu: systemd-resolved holds `:53` on
+  127.0.0.53; set `nameserver.listen` to the server's public address.
 - Cheapest: `d2-2` (1 vCPU, 2 GB, 25 GB). Subsidiary CA: CAD 0.0167 per hour
   (public catalog), shown as CAD 12.19 per month (hourly x 730). Euro
   subsidiaries: about EUR 0.0088 per hour (not checked live).
-- Expected cost: under EUR / CAD 0.02.
+- Expected cost: under EUR / CAD 0.02 (OVHcloud bills started hours).
 - Also proves: Keystone auth to an OVHcloud host only, prices from the
   subsidiary's public catalog, host keys read from the Nova console log
-  (`console_output`), security groups on the server's port, port cleanup.
+  (`console_output`), security groups or the host firewall on the server,
+  port cleanup; with the host firewall also reboot (rules before the
+  network) and the nameserver switch on the server.
 
 ## Record the result
 

@@ -91,6 +91,18 @@ rules=""
 for p in $ports; do rules="$rules $p/tcp"; done
 rules="$rules ` + ns + `/udp ` + ns + `/tcp"
 did=
+# Card B11: a server the provider cannot filter carries Eridian's own
+# nftables rules from the first-boot data; they must be loaded, else the
+# server is not used.
+if [ -f ` + cloud.HostFirewallDir + `/rules.nft ]; then
+	if /bin/sh ` + cloud.HostFirewallDir + `/apply >/dev/null 2>&1 && nft list table inet ` + cloud.HostFirewallTable + ` >/dev/null 2>&1; then
+		did=" ` + apiv1.HostFirewallEridian + `"
+	else
+		echo "the server's own firewall (nftables table inet ` + cloud.HostFirewallTable + `) is not loaded" >&2
+		echo "hostfw:failed"
+		exit 3
+	fi
+fi
 if command -v ufw >/dev/null 2>&1; then
 	case "$(ufw status 2>/dev/null)" in
 	*"Status: active"*)
@@ -127,6 +139,10 @@ func (c *CloudInstaller) openHostFirewall(ctx context.Context, req cloud.Install
 	if err != nil {
 		return "", err
 	}
+	if strings.Contains(so, "hostfw:failed") {
+		return "", cloud.Permanent(apiv1.Errorf(apiv1.CodeFailedPrecondition,
+			"the server's own firewall is not loaded (%s); it is the only filter of this server, so the server is not used", lastLine(se)))
+	}
 	if code != 0 || !strings.Contains(so, "opened:") {
 		return "", apiv1.Errorf(apiv1.CodeUnavailable, "opening the host firewall failed (exit %d): %s", code, lastLine(se))
 	}
@@ -141,6 +157,10 @@ func (c *CloudInstaller) openHostFirewall(ctx context.Context, req cloud.Install
 func hostFirewallStep(ports []int, did string) string {
 	if did == "" || did == "none" {
 		return "no host firewall active"
+	}
+	if strings.Contains(did, apiv1.HostFirewallEridian) {
+		return fmt.Sprintf("Eridian's own firewall (nftables) is loaded and is this server's only inbound filter: TCP %s as planned, UDP/TCP %d only while the nameserver switch is on",
+			strings.Trim(strings.ReplaceAll(fmt.Sprint(ports), " ", ", "), "[]"), apiv1.NameserverPort)
 	}
 	return fmt.Sprintf("opened TCP %s and UDP/TCP %d (nameserver; the provider firewall opens it only while the switch is on) in the host firewall (%s)",
 		strings.Trim(strings.ReplaceAll(fmt.Sprint(ports), " ", ", "), "[]"), apiv1.NameserverPort, did)

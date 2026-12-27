@@ -194,6 +194,10 @@ func (p *Provider) checkFiltered(ctx context.Context, a *account, region string,
 			why = "port security is off on port " + pt.ID
 		case len(pt.Groups) == 0:
 			why = "port " + pt.ID + " has no security group"
+		case s.Metadata[FilterKey] == FilterHost:
+			// Card B11: created with the default group on purpose (no room
+			// for Eridian's groups); its own firewall filters, and the
+			// default group is never changed.
 		default:
 			for _, d := range defaults {
 				if slices.Contains(pt.Groups, d.ID) {
@@ -392,6 +396,34 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 		return cloud.Instance{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeInvalidArgument,
 			"ovh: image %s is not a Linux image Eridian can install on (OVHcloud servers are Linux only)", req.Image).WithField("image").WithDetail("reason", apiv1.ReasonUnsupported))
 	}
+	// Card B11: without room for Eridian's own security groups the server
+	// gets the project's default group unchanged and the same plan in its
+	// own firewall (FirewallPlan shows the same choice: both read the
+	// quota just before).
+	hostOnly := p.groupShortfall(ctx, a, req.Region, req.Bootstrap.Roles, req.Control, req.Web) != ""
+	var groups []string
+	if hostOnly {
+		defaults, err := p.groupsNamed(ctx, a, req.Region, DefaultGroup)
+		if err != nil {
+			return cloud.Instance{}, err
+		}
+		if len(defaults) == 0 {
+			return cloud.Instance{}, cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition,
+				"ovh: "+req.Region+": no room for Eridian's security groups and no default group to attach; "+QuotaHelp))
+		}
+		groups = []string{defaults[0].ID}
+		hf := hostPlan(req.Bootstrap.Roles, req.Control, req.Web)
+		req.Bootstrap.HostFirewall = &hf
+	} else {
+		g, err := p.ensureGroups(ctx, a, req.Region, req.Bootstrap.Roles, req.Control, req.Web)
+		if err != nil {
+			return cloud.Instance{}, err
+		}
+		groups = g
+	}
+	if len(groups) == 0 {
+		return cloud.Instance{}, cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "ovh: no security group for the server; refusing to create it unfiltered"))
+	}
 	ud, err := cloud.LinuxUserData(req.Bootstrap)
 	if err != nil {
 		return cloud.Instance{}, err
@@ -399,13 +431,6 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	enc := base64.StdEncoding.EncodeToString([]byte(ud))
 	if len(enc) > UserDataLimit {
 		return cloud.Instance{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeInvalidArgument, "ovh: first-boot data is %d bytes encoded; Nova accepts at most %d", len(enc), UserDataLimit))
-	}
-	groups, err := p.ensureGroups(ctx, a, req.Region, req.Bootstrap.Roles, req.Control, req.Web)
-	if err != nil {
-		return cloud.Instance{}, err
-	}
-	if len(groups) == 0 {
-		return cloud.Instance{}, cloud.Permanent(apiv1.NewError(apiv1.CodeFailedPrecondition, "ovh: no security group for the server; refusing to create it unfiltered"))
 	}
 	if err := p.takeLock(ctx, a, req.Region, req.Token); err != nil {
 		return cloud.Instance{}, err
@@ -423,12 +448,15 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	}
 	meta := map[string]string{TokenKey: req.Token}
 	for k, v := range req.Tags {
-		if len(k) <= 255 && len(v) <= 255 && k != TokenKey {
+		if len(k) <= 255 && len(v) <= 255 && k != TokenKey && k != FilterKey {
 			meta[k] = v
 		}
 	}
 	if req.Name != "" && len(req.Name) <= 255 {
 		meta["eridian-name"] = req.Name
+	}
+	if hostOnly {
+		meta[FilterKey] = FilterHost
 	}
 	sgs := make([]map[string]string, 0, len(groups))
 	for _, g := range groups {
@@ -503,7 +531,7 @@ func (p *Provider) waitScheduled(ctx context.Context, a *account, region, id str
 					"ovh: "+msg+": the flavor is sold out in "+region+" right now; pick another size or region (the failed server was deleted)"))
 			case strings.Contains(low, "quota"):
 				return nil, cloud.Permanent(apiv1.NewError(apiv1.CodeResourceExhausted,
-					"ovh: "+msg+": a project quota is reached; raise it in Public Cloud > Quota and Regions (the failed server was deleted)"))
+					"ovh: "+msg+": "+quotaHint(msg)+" (the failed server was deleted)"))
 			}
 			return nil, apiv1.NewError(apiv1.CodeUnavailable, "ovh: "+msg+" (the failed server was deleted; retrying)")
 		}

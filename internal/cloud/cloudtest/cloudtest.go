@@ -358,6 +358,11 @@ func (v *VMs) Boot(address, os, userData string) (*VM, string) {
 				vm.HostKey, vm.GeneratedHostKey = ssh.FingerprintSHA256(signer.PublicKey()), true
 			}
 		}
+		// Card B11: the first-boot data loads Eridian's own firewall; the
+		// install then reports it as the server's host firewall.
+		if strings.Contains(userData, "table inet "+cloud.HostFirewallTable+" {") {
+			vm.HostFirewall = apiv1.HostFirewallEridian
+		}
 		console = "cloud-init: running user data\n" + cloud.HostKeysBegin + "\n" + vm.HostKey + "\n" + cloud.HostKeysEnd + "\n"
 	}
 	v.mu.Lock()

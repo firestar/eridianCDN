@@ -244,7 +244,9 @@ func (m *module) cloud(r *mcpserver.Registry) {
 			"above the controller's high-cost threshold (impact.warnings says so) also needs confirm_high_cost=true, set only after the user " +
 			"explicitly accepted that amount. The preview also lists the inbound firewall the servers get (impact.summary lines " +
 			"'inbound firewall', estimate.firewall: security groups, NSG or firewall rules created or reused, ports and sources; " +
-			"'open to the internet' marks 0.0.0.0/0; SSH/WinRM and the control listener open only to the controller's egress address). " +
+			"'open to the internet' marks 0.0.0.0/0; SSH/WinRM and the control listener open only to the controller's egress address; " +
+			"estimate.firewall.host_only with a 'WEAKER FIREWALL' warning means the provider filters nothing and every rule is in the " +
+			"server's own firewall, for example an OVHcloud project without room for security groups: tell the user why that is weaker). " +
 			"Pick region, image and size from eridian_cloud_catalog. Budget providers (Hetzner Cloud, DigitalOcean, Vultr, Akamai Linode, " +
 			"OVHcloud) create Linux servers only; their sizes include the disk (disk_gib follows the size); a provider billing in EUR needs " +
 			"a USD rate in eridian_cloud_settings currency_rates first (else the preview says so and a confirmed call fails with " +
@@ -500,6 +502,11 @@ func (m *module) provision(ctx context.Context, c *mcpserver.Call, in ProvisionI
 	imp.Summary = append(imp.Summary, firewallLines(e.Firewall)...)
 	if e.Firewall != nil && e.Firewall.Note != "" {
 		imp.Warnings = append(imp.Warnings, "inbound firewall: "+e.Firewall.Note)
+	}
+	// Card B11: the provider filters nothing; the user must hear why the
+	// server's own firewall is weaker before confirming.
+	if e.Firewall != nil && e.Firewall.HostOnly {
+		imp.Warnings = append(imp.Warnings, "WEAKER FIREWALL: the provider filters nothing for these servers; every rule is in the server's own firewall. "+e.Firewall.Warning)
 	}
 	if e.Note != "" {
 		imp.Warnings = append(imp.Warnings, e.Note)

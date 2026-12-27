@@ -161,6 +161,8 @@ export const bootstrapText: Record<NonNullable<CloudServer["bootstrap"]>, string
 export function hostFirewallText(v: string): string {
   if (v === "none") return "None active; nothing changed";
   if (v === "windows") return "Windows Firewall rules added by the installer";
+  if (v === "eridian-nftables")
+    return "Eridian's own firewall (nftables) is this server's only inbound filter: the provider filters nothing (default group, unchanged). Weaker than a provider firewall: traffic reaches the server before it is filtered and root on the server can turn it off. UDP/TCP 53 opens only while the nameserver switch is on.";
   return `${v.split(" ").join(" and ")}: control, role ports and UDP/TCP 53 opened (the provider firewall decides what is reachable)`;
 }
 

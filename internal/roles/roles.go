@@ -145,6 +145,9 @@ func Build(cfg *config.Config, log *slog.Logger, live ...Live) ([]lifecycle.Serv
 			// nameserver; the snapshot switches it on and moves it.
 			ns := &nameserver.Node{Snapshots: ctl, Fetch: ctl.FetchDNSZone, Dir: filepath.Join(cfg.DataDir, NodeDir, "dns"),
 				Contact: func() time.Time { return ctl.Status().LastContact }, Changed: ctl.Nudge, Log: nlog.With("component", "nameserver")}
+			// Card B11: servers whose only filter is Eridian's own
+			// firewall get the switch written for the root-only unit.
+			ns.HostFirewall = hostFirewallFlag(filepath.Join(cfg.DataDir, NodeDir, "hostfw-dns"), nlog.With("component", "host_firewall"))
 			ctl.NameserverReport = ns.Report
 			out = append(out, ns)
 			// Card ST3: the file's node settings are reported as seeds and

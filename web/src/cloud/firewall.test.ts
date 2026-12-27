@@ -77,3 +77,36 @@ describe("firewall plan text", () => {
     expect(renderToStaticMarkup(createElement(FirewallDetails, { plan: undefined }))).toBe("");
   });
 });
+
+// Card B11: an OVHcloud project without room for security groups.
+const host: CloudFirewallPlan = {
+  lifetime: "deleted_with_server",
+  host_only: true,
+  warning: "no room for Eridian's security groups in GRA11 (security_group limit 0, used 1). OVHcloud filters nothing ... weaker than a provider firewall",
+  note: "servers get the project's default security group, unchanged",
+  entries: [
+    { name: "eridian (nftables table inet eridian)", kind: "host_firewall", action: "create", protocol: "tcp", ports: [22, 7405], sources: ["203.0.113.7/32"], purpose: "controller", scope: "each server's own firewall" },
+    { name: "eridian (nftables table inet eridian)", kind: "host_firewall", action: "create", protocol: "tcp", ports: [7401], sources: ["0.0.0.0/0", "::/0"], public: true, purpose: "role" },
+  ],
+};
+
+describe("host firewall plan (B11)", () => {
+  it("says first, in words, that the provider filters nothing", () => {
+    expect(firewallSummary(host)).toBe(
+      "On each server's own firewall only (weaker than a provider firewall) · TCP 7401 open to the internet · TCP 22, 7405 from listed sources only · 2 rules on the server",
+    );
+    expect(firewallRows(host)[0]!.object).toBe("server's own firewall eridian (nftables table inet eridian)");
+    expect(lifetimeText(host)).toContain("default group is left unchanged");
+  });
+
+  it("renders the warning as an alert above the rules", () => {
+    const html = renderToStaticMarkup(createElement(FirewallList, { plan: host, label: "Inbound firewall rules" }));
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Weaker firewall");
+    expect(html).toContain("The provider filters nothing for these servers");
+    expect(html).toContain("security_group limit 0, used 1");
+    expect(html.indexOf("Weaker firewall")).toBeLessThan(html.indexOf("fw-rules"));
+    const plain = renderToStaticMarkup(createElement(FirewallList, { plan: aws, label: "x" }));
+    expect(plain).not.toContain("Weaker firewall");
+  });
+});

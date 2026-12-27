@@ -1185,6 +1185,11 @@ const (
 const (
 	HostFirewallNone    = "none"    // no active ufw or firewalld; nothing changed on the server
 	HostFirewallWindows = "windows" // Windows Firewall: the MSI adds the Eridian rules (53 included)
+	// HostFirewallEridian (card B11): the server's only inbound filter is
+	// the nftables table Eridian loaded from the first-boot data (the
+	// provider filters nothing, CloudFirewallHost); port 53 follows the
+	// nameserver switch through a root-only unit on the server.
+	HostFirewallEridian = "eridian-nftables"
 )
 
 // Host key rotation results (CloudServer.HostKeyRotation, v49).

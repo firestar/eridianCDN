@@ -8,6 +8,7 @@ const kindText: Record<CloudFirewallEntry["kind"], string> = {
   nsg: "network security group",
   firewall_rule: "firewall rule",
   cloud_firewall: "cloud firewall",
+  host_firewall: "server's own firewall",
 };
 
 const actionText: Record<CloudFirewallEntry["action"], string> = {
@@ -78,16 +79,26 @@ export function firewallSummary(plan: CloudFirewallPlan | undefined): string {
   const kinds = new Set(plan.entries.map((e) => e.kind));
   const kind = kinds.size === 1 ? plan.entries[0]!.kind : undefined;
   const n = plan.entries.length;
-  const noun = kind === "nsg" ? `NSG rule${n === 1 ? "" : "s"}` : kind ? `${kindText[kind]}${n === 1 ? "" : "s"}` : `rule${n === 1 ? "" : "s"}`;
+  const noun =
+    kind === "nsg"
+      ? `NSG rule${n === 1 ? "" : "s"}`
+      : kind === "host_firewall"
+        ? `rule${n === 1 ? "" : "s"} on the server`
+        : kind
+          ? `${kindText[kind]}${n === 1 ? "" : "s"}`
+          : `rule${n === 1 ? "" : "s"}`;
   const reused = plan.entries.filter((e) => e.action === "reuse").length;
   const unknown = plan.entries.filter((e) => e.action === "unknown").length;
   const extra = [reused ? `${reused} reused` : "", unknown ? `${unknown} not checked` : ""].filter(Boolean).join(", ");
   parts.push(`${n} ${noun}${extra ? ` (${extra})` : ""}`);
+  // Card B11: the provider filters nothing; say so first, in words.
+  if (plan.host_only) parts.unshift("On each server's own firewall only (weaker than a provider firewall)");
   return parts.join(" · ");
 }
 
 /** What happens to the rules when the servers are deleted. */
 export function lifetimeText(plan: CloudFirewallPlan | undefined): string {
+  if (plan?.host_only) return "The rules live on each server and go with it; the provider's default group is left unchanged.";
   switch (plan?.lifetime) {
     case "kept":
       return "Shared rules: kept when the servers are deleted.";

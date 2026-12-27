@@ -152,6 +152,10 @@ func (p *Provider) Validate(ctx context.Context, cred cloud.Credential) (cloud.A
 	if err := p.writeCheckGroup(ctx, a, probe, "eridian-access-check-"+suffix); err != nil {
 		if restapi.Status(err) == http.StatusForbidden {
 			missing[RoleNetworkSecurity] = true
+		} else if isQuota(err) {
+			acc.Unverified = append(acc.Unverified, RoleNetworkSecurity+" (the free security group write check was refused by the project's quota, not by the role: "+
+				cloud.ErrorMessage(classify(err, ""))+")")
+			acc.Unverified = append(acc.Unverified, p.quotaSummary(ctx, a, s.regions()))
 		} else {
 			acc.Unverified = append(acc.Unverified, RoleNetworkSecurity+" (the free security group write check failed: "+cloud.ErrorMessage(classify(err, ""))+")")
 		}
@@ -262,6 +266,9 @@ func (p *Provider) Regions(ctx context.Context, cred cloud.Credential) ([]apiv1.
 			if why := unusableRegion(p.publicNetwork(ctx, a, info.ID)); why != "" {
 				info.Available, info.Reason, info.Detail = false, apiv1.RegionRestricted, why
 			}
+			// A region without room for Eridian's security groups stays
+			// available (card B11): its firewall plan says the servers get
+			// the default group and their own firewall.
 		}(&out[i])
 	}
 	wg.Wait()

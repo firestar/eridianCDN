@@ -47,6 +47,14 @@ large ones (truncated). Open inbound UDP and TCP 53 from anywhere:
   `New-NetFirewallRule -Name eridian-dns-udp -Direction Inbound -Protocol UDP -LocalPort 53 -Action Allow`
   and the same for TCP.
 
+Servers with `host_firewall: eridian-nftables` (OVHcloud projects without
+room for security groups) have no provider firewall to change: their own
+nftables table `inet eridian` opens UDP and TCP 53 while the switch is on.
+If such a server is on but not listening, systemd-resolved holds
+127.0.0.53:53 (Ubuntu): set `nameserver.listen` to its public address
+(`eridian_dns_nameserver_change` action `set_listen`). On the server,
+`sudo nft list set inet eridian dns_ports` lists 53 while the switch is on.
+
 A server whose exposure is internal, or without a public address, cannot be
 reached from the internet at all: give it a reach entry with role `dns` and
 its public IP on port 53 (`eridian_reach_change`).

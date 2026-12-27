@@ -72,9 +72,19 @@ Linode, OVHcloud.** What differs from AWS, Azure and GCP:
   rules to the server's own firewall, OVHcloud adds the security group
   `eridian-dns` to the server's port. No extra permission is needed
   (DigitalOcean: reserved_ip:read to see a fixed address).
-- **Real tests in 1.4.0:** Vultr, DigitalOcean and Linode were tested with
-  one real server each; OVHcloud up to the create (a project needs room for
-  one security group per server); Hetzner Cloud only against a mock. Tell
+- **OVHcloud without room for security groups** (often new projects: the
+  security_group quota is 0 in every region; the default group allows all
+  inbound traffic). The firewall plan then has `host_only: true`, entries
+  of kind `host_firewall` and a `warning`: servers get the default group
+  unchanged and the same rules in their own firewall (nftables, loaded
+  from the first-boot data; port 53 follows the nameserver switch). Tell
+  the user plainly that this is **weaker** than a provider firewall and
+  show the warning before confirming. A server whose rules fail to load is
+  deleted. Its `host_firewall` reads `eridian-nftables`. OVHcloud support
+  can raise the quota.
+- **Real tests:** Vultr, DigitalOcean and Linode were tested with one real
+  server each in 1.4.0; OVHcloud with the host firewall in card B11;
+  Hetzner Cloud only against a mock. Tell
   the user so before the first real create, and ask them to check the
   provider's console after deleting. Port 53 opens only for approved
   servers.

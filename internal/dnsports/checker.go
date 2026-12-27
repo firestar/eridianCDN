@@ -49,6 +49,9 @@ type Target struct {
 	Domain    string // a domain assigned to it ("" = ".")
 	Port      int
 	Addresses []Address
+	// HostFirewall is the server's own firewall from its cloud install
+	// (HostFirewalls; apiv1.HostFirewallEridian changes the advice).
+	HostFirewall string
 }
 
 // Result is the outcome of checking one address.
@@ -322,8 +325,12 @@ func describe(t Target, results []Result) []string {
 		out = append(out, fmt.Sprintf("port %d at %s (%s address) %s, as seen from the controller's network", port, r.Addr, r.Kind, what))
 	}
 	if failed {
-		steps := ManualSteps(t.Platform, port)
-		out = append(out, "to open the port: "+strings.Join(steps[:min(3, len(steps))], " "))
+		if t.HostFirewall == apiv1.HostFirewallEridian {
+			out = append(out, "to open the port: "+strings.Join(HostFirewallSteps(port), " "))
+		} else {
+			steps := ManualSteps(t.Platform, port)
+			out = append(out, "to open the port: "+strings.Join(steps[:min(3, len(steps))], " "))
+		}
 	}
 	return out
 }
@@ -394,6 +401,10 @@ func Targets(r *store.ReadTx) ([]Target, error) {
 	}); err != nil {
 		return nil, err
 	}
+	firewalls, err := HostFirewalls(r)
+	if err != nil {
+		return nil, err
+	}
 	var out []Target
 	for _, s := range servers {
 		if !s.Enabled {
@@ -401,7 +412,7 @@ func Targets(r *store.ReadTx) ([]Target, error) {
 		}
 		res := apiv1.ResolveReach(reach, s.NodeID, s.GroupIDs)
 		out = append(out, Target{NodeID: s.NodeID, Platform: s.Platform, Domain: domains[s.NodeID], Port: s.Port(),
-			Addresses: Addresses(res, s)})
+			Addresses: Addresses(res, s), HostFirewall: firewalls[s.NodeID]})
 	}
 	return out, nil
 }
