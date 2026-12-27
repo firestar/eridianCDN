@@ -1,5 +1,5 @@
-// Accounts section (card 21): customers, team members and cloud accounts as
-// hash tabs (search lands on them), with detail pages at
+// Accounts section (card 21): customers, team members, cloud accounts and
+// DNS providers as hash tabs (search lands on them), with detail pages at
 // /accounts/customers/{id} and /accounts/team/{id}. Tabs follow the
 // session's permissions; a customer-scoped member sees Customers only.
 // My account stays its own page (/me); the tab row links to it.
@@ -8,6 +8,7 @@ import type { Ref } from "react";
 import type { Session } from "../api/types";
 import { can } from "../access";
 import { CloudAccounts } from "../cloud/CloudAccounts";
+import { DnsAccounts } from "../delivery/DnsProviders";
 import type { Section } from "../nav";
 import { PageHeader } from "../ui";
 import { linkHandler, useLocation } from "../router";
@@ -20,6 +21,7 @@ const tabs = [
   { id: "customers", title: "Customers", perm: "customer.read" },
   { id: "team", title: "Team members", perm: "team.read" },
   { id: "cloud", title: "Cloud accounts", perm: "cluster.read" },
+  { id: "dns", title: "DNS providers", perm: "cluster.read" },
 ] as const;
 /** My account is a separate page every member reaches, whatever the scope. */
 const MY_ACCOUNT = "/me";
@@ -56,6 +58,7 @@ export function AccountsPage({ section, session, headingRef }: { section: Sectio
       ) : null}
       {tab?.id === "customers" ? <CustomersView session={session} /> : null}
       {tab?.id === "team" ? <TeamView session={session} /> : null}
+      {tab?.id === "dns" ? <DnsAccounts session={session} /> : null}
       {tab?.id === "cloud" ? <CloudAccounts session={session} /> : null}
     </>
   );

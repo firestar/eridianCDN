@@ -1,16 +1,19 @@
-// DNS providers for ACME DNS-01 (card PD5). Each names a kind, the zones
-// it may change and a stored credential (kind dns.<kind>) holding the API
-// secret; the console stores that credential first (your password is
-// asked: secret material) and never shows it again. Testing signs in and
-// finds every zone. Only outbound calls: the controller stays private.
-// Kind eridian (contract v48 section 11) has no credential: its zones are
-// hosted domains, picked from a searchable list.
+// Accounts → DNS providers (card PD5; moved here from Delivery → Domains).
+// Each names a kind, the zones it may change and a stored credential (kind
+// dns.<kind>) holding the API secret; the console stores that credential
+// first (your password is asked: secret material) and never shows it again.
+// Testing signs in and finds every zone. Only outbound calls: the
+// controller stays private. Kind eridian (contract v48 section 11) has no
+// credential: its zones are hosted domains, picked from a searchable list.
 
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { can } from "../access";
 import type { ApiError } from "../api/client";
+import type { Session } from "../api/types";
 import { credentials, type Reauth } from "../cloud/credentialsApi";
 import { Combobox } from "../components/Combobox";
-import { Empty } from "../components/States";
+import { Empty, ErrorState, Loading } from "../components/States";
+import { linkHandler } from "../router";
 import { ConfirmButton, when } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
 import {
@@ -30,29 +33,66 @@ import { splitList } from "./api";
 import { MultiPick } from "./MultiPick";
 import { usedByText } from "./zoneDns";
 
-export function DnsProvidersPanel({ providers, kinds, edit, onChanged }: { providers: DnsProvider[]; kinds: DnsKindList | null; edit: boolean; onChanged: () => void }) {
-  const head = useId();
+/** Where DNS provider accounts are added and tested. */
+export const DNS_ACCOUNTS = "/accounts#dns";
+
+/** In-text link to the DNS provider accounts. */
+export function DnsAccountsLink({ children = "Accounts › DNS providers" }: { children?: string }) {
+  return (
+    <a href={DNS_ACCOUNTS} onClick={linkHandler(DNS_ACCOUNTS)}>
+      {children}
+    </a>
+  );
+}
+
+export function DnsAccounts({ session }: { session: Session }) {
+  const edit = can(session, "cluster.edit");
+  const [providers, setProviders] = useState<DnsProvider[] | null>(null);
+  const [kinds, setKinds] = useState<DnsKindList | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((t) => t + 1), []);
+  useEffect(() => {
+    const ctl = new AbortController();
+    Promise.all([acmeDns.providers(ctl.signal), acmeDns.kinds(ctl.signal)]).then(
+      ([p, k]) => {
+        if (ctl.signal.aborted) return;
+        setProviders(p);
+        setKinds(k);
+        setError(null);
+      },
+      (e: unknown) => {
+        if (!ctl.signal.aborted) setError(toApiError(e));
+      },
+    );
+    return () => ctl.abort();
+  }, [tick]);
   const title = (k: DnsProviderKind) => kinds?.kinds.find((x) => x.kind === k)?.title ?? k;
   return (
-    <section className="panel stack wide" aria-labelledby={head}>
-      <h3 id={head}>
-        DNS providers <span className="muted small">({providers.length})</span>
-      </h3>
-      <p className="muted small">
-        DNS-01 proves a domain by publishing a TXT record at <span className="mono">_acme-challenge.&lt;domain&gt;</span> through the provider's API. Nothing has to reach this
-        controller or the edges, and wildcards work. Zones can also keep their address records correct through a provider (Zones › Zone routing › DNS). The API secret is a stored
-        credential, never shown again.
+    <div className="stack wide">
+      <h2 id="area-dns" tabIndex={-1}>
+        DNS providers
+      </h2>
+      <p className="muted">
+        Accounts at Cloudflare, Route 53, Azure DNS, Google Cloud DNS or your own DNS server. Eridian uses them to edit a domain's records, keep zone
+        addresses correct and prove domains for certificates (DNS-01, wildcards included). The API secret is stored only on the controller and never
+        shown again.
       </p>
-      {providers.length === 0 ? <Empty title="No DNS providers">Add one to validate domains over DNS-01.</Empty> : null}
-      {providers.length ? (
-        <ul className="service-list">
-          {providers.map((p) => (
-            <ProviderRow key={p.id} p={p} kindTitle={title(p.kind)} edit={edit} onChanged={onChanged} />
-          ))}
-        </ul>
+      {error ? <ErrorState error={error} onRetry={reload} /> : null}
+      {!providers && !error ? <Loading label="Loading DNS providers" /> : null}
+      {edit && kinds ? <ProviderForm kinds={kinds} onDone={reload} /> : null}
+      {providers && !edit ? <p className="muted small">Ask an administrator to add or change DNS providers.</p> : null}
+      {providers?.length === 0 ? <Empty title="No DNS providers">Add one to manage records at your DNS provider or validate domains over DNS-01.</Empty> : null}
+      {providers?.length ? (
+        <section className="panel" aria-label="DNS providers">
+          <ul className="service-list">
+            {providers.map((p) => (
+              <ProviderRow key={p.id} p={p} kindTitle={title(p.kind)} edit={edit} onChanged={reload} />
+            ))}
+          </ul>
+        </section>
       ) : null}
-      {edit && kinds ? <ProviderForm kinds={kinds} onDone={onChanged} /> : null}
-    </section>
+    </div>
   );
 }
 
@@ -233,7 +273,7 @@ function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => voi
       </div>
     );
   return (
-    <form className="stack" onSubmit={submit} aria-label="Add a DNS provider">
+    <form className="panel stack" onSubmit={submit} aria-label="Add a DNS provider">
       <div className="form-grid">
         <Field label="Provider" hint={info?.help} error={fieldError(error, "kind")}>
           {(p) => (

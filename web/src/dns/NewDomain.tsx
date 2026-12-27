@@ -112,7 +112,13 @@ export function NewDomainDialog({ ctx, onClose }: { ctx: DnsContext; onClose: ()
           <div className="field">
             <label htmlFor="dns-new-prov">Provider</label>
             <Combobox id="dns-new-prov" value={providerId} options={providers} onChange={setProviderId} placeholder="Search providers…" invalid={!!errors["provider_id"]} />
-            <p className="field-hint">Only providers whose zones include this exact domain can be chosen. Add providers under Delivery → Domains.</p>
+            <p className="field-hint">
+              Only providers whose zones include this exact domain can be chosen. Add providers under{" "}
+              <a href="/accounts#dns" target="_blank" rel="noopener">
+                Accounts › DNS providers
+              </a>
+              .
+            </p>
             {err("provider_id")}
           </div>
         ) : (

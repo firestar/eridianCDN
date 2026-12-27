@@ -167,7 +167,13 @@ export function ChallengeEditor({
                           invalid={!(c.dns_provider_id ?? effective.find((x) => x.domain === d)?.dns_provider_id)}
                         />
                       ) : (
-                        <span className="bad-text small">Add a DNS provider below first.</span>
+                        <span className="bad-text small">
+                          Add a DNS provider under{" "}
+                          <a href="/accounts#dns" target="_blank" rel="noopener">
+                            Accounts › DNS providers
+                          </a>{" "}
+                          first.
+                        </span>
                       )
                     ) : (
                       <span className="muted small">Edges answer on port 80</span>

@@ -228,7 +228,13 @@ function ImportStep({ ctx, saved, onDone }: { ctx: DnsContext; saved: Saved; onD
         <div className="field">
           <label htmlFor="dns-move-prov">Current DNS provider</label>
           <Combobox id="dns-move-prov" value={providerId} options={providers} onChange={setProviderId} placeholder="Search providers…" />
-          <p className="field-hint">Only providers holding this exact domain can be chosen. Add the provider under Delivery → Domains if it is missing.</p>
+          <p className="field-hint">
+            Only providers holding this exact domain can be chosen. If it is missing, add it under{" "}
+            <a href="/accounts#dns" target="_blank" rel="noopener">
+              Accounts › DNS providers
+            </a>
+            .
+          </p>
         </div>
       </div>
       <div className="actions dns-foot">

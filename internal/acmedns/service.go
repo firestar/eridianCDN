@@ -739,7 +739,7 @@ func (s *Service) Readiness(ctx context.Context, id, domain string) []apiv1.Cert
 		return err
 	})
 	if err != nil {
-		return block("dns_provider", "DNS provider "+id+" does not exist", "", "Pick a DNS provider, or add one under DNS providers.")
+		return block("dns_provider", "DNS provider "+id+" does not exist", "", "Pick a DNS provider, or add one under Accounts › DNS providers.")
 	}
 	if p.Kind == apiv1.DNSEridian {
 		return s.hostedReadiness(ctx, p, domain) // card D4

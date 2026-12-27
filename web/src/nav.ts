@@ -185,13 +185,14 @@ export const sections: Section[] = [
     id: "accounts",
     title: "Accounts",
     path: "/accounts",
-    summary: "CDN customers, team members and cloud provider accounts.",
+    summary: "CDN customers, team members, cloud accounts and DNS providers.",
     icon: "M4 5l8-3 8 3v7q0 6-8 10-8-4-8-10zM9 12l2 2 5-5",
     group: "operate",
     areas: [
       { id: "customers", title: "Customers", keywords: ["quota", "tenants"] },
       { id: "team", title: "Team members", keywords: ["users", "roles", "invite"] },
       { id: "cloud", title: "Cloud accounts", keywords: [...CLOUD_PROVIDER_KEYWORDS, "api token"] },
+      { id: "dns", title: "DNS providers", keywords: ["cloudflare", "route 53", "route53", "azure dns", "google cloud dns", "rfc2136", "tsig", "api key", "api token", "dns-01"] },
     ],
   },
   {

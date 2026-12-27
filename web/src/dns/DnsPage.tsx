@@ -138,6 +138,11 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
         summary={compact ? undefined : "Domains on your servers and at your DNS providers."}
         actions={
           compact ? undefined : <>
+            {can(session, "cluster.read") ? (
+              <a className="button" href="/accounts#dns" onClick={linkHandler("/accounts#dns")}>
+                DNS providers
+              </a>
+            ) : null}
             <a className="button" href={`${DNS}/servers`} onClick={linkHandler(`${DNS}/servers`)}>
               Nameserver servers
             </a>
@@ -193,7 +198,11 @@ function EmptyDns({ canEdit }: { canEdit: boolean }) {
         </li>
         <li>
           <b>At your DNS provider.</b> Keep the domain at Cloudflare, Route 53, Azure DNS, Google Cloud DNS or your own DNS server, and edit its records here
-          through the provider. Add the provider under Delivery → Domains first.
+          through the provider. Add the provider under{" "}
+          <a href="/accounts#dns" onClick={linkHandler("/accounts#dns")}>
+            Accounts › DNS providers
+          </a>{" "}
+          first.
         </li>
       </ul>
     </EmptyState>

@@ -469,7 +469,7 @@ Certificates (console Delivery → certificates; contract in architecture.md
   host name works when the servers that answer it have both the lookup and edge
   roles (1.1.13 or later); a server with only the lookup role cannot answer the
   CA, so use DNS-01 there. Readiness says which case applies.
-- **Managed (ACME DNS-01).** Add a DNS provider (Delivery → Domains → DNS
+- **Managed (ACME DNS-01).** Add a DNS provider (Accounts → DNS
   providers) and pick DNS-01 per domain: the controller publishes the TXT
   record through the provider's API, nothing has to reach the controller or
   the edges, and wildcards work. Lookups redirect to `<server>.<edge_domain>`,

@@ -25,7 +25,7 @@ sources: docs/operator-guide.md, docs/architecture.md, internal/config/tls.go, i
 5. Put the certificate ID in the service: `eridian_delivery_draft_save`
    `tls: {certificate_id}`, then publish.
 
-Console: **Delivery → Domains**.
+Console: **Delivery → Domains**; DNS providers under **Accounts → DNS providers**.
 
 ## Managed (ACME)
 

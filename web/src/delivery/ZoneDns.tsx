@@ -600,7 +600,7 @@ export function ZoneDnsSection({
                 : providers.length === 0
                   ? "No DNS provider yet. "
                   : `Providers whose zones cover ${names.length ? names.join(" and ") : "the zone hostname and the edge domain"}. `}
-              <a href="/delivery#domains" target="_blank" rel="noopener">
+              <a href="/accounts#dns" target="_blank" rel="noopener">
                 Add DNS provider
               </a>
             </>

@@ -14,10 +14,10 @@ import type { Session } from "../api/types";
 import { Empty, Loading } from "../components/States";
 import { ConfirmButton, when } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { acmeDns, challengeOf, challengeProblems, challengesFor, statusText, statusTone, type CertificateChallenge, type CertificateReadiness, type DnsKindList, type DnsProvider } from "./acmeDns";
+import { acmeDns, challengeOf, challengeProblems, challengesFor, statusText, statusTone, type CertificateChallenge, type CertificateReadiness, type DnsProvider } from "./acmeDns";
 import { certCovers, delivery, splitList, type Certificate, type CertificateSource } from "./api";
 import { ChallengeEditor, ReadinessChecks, useReadiness } from "./Challenges";
-import { DnsProvidersPanel } from "./DnsProviders";
+import { DnsAccountsLink } from "./DnsProviders";
 import type { DeliveryData } from "./DeliveryPage";
 
 const certTone: Record<Certificate["state"], string> = { active: "good", pending: "warn", failed: "bad", expired: "bad" };
@@ -43,7 +43,8 @@ function AcmeStatusNotice({ session, pendingManaged }: { session: Session; pendi
     return (
       <p className="muted small">
         Managed certificates are ordered from <span className="mono">{st.directory_url}</span>. Each domain is proven with HTTP-01 (answered by the
-        edges on public port 80) or DNS-01 (a TXT record published through a DNS provider; no inbound port, wildcards allowed).
+        edges on public port 80) or DNS-01 (a TXT record published through a DNS provider; no inbound port, wildcards allowed). Add DNS providers
+        under <DnsAccountsLink />.
       </p>
     );
   }
@@ -67,21 +68,19 @@ function AcmeStatusNotice({ session, pendingManaged }: { session: Session; pendi
   );
 }
 
-/** DNS providers, their kinds and every managed certificate's readiness. */
+/** DNS providers and every managed certificate's readiness. */
 function useAcme() {
   const [providers, setProviders] = useState<DnsProvider[]>([]);
-  const [kinds, setKinds] = useState<DnsKindList | null>(null);
   const [readiness, setReadiness] = useState<CertificateReadiness[]>([]);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const ctl = new AbortController();
     acmeDns.providers(ctl.signal).then((v) => !ctl.signal.aborted && setProviders(v), () => undefined);
-    acmeDns.kinds(ctl.signal).then((v) => !ctl.signal.aborted && setKinds(v), () => undefined);
     acmeDns.readinessList(ctl.signal).then((v) => !ctl.signal.aborted && setReadiness(v), () => undefined);
     return () => ctl.abort();
   }, [tick]);
   const reload = useCallback(() => setTick((t) => t + 1), []);
-  return { providers, kinds, readiness, reload };
+  return { providers, readiness, reload };
 }
 
 export function DomainsView({ session, data }: { session: Session; data: DeliveryData }) {
@@ -198,7 +197,6 @@ export function DomainsView({ session, data }: { session: Session; data: Deliver
           ))}
         </ul>
       </section>
-      <DnsProvidersPanel providers={acme.providers} kinds={acme.kinds} edit={can(session, "cluster.edit")} onChanged={acme.reload} />
     </div>
   );
 }
