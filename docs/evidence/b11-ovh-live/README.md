@@ -137,7 +137,10 @@ Times from the create call:
 Equal to the inventory before run 1 in every region and every kind
 (servers, keypairs, ports, floating IPs, security groups with all rules,
 volumes): no server, port, volume or keypair of ours; no group created;
-the default groups unchanged.
+the default groups unchanged. The only other difference (review): Nova's
+GRA11 compute limit counter `totalSecurityGroupsUsed` went from 0 to 1,
+with the Neutron group list itself unchanged; it counts the existing
+default group once a server used it, not a group of ours.
 
 Cost: 2 servers, about 4.5 and 10 minutes, at CAD 0.0167 per hour; OVHcloud
 bills started hours: at most CAD 0.04.
