@@ -239,25 +239,113 @@ func TestCreateWithRoomUsesOwnGroups(t *testing.T) {
 	}
 }
 
-// A full rule quota answers 409 like an existing rule; it must fail the
-// create instead of attaching a group without its rules.
-func TestCreateWithFullRuleQuota(t *testing.T) {
+// groupUse counts the region's groups and rules in the mock.
+func groupUse(m *mockOVH, region string) (groups, rules int) {
+	m.Mu.Lock()
+	defer m.Mu.Unlock()
+	for _, g := range m.Groups {
+		if g.Region == region {
+			groups++
+			rules += len(g.Rules)
+		}
+	}
+	return groups, rules
+}
+
+// fillQuota sets region's group and rule quota to what is used now.
+func fillQuota(m *mockOVH, region string) {
+	g, r := groupUse(m, region)
+	m.set(func(m *mockOVH) {
+		for i := range m.Regions {
+			if m.Regions[i].Name == region {
+				m.Regions[i].GroupQuota, m.Regions[i].RuleQuota = ptr(g), ptr(r)
+			}
+		}
+	})
+}
+
+// A rule quota too small for the new groups' rules (not only the group
+// count) picks the host firewall: 8 rules free do not hold the control
+// group (4 ingress + 2 egress) and the roles group (4 + 2).
+func TestCreateWithSmallRuleQuotaUsesHostFirewall(t *testing.T) {
 	m := newMock(t)
 	m.set(func(m *mockOVH) {
 		for i := range m.Regions {
 			if m.Regions[i].Name == "GRA11" {
-				// default group 4 rules + 8 free: the room check passes, the
-				// roles group's first rule does not fit.
-				m.Regions[i].RuleQuota = ptr(12)
+				m.Regions[i].RuleQuota = ptr(12) // default group 4 rules + 8 free
 			}
 		}
 	})
-	_, err := m.provider().Create(context.Background(), goodCred, createReq(t, "cprv_r-1"))
+	inst, err := m.provider().Create(context.Background(), goodCred, createReq(t, "cprv_r-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Mu.Lock()
+	srv := *m.Servers[inst.ID]
+	m.Mu.Unlock()
+	if !srv.HostFirewall || srv.Metadata[FilterKey] != FilterHost {
+		t.Fatalf("server: host=%v meta=%v", srv.HostFirewall, srv.Metadata)
+	}
+	onlyDefaultGroups(t, m)
+}
+
+// Existing Eridian groups for other roles are no room for this server's
+// groups (review of B11: any eridian-roles-* group used to count).
+func TestShortfallCountsTheGroupsThisServerNeeds(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	p := m.provider()
+	agent := cloud.FirewallRequest{Region: "GRA11", Network: Network, Roles: []apiv1.Role{apiv1.RoleAgent}, OS: "linux",
+		Control: cloud.ControlAccess{Sources: egress, ControlPort: 7405}}
+	req := createReq(t, "cprv_s-1")
+	req.Bootstrap.Roles, req.Web = agent.Roles, false
+	inst, err := p.Create(ctx, goodCred, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Delete(ctx, goodCred, "GRA11", inst.ID); err != nil {
+		t.Fatal(err)
+	}
+	fillQuota(m, "GRA11")
+	if plan, err := p.FirewallPlan(ctx, goodCred, agent); err != nil || plan.HostOnly {
+		t.Fatalf("agent plan with its groups in place: %+v %v", plan, err)
+	}
+	edge := agent
+	edge.Roles, edge.Web = []apiv1.Role{apiv1.RoleAgent, apiv1.RoleEdge}, true
+	plan, err := p.FirewallPlan(ctx, goodCred, edge)
+	if err != nil || !plan.HostOnly || !strings.Contains(plan.Warning, "needs 2 more group(s)") {
+		t.Fatalf("edge plan without room for its groups: %+v %v", plan, err)
+	}
+}
+
+// A full rule quota answers 409 like an existing rule; when an existing
+// group needs a new rule (egress address added) it must fail the create
+// instead of attaching the group without its rules.
+func TestCreateWithFullRuleQuota(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	p := m.provider()
+	inst, err := p.Create(ctx, goodCred, createReq(t, "cprv_r-2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Delete(ctx, goodCred, "GRA11", inst.ID); err != nil {
+		t.Fatal(err)
+	}
+	fillQuota(m, "GRA11")
+	req := createReq(t, "cprv_r-3")
+	req.Control.Sources = append(slices.Clone(egress), "198.51.100.9/32")
+	_, err = p.Create(ctx, goodCred, req)
 	if apiv1.CodeOf(err) != apiv1.CodeResourceExhausted || !cloud.IsPermanent(err) || !strings.Contains(err.Error(), "security_group_rule quota is reached") {
 		t.Fatalf("create: %v", err)
 	}
 	m.Mu.Lock()
-	n := len(m.Servers)
+	n := 0
+	for _, s := range m.Servers {
+		if s.Metadata[TokenKey] == "cprv_r-3" {
+			n++
+		}
+	}
 	m.Mu.Unlock()
 	if n != 0 {
 		t.Fatalf("server created with an incomplete group: %d", n)

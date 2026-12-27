@@ -400,7 +400,7 @@ func (p *Provider) Create(ctx context.Context, cred cloud.Credential, req cloud.
 	// gets the project's default group unchanged and the same plan in its
 	// own firewall (FirewallPlan shows the same choice: both read the
 	// quota just before).
-	hostOnly := p.groupShortfall(ctx, a, req.Region) != ""
+	hostOnly := p.groupShortfall(ctx, a, req.Region, req.Bootstrap.Roles, req.Control, req.Web) != ""
 	var groups []string
 	if hostOnly {
 		defaults, err := p.groupsNamed(ctx, a, req.Region, DefaultGroup)

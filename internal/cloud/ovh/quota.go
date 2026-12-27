@@ -89,10 +89,12 @@ const rulesPerNewGroup = 4
 
 // groupShortfall is why region has no room for a new server's security
 // groups ("" when it has room or the quota cannot be read: then Eridian's
-// groups are used and a refused create says so). A server needs
-// eridian-control and an eridian-roles-* group; existing ones need no
-// room.
-func (p *Provider) groupShortfall(ctx context.Context, a *account, region string) string {
+// groups are used and a refused create says so). The server needs the
+// groups wantGroups names for its roles (eridian-control, the exact
+// eridian-roles-* group, eridian-web for edges that asked); existing ones
+// need no room, missing ones need a group and their rules plus Neutron's
+// two default egress rules.
+func (p *Provider) groupShortfall(ctx context.Context, a *account, region string, roles []apiv1.Role, ctl cloud.ControlAccess, web bool) string {
 	q, err := p.netQuota(ctx, a, region)
 	if err != nil {
 		return ""
@@ -103,21 +105,18 @@ func (p *Provider) groupShortfall(ctx context.Context, a *account, region string
 	if err := p.do(ctx, a, svcNetwork, region, http.MethodGet, "/security-groups", nil, nil, &list); err != nil {
 		return ""
 	}
-	need, roles := 1, 1
-	for _, g := range list.Groups {
-		if g.Name == ControlGroup {
-			need = 0
-		}
-		if strings.HasPrefix(g.Name, rolesPrefix) {
-			roles = 0
+	need, rules := 0, 0
+	for _, spec := range wantGroups(roles, ctl, web) {
+		if !slices.ContainsFunc(list.Groups, func(g sGroup) bool { return g.Name == spec.name }) {
+			need++
+			rules += len(spec.rules) + 2
 		}
 	}
-	need += roles
-	if need == 0 || (q.Groups.free() >= need && q.Rules.free() >= need*rulesPerNewGroup) {
+	if need == 0 || (q.Groups.free() >= need && q.Rules.free() >= rules) {
 		return ""
 	}
 	return fmt.Sprintf("no room for Eridian's security groups in %s (security_group limit %d, used %d; security_group_rule limit %d, used %d; a new server needs %d more group(s) and about %d rule(s))",
-		region, q.Groups.Limit, q.Groups.Used+q.Groups.Reserved, q.Rules.Limit, q.Rules.Used+q.Rules.Reserved, need, need*rulesPerNewGroup)
+		region, q.Groups.Limit, q.Groups.Used+q.Groups.Reserved, q.Rules.Limit, q.Rules.Used+q.Rules.Reserved, need, rules)
 }
 
 // quotaSummary names the regions without room for Eridian's groups, with

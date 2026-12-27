@@ -330,7 +330,7 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 	}
 	plan := apiv1.CloudFirewallPlan{Lifetime: apiv1.FirewallKept, Entries: []apiv1.CloudFirewallEntry{}}
 	specs := wantGroups(req.Roles, req.Control, req.Web)
-	if why := p.groupShortfall(ctx, a, req.Region); why != "" {
+	if why := p.groupShortfall(ctx, a, req.Region, req.Roles, req.Control, req.Web); why != "" {
 		// Card B11: the same choice Create makes.
 		hp := apiv1.CloudFirewallPlan{Lifetime: apiv1.FirewallDeletedWithServer, HostOnly: true,
 			Entries: hostEntries(req.Roles, req.Control, req.Web, req.Nameserver),
