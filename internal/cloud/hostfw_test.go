@@ -248,6 +248,14 @@ func TestHostFirewallBoot(t *testing.T) {
 		strings.Contains(calls, "systemctl stop ssh") {
 		t.Fatalf("calls: %s", calls)
 	}
+	// Card B11, real OVHcloud: a blocking systemctl start/restart inside
+	// bootcmd (before sysinit.target) deadlocks the boot; every start from
+	// first boot must be --no-block.
+	for _, l := range strings.Split(calls, "\n") {
+		if strings.HasPrefix(l, "systemctl ") && (strings.Contains(l, " start ") || strings.Contains(l, " restart ")) && !strings.Contains(l, "--no-block") {
+			t.Fatalf("blocking systemctl call in bootcmd: %q", l)
+		}
+	}
 	for _, u := range []string{"eridian-hostfw.service", "eridian-hostfw-dns.path", "eridian-hostfw-dns.service"} {
 		if _, err := os.Stat(filepath.Join(vm.root, "etc/systemd/system", u)); err != nil {
 			t.Fatalf("unit %s: %v", u, err)

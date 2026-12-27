@@ -238,7 +238,11 @@ echo "$out" >>"$log"
 for c in /dev/ttyS0 /dev/ttyAMA0 /dev/console; do [ -w "$c" ] && echo "$out" >"$c" 2>/dev/null; done
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable eridian-hostfw.service eridian-hostfw-dns.path >/dev/null 2>&1 || fail "the host firewall units could not be enabled"
-systemctl start eridian-hostfw-dns.path >/dev/null 2>&1 || true
+# --no-block (card B11, real OVHcloud Ubuntu 24.04): bootcmd runs inside
+# cloud-init's network stage, which is ordered before sysinit.target; a
+# path unit is ordered after it, so a blocking start waits for itself and
+# the boot never finishes (sshd never starts).
+systemctl --no-block start eridian-hostfw-dns.path >/dev/null 2>&1 || true
 `)
 	return sb.String()
 }
