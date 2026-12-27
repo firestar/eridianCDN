@@ -503,6 +503,54 @@ export function unsupportedReason(s: DnsNameserver): string {
   return "";
 }
 
+/** host_firewall of a server filtered only by Eridian's own nftables (OVHcloud without security groups, card B11). */
+export const HOST_FIREWALL_ERIDIAN = "eridian-nftables";
+
+/** The listen address to suggest: the first public address (IPv4 first) on port 53, else an example. */
+export function suggestedListen(s: Pick<DnsNameserver, "addresses">): string {
+  const addrs = s.addresses ?? [];
+  const a = addrs.find((x) => !x.includes(":")) ?? addrs[0];
+  if (!a) return "203.0.113.5:53";
+  return a.includes(":") ? `[${a}]:53` : `${a}:53`;
+}
+
+export interface PortAdvice {
+  /** Under the nameserver switch. */
+  switchHint: string;
+  /** Under the listen address field. */
+  listenHint: string;
+  /** Shown when the switch is on and the server is not listening ("" = nothing extra). */
+  notListening: string;
+  /** Open the listen address section without a click. */
+  openListen: boolean;
+}
+
+/** Port 53 advice for one server: host-firewall servers have no cloud rule to change; systemd-resolved is the usual blocker. */
+export function portAdvice(s: DnsNameserver): PortAdvice {
+  const ex = suggestedListen(s);
+  const custom = !!s.listen && s.listen !== ":53";
+  const notListening = s.enabled && s.supported && !!s.report && !s.report.listening;
+  if (s.host_firewall === HOST_FIREWALL_ERIDIAN) {
+    return {
+      switchHint:
+        "Answers on port 53 for the domains assigned to it. This server's own firewall (nftables) opens UDP and TCP 53 while the switch is on; there is no cloud security group to change.",
+      listenHint: `Leave empty for every address on port 53. If systemd-resolved holds 127.0.0.53:53 (Ubuntu does by default), use the public address: ${ex}.`,
+      notListening: notListening
+        ? custom
+          ? `On, but not listening on ${s.listen}. The firewall is not the cause here: check that ${s.listen} is this server's own address.`
+          : `On, but not listening. The firewall is not the cause: on Ubuntu, systemd-resolved holds 127.0.0.53:53. Set the listen address (nameserver.listen) to the public address, ${ex}, and save.`
+        : "",
+      openListen: notListening && !custom,
+    };
+  }
+  return {
+    switchHint: "Answers on port 53 for the domains assigned to it.",
+    listenHint: `Leave empty for every address on port 53. If another DNS service holds port 53, use the public address, such as ${ex}.`,
+    notListening: "",
+    openListen: false,
+  };
+}
+
 // ---- zone file ----
 
 /** Rough count of records in zone file text (lines that are not comments, directives or blank). */

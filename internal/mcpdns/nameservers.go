@@ -3,6 +3,7 @@ package mcpdns
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,7 +50,9 @@ func (m *module) nameservers(r *mcpserver.Registry) {
 		Permissions: []string{permDNSRead}, ReadOnly: true,
 		Description: "Every approved server's nameserver state: whether its build has the nameserver (supported), the resolved settings " +
 			"(enabled, public_name, listen), the public addresses glue would use, the domains it is assigned to, problems (no public name, " +
-			"port 53 not reachable from the controller, another DNS service holds port 53, internal exposure) and its last report (listening, " +
+			"port 53 not reachable from the controller, another DNS service holds port 53, internal exposure), host_firewall (eridian-nftables: " +
+			"no cloud security group filters the server; its own nftables opens port 53 while the switch is on, so a server not answering " +
+			"usually has systemd-resolved on 127.0.0.53:53 and needs nameserver.listen set to its public address) and its last report (listening, " +
 			"per-domain state and serial, query counters). Paged.",
 		Schema: mcpserver.PageSchema},
 		func(ctx context.Context, c *mcpserver.Call, in NameserversIn) (NameserversOut, error) {
@@ -170,7 +173,7 @@ func (m *module) nameserverChange(ctx context.Context, c *mcpserver.Call, in Nam
 		if srv.PublicName == "" {
 			imp.Warnings = append(imp.Warnings, "no public name yet: set one (set_public_name) before assigning the server to a domain")
 		}
-		imp.Warnings = append(imp.Warnings, "port 53 (UDP and TCP) must be open to the internet on this server's public address; see the guide topic troubleshoot-dns")
+		imp.Warnings = append(imp.Warnings, enablePortWarning(srv))
 	case "disable":
 		imp.Summary = []string{"the server stops answering DNS"}
 	case "set_public_name":
@@ -214,6 +217,23 @@ func nameserver(ctx context.Context, c *mcpserver.Call, id string) (apiv1.DNSNam
 		}
 	}
 	return apiv1.DNSNameserver{}, apiv1.Errorf(apiv1.CodeNotFound, "no approved server %s (eridian_dns_nameservers lists them)", id).WithField("node_id")
+}
+
+// enablePortWarning is the port 53 advice when a server's nameserver is
+// turned on: servers filtered only by Eridian's nftables (OVHcloud without
+// security group quota, card B11) need no cloud rule but often have
+// systemd-resolved on 127.0.0.53:53.
+func enablePortWarning(srv apiv1.DNSNameserver) string {
+	if srv.HostFirewall == apiv1.HostFirewallEridian {
+		addr := "203.0.113.5"
+		if len(srv.Addresses) > 0 {
+			addr = srv.Addresses[0]
+		}
+		return "no cloud security group to change: this server's own firewall (nftables table inet eridian) opens UDP and TCP 53 while the switch is on; " +
+			"if it then reports not listening because systemd-resolved holds 127.0.0.53:53, set nameserver.listen to the public address (set_listen listen=" +
+			net.JoinHostPort(addr, "53") + ")"
+	}
+	return "port 53 (UDP and TCP) must be open to the internet on this server's public address; see the guide topic troubleshoot-dns"
 }
 
 func orDefault(s, d string) string {

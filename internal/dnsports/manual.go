@@ -33,3 +33,21 @@ func ManualSteps(platform string, port int) []string {
 	}
 	return append(linux, windows[1:]...)
 }
+
+// HostFirewallSteps returns what to check on a server whose only inbound
+// filter is Eridian's own nftables table (apiv1.HostFirewallEridian, card
+// B11: OVHcloud projects without room for security groups). There is no
+// provider firewall to change: the table opens UDP and TCP port while
+// the nameserver switch is on. What keeps such a server from answering is
+// almost always a local DNS service on the port (Ubuntu's systemd-resolved
+// stub on 127.0.0.53:53), fixed with nameserver.listen.
+func HostFirewallSteps(port int) []string {
+	if port <= 0 {
+		port = 53
+	}
+	return []string{
+		fmt.Sprintf("No cloud security group to change: this server's own firewall (nftables table inet eridian) opens UDP %d and TCP %d while its nameserver switch is on.", port, port),
+		fmt.Sprintf("If systemd-resolved holds 127.0.0.53:%d, set nameserver.listen to the server's public address (such as 203.0.113.5:%d).", port, port),
+		"To check on the server: sudo nft list set inet eridian dns_ports (lists the port while the switch is on) and sudo systemctl status eridian-hostfw-dns.path.",
+	}
+}

@@ -12,7 +12,7 @@ import { nodePath, usePoll } from "../servers/common";
 import { StatusBadge } from "../ui";
 import { dnsApi, setServerNameserver } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
-import { nameserverWarnings, unsupportedReason } from "./model";
+import { HOST_FIREWALL_ERIDIAN, nameserverWarnings, portAdvice, unsupportedReason } from "./model";
 import { Note } from "./parts";
 import type { DnsDomain, DnsDomainStatus, DnsNameserver, NameserverDomainState } from "./types";
 import "./dns.css";
@@ -247,6 +247,7 @@ export function ServerNameserverEditor({
   };
   const id = `ns-${server.node_id}`;
   const r = server.report;
+  const advice = portAdvice(server);
   return (
     <section className="ui-card dns-pad dns-server" aria-labelledby={`${id}-h`}>
       <div className="dns-server-head">
@@ -280,19 +281,19 @@ export function ServerNameserverEditor({
                 <span>Nameserver on</span>
               </label>
               <p className="field-hint" id={`${id}-sw`}>
-                Answers on port 53 for the domains assigned to it.
+                {advice.switchHint}
               </p>
               <div className="field">
                 <label htmlFor={`${id}-name`}>Public name</label>
                 <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="ns1.example.com" spellCheck={false} autoComplete="off" />
                 <p className="field-hint">The name the internet uses for this nameserver. Set it on this server only; every server needs its own.</p>
               </div>
-              <details className="dns-adv">
+              <details className="dns-adv" open={advice.openListen || undefined}>
                 <summary>Advanced: listen address</summary>
                 <div className="field">
                   <label htmlFor={`${id}-listen`}>Listen address</label>
                   <input id={`${id}-listen`} value={listen} onChange={(e) => setListen(e.target.value)} placeholder=":53 (every address)" spellCheck={false} />
-                  <p className="field-hint">Leave empty for every address on port 53. If another DNS service holds port 53, use the public address, such as 203.0.113.5:53.</p>
+                  <p className="field-hint">{advice.listenHint}</p>
                 </div>
               </details>
               <div className="actions">
@@ -304,7 +305,18 @@ export function ServerNameserverEditor({
           ) : (
             <p className="mono">{server.public_name || "No public name"}</p>
           )}
+          {advice.notListening ? (
+            <Note tone="warn">
+              <span role="status">{advice.notListening}</span>
+            </Note>
+          ) : null}
           <dl className="dns-facts">
+            {server.host_firewall === HOST_FIREWALL_ERIDIAN ? (
+              <>
+                <dt>Firewall</dt>
+                <dd>This server's own (nftables); port 53 opens while the nameserver is on. No cloud security group.</dd>
+              </>
+            ) : null}
             <dt>Public addresses</dt>
             <dd className="mono">{server.addresses?.join(", ") || "None: add a reach address with role Nameserver (DNS)"}</dd>
             <dt>Domains</dt>

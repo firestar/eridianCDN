@@ -342,6 +342,15 @@ starting `host firewall: ` with the commands to run, which
 `dnsports.Checker.Problems` drops while the port check gets UDP and TCP
 answers at every address.
 
+Host firewall `eridian-nftables` (1.4.1, B11 and its DNS page gap): the
+server's only filter is Eridian's nftables table; `DNSNameserver` gains
+`host_firewall` (additive, omitempty, copied from `CloudServer` by
+`dnsports.HostFirewalls`). For such a server a failed port check ends with
+`dnsports.HostFirewallSteps` (no cloud rule; `nameserver.listen` when
+systemd-resolved holds 127.0.0.53:53) instead of `ManualSteps`; the
+console (`portAdvice` in web/src/dns/model.ts) and MCP
+`eridian_dns_nameserver_change` enable warning use the same wording.
+
 ### 7.3 Per provider
 
 | Provider | Console text via API? | Mode | Note for the adapter card |

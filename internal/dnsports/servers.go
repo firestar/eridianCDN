@@ -101,6 +101,29 @@ func EnabledNodes(r *store.ReadTx) (map[string]bool, error) {
 	return out, nil
 }
 
+// HostFirewalls maps node ID to the host firewall its cloud install
+// recorded (apiv1.CloudServer.HostFirewall, e.g. HostFirewallEridian for
+// OVHcloud servers filtered only by their own nftables, card B11).
+// Servers Eridian did not create are absent; deleted servers are skipped,
+// so a node ID appearing in two provisions keeps the live one.
+func HostFirewalls(r *store.ReadTx) (map[string]string, error) {
+	out := map[string]string{}
+	err := each(r, apiv1.ResourceCloudProvision, func(res store.Resource) {
+		var p struct {
+			Servers []apiv1.CloudServer `json:"servers"`
+		}
+		if json.Unmarshal(res.Data, &p) != nil {
+			return
+		}
+		for _, sv := range p.Servers {
+			if sv.NodeID != "" && sv.HostFirewall != "" && sv.State != apiv1.CloudServerDeleted {
+				out[sv.NodeID] = sv.HostFirewall
+			}
+		}
+	})
+	return out, err
+}
+
 // PlannedFor reports whether a server joining groups (the placement of a
 // cloud provisioning request) would have its nameserver switch on: one of
 // the groups' records (the defaults group rule applies as for a server

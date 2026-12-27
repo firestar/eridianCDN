@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/dnsports"
 	"eridian/internal/store"
 )
 
@@ -97,6 +98,10 @@ func (s *Service) Nameservers(ctx context.Context) (apiv1.DNSNameserverList, err
 		if err != nil {
 			return err
 		}
+		firewalls, err := dnsports.HostFirewalls(r)
+		if err != nil {
+			return err
+		}
 		for _, id := range f.order {
 			sv := f.byID[id]
 			if sv.n.Membership != apiv1.MembershipApproved {
@@ -104,7 +109,7 @@ func (s *Service) Nameservers(ctx context.Context) (apiv1.DNSNameserverList, err
 			}
 			ns := apiv1.DNSNameserver{NodeID: id, NodeName: sv.n.Name, Version: sv.view.Version, Supported: sv.supported(),
 				Enabled: sv.set.Enabled, PublicName: sv.set.PublicName, Listen: sv.set.Listen, Addresses: sv.addrs(),
-				Problems: slices.Clone(sv.problems), Report: sv.view.Report}
+				Problems: slices.Clone(sv.problems), Report: sv.view.Report, HostFirewall: firewalls[id]}
 			if !sv.view.ReportedAt.IsZero() {
 				t := sv.view.ReportedAt
 				ns.ReportedAt = &t

@@ -940,9 +940,15 @@ type DNSNameserver struct {
 	DomainIDs []string `json:"domain_ids,omitempty"`
 	// Problems say why it cannot serve (e.g. no public name, port 53 not
 	// reachable, exposure internal).
-	Problems   []string          `json:"problems,omitempty"`
-	Report     *NameserverReport `json:"report,omitempty"`
-	ReportedAt *time.Time        `json:"reported_at,omitempty"`
+	Problems []string `json:"problems,omitempty"`
+	// HostFirewall (1.4.1, card B11 gap) is the server's own firewall as
+	// its cloud install recorded it (CloudServer.HostFirewall);
+	// HostFirewallEridian means no provider firewall filters it and port
+	// 53 is opened by its nftables while the nameserver switch is on.
+	// Absent for servers Eridian did not create.
+	HostFirewall string            `json:"host_firewall,omitempty"`
+	Report       *NameserverReport `json:"report,omitempty"`
+	ReportedAt   *time.Time        `json:"reported_at,omitempty"`
 }
 
 // DNSNameserverList is GET /api/v1/dns/nameservers

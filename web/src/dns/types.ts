@@ -263,6 +263,8 @@ export interface DnsNameserver {
   addresses?: string[];
   domain_ids?: string[];
   problems?: string[];
+  /** Own firewall recorded by the cloud install (1.4.1): "eridian-nftables" = no provider firewall, port 53 follows the switch in nftables. */
+  host_firewall?: string;
   report?: NameserverReport;
   reported_at?: string;
 }
