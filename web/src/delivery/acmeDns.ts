@@ -263,7 +263,8 @@ export interface ProviderFormInput {
   name: string;
   zones: readonly string[];
   settings: DnsProviderSettings;
-  mode: "new" | "stored";
+  /** keep: an edit that leaves the provider's stored credential alone. */
+  mode: "keep" | "new" | "stored";
   stored: string;
   secret: Record<string, string>;
   password: string;
@@ -274,6 +275,7 @@ export function providerFormReady(info: DnsKindInfo | undefined, f: ProviderForm
   if (!info || !f.name.trim() || f.zones.length === 0) return false;
   if ((info.required_settings ?? []).some((s) => !f.settings[s]?.trim())) return false;
   if (!needsCredential(info)) return true;
+  if (f.mode === "keep") return true;
   if (f.mode === "stored") return !!f.stored;
   const missing = (info.credential_fields ?? []).some((k) => !optionalCredentialFields.has(k) && !f.secret[k]?.trim());
   return !missing && !!f.password;

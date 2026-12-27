@@ -27,6 +27,7 @@ import {
   type DnsKindList,
   type DnsProvider,
   type DnsProviderKind,
+  type DnsProviderRequest,
   type DnsProviderSettings,
 } from "./acmeDns";
 import { splitList } from "./api";
@@ -87,7 +88,7 @@ export function DnsAccounts({ session }: { session: Session }) {
         <section className="panel" aria-label="DNS providers">
           <ul className="service-list">
             {providers.map((p) => (
-              <ProviderRow key={p.id} p={p} kindTitle={title(p.kind)} edit={edit} onChanged={reload} />
+              <ProviderRow key={p.id} p={p} kinds={kinds} kindTitle={title(p.kind)} edit={edit} onChanged={reload} />
             ))}
           </ul>
         </section>
@@ -96,7 +97,8 @@ export function DnsAccounts({ session }: { session: Session }) {
   );
 }
 
-function ProviderRow({ p, kindTitle, edit, onChanged }: { p: DnsProvider; kindTitle: string; edit: boolean; onChanged: () => void }) {
+function ProviderRow({ p, kinds, kindTitle, edit, onChanged }: { p: DnsProvider; kinds: DnsKindList | null; kindTitle: string; edit: boolean; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const act = async (fn: () => Promise<unknown>) => {
@@ -112,6 +114,12 @@ function ProviderRow({ p, kindTitle, edit, onChanged }: { p: DnsProvider; kindTi
     }
   };
   const t = p.last_test;
+  if (editing && kinds)
+    return (
+      <li className="service-row">
+        <ProviderForm kinds={kinds} editing={p} onDone={onChanged} onClose={() => setEditing(false)} />
+      </li>
+    );
   return (
     <li className="service-row">
       <div className="service-main">
@@ -141,6 +149,9 @@ function ProviderRow({ p, kindTitle, edit, onChanged }: { p: DnsProvider; kindTi
             <button type="button" disabled={busy} onClick={() => act(() => acmeDns.test(p))} aria-label={`Test ${p.name}`}>
               {busy ? "Testing…" : "Test"}
             </button>
+            <button type="button" disabled={busy || !kinds} onClick={() => setEditing(true)} aria-label={`Edit ${p.name}`}>
+              Edit
+            </button>
             <ConfirmButton
               label="Delete"
               name={`Delete ${p.name}`}
@@ -162,25 +173,27 @@ function ProviderRow({ p, kindTitle, edit, onChanged }: { p: DnsProvider; kindTi
   );
 }
 
-type CredMode = "new" | "stored";
+/** keep: an edit that leaves the stored credential alone. */
+type CredMode = "keep" | "new" | "stored";
 
-function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<DnsProviderKind>("cloudflare");
+/** Adds a provider, or edits `editing` in place (its kind cannot change). */
+function ProviderForm({ kinds, editing, onDone, onClose }: { kinds: DnsKindList; editing?: DnsProvider; onDone: () => void; onClose?: () => void }) {
+  const [open, setOpen] = useState(!!editing);
+  const [kind, setKind] = useState<DnsProviderKind>(editing?.kind ?? "cloudflare");
   const info: DnsKindInfo | undefined = kinds.kinds.find((k) => k.kind === kind);
-  const [name, setName] = useState("");
-  const [zones, setZones] = useState("");
-  const [hostedZones, setHostedZones] = useState<string[]>([]);
+  const [name, setName] = useState(editing?.name ?? "");
+  const [zones, setZones] = useState(editing && editing.kind !== "eridian" ? editing.zones.join(", ") : "");
+  const [hostedZones, setHostedZones] = useState<string[]>(editing?.kind === "eridian" ? editing.zones : []);
   const [hostedOpts, setHostedOpts] = useState<{ value: string; label: string; hint: string }[] | null>(null);
   const [hostedError, setHostedError] = useState<ApiError | null>(null);
-  const [settings, setSettings] = useState<DnsProviderSettings>({});
-  const [mode, setMode] = useState<CredMode>("new");
+  const [settings, setSettings] = useState<DnsProviderSettings>(editing?.settings ?? {});
+  const [mode, setMode] = useState<CredMode>(editing ? "keep" : "new");
   const [stored, setStored] = useState("");
   const [storedOpts, setStoredOpts] = useState<{ value: string; label: string; hint: string }[]>([]);
   const [secret, setSecret] = useState<Record<string, string>>({});
   const [reauth, setReauth] = useState<Reauth>({ password: "" });
-  const [nameservers, setNameservers] = useState("");
-  const [propagation, setPropagation] = useState("");
+  const [nameservers, setNameservers] = useState(editing?.nameservers?.join(", ") ?? "");
+  const [propagation, setPropagation] = useState(editing?.propagation_seconds ? String(editing.propagation_seconds) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   const [done, setDone] = useState("");
@@ -227,15 +240,19 @@ function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => voi
     setDone("");
     try {
       // Kinds without a credential (eridian) store nothing first and send auth_ref "".
-      let ref = cred ? stored : "";
+      let ref = !cred ? "" : mode === "keep" && editing ? editing.auth_ref : stored;
       if (cred && mode === "new") {
         const data: Record<string, string> = {};
         for (const f of info.credential_fields) if (secret[f]?.trim()) data[f] = f === "service_account_json" ? secret[f]! : secret[f]!.trim();
-        ref = (await credentials.create(info.credential_kind, `${name.trim()} DNS`, data, reauth)).id;
+        if (editing) {
+          // Same stored credential, new secret: everything that uses it follows.
+          await credentials.rotate(await credentials.get(editing.auth_ref), data, reauth);
+          ref = editing.auth_ref;
+        } else ref = (await credentials.create(info.credential_kind, `${name.trim()} DNS`, data, reauth)).id;
       }
       const clean: DnsProviderSettings = {};
       for (const s of info.settings) if (settings[s]?.trim()) clean[s] = settings[s]!.trim();
-      const p = await acmeDns.create({
+      const req: DnsProviderRequest = {
         name: name.trim(),
         kind,
         auth_ref: ref,
@@ -243,8 +260,16 @@ function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => voi
         settings: clean,
         ...(!hosted && splitList(nameservers).length ? { nameservers: splitList(nameservers) } : {}),
         ...(propagation ? { propagation_seconds: Number(propagation) } : {}),
-      });
+      };
+      // The form has no TTL field: an edit keeps the provider's.
+      const p = editing ? await acmeDns.update(editing, { ...req, ...(editing.ttl ? { ttl: editing.ttl } : {}) }) : await acmeDns.create(req);
       const tested = await acmeDns.test(p).catch(() => p);
+      if (editing) {
+        // The row shows the fresh test result.
+        onDone();
+        onClose?.();
+        return;
+      }
       setDone(tested.last_test?.ok ? `Added ${p.name}; the test passed.` : `Added ${p.name}. Test: ${tested.last_test?.message ?? "not run"}`);
       setName("");
       setZones("");
@@ -273,11 +298,11 @@ function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => voi
       </div>
     );
   return (
-    <form className="panel stack" onSubmit={submit} aria-label="Add a DNS provider">
+    <form className="panel stack" onSubmit={submit} aria-label={editing ? `Edit ${editing.name}` : "Add a DNS provider"}>
       <div className="form-grid">
-        <Field label="Provider" hint={info?.help} error={fieldError(error, "kind")}>
+        <Field label="Provider" hint={editing ? "The provider cannot change; add a new DNS provider instead." : info?.help} error={fieldError(error, "kind")}>
           {(p) => (
-            <select {...p} value={kind} onChange={(e) => switchKind(e.target.value as DnsProviderKind)}>
+            <select {...p} value={kind} disabled={!!editing} onChange={(e) => switchKind(e.target.value as DnsProviderKind)}>
               {kinds.kinds.map((k) => (
                 <option key={k.kind} value={k.kind}>
                   {k.title}
@@ -339,14 +364,30 @@ function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => voi
         <fieldset className="stack">
           <legend>API credential</legend>
           <div className="actions" role="radiogroup" aria-label="API credential">
+            {editing ? (
+              <label>
+                <input type="radio" name={`dns-cred-${editing.id}`} checked={mode === "keep"} onChange={() => setMode("keep")} /> Keep the current one
+              </label>
+            ) : null}
             <label>
-              <input type="radio" name="dns-cred" checked={mode === "new"} onChange={() => setMode("new")} /> Enter a new one
+              <input type="radio" name={`dns-cred-${editing?.id ?? "new"}`} checked={mode === "new"} onChange={() => setMode("new")} />{" "}
+              {editing ? "Replace the secret" : "Enter a new one"}
             </label>
             <label>
-              <input type="radio" name="dns-cred" checked={mode === "stored"} onChange={() => setMode("stored")} /> Use a stored credential
+              <input type="radio" name={`dns-cred-${editing?.id ?? "new"}`} checked={mode === "stored"} onChange={() => setMode("stored")} /> Use{" "}
+              {editing ? "another" : "a"} stored credential
             </label>
           </div>
-          {mode === "stored" ? (
+          {editing && mode === "new" ? (
+            <p className="muted small">
+              Replaces the secret in stored credential <span className="mono">{editing.auth_ref}</span> for everything that uses it. Enter every field again.
+            </p>
+          ) : null}
+          {mode === "keep" ? (
+            <p className="muted small">
+              Stays on stored credential <span className="mono">{editing?.auth_ref}</span>.
+            </p>
+          ) : mode === "stored" ? (
             <Field label="Stored credential" hint={`Kind ${info?.credential_kind}.`} error={fieldError(error, "auth_ref")}>
               {(p) => <Combobox id={p.id} value={stored} options={storedOpts} onChange={setStored} placeholder="Search stored credentials…" />}
             </Field>
@@ -411,9 +452,9 @@ function ProviderForm({ kinds, onDone }: { kinds: DnsKindList; onDone: () => voi
       <InlineError error={error} />
       <div className="form-actions">
         <button type="submit" className="primary" disabled={busy || !ready}>
-          {busy ? "Saving…" : "Add and test"}
+          {busy ? "Saving…" : editing ? "Save and test" : "Add and test"}
         </button>
-        <button type="button" disabled={busy} onClick={() => setOpen(false)}>
+        <button type="button" disabled={busy} onClick={() => (editing ? onClose?.() : setOpen(false))}>
           Cancel
         </button>
       </div>

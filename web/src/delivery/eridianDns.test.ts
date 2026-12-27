@@ -63,6 +63,9 @@ describe("provider form for kind eridian", () => {
     expect(providerFormReady(cloudflare, form({ secret: { api_token: "t" }, password: "pw" }))).toBe(true);
     expect(providerFormReady(cloudflare, form({ mode: "stored" }))).toBe(false);
     expect(providerFormReady(cloudflare, form({ mode: "stored", stored: "scred_1" }))).toBe(true);
+    // Editing a provider: its stored credential stays, nothing to enter.
+    expect(providerFormReady(cloudflare, form({ mode: "keep" }))).toBe(true);
+    expect(providerFormReady(cloudflare, form({ mode: "keep", zones: [] }))).toBe(false);
     // session_token is optional.
     expect(providerFormReady(route53, form({ secret: { access_key_id: "a", secret_access_key: "s" }, password: "pw" }))).toBe(true);
     expect(providerFormReady(undefined, form())).toBe(false);
