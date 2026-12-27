@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Eridian Playground · Try routing, failover and sync</title>
-<meta name="description" content="Seven simulated experiments: traffic routing, site failover, file conflicts, proxy caching, canary rollout, storage and reconnection. Sample data only.">
+<meta name="description" content="Eight simulated experiments: traffic routing, site failover, file conflicts, proxy caching, canary rollout, storage, reconnection and your own nameservers. Sample data only.">
 <link rel="canonical" href="https://eridian.cloud/playground/">
 <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../assets/ui.css">
@@ -254,6 +254,42 @@
 <li><b>Checked twice</b>Every chunk is verified as it arrives. The whole file must match before it replaces the old one.</li>
 <li><b>No clocks</b>Versions are ordered by version vector, so a server returning from an outage cannot overwrite newer content with stale data.</li>
 </ul>
+</section>
+</div>
+<div hidden class="pg-screen" id="pg-screen-dns">
+<section id="pg-dns" aria-label="Own nameservers simulation">
+<p class="pg-task pgdns-how">Two of your servers answer DNS for <b>example.net</b>. Ask for a name, take one nameserver down and ask again. Then change a record while it is down, and bring it back.</p>
+<ol class="pg-steps pgdns-steps" id="pgdns-steps" aria-label="Steps"><li>1 Ask</li><li>2 Lose one</li><li>3 Change a record</li><li>4 Bring it back</li></ol>
+<figure class="pg-fig pgdns-fig"><svg id="pgdns-scene" class="w-scene w-live" viewBox="0 0 640 280" role="img" aria-label="The visitor's resolver on a raft, two nameserver islands and the controller lighthouse"></svg>
+<figcaption><ul class="w-key"><li><svg aria-hidden="true" data-key="lit"></svg>Lit windows: running</li><li><svg aria-hidden="true" data-key="dark"></svg>Dark windows: down, no answers</li><li><svg aria-hidden="true" data-key="flag"></svg>Flag: gave the last answer</li><li><svg aria-hidden="true" data-key="file"></svg>Paper: its own copy of example.net</li><li><svg aria-hidden="true" data-key="boat"></svg>Boat: a new copy on its way</li></ul></figcaption></figure>
+<div class="pgdns-board">
+<div class="pgdns-card panel" data-ns="ns1" role="group" aria-labelledby="pgdns-n-ns1"><div class="pgdns-top"><span class="pgdns-code" aria-hidden="true">FRA</span><b id="pgdns-n-ns1">ns1.example.net</b><span>Frankfurt</span></div><p class="pgdns-copy"><span>Copy</span><strong data-pgdns-serial></strong></p><p class="pgdns-state" data-pgdns-state></p><div class="pgdns-row"><span id="pgdns-sw-ns1">ns1 running</span><button type="button" class="switch" role="switch" aria-checked="true" aria-labelledby="pgdns-sw-ns1" data-pgdns-switch="ns1"></button></div></div>
+<div class="pgdns-card panel" data-ns="ns2" role="group" aria-labelledby="pgdns-n-ns2"><div class="pgdns-top"><span class="pgdns-code" aria-hidden="true">AMS</span><b id="pgdns-n-ns2">ns2.example.net</b><span>Amsterdam</span></div><p class="pgdns-copy"><span>Copy</span><strong data-pgdns-serial></strong></p><p class="pgdns-state" data-pgdns-state></p><div class="pgdns-row"><span id="pgdns-sw-ns2">ns2 running</span><button type="button" class="switch" role="switch" aria-checked="true" aria-labelledby="pgdns-sw-ns2" data-pgdns-switch="ns2"></button></div></div>
+<div class="pgdns-card pgdns-ctlr panel" data-ns="ctl" role="group" aria-labelledby="pgdns-n-ctl"><div class="pgdns-top"><span class="pgdns-code" aria-hidden="true">CTL</span><b id="pgdns-n-ctl">Controller</b><span>console and API</span></div><p class="pgdns-copy"><span>Latest</span><strong data-pgdns-serial></strong></p><p class="pgdns-state" data-pgdns-state></p><div class="pgdns-row"><span id="pgdns-sw-ctl">Controller online</span><button type="button" class="switch" role="switch" aria-checked="true" aria-labelledby="pgdns-sw-ctl" data-pgdns-switch="ctl"></button></div></div>
+</div>
+<div class="pgdns-ask">
+<label class="field">Question<select id="pgdns-q"><option value="www" selected>www.example.net A</option><option value="cdn">cdn.example.net A (a zone)</option><option value="ns">example.net NS</option></select></label>
+<label class="field">Resolver tries first<select id="pgdns-first"><option value="ns1" selected>ns1 (Frankfurt)</option><option value="ns2">ns2 (Amsterdam)</option></select></label>
+<button type="button" class="btn pgdns-go" id="pgdns-ask">Ask</button>
+</div>
+<div class="pgdns-edit panel">
+<div class="p-head"><b id="pgdns-rec-h">Records of example.net</b><span id="pgdns-serial"></span></div>
+<div class="pgdns-recs"><table class="tbl" aria-labelledby="pgdns-rec-h"><thead><tr><th>Name</th><th>Type</th><th>Value</th><th class="num">TTL</th></tr></thead><tbody id="pgdns-recs"></tbody></table></div>
+<div class="pgdns-change">
+<label class="field">New address for www<select id="pgdns-to"></select></label>
+<button type="button" class="btn quiet" id="pgdns-preview">Preview change</button>
+<button type="button" class="btn" id="pgdns-apply">Apply</button>
+<button type="button" class="btn quiet" id="pgdns-undo">Undo last change</button>
+</div>
+<p class="pgdns-diff" id="pgdns-diff" aria-live="polite"></p>
+</div>
+<div class="pg-out pgdns-out"><p id="pgdns-status" role="status" aria-live="polite"></p><pre class="pgdns-answer" id="pgdns-answer" tabindex="0" aria-label="Last answer"></pre><button type="button" class="btn quiet pgdns-reset" id="pgdns-reset">Reset</button></div>
+<ul class="pgdns-notes">
+<li><b>The resolver picks</b>The visitor's resolver chooses which of the domain's nameservers to ask and tries another one when it gets no answer. Eridian does not steer that choice.</li>
+<li><b>Same answer everywhere</b>Every nameserver of a domain holds the same records and gives the same answer. Choosing a server near the visitor happens later, in the zone's lookups.</li>
+<li><b>Its own copy</b>Each nameserver answers from a copy on its disk, also right after a restart, and keeps answering while the controller is away. After 14 days without contact (the SOA expire time) it stops answering for the domain.</li>
+</ul>
+<p class="fine pgdns-note">Simulated in your browser: nothing is sent. The names and the addresses from documentation ranges are placeholders, and copies here arrive in a moment; real ones follow within seconds.</p>
 </section>
 </div>
 <div class="pg-next"><span>Sample data only. No servers connected.</span><a id="pg-next"></a></div>

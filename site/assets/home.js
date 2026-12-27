@@ -518,9 +518,28 @@ function(){return sea()+W.waves(24,70,110,34,5,3)+small(44,96,1,W.boat())+small(
 function(){return sea()+W.island(85,80,54)+W.tree(48,82,.7)+W.house(76,76,{lit:true})+W.crate(112,86)+W.crate(122,81,0,true)+W.crate(112,86,9,true)},
 function(){return sea()+W.island(85,80,50)+W.tree(118,78,.75)+W.house(82,78,{lit:true,flag:true})+W.bird(93,47)+W.tree(52,86,.6)},
 function(){return sea()+W.island(85,80,54)+W.tree(48,80,.7)+[0,1,2].map(function(k){var p=W.P(88,78,(k-1)*18,(1-k)*3),s='';for(var z=0;z<=k;z++)s+=W.crate(p[0],p[1],z*9,(z+k)%2===1);return s}).join('')},
-function(){return sea()+W.island(78,80,46)+W.tree(52,84,.7)+W.lighthouse(82,82)+small(142,100,.7,'<g transform="scale(-1 1)">'+W.boat()+'</g>')}
+function(){return sea()+W.island(78,80,46)+W.tree(52,84,.7)+W.lighthouse(82,82)+small(142,100,.7,'<g transform="scale(-1 1)">'+W.boat()+'</g>')},
+function(){return sea()+W.island(52,84,30)+small(50,80,.62,W.house(0,0,{lit:true,flag:true}))+W.file(68,94,.85)+W.island(120,78,30)+small(118,74,.62,W.house(0,0,{lit:true}))+W.file(136,88,.85)}
 ];
 [].forEach.call(list,function(svg,i){if(draw[i])svg.innerHTML=draw[i]()});
+})();
+// ---- Host your DNS: the two nameservers of one domain ----
+// A still picture of the true resting state: both nameservers hold the same
+// copy (same serial) and either can answer; the resolver picks one; the
+// controller (lighthouse) only delivers copies. The aria-label in index.html
+// says the same. The playground's "Own nameservers" experiment moves it.
+(function(){
+var W=window.EridianWorld,svg=document.getElementById('hdns-scene');
+if(!W||!svg)return;
+var g=W.waves(10,14,570,250,9,41),R={x:76,y:140},C={x:512,y:136},N=[['ns1','Frankfurt',300,60,0],['ns2','Amsterdam',300,200,2]];
+N.forEach(function(s){
+g+='<path class="w-lane" d="M'+(R.x+20)+' '+(R.y-8)+'L'+(s[2]-36)+' '+(s[3]+6)+'"/>';
+g+='<path class="w-lane" d="M'+(C.x-30)+' '+(C.y+2)+'L'+(s[2]+36)+' '+(s[3]+4)+'"/>';
+});
+N.forEach(function(s){g+=W.server(s[2],s[3],{lit:true,copy:true,look:s[4]})+W.label(s[2],s[3]+38,s[0],s[1],'w-on','middle','serial 2026122701')});
+g+=W.island(C.x,C.y,30)+W.lighthouse(C.x,C.y+4)+W.label(C.x,C.y+40,'CONTROLLER','delivers copies','','middle','not asked');
+g+='<g transform="translate('+R.x+' '+R.y+')">'+W.visitor()+'</g>'+W.label(R.x,R.y+28,'RESOLVER','visitor\'s DNS','','middle','asks either');
+svg.innerHTML=g;
 })();
 // ---- Return from the playground ----
 home.booting=false;

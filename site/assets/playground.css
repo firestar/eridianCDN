@@ -1,8 +1,8 @@
 /* Eridian playground. Builds on assets/ui.css (tokens, header, buttons, forms,
    panels, the small-world drawing rules). The shell is .pg-*; each of the
-   seven experiments keeps its own prefix (#pg-routes .pgr-*, #pg-outage
+   eight experiments keeps its own prefix (#pg-routes .pgr-*, #pg-outage
    .pgo-*, #pg-conflict, #pg-cache .pgc-*, #pg-rollout, #pg-storage .pgs-*,
-   #pg-reconnect .pgrc-*). */
+   #pg-reconnect .pgrc-*, #pg-dns .pgdns-*). */
 
 /* ---- Shell: experiment list, heading, task, result, next ---- */
 #pg-app{min-height:70vh}
@@ -335,6 +335,55 @@ body.pg-still #pg-app *,body.pg-still #pg-app *::before,body.pg-still #pg-app *:
 #pg-reconnect .pgrc-notes{margin:28px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;font-size:14.5px;line-height:1.5}
 #pg-reconnect .pgrc-notes li{border-top:1px solid var(--line);padding-top:12px}
 #pg-reconnect .pgrc-notes b{display:block;color:var(--ink);font-weight:600;margin-bottom:2px}
+/* ---- 08 Own nameservers ---- */
+#pg-dns .pgdns-fig{margin-bottom:20px}
+#pg-dns .pgdns-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#pg-dns .pgdns-card{padding:14px 16px;display:grid;gap:6px;align-content:start;transition:border-color .2s}
+#pg-dns .pgdns-card[data-off]{border-style:dashed;border-color:var(--ink)}
+#pg-dns .pgdns-ctlr{background:var(--wash)}
+#pg-dns .pgdns-top{display:flex;align-items:baseline;gap:8px;min-width:0}
+#pg-dns .pgdns-top b{font-size:14.5px;color:var(--ink);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pg-dns .pgdns-top span:last-child{margin-left:auto;font-size:12.5px;color:var(--muted);white-space:nowrap}
+#pg-dns .pgdns-code{font:600 12.5px var(--mono);color:var(--ink)}
+#pg-dns .pgdns-copy{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px;color:var(--muted)}
+#pg-dns .pgdns-copy strong{font:600 15px var(--mono);color:var(--ink)}
+#pg-dns .pgdns-state{font:600 12.5px/1.4 var(--mono);color:var(--ink);min-height:2.8em}
+#pg-dns .pgdns-card[data-off] .pgdns-state{color:var(--muted)}
+#pg-dns .pgdns-row{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding-top:10px;font-size:13.5px;color:var(--ink)}
+#pg-dns .pgdns-ask{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-top:20px}
+#pg-dns .pgdns-ask label{flex:0 1 260px;min-width:0}
+#pg-dns .pgdns-go{min-width:120px}
+#pg-dns .pgdns-edit{margin-top:20px}
+#pg-dns .pgdns-recs{overflow-x:auto}
+#pg-dns .pgdns-recs .tbl{font-size:13.5px}
+#pg-dns .pgdns-recs td{font-family:var(--mono);font-size:13px;padding:8px 16px}
+#pg-dns .pgdns-recs td small{display:block;font:12px var(--sans);color:var(--muted)}
+#pg-dns .pgdns-recs .pgdns-hl td{background:var(--warm-w)}
+#pg-dns .pgdns-change{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px;padding:14px 16px 0;border-top:1px solid var(--line)}
+#pg-dns .pgdns-change label{flex:0 1 220px;min-width:0}
+#pg-dns .pgdns-diff{padding:10px 16px 14px;font-size:13.5px;color:var(--muted);min-height:2.6em}
+#pg-dns .pgdns-out{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 20px;align-items:start}
+#pg-dns .pgdns-out::before{grid-column:1/-1}
+#pg-dns .pgdns-out p{grid-column:1}
+#pg-dns .pgdns-answer{grid-column:1;font-size:12.5px;line-height:1.6;white-space:pre;overflow-x:auto}
+#pg-dns .pgdns-reset{grid-column:2;grid-row:2}
+#pg-dns .pgdns-notes{margin:28px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:32px;font-size:14.5px;line-height:1.5}
+#pg-dns .pgdns-notes li{border-top:1px solid var(--line);padding-top:12px}
+#pg-dns .pgdns-notes b{display:block;color:var(--ink);font-weight:600;margin-bottom:2px}
+@media (max-width:900px){
+#pg-dns .pgdns-board{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#pg-dns .pgdns-ctlr{grid-column:1/-1}
+}
+@media (max-width:720px){
+#pg-dns .pgdns-board,#pg-dns .pgdns-notes{grid-template-columns:minmax(0,1fr)}
+#pg-dns .pgdns-notes{gap:16px}
+#pg-dns .pgdns-state{min-height:1.4em}
+#pg-dns .pgdns-ask>*,#pg-dns .pgdns-change>*{flex:1 1 140px}
+#pg-dns .pgdns-ask label,#pg-dns .pgdns-change label{flex-basis:100%}
+#pg-dns .pgdns-out{grid-template-columns:minmax(0,1fr)}
+#pg-dns .pgdns-reset{grid-column:1;grid-row:auto;justify-self:start}
+#pg-dns .pgdns-recs td,#pg-dns .pgdns-recs th{padding:8px 10px}
+}
 
 @media (max-width:1080px){
 .pg-layout{gap:40px;grid-template-columns:176px minmax(0,1fr)}

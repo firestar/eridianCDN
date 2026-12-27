@@ -1,4 +1,4 @@
-// Eridian playground: seven simulated experiments. Sample data only; nothing
+// Eridian playground: eight simulated experiments. Sample data only; nothing
 // is requested from a server.
 // The drawings are built from the shared parts in assets/world.js (see
 // site/README.md, "Design system"). Each one is redrawn from its experiment's
@@ -967,12 +967,252 @@ fresh()
 render()
 })();
 
+// ---- dns: two nameservers of one hosted domain ----
+// Follows the product, so keep it in step with:
+// - internal/nameserver/answer.go: a server answers from the copy it has
+//   loaded. Nothing about the asking client changes the answer, so every
+//   nameserver holding the same copy gives the same answer.
+// - internal/nameserver/node.go syncDomain and doc.go: after a restart the
+//   stored copy answers at once, also when it is older than the delivered
+//   one, which is then fetched; a bad or missing new copy never replaces the
+//   one in use; SERVFAIL only after the SOA expire time without contact.
+// - internal/dnshost/zone.go nextSerial: each change gets the next serial;
+//   an undo is a new change (internal/dnshost/changes.go, HistoryUndo).
+// - internal/dnsrecords/desired.go: a zone's hostname holds the address of
+//   every approved lookup of the zone; the zone's records are kept by
+//   Eridian and locked in the editor.
+// - api/v1/dns.go: DefaultSOAExpire (14 days) and DefaultDomainTTL (3600 s,
+//   the TTL shown for www); api/v1/zone_dns.go: DefaultZoneDNSTTL (300 s,
+//   the TTL of a zone's records).
+// site/site_test.go TestDNSScenarioSources checks that these still hold.
+// Which nameserver is asked, and asking the other one after a timeout, is
+// the visitor's resolver, not Eridian.
+(()=>{
+const root=document.getElementById('pg-dns')
+if(!root)return
+const $=id=>root.querySelector('#'+id)
+const TICK=650,DOT=' '+String.fromCharCode(183)+' ',ARROW=' '+String.fromCharCode(8594)+' '
+const NS={ns1:{name:'ns1.example.net',city:'Frankfurt',code:'FRA',ip:'192.0.2.53'},ns2:{name:'ns2.example.net',city:'Amsterdam',code:'AMS',ip:'192.0.2.54'}}
+const ADDRS=['203.0.113.10','203.0.113.20','203.0.113.30'],LOOKUPS=['198.51.100.21','198.51.100.22'],FIRST=2026122701
+const other=id=>id==='ns1'?'ns2':'ns1'
+const still=()=>document.body.classList.contains('pg-still')||matchMedia('(prefers-reduced-motion: reduce)').matches
+const q=$('pgdns-q'),first=$('pgdns-first'),to=$('pgdns-to'),ask=$('pgdns-ask'),prev=$('pgdns-preview'),apply=$('pgdns-apply'),undo=$('pgdns-undo'),diff=$('pgdns-diff'),status=$('pgdns-status'),answer=$('pgdns-answer'),recs=$('pgdns-recs'),steps=[...$('pgdns-steps').children]
+ADDRS.forEach(a=>to.add(new Option(a,a)))
+let s,timer=null
+function fresh(){
+const copy=()=>({up:true,serial:FIRST,www:ADDRS[0],phase:''})
+s={serial:FIRST,www:ADDRS[0],ctl:true,changes:[],ns:{ns1:copy(),ns2:copy()},last:null,preview:null,msg:'start',back:null,backFrom:0,did:{ask:false,off:false,change:false,back:false}}
+}
+// One delivery round: a running nameserver behind the controller's serial
+// fetches the new copy (one tick on the way), then answers from it.
+function step(){
+let more=false
+for(const id of ['ns1','ns2']){
+const n=s.ns[id]
+if(!n.up||!s.ctl||n.serial===s.serial){n.phase='';continue}
+if(n.phase!=='fetch'){n.phase='fetch';more=true;continue}
+n.serial=s.serial;n.www=s.www;n.phase=''
+if(s.back===id){s.did.back=true;if(s.msg==='catching'||s.msg==='back-old'||s.msg==='ctl-on')s.msg='caught'}
+}
+return more
+}
+function run(){
+if(still()){clearTimeout(timer);timer=null;while(step());render();return}
+render()
+if(!timer)timer=setTimeout(tick,TICK)
+}
+function tick(){
+timer=null
+if(still()){run();return}
+const more=step()
+render()
+if(more)timer=setTimeout(tick,TICK)
+}
+const names=ids=>ids.map(id=>NS[id].name).join(' and ')
+function said(){
+const L=s.last
+if(!L.by)return 'Neither nameserver answered. The resolver gives up and the visitor gets SERVFAIL: names in example.net do not resolve until a nameserver is back.'
+const n=s.ns[L.by],o=s.ns[other(L.by)]
+let t=(L.tried.length?NS[L.tried[0]].name+' is down and did not answer, so the resolver asked '+NS[L.by].name+'. ':NS[L.by].name+' answered. ')
+if(L.q==='www'){
+t+='www.example.net is '+L.www+', from its copy with serial '+L.serial+'.'
+if(o.up)t+=o.serial===L.serial?' The other nameserver holds the same copy and would give the same answer.':' The other nameserver has serial '+o.serial+(o.www===L.www?', with the same address for www.':' and would say '+o.www+'.')
+}else if(L.q==='cdn')t+='cdn.example.net belongs to a zone, so its record lists every lookup of the zone, the same list for every visitor. The browser connects to one of them, and that lookup sends the request on to an edge near the visitor that holds the file.'
+else t+='These are the domain\'s nameservers, with their addresses from the domain itself (glue). They are what you enter at your registrar.'
+return t
+}
+function text(){
+const b=s.back,bn=b&&NS[b].name
+switch(s.msg){
+case 'start':return 'Both nameservers hold serial '+s.serial+' of example.net. Pick a question and press Ask.'
+case 'asked':return said()
+case 'down':return NS[s.down].name+' is down. It answers nothing but keeps its copy, serial '+s.ns[s.down].serial+', on its disk. Ask again: the resolver gets its answer from '+NS[other(s.down)].name+'.'
+case 'both-down':return 'Both nameservers are down. Nothing answers for example.net now.'
+case 'applied':case 'undone':{
+const downs=['ns1','ns2'].filter(id=>!s.ns[id].up)
+return (s.msg==='undone'?'The undo is saved as a new change, serial '+s.serial+': www points at '+s.www+' again. The history keeps both changes.':'Saved as serial '+s.serial+' on the controller: www points at '+s.www+'.')+(downs.length<2?' '+names(['ns1','ns2'].filter(id=>s.ns[id].up))+' '+(downs.length?'fetches':'fetch')+' the new copy.':'')+(downs.length?' '+names(downs)+(downs.length>1?' are':' is')+' down and '+(downs.length>1?'keep':'keeps')+' the copy '+(downs.length>1?'they have':'it has')+'.':'')
+}
+case 'same':return 'www already points at '+s.www+'. There is nothing to change.'
+case 'catching':return bn+' is back. It answered from its stored copy, serial '+s.backFrom+', at once, and fetches serial '+s.serial+' from the controller.'
+case 'caught':return bn+' answered from its stored copy, serial '+s.backFrom+', as soon as it was back, then fetched serial '+s.serial+'. Both nameservers give the same answer again.'
+case 'back-same':return bn+' is back and answers from its stored copy, serial '+s.ns[b].serial+', which is the latest.'
+case 'back-old':return bn+' is back and answers from its stored copy, serial '+s.backFrom+'. The controller is offline, so it cannot fetch serial '+s.serial+' yet: for now the two nameservers answer www differently.'
+case 'ctl-off':return 'The controller is offline. The nameservers keep answering from their copies, and no record can be changed, because the console and API run on the controller. A nameserver stops answering for a domain only after 14 days without contact (the SOA expire time).'
+case 'ctl-on':{const behind=['ns1','ns2'].filter(id=>s.ns[id].up&&s.ns[id].serial!==s.serial);return 'The controller is online again.'+(behind.length?' '+names(behind)+' '+(behind.length>1?'fetch':'fetches')+' serial '+s.serial+'.':' Every running nameserver already holds serial '+s.serial+'.')}
+}
+return ''
+}
+function answerText(){
+const L=s.last
+if(!L)return ';; Nothing asked yet.'
+const qn={www:'www.example.net. IN A',cdn:'cdn.example.net. IN A',ns:'example.net. IN NS'}[L.q]
+const out=[';; question  '+qn]
+for(const id of L.tried)out.push(';; '+NS[id].name+' ('+NS[id].ip+'): no answer, timed out')
+if(!L.by){out.push(';; no nameserver answered: the resolver returns SERVFAIL');return out.join('\n')}
+out.push(';; '+NS[L.by].name+' ('+NS[L.by].ip+'): flags qr aa, serial '+L.serial)
+if(L.q==='www')out.push('www.example.net.  3600  IN  A     '+L.www)
+else if(L.q==='cdn')LOOKUPS.forEach(a=>out.push('cdn.example.net.  300   IN  A     '+a))
+else{['ns1','ns2'].forEach(id=>out.push('example.net.      3600  IN  NS    '+NS[id].name+'.'));out.push(';; additional');['ns1','ns2'].forEach(id=>out.push(NS[id].name+'.  3600  IN  A  '+NS[id].ip))}
+return out.join('\n')
+}
+function rows(){
+const r=(n,t,v,ttl,note,hl)=>'<tr'+(hl?' class="pgdns-hl"':'')+'><td>'+n+'</td><td>'+t+'</td><td>'+v+(note?'<small>'+note+'</small>':'')+'</td><td class="num">'+ttl+'</td></tr>'
+const p=s.preview
+return r('@','NS','ns1.example.net.<br>ns2.example.net.',3600)+r('ns1','A',NS.ns1.ip,3600)+r('ns2','A',NS.ns2.ip,3600)
++r('www','A',p?p.from+ARROW+p.to:s.www,3600,p?'in the preview, not saved':'',!!p)+r('cdn','A',LOOKUPS.join('<br>'),300,'kept by zone cdn, locked')
+}
+// Drawing: the resolver's raft on the left, the two nameserver islands in
+// the middle, the controller's lighthouse on the right. A paper on an
+// island is its own copy; a boat on the controller's lane is a new copy on
+// its way; the island that gave the last answer flies the flag.
+function scene(){
+const P=EridianPlay,W=P.W,svg=$('pgdns-scene');if(!W||!svg)return
+const wide=P.wide(),w=wide?640:380,h=280,X=wide?{r:80,n:330,c:560}:{r:46,n:194,c:320},Y={ns1:60,ns2:190},ry=132,cy=126,L=s.last
+const parts=[]
+let g=W.waves(8,14,w-30,h-40,wide?9:6,23),top=''
+for(const id of ['ns1','ns2']){
+const n=s.ns[id],y=Y[id],x=X.n
+const asked=L&&(L.by===id||L.tried.includes(id)),cls=!L?'w-lane':L.by===id?'w-route':L.tried.includes(id)?'w-route-off':'w-lane'
+const x1=X.r+20,y1=ry-8,x2=x-36,y2=y+6
+g+=P.lane(cls,x1,y1,x2,y2)
+if(asked&&L.tried.includes(id)){const cx=(x1+x2)/2,c2=(y1+y2)/2;g+='<circle cx="'+W.n(cx)+'" cy="'+W.n(c2)+'" r="7" fill="#fff" stroke="'+W.C.ink+'" stroke-width=".8"/><path d="M'+W.n(cx-3)+' '+W.n(c2-3)+'l6 6m0-6l-6 6" stroke="'+W.C.ink+'" stroke-width="1.400" stroke-linecap="round"/>'}
+const c1=X.c-30,d1=cy+2,c2x=x+36,d2=y+4,live=n.phase==='fetch'
+g+=P.lane(!s.ctl||!n.up?'w-route-off':live?'w-route':'w-lane',c1,d1,c2x,d2)
+if(live)top+='<g class="w-bob">'+P.at(W.n((c1+c2x)/2),W.n((d1+d2)/2+14),W.boat(),true,wide?.85:.7)+'</g>'
+const flag=!!(L&&L.by===id&&n.up)
+const state=!n.up?'down'+DOT+'serial '+n.serial:live?'fetching '+s.serial:'serial '+n.serial
+g+=W.server(x,y,{lit:n.up,flag,copy:true,look:id==='ns1'?0:2})+W.label(x,y+38,id,NS[id].city,!n.up?'w-quiet':n.serial===s.serial?'w-on':'','middle',state)
+parts.push(NS[id].name+' is '+(n.up?'running':'down')+' with serial '+n.serial+(live?', fetching serial '+s.serial:'')+(flag?', gave the last answer':''))
+}
+g+='<g'+(s.ctl?'':' opacity=".5"')+'>'+W.island(X.c,cy,30)+W.lighthouse(X.c,cy+4)+'</g>'+W.label(X.c,cy+40,'CONTROLLER',wide?'console and API':'',s.ctl?'':'w-quiet','middle',s.ctl?'online':'offline')
+const wave=!!(L&&L.by)
+g+='<g'+(wave?' class="w-hello"':'')+'>'+P.at(X.r,ry,W.visitor())+'</g>'+W.label(X.r,ry+28,'RESOLVER',wide?'visitor\'s DNS':'','','middle',L?(L.by?'answered':'SERVFAIL'):'')
+g+=top
+parts.unshift('The visitor\'s resolver'+(L?(L.by?' got its answer from '+NS[L.by].name:' got no answer'):' has not asked yet'))
+parts.push('the controller is '+(s.ctl?'online':'offline')+' with serial '+s.serial)
+P.set(svg,w,h,g,parts.join('; ')+'.')
+}
+EridianPlay.onresize(scene)
+function render(){
+const now=!s.did.ask?0:!s.did.off?1:!s.did.change?2:!s.did.back?3:4
+steps.forEach((li,i)=>{li.dataset.s=i<now?'done':i===now?'now':''})
+for(const id of ['ns1','ns2','ctl']){
+const card=root.querySelector('[data-ns='+id+']'),sw=card.querySelector('[data-pgdns-switch]')
+const on=id==='ctl'?s.ctl:s.ns[id].up
+sw.setAttribute('aria-checked',String(on))
+card.toggleAttribute('data-off',!on)
+let serial,state
+if(id==='ctl'){serial='serial '+s.serial;state=s.ctl?'Online'+DOT+'delivers each new copy':'Offline'+DOT+'no changes possible'}
+else{
+const n=s.ns[id]
+serial='serial '+n.serial
+state=!n.up?'Down'+DOT+'no answers':n.phase==='fetch'?'Answering serial '+n.serial+DOT+'fetching '+s.serial:n.serial!==s.serial?'Answering an older copy':'Answering'+DOT+'www '+n.www
+}
+card.querySelector('[data-pgdns-serial]').textContent=serial
+card.querySelector('[data-pgdns-state]').textContent=state
+}
+recs.innerHTML=rows()
+$('pgdns-serial').textContent='Serial '+s.serial+DOT+s.changes.length+(s.changes.length===1?' change':' changes')+' to undo'
+prev.disabled=!s.ctl
+apply.disabled=!s.ctl||!s.preview||s.preview.serial!==s.serial
+undo.disabled=!s.ctl||!s.changes.length
+to.disabled=!s.ctl
+diff.textContent=!s.ctl?'The controller is offline: records cannot be changed.':s.preview?'Preview: changes 1 record set, www A '+s.preview.from+ARROW+s.preview.to+'. Adds 0, deletes 0. Applies only to serial '+s.preview.serial+'.':'Choose an address and preview the change.'
+status.textContent=text()
+answer.textContent=answerText()
+scene()
+}
+ask.onclick=()=>{
+const order=[first.value,other(first.value)],tried=[]
+let by=null
+for(const id of order){if(!s.ns[id].up){tried.push(id);continue}by=id;break}
+s.last={q:q.value,tried,by,serial:by?s.ns[by].serial:0,www:by?s.ns[by].www:''}
+s.did.ask=true
+s.msg='asked'
+render()
+}
+q.onchange=first.onchange=()=>render()
+to.onchange=()=>{s.preview=null;render()}
+prev.onclick=()=>{
+if(!s.ctl)return
+if(to.value===s.www){s.preview=null;s.msg='same'}
+else s.preview={from:s.www,to:to.value,serial:s.serial}
+render()
+if(s.preview&&document.activeElement===prev)apply.focus({preventScroll:true})
+}
+function commit(www,msg){
+s.www=www
+s.serial++
+s.preview=null
+if(s.did.off&&(!s.ns.ns1.up||!s.ns.ns2.up))s.did.change=true
+s.msg=msg
+run()
+}
+apply.onclick=()=>{
+const p=s.preview
+if(!s.ctl||!p||p.serial!==s.serial)return
+s.changes.push(p)
+commit(p.to,'applied')
+if(document.activeElement===apply)undo.focus({preventScroll:true})
+}
+undo.onclick=()=>{
+if(!s.ctl||!s.changes.length)return
+commit(s.changes.pop().from,'undone')
+}
+root.querySelectorAll('[data-pgdns-switch]').forEach(sw=>sw.onclick=()=>{
+const id=sw.dataset.pgdnsSwitch
+if(id==='ctl'){
+s.ctl=!s.ctl
+if(!s.ctl)s.preview=null
+s.msg=s.ctl?'ctl-on':'ctl-off'
+run()
+return
+}
+const n=s.ns[id]
+if(n.up){
+n.up=false;n.phase=''
+if(s.back===id)s.back=null
+s.down=id;s.did.off=true
+s.msg=s.ns[other(id)].up?'down':'both-down'
+}else{
+n.up=true
+s.back=id;s.backFrom=n.serial
+if(n.serial===s.serial){s.msg='back-same';if(s.did.change)s.did.back=true}
+else s.msg=s.ctl?'catching':'back-old'
+}
+run()
+})
+$('pgdns-reset').onclick=()=>{clearTimeout(timer);timer=null;fresh();q.value='www';first.value='ns1';to.value=ADDRS[1];render()}
+fresh()
+to.value=ADDRS[1]
+render()
+})();
 // ---- shell: experiment picker, reduced motion, way back home ----
 (()=>{
 const KEY='eridian.home'
 const load=()=>{try{const s=JSON.parse(sessionStorage.getItem(KEY));return s&&typeof s==='object'?s:{}}catch(e){return {}}}
 const save=part=>{try{sessionStorage.setItem(KEY,JSON.stringify(Object.assign(load(),part)))}catch(e){}}
-const demos=[["routes", "Traffic routing", "Route traffic"], ["outage", "Site failover", "Lose a site"], ["conflict", "File conflicts", "Resolve a conflict"], ["cache", "Proxy cache", "Test proxy caching"], ["rollout", "Canary rollout", "Roll out a change"], ["storage", "Storage", "Compare storage"], ["reconnect", "Reconnection", "Reconnect a server"]]
+const demos=[["routes", "Traffic routing", "Route traffic"], ["outage", "Site failover", "Lose a site"], ["conflict", "File conflicts", "Resolve a conflict"], ["cache", "Proxy cache", "Test proxy caching"], ["rollout", "Canary rollout", "Roll out a change"], ["storage", "Storage", "Compare storage"], ["reconnect", "Reconnection", "Reconnect a server"], ["dns", "Own nameservers", "Lose a nameserver"]]
 const get=id=>document.getElementById(id),app=get('pg-app'),list=app.querySelector('.pg-list'),pick=get('pg-select'),motion=get('pg-motion'),media=matchMedia('(prefers-reduced-motion: reduce)')
 const links=demos.map(([id,name],i)=>{
 const a=document.createElement('a')

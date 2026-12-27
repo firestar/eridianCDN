@@ -320,8 +320,8 @@ func TestSiteNav(t *testing.T) {
 	if !strings.Contains(pg, `href="../index.html" data-home`) {
 		t.Error("playground/index.html: the Home link is not marked data-home")
 	}
-	if n := strings.Count(pg, `class="pg-screen"`); n != 7 {
-		t.Errorf("playground/index.html: %d experiments, want 7", n)
+	if n := strings.Count(pg, `class="pg-screen"`); n != 8 {
+		t.Errorf("playground/index.html: %d experiments, want 8", n)
 	}
 	for file, wants := range map[string][]string{
 		"assets/home.js":       {`"eridian.home"`, "sessionStorage", "home.state.back"},

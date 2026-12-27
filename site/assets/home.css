@@ -260,3 +260,33 @@ body.still .e22p-boat,body.still .v22s-bump,body.still .v22s-pin,body.still .e22
 .eck-frame{max-height:440px}
 }
 .v22s-cols span:first-child{grid-column:span 2}
+
+/* ---- 03 Host your DNS (#dns .hdns-*) ---- */
+.rail{grid-template-columns:repeat(4,minmax(0,1fr))}
+.hdns-inner{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:72px;align-items:start}
+.hdns-title{font-size:36px;line-height:1.12;letter-spacing:-.028em}
+.hdns-title em{font-style:normal;color:var(--acc-d)}
+.hdns-lede{color:var(--muted);font-size:17px;margin-top:16px;max-width:34em}
+.hdns-points{list-style:none;padding:0;margin:36px 0 0;border-top:1px solid var(--ink)}
+.hdns-points li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}
+.hdns-points b{font:12.5px var(--mono);color:var(--muted);padding-top:3px}
+.hdns-points strong{color:var(--ink);font-weight:600}
+.hdns-more{margin-top:24px}
+.hdns-side{display:grid;gap:20px;min-width:0}
+.hdns-world{margin:0;padding:14px 14px 0}
+.hdns-world figcaption{padding:10px 4px 14px}
+.hdns-limits ul{margin:8px 0 10px;padding-left:18px;display:grid;gap:4px}
+.hdns-limits p:last-child{font-size:14px}
+.hdns-limits a{font-weight:600;color:var(--ink)}
+@media (max-width:1080px){
+.hdns-inner{grid-template-columns:1fr;gap:40px}
+}
+@media (max-width:720px){
+.hdns-title{font-size:28px}
+}
+@media (max-width:560px){
+.rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rail a:nth-child(3){border-left:0;padding-left:0}
+.rail a:nth-child(n+3){border-top:1px solid var(--line)}
+.hdns-world{padding:10px 10px 0}
+}

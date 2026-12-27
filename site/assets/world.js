@@ -118,7 +118,7 @@ q+='<g class="w-bar" style="transform-origin:'+n(L[0])+'px '+n(L[1]-7)+'px"><rec
 q+='<path d="M'+n(L[0])+' '+n(L[1])+'v-11" stroke="'+C.ink+'" stroke-width="2.400" stroke-linecap="round"/><circle class="w-lamp" cx="'+n(L[0])+'" cy="'+n(L[1]-12.5)+'" r="2.600" fill="'+C.dark+'"'+INK+'/>';
 return q}
 
-// ---- Props for the smaller drawings (the playground's seven experiments) ----
+// ---- Props for the smaller drawings (the playground's experiments) ----
 
 // Crate: one stored copy. paper: a white crate with an amber band.
 function crate(x,y,z,paper){z=z||0;

@@ -26,7 +26,7 @@
 <svg class="world-mini" id="world-mini" viewBox="0 16 1040 500" aria-hidden="true"><use href="#w-land"/><g id="mini-dots"></g><rect id="mini-frame" fill="none" stroke="#0a7a55" stroke-width="14" rx="10"/></svg>
 <figcaption><ul class="w-key" id="world-key"><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="lit"></svg>Lit windows: online</li><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="dark"></svg>Dark windows: offline</li><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="flag"></svg>Flag: serving</li><li><svg viewBox="-9 -17 18 20" aria-hidden="true" data-key="file"></svg>Paper: holds a copy</li><li><svg viewBox="-19 -31 40 42" aria-hidden="true" data-key="boat"></svg>Boat: the file on its way</li><li><svg viewBox="-14 -33 30 44" aria-hidden="true" data-key="visitor"></svg>Raft: the visitor</li></ul></figcaption></figure>
 <aside class="ctl" aria-label="Delivery demo"><p class="sim"><span>Simulation</span><span id="file"></span></p><label class="field">Visitor city<select id="place"></select></label><div class="res" role="status"><div id="state"></div><div id="detail"></div><p id="why"></p></div><div class="btns"><button type="button" class="btn" id="play">Trace delivery</button><button type="button" class="btn quiet" id="toggle"></button><a class="btn quiet" id="republish" href="#publish" hidden>Choose what to publish ↓</a></div><label class="check still"><input id="still-mode" type="checkbox">Reduce motion</label></aside></div>
-<nav class="rail" aria-label="On this page"><a href="#sync"><b>01</b>Sync a file</a><a href="#publish"><b>02</b>Publish it</a><a href="#console"><b>03</b>Explore the console</a></nav></div>
+<nav class="rail" aria-label="On this page"><a href="#sync"><b>01</b>Sync a file</a><a href="#publish"><b>02</b>Publish it</a><a href="#dns"><b>03</b>Host your DNS</a><a href="#console"><b>04</b>Explore the console</a></nav></div>
 
 <section id="sync" class="sec" aria-labelledby="v22s-title">
 <div class="wrap v22s-inner">
@@ -114,11 +114,45 @@
 </div>
 </section>
 
+<section id="dns" class="sec" aria-labelledby="hdns-title">
+<div class="wrap hdns-inner">
+<div class="hdns-copy">
+<p class="sec-n">03</p>
+<h2 class="hdns-title" id="hdns-title">Answer DNS from <em>your own servers.</em></h2>
+<p class="hdns-lede">Turn on the nameserver on two or more of your servers and they answer for your domains. Each one keeps its own copy of the records, so the answers keep coming while the controller is away.</p>
+<ul class="hdns-points">
+<li data-src="docs/nameserver-servers.md|answers DNS for hosted domains only while its nameserver switch is on"><b aria-hidden="true">1</b><span><strong>A nameserver switch on each server.</strong> Turn it on, give the server a name such as <code>ns1.example.com</code> and choose it for a domain. It answers on port 53, over UDP and TCP.</span></li>
+<li data-src="internal/nameserver/node.go|the stored copy answers at once"><b aria-hidden="true">2</b><span><strong>Its own copy on disk.</strong> A nameserver answers from the last good copy it received, also right after a restart. The controller delivers each new copy; resolvers never ask it.</span></li>
+<li data-src="internal/mcpguide/topics/dns-editor.md|every applied change has a history entry and can be undone"><b aria-hidden="true">3</b><span><strong>A DNS page in the console.</strong> Edit records and see what a change adds, changes and deletes before it is saved. The history keeps every change, and any change can be undone.</span></li>
+<li data-src="internal/dnshost/move.go|before the registrar is switched"><b aria-hidden="true">4</b><span><strong>Move a domain to it.</strong> Copy the records from your current DNS provider or import a zone file, compare both sets of answers, then enter the names and addresses Eridian lists at your registrar. Zone files export too.</span></li>
+</ul>
+<p class="hdns-more"><a class="link" href="playground/index.html#play/dns">Lose a nameserver in the playground →</a></p>
+</div>
+<div class="hdns-side">
+<figure class="hdns-world panel"><svg id="hdns-scene" class="w-scene" viewBox="0 0 600 285" role="img" aria-label="The visitor's resolver can ask either of two nameserver islands, ns1 and ns2. Both hold the same copy of example.net, serial 2026122701. The controller, drawn as a lighthouse, delivers each new copy to them and is not asked by the resolver."></svg>
+<figcaption class="fine">Both nameservers hold the same copy and give the same answer. The visitor's resolver chooses which one to ask, and asks the other when one does not answer.</figcaption></figure>
+<div class="hdns-limits note warn">
+<p><strong>What it does not do yet</strong></p>
+<ul>
+<li data-src="internal/dnshost/delegation.go|Eridian does not sign, so resolution breaks while they exist.">No DNSSEC signing. Remove the DS records at your registrar before you move a signed domain, or keep it at a provider that signs.</li>
+<li data-src="internal/mcpguide/topics/dns-hosting.md|have no DDoS protection beyond a per-client rate limit">No DDoS protection. Each nameserver only limits how fast it answers one network.</li>
+<li data-src="internal/mcpguide/topics/dns-hosting.md|give the same answer everywhere (no location-aware answers yet)">No answers that depend on where the visitor is. Sending visitors to a nearby server happens after DNS, in your zones' lookups.</li>
+<li data-src="internal/dnshost/delegation.go|Assign at least two nameservers with a public name to the domain first.">A real domain needs at least two nameservers with fixed public addresses.</li>
+<li data-src="internal/dnshost/delegation.go|Set the nameservers of %s at the registrar to">You change the nameservers at your registrar yourself. Eridian lists what to enter and checks the result.</li>
+<li data-src="api/v1/dns.go|controller view: build without the nameserver">Servers on 1.2.x and Windows servers cannot be nameservers yet.</li>
+<li data-src="internal/mcpguide/topics/dns-hosting.md|do not act as or feed secondaries">No secondary nameservers and no zone transfers.</li>
+</ul>
+<p>Start with a subdomain such as <code>cdn.example.com</code>: your main domain and its mail stay where they are. <a href="guide/reference.html#delivery-options">Zones and DNS in the reference</a></p>
+</div>
+</div>
+</div>
+</section>
+
 
 <section id="console" class="sec" aria-labelledby="eck-title">
 <div class="wrap eck-in">
 <div class="head eck-head">
-<div><p class="sec-n">03</p><h2 class="eck-title" id="eck-title">Monitor your fleet. Plan for <em>outages.</em></h2></div>
+<div><p class="sec-n">04</p><h2 class="eck-title" id="eck-title">Monitor your fleet. Plan for <em>outages.</em></h2></div>
 <p class="eck-lede">Find an offline server, track a repair or preview a change with an AI assistant. Console screenshots use sample data.</p>
 </div>
 
@@ -304,8 +338,8 @@
 
 <section id="playground" class="sec" aria-labelledby="pg-title">
 <div class="wrap">
-<div class="head"><h2 id="pg-title">Playground</h2><p>Seven simulated experiments: traffic routing, site failover, file conflicts, proxy caching, canary rollout, storage and reconnection. Sample data only. <a class="link" href="playground/index.html">Open Playground →</a></p></div>
-<ol class="exps" id="pg-strip">
+<div class="head"><h2 id="pg-title">Playground</h2><p>Eight simulated experiments: traffic routing, site failover, file conflicts, proxy caching, canary rollout, storage, reconnection and your own nameservers. Sample data only. <a class="link" href="playground/index.html">Open Playground →</a></p></div>
+<ol class="exps" id="pg-strip" data-n="8">
 <li><a href="playground/index.html#play/routes"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">01</span><b>Traffic routing</b><span class="do">Route traffic</span></a></li>
 <li><a href="playground/index.html#play/outage"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">02</span><b>Site failover</b><span class="do">Lose a site</span></a></li>
 <li><a href="playground/index.html#play/conflict"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">03</span><b>File conflicts</b><span class="do">Resolve a conflict</span></a></li>
@@ -313,6 +347,7 @@
 <li><a href="playground/index.html#play/rollout"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">05</span><b>Canary rollout</b><span class="do">Roll out a change</span></a></li>
 <li><a href="playground/index.html#play/storage"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">06</span><b>Storage</b><span class="do">Compare storage</span></a></li>
 <li><a href="playground/index.html#play/reconnect"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">07</span><b>Reconnection</b><span class="do">Reconnect a server</span></a></li>
+<li><a href="playground/index.html#play/dns"><svg viewBox="0 0 170 124" aria-hidden="true"></svg><span class="n">08</span><b>Own nameservers</b><span class="do">Lose a nameserver</span></a></li>
 </ol>
 <p class="fine">Sample data only. No servers connected.</p>
 </div>

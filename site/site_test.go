@@ -186,7 +186,7 @@ func TestHomeDesignSystem(t *testing.T) {
 	}
 }
 
-// TestHomePlaygroundStrip: the homepage offers the playground's seven
+// TestHomePlaygroundStrip: the homepage offers the playground's eight
 // experiments, each linked to its own experiment, and the shared header, footer
 // and homepage carry no version number (the release script does not update
 // them; console screenshots' alt texts may quote what they show).
@@ -197,8 +197,8 @@ func TestHomePlaygroundStrip(t *testing.T) {
 		t.Fatal("index.html: no playground strip (ol.exps)")
 	}
 	links := regexp.MustCompile(`<li><a href="playground/index\.html#play/([a-z]+)">`).FindAllStringSubmatch(strip[1], -1)
-	if len(links) != 7 {
-		t.Errorf("playground strip: %d experiments linked to the playground, want 7", len(links))
+	if len(links) != 8 {
+		t.Errorf("playground strip: %d experiments linked to the playground, want 8", len(links))
 	}
 	for _, l := range links {
 		if !strings.Contains(read(t, filepath.Join("playground", "index.html")), `id="`+anchorID("play/"+l[1])+`"`) {
@@ -218,7 +218,7 @@ func TestHomePlaygroundStrip(t *testing.T) {
 }
 
 // TestPlaygroundDesignSystem: the playground is built on the shared stylesheet
-// and drawing parts, keeps every control of its seven experiments under the
+// and drawing parts, keeps every control of its eight experiments under the
 // ID the script (and the homepage's links) use, and each drawing has a text
 // alternative.
 func TestPlaygroundDesignSystem(t *testing.T) {
@@ -236,6 +236,8 @@ func TestPlaygroundDesignSystem(t *testing.T) {
 		`id="pgrollout-plan"`, `id="pgrollout-mode"`, `id="pgrollout-fault"`, `id="pgrollout-max"`, `id="pgrollout-go"`, `id="pgrollout-back"`, `id="pgrollout-reset"`, `id="pgrollout-status"`,
 		`id="pg-storage-fleet"`, `id="pg-storage-sites"`, `id="pg-storage-copies"`, `id="pg-storage-size"`, `id="pg-storage-reset"`, `id="pg-storage-canvas"`, `id="pg-storage-result"`,
 		`id="pgrc-pick"`, `id="pgrc-toggle"`, `id="pgrc-edit"`, `id="pgrc-reset"`, `id="pgrc-status"`,
+		`data-pgdns-switch="ns1"`, `data-pgdns-switch="ns2"`, `data-pgdns-switch="ctl"`, `id="pgdns-q"`, `id="pgdns-first"`, `id="pgdns-ask"`,
+		`id="pgdns-to"`, `id="pgdns-preview"`, `id="pgdns-apply"`, `id="pgdns-undo"`, `id="pgdns-reset"`, `id="pgdns-status"`, `id="pgdns-answer"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("playground/index.html lacks %s", want)
@@ -244,7 +246,7 @@ func TestPlaygroundDesignSystem(t *testing.T) {
 	if i, j := strings.Index(page, `src="../assets/world.js"`), strings.Index(page, `src="../assets/playground.js"`); i < 0 || j < i {
 		t.Error("playground/index.html must load ../assets/world.js before ../assets/playground.js")
 	}
-	for _, id := range []string{"routes", "outage", "conflict", "cache", "rollout", "storage", "reconnect"} {
+	for _, id := range []string{"routes", "outage", "conflict", "cache", "rollout", "storage", "reconnect", "dns"} {
 		if !strings.Contains(page, `id="pg-screen-`+id+`"`) || !strings.Contains(page, `<section id="pg-`+id+`"`) {
 			t.Errorf("playground/index.html: experiment %s is missing", id)
 		}
@@ -257,7 +259,7 @@ func TestPlaygroundDesignSystem(t *testing.T) {
 		t.Error("playground.js no longer opens an experiment from the #play/<id> fragment")
 	}
 	drawings := regexp.MustCompile(`<(?:svg|canvas)[^>]*role="img"[^>]*>`).FindAllString(page, -1)
-	if len(drawings) != 7 {
+	if len(drawings) != 8 {
 		t.Errorf("playground/index.html: %d drawings, want one per experiment", len(drawings))
 	}
 	for _, tag := range drawings {
@@ -300,6 +302,68 @@ func TestHomePublishPoints(t *testing.T) {
 	for _, want := range []string{"signed links", "addresses and countries", "access log", `href="guide/index.html#edge"`} {
 		if !strings.Contains(list[1], want) {
 			t.Errorf("publish section: the points lack %s", want)
+		}
+	}
+}
+
+// TestHomeDNS: the DNS section says what hosted DNS does, cites a source for
+// each point and each limit, states the limits the product has, and links
+// the playground's nameserver experiment.
+func TestHomeDNS(t *testing.T) {
+	page := read(t, "index.html")
+	sec := regexp.MustCompile(`(?s)<section id="dns".*?</section>`).FindString(page)
+	if sec == "" {
+		t.Fatal("index.html: no DNS section (section#dns)")
+	}
+	if !strings.Contains(page, `href="#dns"`) {
+		t.Error("the page rail does not link the DNS section")
+	}
+	for _, list := range []string{`(?s)<ul class="hdns-points">(.*?)</ul>`, `(?s)<div class="hdns-limits note warn">.*?<ul>(.*?)</ul>`} {
+		m := regexp.MustCompile(list).FindStringSubmatch(sec)
+		if m == nil {
+			t.Fatalf("DNS section: no list %s", list)
+		}
+		if n, cited := strings.Count(m[1], "<li"), strings.Count(m[1], `<li data-src="`); n < 4 || n != cited {
+			t.Errorf("DNS section: %d items, %d with a cited source; want at least 4, all cited", n, cited)
+		}
+	}
+	for _, want := range []string{"No DNSSEC signing", "No DDoS protection", "at least two nameservers", "at your registrar yourself",
+		"Servers on 1.2.x and Windows servers cannot be nameservers yet", "No secondary nameservers", `href="playground/index.html#play/dns"`} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("DNS section lacks %q", want)
+		}
+	}
+	// The limits the section states are the product's.
+	notes := read(t, filepath.Join("..", "docs", "release", "notes-1.4.1.md"))
+	if !strings.Contains(notes, "cannot be DNS nameservers") {
+		t.Error("docs/release/notes-1.4.1.md no longer says Windows servers cannot be nameservers; update the DNS section")
+	}
+}
+
+// TestDNSScenarioSources: the playground's nameserver experiment follows
+// rules of the product (see the comment above it in playground.js). If one
+// of these changes, update the experiment and this list.
+func TestDNSScenarioSources(t *testing.T) {
+	js := read(t, filepath.Join("assets", "playground.js"))
+	for file, token := range map[string]string{
+		"internal/nameserver/node.go":     "the stored copy answers at once, also when it",
+		"internal/nameserver/answer.go":   "func (t *table) answer(resp *dns.Msg, qname string, qtype uint16, alias aliasLookup)",
+		"internal/dnshost/zone.go":        "func nextSerial(",
+		"internal/dnshost/changes.go":     "apiv1.HistoryUndo",
+		"internal/dnsrecords/desired.go":  "hostname gets every lookup's address",
+		"api/v1/dns.go":                   "DefaultSOAExpire     = 1209600 // 14 days",
+		"api/v1/zone_dns.go":              "const DefaultZoneDNSTTL = 300",
+	} {
+		if !strings.Contains(js, file) {
+			t.Errorf("playground.js does not name %s, which the nameserver experiment follows", file)
+		}
+		if !strings.Contains(read(t, filepath.Join("..", filepath.FromSlash(file))), token) {
+			t.Errorf("%s no longer contains %q: check the nameserver experiment", file, token)
+		}
+	}
+	for _, want := range []string{"14 days", "300   IN  A", "3600  IN  A"} {
+		if !strings.Contains(js+read(t, filepath.Join("playground", "index.html")), want) {
+			t.Errorf("nameserver experiment no longer shows %q", want)
 		}
 	}
 }
