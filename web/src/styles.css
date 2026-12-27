@@ -3371,6 +3371,17 @@ a.ui-ranked-row:hover {
 .warn-text {
   color: var(--warn);
 }
+/* Card B11: rules only in the server's own firewall. */
+.fw-host-warning {
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.fw-host-warning p {
+  margin: 6px 0 0;
+}
 
 /* Inbound firewall plan (card CS7): review dialog, estimate, job detail. */
 .fw-rules {

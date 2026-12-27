@@ -20,6 +20,16 @@ const (
 	// servers (Hetzner Cloud firewall, DigitalOcean cloud firewall, Vultr
 	// firewall group, Linode cloud firewall).
 	CloudFirewallObject CloudFirewallKind = "cloud_firewall"
+	// CloudFirewallHost (card B11) is the server's own firewall (nftables
+	// rules Eridian puts in the first-boot data), used when the provider
+	// firewall cannot be: an OVHcloud project whose security group quota
+	// is 0 leaves only the project's default group, which allows all
+	// inbound traffic. It is weaker than a provider firewall: traffic
+	// reaches the server before it is filtered, a server whose firewall
+	// is stopped or broken (by root on it) is open, and nothing filters
+	// in the moment between the network coming up at first boot and the
+	// rules loading (only key-only SSH listens then).
+	CloudFirewallHost CloudFirewallKind = "host_firewall"
 )
 
 // CloudFirewallAction is what provisioning does with a rule.
@@ -45,7 +55,7 @@ func (a CloudFirewallAction) Valid() bool {
 
 // Valid reports whether k is a known kind.
 func (k CloudFirewallKind) Valid() bool {
-	return k == CloudFirewallSecurityGroup || k == CloudFirewallNSG || k == CloudFirewallRule || k == CloudFirewallObject
+	return k == CloudFirewallSecurityGroup || k == CloudFirewallNSG || k == CloudFirewallRule || k == CloudFirewallObject || k == CloudFirewallHost
 }
 
 // AnyIPv4 and AnyIPv6 are the "whole internet" sources.
@@ -122,6 +132,11 @@ type CloudFirewallPlan struct {
 	// deleted: "kept" (shared, never deleted by Eridian) or
 	// "deleted_with_server".
 	Lifetime string `json:"lifetime,omitempty"`
+	// HostOnly (card B11) is set when the provider filters nothing for
+	// these servers and every entry is in the server's own firewall
+	// (kind host_firewall); Warning then says plainly why that is weaker.
+	HostOnly bool   `json:"host_only,omitempty"`
+	Warning  string `json:"warning,omitempty"`
 }
 
 // Firewall lifetimes.

@@ -145,6 +145,9 @@ done
 printf '%s\n' "$report"
 say "ready: waiting for the controller to connect"
 `)
+	if b.HostFirewall != nil {
+		return hostFirewallUserData(*b.HostFirewall, sb.String())
+	}
 	return sb.String(), nil
 }
 

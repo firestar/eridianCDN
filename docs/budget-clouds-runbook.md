@@ -105,15 +105,23 @@ only).
   server; Linode keeps tags after their last object, so the shared tags
   `eridian` and `eridian-account=<id>` stay (delete by hand when finished).
 
-## OVHcloud Public Cloud (checked 2026-12-26, create not run)
+## OVHcloud Public Cloud (checked 2026-12-26 and 2026-12-27, create not run)
 
 - Account: a Public Cloud project; Users & Roles → an OpenStack user with
   **Compute Operator, Network Operator, Network Security Operator, Image
   Operator**. Enter user name, password, project ID and the account's
   subsidiary (country). US accounts use `auth.cloud.ovh.us`.
-- The project needs room for at least one more security group (each server
-  gets its own); a quota of 0 blocks every create (Public Cloud > Quota and
-  Regions).
+- The project needs room in one region for the managed security groups
+  (`eridian-control`, `eridian-roles-*`, `eridian-dns` for the nameserver
+  check, plus `default`) and their rules: **security_group ≥ 4 and
+  security_group_rule ≥ 34** for one agent with the nameserver check (ask
+  for 10 / 100). The test CA project had **0 / 0 in all 9 regions** while
+  its Nova quotas were above 0 (3 instances, 6 cores, 25 GB; GRA11 8 / 34 /
+  90 GB): see `docs/evidence/b11-ovh-live/README.md`. The Control Panel's
+  Increase your quotas (Public Cloud > Project Management > Quotas) sells
+  instance tiers without security groups; ask OVHcloud support or the
+  Control Panel AI Assistant. Since B11 the credential check names the
+  quota per region and regions without room are listed restricted.
 - Cheapest: `d2-2` (1 vCPU, 2 GB, 25 GB). Subsidiary CA: CAD 0.0167 per hour
   (public catalog), shown as CAD 12.19 per month (hourly x 730). Euro
   subsidiaries: about EUR 0.0088 per hour (not checked live).

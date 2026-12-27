@@ -11,6 +11,13 @@ export function FirewallList({ plan, label }: { plan: CloudFirewallPlan | undefi
   const rows = firewallRows(plan);
   return (
     <div className="fw-plan">
+      {plan.host_only ? (
+        <div className="fw-host-warning" role="alert">
+          <StatusBadge tone="warn">Weaker firewall</StatusBadge>{" "}
+          <strong>The provider filters nothing for these servers; the rules below are in each server's own firewall.</strong>
+          {plan.warning ? <p className="small">{plan.warning}</p> : null}
+        </div>
+      ) : null}
       {rows.length ? (
         <ul className="fw-rules" aria-label={label}>
           {rows.map((r) => (

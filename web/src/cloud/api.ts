@@ -458,7 +458,8 @@ export interface CloudEstimate {
   currency_rate_missing?: boolean;
 }
 
-export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule" | "cloud_firewall";
+/** host_firewall (card B11): the server's own nftables rules; the provider filters nothing. */
+export type CloudFirewallKind = "security_group" | "nsg" | "firewall_rule" | "cloud_firewall" | "host_firewall";
 export type CloudFirewallAction = "create" | "reuse" | "unknown";
 
 /** One inbound rule provisioning creates or reuses (api/v1/cloud_firewall.go). */
@@ -484,6 +485,9 @@ export interface CloudFirewallPlan {
   entries: CloudFirewallEntry[];
   note?: string;
   lifetime?: "kept" | "deleted_with_server";
+  /** Card B11: every rule is in the server's own firewall (the provider filters nothing); warning says why that is weaker. */
+  host_only?: boolean;
+  warning?: string;
 }
 
 export type ProvisionState = "queued" | "running" | "awaiting_approval" | "completed" | "failed" | "canceled";

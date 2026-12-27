@@ -60,18 +60,24 @@ type Node struct {
 	// Server answers; nil: one with the defaults.
 	Server *Server
 
-	once    sync.Once
-	mu      sync.Mutex
-	started time.Time
-	domains map[string]*domain
-	enabled bool
-	listen  string // the snapshot's listen address
-	bindAt  time.Time
-	scanAt  time.Time
-	fetchOK time.Time // last successful content fetch (a control exchange too)
-	lastErr string
-	errAt   time.Time
-	sig     string // report signature last announced through Changed
+	// HostFirewall, when set, is told whether the nameserver is switched
+	// on (card B11): on servers whose only filter is Eridian's own
+	// firewall it writes the switch for the root-only unit that opens and
+	// closes port 53. Called on every change and at the first step.
+	HostFirewall func(on bool)
+	hfSent       int // 0 none yet, 1 off, 2 on
+	once         sync.Once
+	mu           sync.Mutex
+	started      time.Time
+	domains      map[string]*domain
+	enabled      bool
+	listen       string // the snapshot's listen address
+	bindAt       time.Time
+	scanAt       time.Time
+	fetchOK      time.Time // last successful content fetch (a control exchange too)
+	lastErr      string
+	errAt        time.Time
+	sig          string // report signature last announced through Changed
 }
 
 type domain struct {
@@ -158,6 +164,9 @@ func (n *Node) Step(ctx context.Context) {
 	now := n.now()
 	if want == nil {
 		n.off(ok)
+		if ok {
+			n.tellHostFirewall(false)
+		}
 		n.announce()
 		return
 	}
@@ -167,11 +176,32 @@ func (n *Node) Step(ctx context.Context) {
 	n.listen = want.Listen
 	n.mu.Unlock()
 	n.ensureListener(want.Listen, listenChanged, now)
+	n.tellHostFirewall(true)
 	n.syncDomains(ctx, want.Domains)
 	n.Server.alias.prune()
 	n.Server.rl.prune(now)
 	n.publish()
 	n.announce()
+}
+
+// tellHostFirewall passes the switch to HostFirewall when it changed
+// (and once at the first step with a snapshot). Without a snapshot the
+// last state stays as it is.
+func (n *Node) tellHostFirewall(on bool) {
+	if n.HostFirewall == nil {
+		return
+	}
+	v := 1
+	if on {
+		v = 2
+	}
+	n.mu.Lock()
+	same := n.hfSent == v
+	n.hfSent = v
+	n.mu.Unlock()
+	if !same {
+		n.HostFirewall(on)
+	}
 }
 
 // off: the snapshot names no nameserver (switched off, or the controller

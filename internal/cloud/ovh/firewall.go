@@ -254,7 +254,10 @@ func (p *Provider) ensureGroup(ctx context.Context, a *account, region string, s
 		}
 		r.GroupID = cur.ID
 		err := p.do(ctx, a, svcNetwork, region, http.MethodPost, "/security-group-rules", nil, map[string]any{"security_group_rule": r}, nil)
-		if err != nil && restapi.Status(err) != http.StatusConflict { // 409: the rule exists already
+		// 409 means the rule exists already, unless it is the rule quota
+		// ("Quota exceeded for resources: ['security_group_rule']", B11):
+		// a group missing its rules must not be attached as if complete.
+		if err != nil && (restapi.Status(err) != http.StatusConflict || isQuota(err)) {
 			return "", classify(err, RoleNetworkSecurity)
 		}
 	}
@@ -327,6 +330,15 @@ func (p *Provider) FirewallPlan(ctx context.Context, cred cloud.Credential, req 
 	}
 	plan := apiv1.CloudFirewallPlan{Lifetime: apiv1.FirewallKept, Entries: []apiv1.CloudFirewallEntry{}}
 	specs := wantGroups(req.Roles, req.Control, req.Web)
+	if why := p.groupShortfall(ctx, a, req.Region); why != "" {
+		// Card B11: the same choice Create makes.
+		hp := apiv1.CloudFirewallPlan{Lifetime: apiv1.FirewallDeletedWithServer, HostOnly: true,
+			Entries: hostEntries(req.Roles, req.Control, req.Web, req.Nameserver),
+			Warning: why + ". " + HostWarning,
+			Note:    "servers get the project's default security group, unchanged (Eridian never adds, changes or deletes its rules); the rules below are in each server's own firewall and go with the server"}
+		hp.MarkPublic()
+		return hp, nil
+	}
 	if req.Nameserver {
 		specs = append(specs, dnsSpec())
 	}
@@ -400,6 +412,21 @@ func (p *Provider) NameserverFirewall(ctx context.Context, cred cloud.Credential
 	}
 	if s == nil {
 		return cloud.NameserverAccess{}, cloud.Permanent(apiv1.Errorf(apiv1.CodeNotFound, "ovh: server %s no longer exists", srv.InstanceID))
+	}
+	if s.Metadata[FilterKey] == FilterHost {
+		// Card B11: no provider rule to change (default group, never
+		// touched); the server's own firewall follows the switch: the node
+		// service writes it to a file and a root-only unit opens or closes
+		// UDP/TCP 53 in nftables.
+		acc := cloud.NameserverAccess{AddressLost: "replaced", Address: s.instance().Address,
+			Note: "port 53 is opened and closed by the server's own firewall (nftables), which follows the switch; OVHcloud filters nothing for this server"}
+		if open {
+			for _, e := range cloud.NameserverEntries("eridian (nftables table inet eridian)", apiv1.CloudFirewallHost, apiv1.CloudFirewallReuse, AnySources) {
+				e.Scope = "server " + s.Name + " (own firewall)"
+				acc.Entries = append(acc.Entries, e)
+			}
+		}
+		return acc, nil
 	}
 	spec := dnsSpec()
 	var gid string

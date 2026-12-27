@@ -83,6 +83,10 @@ type Bootstrap struct {
 	WinRMPassword string
 	WinRMCert     []byte
 	WinRMKey      *rsa.PrivateKey
+	// HostFirewall (card B11), when set, makes LinuxUserData load these
+	// inbound rules in the server's own firewall at first boot (and every
+	// boot after), for servers the provider cannot filter (hostfw.go).
+	HostFirewall *HostFirewall
 }
 
 // Package is an Eridian package the controller copies to new servers.

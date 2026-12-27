@@ -88,6 +88,12 @@ type Region struct {
 	PortSecurityOff bool
 	// Endpoint, when set, replaces the region's endpoints (a foreign host).
 	Endpoint string
+	// GroupQuota and RuleQuota are the project's security_group and
+	// security_group_rule quota here (nil: unlimited, reported as -1).
+	// A real OVHcloud CA project had both at 0 in every region, with the
+	// default group already using 1 group and 20 rules (card B11): creates
+	// answer 409 "Quota exceeded for resources: ['security_group']."
+	GroupQuota, RuleQuota *int
 }
 
 // Flavor is a Nova flavor.
@@ -149,9 +155,13 @@ type Srv struct {
 	// ACTIVE with a port lacking a security group or carrying "default".
 	RequestedGroups []string
 	UnfilteredBoot  bool
-	Deleted         bool
-	polls           int
-	delPolls        int
+	// HostFirewall (card B11): the server got the default group on
+	// purpose (eridian-filter=host) with the nftables rules in its
+	// first-boot data.
+	HostFirewall bool
+	Deleted      bool
+	polls        int
+	delPolls     int
 }
 
 // Call is one request as logged (no token, password or bodies).
@@ -657,7 +667,14 @@ func (s *Server) advance(v *Srv) func() {
 			v.Status = "ACTIVE"
 			for _, g := range pt.Groups {
 				if g == s.defaultGroup(v.Region) {
-					v.UnfilteredBoot = true
+					// Card B11: on purpose with the default group and the
+					// server's own firewall in its first-boot data.
+					if v.Metadata["eridian-filter"] == "host" && strings.Contains(v.UserData, "table inet eridian {") &&
+						strings.Contains(v.UserData, "policy drop;") {
+						v.HostFirewall = true
+					} else {
+						v.UnfilteredBoot = true
+					}
 				}
 			}
 			if s.OnRun != nil {
@@ -914,6 +931,18 @@ func (s *Server) groupJSON(g *Group) map[string]any {
 	return map[string]any{"id": g.ID, "name": g.Name, "description": g.Description, "created_at": g.CreatedAt, "security_group_rules": rules}
 }
 
+// groupUse counts the region's security groups and their rules (the
+// quota's "used"; Neutron counts the default group and its rules too).
+func (s *Server) groupUse(region string) (groups, rules int) {
+	for _, g := range s.Groups {
+		if g.Region == region {
+			groups++
+			rules += len(g.Rules)
+		}
+	}
+	return groups, rules
+}
+
 func (s *Server) network(r *http.Request, region, rest, o string, body []byte) (int, any, *oserr) {
 	reg, ok := s.region(region)
 	if !ok {
@@ -958,6 +987,26 @@ func (s *Server) network(r *http.Request, region, rest, o string, body []byte) (
 			list = append(list, s.groupJSON(g))
 		}
 		return 200, map[string]any{"security_groups": list}, nil
+	case "quotas.get":
+		if len(parts) != 3 || parts[1] != ProjectID || parts[2] != "details.json" {
+			return 0, nil, &oserr{404, "NotFound", "no such quota"}
+		}
+		groups, rules := s.groupUse(region)
+		use := func(limit *int, used int) map[string]int {
+			l := -1
+			if limit != nil {
+				l = *limit
+			}
+			return map[string]int{"limit": l, "used": used, "reserved": 0}
+		}
+		ports := 0
+		for _, pt := range s.Ports {
+			if pt.Region == region {
+				ports++
+			}
+		}
+		return 200, map[string]any{"quota": map[string]any{"security_group": use(reg.GroupQuota, groups),
+			"security_group_rule": use(reg.RuleQuota, rules), "port": use(nil, ports)}}, nil
 	case "sg.create":
 		var req struct {
 			SG struct {
@@ -967,6 +1016,9 @@ func (s *Server) network(r *http.Request, region, rest, o string, body []byte) (
 		}
 		if json.Unmarshal(body, &req) != nil || req.SG.Name == "" {
 			return 0, nil, &oserr{400, "BadRequest", "Invalid input"}
+		}
+		if groups, _ := s.groupUse(region); reg.GroupQuota != nil && groups >= *reg.GroupQuota {
+			return 0, nil, &oserr{409, "OverQuota", "Quota exceeded for resources: ['security_group']."}
 		}
 		g := s.newGroup(region, req.SG.Name, req.SG.Description, false)
 		return 201, map[string]any{"security_group": s.groupJSON(g)}, nil
@@ -1008,6 +1060,9 @@ func (s *Server) network(r *http.Request, region, rest, o string, body []byte) (
 				eqp(x.PortMax, nr.PortMax) && x.Prefix == nr.Prefix {
 				return 0, nil, &oserr{409, "SecurityGroupRuleExists", "Security group rule already exists. Rule id is " + x.ID + "."}
 			}
+		}
+		if _, rules := s.groupUse(region); reg.RuleQuota != nil && rules >= *reg.RuleQuota {
+			return 0, nil, &oserr{409, "OverQuota", "Quota exceeded for resources: ['security_group_rule']."}
 		}
 		nr.ID = newID()
 		g.Rules = append(g.Rules, &nr)
