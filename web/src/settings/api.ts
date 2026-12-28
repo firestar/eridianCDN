@@ -70,6 +70,12 @@ export interface SettingKey {
   format?: string;
   /** Trust or secret change: needs the signed-in user's password. */
   reauth?: boolean;
+  /**
+   * The value is the ID of a resource of this kind, or "" for none (v50):
+   * never a text input, always a list of those resources. "dns_domain" is
+   * the only kind so far.
+   */
+  ref?: "dns_domain" | (string & {});
 }
 
 export interface SettingsCatalog {
@@ -181,11 +187,17 @@ export const settingsApi = {
   async validate(values: Record<string, JsonValue>, note: string): Promise<SettingsValidation> {
     return (await api.request<SettingsValidation>("POST", "/api/v1/settings/cluster/validate", { body: doc(values, note), schema: SettingsSchemas.validation })).data;
   },
-  async apply(revision: number, values: Record<string, JsonValue>, note: string, reauth?: Reauth): Promise<Settings> {
+  /**
+   * confirmNameserver (v50): the user confirmed that this change renames or
+   * un-names nameservers (dns.nameserver_domain); without it the controller
+   * refuses such a change with failed_precondition.
+   */
+  async apply(revision: number, values: Record<string, JsonValue>, note: string, reauth?: Reauth, opts: { confirmNameserver?: boolean } = {}): Promise<Settings> {
     return (
       await api.request<Settings>("PUT", "/api/v1/settings/cluster", {
         body: doc(values, note, reauth),
         ...(revision > 0 ? { ifMatch: revision } : {}),
+        ...(opts.confirmNameserver ? { query: { confirm_nameserver: "true" } } : {}),
         schema: SettingsSchemas.view,
       })
     ).data;
@@ -308,18 +320,34 @@ export function reauthKeys(keys: SettingKey[], changes: { key: string }[]): Sett
   return changes.map((c) => byKey.get(c.key)).filter((k): k is SettingKey => !!k?.reauth);
 }
 
-/** Short display of a value ("default" when absent). */
-export function fmtValue(k: SettingKey | undefined, v: JsonValue | undefined): string {
+/**
+ * Short display of a value ("default" when absent). refNames gives the names
+ * of the resources a key with ref points to, by ID, so no ID is shown.
+ */
+export function fmtValue(k: SettingKey | undefined, v: JsonValue | undefined, refNames?: Record<string, string>): string {
   if (v === undefined) return "default";
   if (Array.isArray(v)) {
     if (!v.length) return "none";
     if (k?.type === "object_list") return `${v.length} ${v.length === 1 ? "entry" : "entries"}`;
     return v.join(", ");
   }
+  if (k?.ref) return typeof v === "string" && v ? (refNames?.[v] ?? v) : "none";
   if (v === null || v === "") return "not set";
   if (k?.type === "secret_ref") return `credential ${String(v)}`;
   if (k?.type === "text" && typeof v === "string") return `${v.split("-----BEGIN").length - 1 || 1} PEM block(s)`;
   return typeof v === "string" ? v : JSON.stringify(v);
+}
+
+/** The key a nameserver-rename confirmation belongs to (v50). */
+export const NAMESERVER_DOMAIN_KEY = "dns.nameserver_domain";
+
+/**
+ * A save the controller refused until the user confirms what it does to
+ * nameservers: the request may be repeated with confirm_nameserver=true.
+ */
+export function needsNameserverConfirm(e: { code?: string; field?: string; details?: Record<string, string> } | null | undefined): boolean {
+  if (!e || e.code !== "failed_precondition") return false;
+  return e.field === "confirm_nameserver" || /nameserver/.test(e.details?.["reason"] ?? "");
 }
 
 export const SOURCE_LABEL: Record<SettingSource, string> = {

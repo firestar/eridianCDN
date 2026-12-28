@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftDirty, draftOf, fmtValue, parseText, problemKey, valuesOf, type SettingKey } from "./api";
+import { draftDirty, draftOf, fmtValue, needsNameserverConfirm, parseText, problemKey, valuesOf, type SettingKey } from "./api";
 
 const nets: SettingKey = {
   key: "origins.allow_networks",
@@ -43,5 +43,23 @@ describe("settings model", () => {
     expect(fmtValue(nets, ["10.0.0.0/8"])).toBe("10.0.0.0/8");
     expect(problemKey("values.origins.allow_networks")).toBe("origins.allow_networks");
     expect(problemKey("note")).toBe("note");
+  });
+
+  it("shows a key that names a resource by the resource's name, never as a text value", () => {
+    const ref: SettingKey = { key: "dns.nameserver_domain", section: "dns", scope: "cluster", title: "Nameserver domain", type: "string", default: "", applies_to: "controller", ref: "dns_domain" };
+    expect(fmtValue(ref, "dnsd_1", { dnsd_1: "example.com" })).toBe("example.com");
+    expect(fmtValue(ref, "")).toBe("none");
+    expect(fmtValue(ref, undefined)).toBe("default");
+    // The list has not loaded (or the domain is gone): the stored value is still shown, not hidden.
+    expect(fmtValue(ref, "dnsd_2", {})).toBe("dnsd_2");
+    expect(draftOf([ref], { "dns.nameserver_domain": "dnsd_1" })["dns.nameserver_domain"]).toEqual({ set: true, text: "dnsd_1" });
+  });
+
+  it("knows a save that waits for the nameserver confirmation", () => {
+    expect(needsNameserverConfirm({ code: "failed_precondition", details: { reason: "nameserver_assigned" } })).toBe(true);
+    expect(needsNameserverConfirm({ code: "failed_precondition", field: "confirm_nameserver" })).toBe(true);
+    expect(needsNameserverConfirm({ code: "failed_precondition", details: { reason: "in_use" } })).toBe(false);
+    expect(needsNameserverConfirm({ code: "invalid_argument", field: "values.dns.nameserver_domain" })).toBe(false);
+    expect(needsNameserverConfirm(null)).toBe(false);
   });
 });
