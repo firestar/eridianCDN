@@ -25,8 +25,8 @@ import {
   domainOptions,
   foundText,
   isNameserverDomainRefusal,
-  nameChanges,
   nameSourceText,
+  nameTakenBy,
   NAMES_BY_HAND,
   ownerHref,
   recordStateDetail,
@@ -291,28 +291,18 @@ describe("automatic nameserver names", () => {
     expect(takeOverRefusal({ code: "unavailable", message: "The provider cannot be reached." })).toBe("The provider cannot be reached.");
   });
 
-  it("previews the renames of another nameserver domain", () => {
+  it("points out a new name another server already has typed by hand", () => {
     const servers = [
-      ns("lax", { public_name: "ns2.old.example", public_name_source: "auto", number: 2 }),
-      ns("sfo", { public_name: "ns1.old.example", public_name_source: "auto", number: 1 }),
-      ns("own", { public_name: "dns.own.example", public_name_source: "manual", number: 3 }),
-      ns("off", { enabled: false }),
+      ns("typed", { public_name: "ns1.new.example", public_name_source: "manual" }),
+      ns("auto", { public_name: "ns1.old.example", public_name_source: "auto", number: 1 }),
+      ns("other", { public_name: "ns2.new.example", public_name_source: "auto", number: 2 }),
     ];
-    expect(nameChanges(servers, "new.example")).toEqual([
-      { server: "sfo", from: "ns1.old.example", to: "ns1.new.example" },
-      { server: "lax", from: "ns2.old.example", to: "ns2.new.example" },
-    ]);
-    expect(nameChanges(servers, "").map((c) => c.to)).toEqual(["", ""]);
-    expect(nameChanges(servers, "old.example")).toEqual([]);
-    // A name typed by hand on another server equals a new automatic name: flagged, since the two would clash.
-    const typed = [...servers, ns("byhand", { public_name: "ns2.new.example", public_name_source: "manual" })];
-    expect(nameChanges(typed, "new.example")).toEqual([
-      { server: "sfo", from: "ns1.old.example", to: "ns1.new.example" },
-      { server: "lax", from: "ns2.old.example", to: "ns2.new.example", takenBy: "byhand" },
-    ]);
-    expect(nameChanges(typed, "").some((c) => c.takenBy)).toBe(false);
+    expect(nameTakenBy("ns1.new.example", "auto", servers)).toBe("typed");
+    // Its own name, an automatic name of another server (it moves too) and no name are no clash.
+    expect(nameTakenBy("ns1.new.example", "typed", servers)).toBe("");
+    expect(nameTakenBy("ns2.new.example", "auto", servers)).toBe("");
+    expect(nameTakenBy("", "auto", servers)).toBe("");
   });
-
   it("knows the refused delete of the nameserver domain and the new record owner", () => {
     expect(isNameserverDomainRefusal({ code: "failed_precondition", details: { reason: "nameserver_domain", settings: "dns.nameserver_domain" } })).toBe(true);
     expect(isNameserverDomainRefusal({ code: "failed_precondition", details: { reason: "in_use" } })).toBe(false);

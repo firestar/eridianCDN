@@ -3,7 +3,7 @@
 
 import { api, isApiError } from "../api/client";
 import { agentApi, AgentSchemas, type AgentSettings } from "../servers/agentSettings";
-import { NAMESERVER_DOMAIN_KEY, needsNameserverConfirm, settingsApi, type JsonValue } from "../settings/api";
+import { NAMESERVER_DOMAIN_KEY, nameserverRenames, needsNameserverConfirm, settingsApi, type JsonValue, type NameserverRenames } from "../settings/api";
 import {
   DnsSchemas,
   type DnsAnswerCheck,
@@ -101,7 +101,7 @@ export const dnsApi = {
   },
 };
 
-/** What choosing a nameserver domain would do, as the controller checked it. */
+/** A nameserver domain choice, as the controller checked it. */
 export interface NameserverDomainCheck {
   /** The chosen domain ID ("" = none). */
   domainId: string;
@@ -110,8 +110,6 @@ export interface NameserverDomainCheck {
   revision: number;
   /** Problems that stop the save. */
   errors: string[];
-  /** What happens to the nameservers named so far; the user confirms these. */
-  warnings: string[];
   /** false: the setting already has this value. */
   changed: boolean;
 }
@@ -119,7 +117,9 @@ export interface NameserverDomainCheck {
 /**
  * Checks a nameserver domain choice (cluster setting dns.nameserver_domain)
  * against the latest cluster settings: every other value is carried over,
- * since a save replaces the whole document.
+ * since a save replaces the whole document. The check's warning is not used:
+ * it counts every numbered server, also those whose typed name stays, so it
+ * says nothing about whether the save needs a confirmation.
  */
 export async function checkNameserverDomain(domainId: string): Promise<NameserverDomainCheck> {
   const cur = await settingsApi.cluster();
@@ -127,30 +127,29 @@ export async function checkNameserverDomain(domainId: string): Promise<Nameserve
   if (domainId) values[NAMESERVER_DOMAIN_KEY] = domainId;
   else delete values[NAMESERVER_DOMAIN_KEY];
   const v = await settingsApi.validate(values, "");
-  const mine = (f?: string) => f === `values.${NAMESERVER_DOMAIN_KEY}`;
   return {
     domainId,
     values,
     revision: v.base_revision,
     errors: (v.errors ?? []).map((e) => e.message),
-    warnings: (v.warnings ?? []).filter((w) => mine(w.field)).map((w) => w.message),
     changed: (v.changes ?? []).some((c) => c.key === NAMESERVER_DOMAIN_KEY),
   };
 }
 
-export type NameserverDomainSave = { state: "saved" } | { state: "confirm"; message: string } | { state: "conflict" };
+export type NameserverDomainSave = { state: "saved" } | { state: "confirm"; message: string; renames: NameserverRenames } | { state: "conflict" };
 
 /**
- * Stores a checked nameserver domain choice. "confirm": the controller wants
- * the user's word first (the change renames or un-names nameservers): repeat
- * with confirmed. "conflict": the settings changed in between: check again.
+ * Stores a checked nameserver domain choice. "confirm": the controller
+ * refused (422) because the change renames or un-names nameservers; renames
+ * lists them: show it, then repeat with confirmed. "conflict": the settings
+ * changed in between: check again.
  */
 export async function saveNameserverDomain(check: NameserverDomainCheck, confirmed: boolean): Promise<NameserverDomainSave> {
   try {
     await settingsApi.apply(check.revision, check.values, "", undefined, { confirmNameserver: confirmed });
     return { state: "saved" };
   } catch (e) {
-    if (isApiError(e) && !confirmed && needsNameserverConfirm(e)) return { state: "confirm", message: e.message };
+    if (isApiError(e) && !confirmed && needsNameserverConfirm(e)) return { state: "confirm", message: e.message, renames: nameserverRenames(e.details) };
     if (isApiError(e) && (e.code === "revision_mismatch" || e.code === "conflict")) return { state: "conflict" };
     throw e;
   }

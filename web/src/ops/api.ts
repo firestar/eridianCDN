@@ -84,7 +84,10 @@ export type AlertKind =
   | "dns_delegation"
   | "dns_provider_error"
   | "dns_copy_stale"
-  | "dns_nameserver_address";
+  | "dns_nameserver_address"
+  // Automatic nameserver names (v50): the name's address records clash or cannot be kept.
+  | "dns_nameserver_clash"
+  | "dns_nameserver_record";
 /** Controller-side (alert, maintenance, drain) and agent-side (card 37b) actions. */
 export type Action = "alert" | "maintenance" | "drain" | "redial" | "alternate_path" | "throttle" | "rescan";
 export type Mode = "enforce" | "dry_run";

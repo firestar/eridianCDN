@@ -13,6 +13,7 @@ import { useApi } from "../hooks";
 import { linkHandler } from "../router";
 import { nodePath, usePoll } from "../servers/common";
 import { StatusBadge } from "../ui";
+import { DNS_EDIT_NEEDED } from "../settings/api";
 import { dnsApi, setServerNameserver } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
 import {
@@ -206,7 +207,8 @@ export function NameserverServers({ ctx }: { ctx: DnsContext }) {
         {ctx.nameservers.length} servers have it on.
       </Note>
       <NameserverDomainCard
-        canEdit={can(ctx.session, "cluster.edit")}
+        canEdit={can(ctx.session, "cluster.edit") && can(ctx.session, "dns.edit")}
+        missing={can(ctx.session, "cluster.edit") && !can(ctx.session, "dns.edit") ? DNS_EDIT_NEEDED : ""}
         list={list}
         current={nsd}
         servers={ctx.nameservers}
@@ -505,7 +507,10 @@ export function ServerNameserverEditor({
             ) : !ctx.canEdit ? (
               <p>Someone who can edit DNS can replace them with this server's addresses.</p>
             ) : !takeOver ? (
-              <p>Take over to replace them with this server's addresses, or give this server another name to leave them alone.</p>
+              <p>
+                Take over to replace them with this server's addresses, or give this server another name to leave them alone. They can be left over from a server that had
+                this name before: Eridian leaves records in place that were there before it.
+              </p>
             ) : null}
           </Note>
           {server.can_take_over && ctx.canEdit && !takeOver ? (

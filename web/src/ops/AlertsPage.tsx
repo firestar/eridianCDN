@@ -44,6 +44,7 @@ import {
   deliveryLabel,
   jobsHref,
   linkHref,
+  nameserverAlertHref,
   subjectHref,
   zoneDnsAlertHref,
 } from "./model";
@@ -330,9 +331,10 @@ function AlertsView({ session, names, search }: { session: Session; names: NodeN
                 </span>
               }
               actions={
-                zoneDnsAlertHref(a) || (edit && a.state === "open" && !a.acknowledged_at) ? (
+                zoneDnsAlertHref(a) || nameserverAlertHref(a) || (edit && a.state === "open" && !a.acknowledged_at) ? (
                   <>
                     {zoneDnsAlertHref(a) ? <Link to={zoneDnsAlertHref(a)}>DNS records</Link> : null}
+                    {nameserverAlertHref(a) ? <Link to={nameserverAlertHref(a)}>Nameserver names</Link> : null}
                     {edit && a.state === "open" && !a.acknowledged_at ? (
                       <button type="button" disabled={!!busy} aria-label={`Acknowledge alert: ${a.message}`} onClick={() => void acknowledge(a)}>
                         Acknowledge
@@ -504,6 +506,7 @@ function AlertDetail({
             {nodeId ? <Link to={nodePath(nodeId)}>Open server</Link> : null}
             {a.from_node_id && a.to_node_id ? <Link to={linkHref(a.from_node_id, a.to_node_id)}>Open link in Network</Link> : null}
             {zoneDnsAlertHref(a) ? <Link to={zoneDnsAlertHref(a)}>Open DNS records</Link> : null}
+            {nameserverAlertHref(a) ? <Link to={nameserverAlertHref(a)}>Open nameserver names</Link> : null}
             {audit ? <Link to={auditHref("alert", a.id)}>Alert history</Link> : null}
           </div>
         </div>

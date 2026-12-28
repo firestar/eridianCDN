@@ -699,32 +699,14 @@ export function isNameserverDomainRefusal(e: { code?: string; details?: Record<s
   return e.code === "failed_precondition" && e.details?.["reason"] === "nameserver_domain";
 }
 
-export interface NameChange {
-  server: string;
-  from: string;
-  /** "" = the server is left without a name. */
-  to: string;
-  /** Another server that already has the new name, typed by hand: the two will clash. */
-  takenBy?: string;
-}
-
 /**
- * What another nameserver domain ("" = none) does to the automatic names of
- * today: every server keeps its number, in the new domain. Names typed by
- * hand stay as they are and are not listed; one that equals a new automatic
- * name is flagged, since two servers cannot share a name.
+ * The server that already has a name typed by hand which a rename would give
+ * to another server ("" = nobody). Two servers cannot share a name: the
+ * typed one then shows its address records as not written.
  */
-export function nameChanges(servers: readonly DnsNameserver[], toDomain: string): NameChange[] {
-  const typed = new Map(servers.filter((s) => s.public_name_source !== "auto" && !!s.public_name).map((s) => [s.public_name ?? "", s.node_name]));
-  return servers
-    .filter((s) => s.public_name_source === "auto" && !!s.public_name && !!s.number)
-    .sort((a, b) => (a.number ?? 0) - (b.number ?? 0))
-    .map((s) => {
-      const to = toDomain ? `ns${s.number}.${toDomain}` : "";
-      const takenBy = to ? typed.get(to) : undefined;
-      return { server: s.node_name, from: s.public_name ?? "", to, ...(takenBy ? { takenBy } : {}) };
-    })
-    .filter((c) => c.from !== c.to);
+export function nameTakenBy(name: string, nodeId: string, servers: readonly Pick<DnsNameserver, "node_id" | "node_name" | "public_name" | "public_name_source">[]): string {
+  if (!name) return "";
+  return servers.find((s) => s.node_id !== nodeId && s.public_name === name && s.public_name_source !== "auto")?.node_name ?? "";
 }
 
 // ---- zone file ----

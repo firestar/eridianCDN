@@ -722,6 +722,7 @@
   margin: 6px 0 0;
 }
 .dns-renames {
+  margin: 6px 0;
   padding-left: 18px;
   display: grid;
   gap: 2px;
@@ -735,6 +736,9 @@
 .dns-renames-taken {
   display: block;
   margin: 2px 0 4px;
+}
+.dns-renames-orphaned {
+  margin: 6px 0;
 }
 .dns-autoname-label {
   font-weight: 550;

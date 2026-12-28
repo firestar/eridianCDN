@@ -21,6 +21,7 @@ import {
   ruleSpecOf,
   ruleSummary,
   subjectHref,
+  nameserverAlertHref,
 } from "./model";
 
 describe("subject navigation", () => {
@@ -233,6 +234,14 @@ describe("DNS hosting alerts (source dns, contract v48)", () => {
     expect(sourceText("dns")).toBe("DNS hosting");
     expect(kindText("dns_nameserver_down")).toBe("Nameserver not serving");
     expect(kindText("dns_copy_stale")).toBe("Nameserver copy out of date");
+  });
+  it("label the nameserver name alerts and link to where the records are taken over (v50)", () => {
+    expect(kindText("dns_nameserver_clash")).toBe("Nameserver name used by other records");
+    expect(kindText("dns_nameserver_record")).toBe("Nameserver address records not kept");
+    expect(nameserverAlertHref({ source: "dns", condition: "dns_nameserver_clash" })).toBe("/dns/servers");
+    expect(nameserverAlertHref({ source: "dns", condition: "dns_nameserver_record" })).toBe("/dns/servers");
+    expect(nameserverAlertHref({ source: "dns", condition: "dns_nameserver_down" })).toBe("");
+    expect(nameserverAlertHref({ source: "rule", condition: "dns_nameserver_clash" })).toBe("");
   });
   it("keep source=dns in the URL filter", () => {
     expect(alertQueryOf("?source=dns").source).toBe("dns");

@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { draftDirty, draftOf, fmtValue, needsNameserverConfirm, parseText, problemKey, valuesOf, type SettingKey } from "./api";
+import {
+  draftDirty,
+  draftOf,
+  fmtValue,
+  nameserverRenames,
+  needsDnsEdit,
+  needsNameserverConfirm,
+  orphanedWarning,
+  parseText,
+  problemKey,
+  registrarNote,
+  valuesOf,
+  type SettingKey,
+} from "./api";
 
 const nets: SettingKey = {
   key: "origins.allow_networks",
@@ -55,11 +68,58 @@ describe("settings model", () => {
     expect(draftOf([ref], { "dns.nameserver_domain": "dnsd_1" })["dns.nameserver_domain"]).toEqual({ set: true, text: "dnsd_1" });
   });
 
-  it("knows a save that waits for the nameserver confirmation", () => {
-    expect(needsNameserverConfirm({ code: "failed_precondition", details: { reason: "nameserver_assigned" } })).toBe(true);
+  it("knows a save that waits for the nameserver confirmation (422), and nothing else", () => {
+    expect(needsNameserverConfirm({ code: "failed_precondition", field: "confirm_nameserver", details: { reason: "nameserver_renamed" } })).toBe(true);
+    expect(needsNameserverConfirm({ code: "failed_precondition", details: { reason: "nameserver_renamed" } })).toBe(true);
     expect(needsNameserverConfirm({ code: "failed_precondition", field: "confirm_nameserver" })).toBe(true);
+    expect(needsNameserverConfirm({ code: "failed_precondition", details: { reason: "nameserver_domain" } })).toBe(false);
     expect(needsNameserverConfirm({ code: "failed_precondition", details: { reason: "in_use" } })).toBe(false);
     expect(needsNameserverConfirm({ code: "invalid_argument", field: "values.dns.nameserver_domain" })).toBe(false);
     expect(needsNameserverConfirm(null)).toBe(false);
+  });
+
+  it("reads what a refused nameserver domain change renames", () => {
+    const details = {
+      reason: "nameserver_renamed",
+      servers: JSON.stringify([
+        { node_id: "node_1", node_name: "sfo-edge-01", from: "ns1.old.example", to: "ns1.new.example" },
+        { node_id: "node_2", node_name: "lax-edge-01", from: "ns2.old.example", to: "" },
+      ]),
+      server_count: "140",
+      domains: "shop.example,blog.example",
+      domains_without_nameservers: "shop.example",
+    };
+    const r = nameserverRenames(details);
+    expect(r.servers).toEqual([
+      { node_id: "node_1", node_name: "sfo-edge-01", from: "ns1.old.example", to: "ns1.new.example" },
+      { node_id: "node_2", node_name: "lax-edge-01", from: "ns2.old.example", to: "" },
+    ]);
+    // The list holds at most 100; the count says how many change in all.
+    expect(r.count).toBe(140);
+    expect(r.domains).toEqual(["shop.example", "blog.example"]);
+    expect(r.orphaned).toEqual(["shop.example"]);
+    expect(orphanedWarning(r)).toBe("shop.example would have no nameserver with a name left: it stops being answered until it has one again.");
+    expect(registrarNote(r)).toBe("Update the registrar of shop.example and blog.example: they must list the new nameserver names.");
+  });
+
+  it("survives details that are missing or not what the contract says", () => {
+    expect(nameserverRenames(undefined)).toEqual({ servers: [], count: 0, domains: [], orphaned: [] });
+    expect(nameserverRenames({ servers: "not json", server_count: "x", domains: "", domains_without_nameservers: "" })).toEqual({ servers: [], count: 0, domains: [], orphaned: [] });
+    expect(nameserverRenames({ servers: '{"a":1}' }).servers).toEqual([]);
+    expect(nameserverRenames({ servers: '[{"node_id":"node_1","from":"ns1.a","to":"ns1.b"}, 5, null]' }).servers).toEqual([{ node_id: "node_1", node_name: "", from: "ns1.a", to: "ns1.b" }]);
+    expect(orphanedWarning({ orphaned: [] })).toBe("");
+    expect(orphanedWarning({ orphaned: ["a.example", "b.example"] })).toMatch(/^a\.example and b\.example would have .* they stop being answered/);
+    expect(registrarNote({ domains: [] })).toBe("");
+    // Clearing the setting: there are no new names to list.
+    const lost = { domains: ["shop.example"], servers: [{ node_id: "node_1", node_name: "sfo", from: "ns1.old.example", to: "" }] };
+    expect(registrarNote(lost)).toMatch(/still lists nameserver names that stop existing/);
+    expect(registrarNote(lost)).not.toMatch(/new nameserver names/);
+  });
+
+  it("knows the refusal for a user who may change settings but not DNS (403)", () => {
+    expect(needsDnsEdit({ code: "permission_denied", details: { permission: "dns.edit" } })).toBe(true);
+    expect(needsDnsEdit({ code: "permission_denied", details: { permission: "cluster.edit" } })).toBe(false);
+    expect(needsDnsEdit({ code: "failed_precondition", details: { permission: "dns.edit" } })).toBe(false);
+    expect(needsDnsEdit(null)).toBe(false);
   });
 });

@@ -156,6 +156,8 @@ export const ALERT_KINDS: Record<AlertKind, string> = {
   dns_provider_error: "DNS provider domain unreadable",
   dns_copy_stale: "Nameserver copy out of date",
   dns_nameserver_address: "Nameserver address changed",
+  dns_nameserver_clash: "Nameserver name used by other records",
+  dns_nameserver_record: "Nameserver address records not kept",
   access_log_dropped: "Access log lines dropped",
   geoip_missing: "Country and location database missing",
   geoip_stale: "Country and location database out of date",
@@ -171,6 +173,13 @@ export const serviceLogHref = (serviceId: string) => `/delivery?service=${encode
 /** The DNS records view of the zone a zone_dns alert is about; "" for other alerts. */
 export function zoneDnsAlertHref(a: { source: AlertSource; subject: Subject }): string {
   return a.source === "zone_dns" && a.subject.kind === "zone" && a.subject.id ? zoneDnsHref(a.subject.id) : "";
+}
+/**
+ * Where a nameserver's address records are fixed (take over the records in
+ * the way, or give the server another name); "" for other alerts.
+ */
+export function nameserverAlertHref(a: { source: AlertSource; condition: string }): string {
+  return a.source === "dns" && (a.condition === "dns_nameserver_clash" || a.condition === "dns_nameserver_record") ? "/dns/servers" : "";
 }
 export const actionLabel = (a: Action) => ACTIONS.find((x) => x.value === a)?.label ?? a;
 export const deliveryLabel = (d: Delivery) => DELIVERIES.find((x) => x.value === d)?.label ?? d;

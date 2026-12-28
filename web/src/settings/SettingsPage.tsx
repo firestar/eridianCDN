@@ -26,7 +26,10 @@ import {
   draftChanges,
   draftOf,
   fmtValue,
+  DNS_EDIT_NEEDED,
   NAMESERVER_DOMAIN_KEY,
+  nameserverRenames,
+  needsDnsEdit,
   needsNameserverConfirm,
   NODE_STATES,
   problemKey,
@@ -46,9 +49,12 @@ import {
   type SettingsDocument,
   type SettingsNode,
   type SettingSource,
+  type NameserverRenames,
   type SettingsValidation,
 } from "./api";
+import { can } from "../access";
 import { DomainPick, domainNames, useDnsDomains, type DomainList } from "../dns/DomainPick";
+import { NameserverRenameList } from "../dns/RenameList";
 import type { DnsDomain } from "../dns/types";
 import { ObjectListEditor } from "./editors";
 import { cardsOf, mergeSection, navGroupsOf, PAGE_SECTIONS, sectionOff, sectionOfPath, sectionPath, settingsRedirect } from "./layout";
@@ -163,7 +169,9 @@ export function SettingsPage({ section, session, headingRef }: { section: Sectio
     else
       body = (
         <>
-          {clusterKeys.length ? <ClusterForm key={`${id}-${formKey}`} section={id} sectionTitle={meta.title} s={s.data} catalog={catalog} edit={edit} onApplied={s.set} /> : null}
+          {clusterKeys.length ? (
+            <ClusterForm key={`${id}-${formKey}`} section={id} sectionTitle={meta.title} s={s.data} catalog={catalog} edit={edit} dnsEdit={can(session, "dns.edit")} onApplied={s.set} />
+          ) : null}
           {nodeKeys.length || id === "agents" ? <NodeSection key={id} id={id} keys={nodeKeys} edit={edit} /> : null}
           {!clusterKeys.length && !nodeKeys.length && id !== "agents" ? <Empty title="Nothing to set here yet">This section has no settings in this version.</Empty> : null}
         </>
@@ -192,6 +200,7 @@ function ClusterForm({
   s,
   catalog,
   edit,
+  dnsEdit,
   onApplied,
 }: {
   section: string;
@@ -199,6 +208,8 @@ function ClusterForm({
   s: Settings;
   catalog: SettingsCatalog;
   edit: boolean;
+  /** dns.edit: needed besides cluster.edit to change the nameserver domain (it renames nameservers and writes DNS records). */
+  dnsEdit: boolean;
   onApplied: (v: Settings) => void;
 }) {
   const cur = s.current;
@@ -231,11 +242,11 @@ function ClusterForm({
   const wantDomains = keys.some((k) => k.ref === "dns_domain");
   const domainList = useDnsDomains(wantDomains ? undefined : NO_DOMAINS);
   const refNames = useMemo(() => domainNames(domainList.domains), [domainList.domains]);
-  // The controller refused the save until the user confirms what it does to nameservers (v50).
-  const [nsConfirm, setNsConfirm] = useState("");
+  // The controller refused the save (422) until the user confirms what it does to nameservers (v50): what it listed.
+  // The validate warning does not decide this: it also appears when no name changes.
+  const [nsConfirm, setNsConfirm] = useState<{ message: string; renames: NameserverRenames } | null>(null);
   const [nsAck, setNsAck] = useState(false);
-  // A warning on the nameserver domain was shown and acknowledged in the review: that is the confirmation.
-  const nsWarned = !!val?.warnings.some((w) => problemKey(w.field) === NAMESERVER_DOMAIN_KEY);
+  const errText = (e: ApiError) => (needsDnsEdit(e) ? DNS_EDIT_NEEDED : e.message);
 
   useEffect(() => {
     if (!dirty && base !== cur.revision) {
@@ -303,7 +314,7 @@ function ClusterForm({
       setSent(all);
       setVal(v);
       setAck(false);
-      setNsConfirm("");
+      setNsConfirm(null);
       setNsAck(false);
       setPassword("");
       setCode("");
@@ -323,9 +334,9 @@ function ClusterForm({
     setError(null);
     try {
       const next = await settingsApi.apply(base, sent, note.trim(), needReauth.length ? { password, ...(code ? { code } : {}) } : undefined, {
-        confirmNameserver: (nsWarned && ack) || (!!nsConfirm && nsAck),
+        confirmNameserver: !!nsConfirm && nsAck,
       });
-      setNsConfirm("");
+      setNsConfirm(null);
       setNsAck(false);
       onApplied(next);
       setDraft(draftOf(keys, next.current.values));
@@ -346,9 +357,9 @@ function ClusterForm({
       }
     } catch (err) {
       const e = toApiError(err);
-      // Refused until confirmed: ask in the review instead of failing.
+      // Refused until confirmed: show what would be renamed in the review and ask there.
       if (needsNameserverConfirm(e) && !nsConfirm) {
-        setNsConfirm(e.message);
+        setNsConfirm({ message: e.message, renames: nameserverRenames(e.details) });
         setNsAck(false);
       } else setError(e);
     } finally {
@@ -364,7 +375,7 @@ function ClusterForm({
     setSent(null);
     setLocal({});
     setError(null);
-    setNsConfirm("");
+    setNsConfirm(null);
     setNsAck(false);
   };
   const setKey = (key: string, v: Partial<Draft[string]>) => {
@@ -394,6 +405,8 @@ function ClusterForm({
               const err = errFor(k.key);
               const suggested = s.suggested?.[k.key];
               const edited = changed.has(k.key);
+              // The nameserver domain also needs the permission to edit DNS: read-only without it.
+              const locked = k.key === NAMESERVER_DOMAIN_KEY && !dnsEdit;
               return (
                 <div key={k.key} className={`set-key${edited ? " set-key-dirty" : ""}`}>
                   <div className="set-key-head">
@@ -415,7 +428,7 @@ function ClusterForm({
                         <ObjectListEditor k={k} text={d.text} errors={nestedFor(k.key)} onChange={(text) => setKey(k.key, { text })} />
                       </>
                     ) : (
-                      <ValueEditor k={k} text={d.text} error={err} domains={domainList} onChange={(text) => setKey(k.key, { text })} />
+                      <ValueEditor k={k} text={d.text} error={err} domains={domainList} disabled={locked} onChange={(text) => setKey(k.key, { text })} />
                     )
                   ) : (
                     <>
@@ -436,7 +449,8 @@ function ClusterForm({
                       {e.file_shadowed ? " — shadowed: the cluster value wins; the file is kept only as a seed for downgrades." : " — imported."}
                     </p>
                   ) : null}
-                  {edit ? (
+                  {locked && edit ? <p className="muted small set-help">{DNS_EDIT_NEEDED}</p> : null}
+                  {edit && !locked ? (
                     <div className="set-key-actions">
                       {d.set ? (
                         <button type="button" onClick={() => setKey(k.key, { set: false })}>
@@ -597,10 +611,12 @@ function ClusterForm({
               ) : null}
               {nsConfirm ? (
                 <div className="ops-warnings" role="alert">
-                  <StatusBadge tone="warn">Nameservers change</StatusBadge>
-                  <p>{nsConfirm}</p>
+                  <StatusBadge tone="warn">Nameservers are renamed</StatusBadge>
+                  {/* Without a list the controller's own sentence says what changes. */}
+                  {nsConfirm.renames.servers.length === 0 ? <p>{nsConfirm.message}</p> : null}
+                  <NameserverRenameList info={nsConfirm.renames} />
                   <label className="check">
-                    <input type="checkbox" checked={nsAck} onChange={(e) => setNsAck(e.target.checked)} /> Change the nameserver names
+                    <input type="checkbox" checked={nsAck} onChange={(e) => setNsAck(e.target.checked)} /> Rename these nameservers
                   </label>
                 </div>
               ) : null}
@@ -623,7 +639,7 @@ function ClusterForm({
           confirmLabel={`Save as r${next}`}
           blocked={(val.warnings.length > 0 && !ack) || (needReauth.length > 0 && !password) || (!!nsConfirm && !nsAck)}
           busy={busy}
-          error={error ? error.message : undefined}
+          error={error ? errText(error) : undefined}
           onConfirm={() => void apply()}
           onClose={() => {
             setReview(false);
@@ -767,7 +783,7 @@ export function FileCredentials({ edit }: { edit: boolean }) {
   );
 }
 
-function ValueEditor({ k, text, error, domains, onChange }: { k: SettingKey; text: string; error?: string; domains: DomainList; onChange: (t: string) => void }) {
+function ValueEditor({ k, text, error, domains, disabled, onChange }: { k: SettingKey; text: string; error?: string; domains: DomainList; disabled?: boolean; onChange: (t: string) => void }) {
   const hint =
     k.type === "cidr_list"
       ? `One CIDR network per line${k.max_items ? `, at most ${k.max_items}` : ""}.`
@@ -785,7 +801,7 @@ function ValueEditor({ k, text, error, domains, onChange }: { k: SettingKey; tex
       {(p) => {
         // A key that names a resource is a list of those resources, never a text input (v50).
         if (k.ref === "dns_domain") {
-          return <DomainPick id={p.id} value={text.trim()} onChange={onChange} list={domains} describedBy={p["aria-describedby"]} invalid={p["aria-invalid"]} />;
+          return <DomainPick id={p.id} value={text.trim()} onChange={onChange} list={domains} disabled={disabled} describedBy={p["aria-describedby"]} invalid={p["aria-invalid"]} />;
         }
         if (k.ref) {
           const v = text.trim();
@@ -985,6 +1001,9 @@ function History({ s, catalog, edit, onApplied }: { s: Settings; catalog: Settin
   const [error, setError] = useState<ApiError | null>(null);
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
+  // The controller refused the rollback (422) until the user confirms that nameservers are renamed (v50).
+  const [nsConfirm, setNsConfirm] = useState<{ message: string; renames: NameserverRenames } | null>(null);
+  const [nsAck, setNsAck] = useState(false);
   const cur = s.current;
   const byKey = new Map(catalog.keys.map((k) => [k.key, k]));
   // Values that name a DNS domain are shown by the domain's name.
@@ -997,18 +1016,26 @@ function History({ s, catalog, edit, onApplied }: { s: Settings; catalog: Settin
     [...new Set([...Object.keys(cur.values), ...Object.keys(t.values)])].filter((k) => JSON.stringify(cur.values[k]) !== JSON.stringify(t.values[k]));
   const needReauth = target ? changedKeys(target).filter((k) => byKey.get(k)?.reauth) : [];
   const rollback = async () => {
-    if (!target) return;
+    if (!target || (nsConfirm && !nsAck)) return;
     setBusy(true);
     setError(null);
     try {
-      const next = await settingsApi.rollback(cur.revision, target.revision, needReauth.length ? { password, ...(code ? { code } : {}) } : undefined);
+      const next = await settingsApi.rollback(cur.revision, target.revision, needReauth.length ? { password, ...(code ? { code } : {}) } : undefined, {
+        confirmNameserver: !!nsConfirm && nsAck,
+      });
       onApplied(next);
       toast({ tone: "good", title: `Rolled back as r${next.current.revision}`, detail: `Values of ${target.revision === 0 ? "the defaults" : `r${target.revision}`}` });
       setPassword("");
       setCode("");
+      setNsConfirm(null);
+      setNsAck(false);
       setTarget(null);
     } catch (e) {
-      setError(toApiError(e));
+      const err = toApiError(e);
+      if (needsNameserverConfirm(err) && !nsConfirm) {
+        setNsConfirm({ message: err.message, renames: nameserverRenames(err.details) });
+        setNsAck(false);
+      } else setError(err);
     } finally {
       setBusy(false);
     }
@@ -1098,17 +1125,29 @@ function History({ s, catalog, edit, onApplied }: { s: Settings; catalog: Settin
                   </Field>
                 </div>
               ) : null}
+              {nsConfirm ? (
+                <div className="ops-warnings" role="alert">
+                  <StatusBadge tone="warn">Nameservers are renamed</StatusBadge>
+                  {nsConfirm.renames.servers.length === 0 ? <p>{nsConfirm.message}</p> : null}
+                  <NameserverRenameList info={nsConfirm.renames} />
+                  <label className="check">
+                    <input type="checkbox" checked={nsAck} onChange={(e) => setNsAck(e.target.checked)} /> Rename these nameservers
+                  </label>
+                </div>
+              ) : null}
             </>
           }
-          blocked={needReauth.length > 0 && !password}
+          blocked={(needReauth.length > 0 && !password) || (!!nsConfirm && !nsAck)}
           confirmLabel="Roll back"
           danger
           busy={busy}
-          error={error ? error.message : undefined}
+          error={error ? (needsDnsEdit(error) ? DNS_EDIT_NEEDED : error.message) : undefined}
           onConfirm={() => void rollback()}
           onClose={() => {
             setTarget(null);
             setError(null);
+            setNsConfirm(null);
+            setNsAck(false);
           }}
         />
       ) : null}

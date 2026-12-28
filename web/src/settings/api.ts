@@ -202,11 +202,13 @@ export const settingsApi = {
       })
     ).data;
   },
-  async rollback(current: number, to: number, reauth?: Reauth): Promise<Settings> {
+  /** confirmNameserver: as for apply, when the restored version renames or un-names nameservers. */
+  async rollback(current: number, to: number, reauth?: Reauth, opts: { confirmNameserver?: boolean } = {}): Promise<Settings> {
     return (
       await api.request<Settings>("POST", "/api/v1/settings/cluster/rollback", {
         body: { schema: SettingsSchemas.rollback, revision: to, ...(reauth ? { reauth } : {}) },
         ...(current > 0 ? { ifMatch: current } : {}),
+        ...(opts.confirmNameserver ? { query: { confirm_nameserver: "true" } } : {}),
         schema: SettingsSchemas.view,
       })
     ).data;
@@ -342,12 +344,91 @@ export function fmtValue(k: SettingKey | undefined, v: JsonValue | undefined, re
 export const NAMESERVER_DOMAIN_KEY = "dns.nameserver_domain";
 
 /**
- * A save the controller refused until the user confirms what it does to
- * nameservers: the request may be repeated with confirm_nameserver=true.
+ * A save or rollback the controller refused (422) until the user confirms
+ * that nameservers are renamed or lose their name (contract v50, 22.1): the
+ * request may be repeated with confirm_nameserver=true. The validate
+ * warning is no sign of it: it also appears when no name changes.
  */
 export function needsNameserverConfirm(e: { code?: string; field?: string; details?: Record<string, string> } | null | undefined): boolean {
   if (!e || e.code !== "failed_precondition") return false;
-  return e.field === "confirm_nameserver" || /nameserver/.test(e.details?.["reason"] ?? "");
+  return e.field === "confirm_nameserver" || e.details?.["reason"] === "nameserver_renamed";
+}
+
+/** Changing dns.nameserver_domain was refused (403): it needs the permission to edit DNS besides cluster settings. */
+export function needsDnsEdit(e: { code?: string; details?: Record<string, string> } | null | undefined): boolean {
+  return !!e && e.code === "permission_denied" && e.details?.["permission"] === "dns.edit";
+}
+
+/** What to tell someone who may change cluster settings but not DNS. */
+export const DNS_EDIT_NEEDED = "Changing the nameserver domain renames nameservers and writes DNS records, so it also needs permission to edit DNS. Ask an owner or operator.";
+
+export interface NameserverRename {
+  node_id: string;
+  node_name: string;
+  from: string;
+  /** "" = the server is left without a name. */
+  to: string;
+}
+
+/** What a refused nameserver-domain change would do (details of the 422). */
+export interface NameserverRenames {
+  /** At most 100 of the servers whose name changes. */
+  servers: NameserverRename[];
+  /** How many servers change in all. */
+  count: number;
+  /** Hosted domains with such a server among their nameservers: their registrars must list the new names. */
+  domains: string[];
+  /** Those of them left without any named nameserver: they stop being answered. */
+  orphaned: string[];
+}
+
+const commaList = (s: string | undefined) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+
+/** Reads the details of a nameserver_renamed refusal; servers is a JSON array carried in a string. */
+export function nameserverRenames(details: Record<string, string> | undefined): NameserverRenames {
+  let servers: NameserverRename[] = [];
+  try {
+    const raw = JSON.parse(details?.["servers"] || "[]") as unknown;
+    if (Array.isArray(raw)) {
+      servers = raw
+        .filter((x): x is Record<string, unknown> => !!x && typeof x === "object")
+        .map((x) => ({ node_id: String(x["node_id"] ?? ""), node_name: String(x["node_name"] ?? ""), from: String(x["from"] ?? ""), to: String(x["to"] ?? "") }))
+        .filter((x) => x.from !== "");
+    }
+  } catch {
+    servers = [];
+  }
+  const n = Number(details?.["server_count"]);
+  return {
+    servers,
+    count: Number.isInteger(n) && n > servers.length ? n : servers.length,
+    domains: commaList(details?.["domains"]),
+    orphaned: commaList(details?.["domains_without_nameservers"]),
+  };
+}
+
+const nameList = (names: string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/** The warning for domains that would lose every nameserver ("" when none would). */
+export function orphanedWarning(r: Pick<NameserverRenames, "orphaned">): string {
+  const n = r.orphaned.length;
+  if (!n) return "";
+  return `${nameList(r.orphaned)} would have no nameserver with a name left: ${n === 1 ? "it stops" : "they stop"} being answered until ${n === 1 ? "it has" : "they have"} one again.`;
+}
+
+/**
+ * The registrar reminder for domains that use a renamed nameserver ("" when
+ * none does). When every listed server only loses its name there are no new
+ * names to list: the old ones simply stop existing.
+ */
+export function registrarNote(r: Pick<NameserverRenames, "domains"> & Partial<Pick<NameserverRenames, "servers">>): string {
+  const n = r.domains.length;
+  if (!n) return "";
+  const servers = r.servers ?? [];
+  if (servers.length > 0 && servers.every((s) => s.to === "")) {
+    return `The registrar of ${nameList(r.domains)} still lists nameserver names that stop existing: update it once ${n === 1 ? "the domain has" : "the domains have"} nameservers with names again.`;
+  }
+  return `Update the registrar of ${nameList(r.domains)}: ${n === 1 ? "it" : "they"} must list the new nameserver names.`;
 }
 
 export const SOURCE_LABEL: Record<SettingSource, string> = {

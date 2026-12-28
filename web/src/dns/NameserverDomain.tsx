@@ -2,14 +2,18 @@
 // cluster setting dns.nameserver_domain. With a domain chosen Eridian names
 // every nameserver ns1, ns2, … in it and keeps the address records; with
 // none, each server's name is typed by hand. A change goes through the
-// cluster settings: check on the controller, ask when it renames or
-// un-names nameservers, then save against the revision that was checked.
+// cluster settings: check on the controller, save against the revision that
+// was checked, and when the controller refuses because nameservers would be
+// renamed or lose their name, show its list and save again once confirmed.
 
 import { useEffect, useRef, useState } from "react";
+import { isApiError } from "../api/client";
+import { DNS_EDIT_NEEDED, needsDnsEdit, registrarNote, type NameserverRenames } from "../settings/api";
 import { checkNameserverDomain, saveNameserverDomain, type NameserverDomainCheck } from "./api";
 import { DomainPick, type DomainList } from "./DomainPick";
-import { nameChanges, NAMES_BY_HAND } from "./model";
+import { NAMES_BY_HAND } from "./model";
 import { Note } from "./parts";
+import { NameserverRenameList } from "./RenameList";
 import type { DnsNameserver } from "./types";
 
 export interface NameserverDomainRef {
@@ -19,13 +23,16 @@ export interface NameserverDomainRef {
 
 export function NameserverDomainCard({
   canEdit,
+  missing = "",
   list,
   current,
   servers,
   onSaved,
 }: {
-  /** cluster.edit: the choice is a cluster setting. */
+  /** cluster.edit and dns.edit: the choice is a cluster setting that renames nameservers and writes DNS records. */
   canEdit: boolean;
+  /** Why this user cannot change it although they may change other things here ("" = nothing to add). */
+  missing?: string;
   list: DomainList;
   /** The domain chosen now (null = none). */
   current: NameserverDomainRef | null;
@@ -38,8 +45,8 @@ export function NameserverDomainCard({
   const [errors, setErrors] = useState<string[]>([]);
   const [done, setDone] = useState("");
   const [note, setNote] = useState("");
-  // The checked change waiting for the user's word, with the controller's own refusal text if it gave one.
-  const [ask, setAsk] = useState<{ check: NameserverDomainCheck; message?: string } | null>(null);
+  // The checked change the controller refused until confirmed, with what it would rename.
+  const [ask, setAsk] = useState<{ check: NameserverDomainCheck; renames: NameserverRenames; message: string } | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const timers = useRef<number[]>([]);
   useEffect(() => setPick(saved), [saved]);
@@ -60,13 +67,14 @@ export function NameserverDomainCard({
     timers.current.push(window.setTimeout(onSaved, 2500), window.setTimeout(onSaved, 8000));
   };
 
-  const run = async (confirmed: boolean, prior?: NameserverDomainCheck) => {
+  const run = async (confirmed?: { check: NameserverDomainCheck; renames: NameserverRenames }) => {
     setBusy(true);
     setErrors([]);
     setDone("");
     setNote("");
     try {
-      let check = prior ?? (await checkNameserverDomain(pick));
+      let check = confirmed?.check ?? (await checkNameserverDomain(pick));
+      let ok = !!confirmed;
       for (let attempt = 0; ; attempt++) {
         if (check.errors.length) {
           setAsk(null);
@@ -77,42 +85,38 @@ export function NameserverDomainCard({
           finish("Already saved.");
           return;
         }
-        if (check.warnings.length && !confirmed) {
-          setAsk({ check });
-          return;
-        }
-        const r = await saveNameserverDomain(check, confirmed);
+        const r = await saveNameserverDomain(check, ok);
         if (r.state === "saved") {
           // Only a confirmed change renamed or un-named anything.
-          const registrar = confirmed ? " Update the registrar of every domain that uses these nameservers: their names changed." : "";
+          const registrar = ok && confirmed ? registrarNote(confirmed.renames) : "";
           finish(
             (check.domainId
-              ? `Saved. Eridian names the nameservers in ${nameOf(check.domainId) || "the chosen domain"} and writes their address records within a minute.`
-              : "Saved. Nameservers now have only the names typed on them.") + registrar,
+              ? `Saved. Eridian names the nameservers in ${nameOf(check.domainId) || "the chosen domain"} and writes their address records within a minute. Records that already match are kept as they are.`
+              : "Saved. Nameservers now have only the names typed on them.") + (registrar ? ` ${registrar}` : ""),
           );
           return;
         }
         if (r.state === "confirm") {
-          setAsk({ check, message: r.message });
+          setAsk({ check, renames: r.renames, message: r.message });
           return;
         }
         if (attempt >= 1) {
           setErrors(["The cluster settings keep changing. Try again in a moment."]);
           return;
         }
-        // Someone saved other settings in between: check against the new revision, and ask again if needed.
+        // Someone saved other settings in between: check against the new revision; what was confirmed may not hold any more.
         check = await checkNameserverDomain(pick);
-        confirmed = false;
+        ok = false;
         setNote("Someone changed the cluster settings meanwhile, so this was checked again.");
       }
     } catch (e) {
-      setErrors([e instanceof Error ? e.message : String(e)]);
+      setAsk(null);
+      setErrors([isApiError(e) && needsDnsEdit(e) ? DNS_EDIT_NEEDED : e instanceof Error ? e.message : String(e)]);
     } finally {
       setBusy(false);
     }
   };
 
-  const renames = ask ? nameChanges(servers, nameOf(ask.check.domainId)) : [];
   const askTo = ask ? nameOf(ask.check.domainId) : "";
   return (
     <section className="ui-card dns-pad dns-nsdomain" aria-labelledby="dns-nsdomain-h">
@@ -136,27 +140,9 @@ export function NameserverDomainCard({
             <div className="dns-confirm" role="alert">
               <Note tone="bad">
                 <strong>{askTo ? `Move the nameserver names${current ? ` from ${current.name}` : ""} to ${askTo}?` : `Stop naming nameservers${current ? ` in ${current.name}` : ""}?`}</strong>
-                {renames.length ? (
-                  <ul className="dns-renames">
-                    {renames.map((c) => (
-                      <li key={c.from}>
-                        <span className="mono">{c.from}</span> {c.to ? "becomes" : "loses its name"} {c.to ? <span className="mono">{c.to}</span> : null}{" "}
-                        <span className="dns-renames-server">({c.server})</span>
-                        {c.takenBy ? (
-                          <strong className="dns-renames-taken">
-                            {" "}
-                            {c.takenBy} already has this name, typed by hand. Two servers cannot share a name: give {c.takenBy} another name first, or one of the two stops
-                            being found.
-                          </strong>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-                {ask.check.warnings.map((w, i) => (
-                  <p key={i}>{w}</p>
-                ))}
-                {ask.message && !ask.check.warnings.includes(ask.message) ? <p>{ask.message}</p> : null}
+                {/* Without a list the controller's own sentence says what changes. */}
+                {ask.renames.servers.length === 0 ? <p>{ask.message}</p> : null}
+                <NameserverRenameList info={ask.renames} servers={servers} />
               </Note>
               {note ? (
                 <p className="field-hint" role="status">
@@ -175,7 +161,7 @@ export function NameserverDomainCard({
                 >
                   {current ? `Keep ${current.name}` : "Keep it as it is"}
                 </button>
-                <button type="button" className="danger" aria-disabled={busy || undefined} onClick={busy ? undefined : () => void run(true, ask.check)}>
+                <button type="button" className="danger" aria-disabled={busy || undefined} onClick={busy ? undefined : () => void run({ check: ask.check, renames: ask.renames })}>
                   {askTo ? "Rename nameservers" : "Stop naming nameservers"}
                 </button>
               </div>
@@ -187,14 +173,17 @@ export function NameserverDomainCard({
                   Undo
                 </button>
               ) : null}
-              <button type="button" className="primary" aria-disabled={!changed || busy || undefined} onClick={changed && !busy ? () => void run(false) : undefined}>
+              <button type="button" className="primary" aria-disabled={!changed || busy || undefined} onClick={changed && !busy ? () => void run() : undefined}>
                 {busy ? "Checking…" : "Save nameserver domain"}
               </button>
             </div>
           )}
         </>
       ) : (
-        <p>{current ? current.name : "None: every nameserver's name is typed by hand."}</p>
+        <>
+          <p>{current ? current.name : "None: every nameserver's name is typed by hand."}</p>
+          {missing ? <p className="field-hint">{missing}</p> : null}
+        </>
       )}
       {errors.map((e, i) => (
         <p key={i} className="form-error" role="alert">
