@@ -271,6 +271,7 @@ type binding struct {
 	host, port string
 	perAddress bool // the wildcard was taken: every local address bound
 	socks      []*sockPair
+	skipped    map[netip.Addr]string // per-address mode: last bind error, logged once
 	err        error
 	wg         sync.WaitGroup
 
@@ -285,9 +286,19 @@ type sockPair struct {
 	tcp net.Listener
 }
 
+// serving reports whether queries from other hosts can arrive: a socket is
+// open and, in per-address mode, one on an address other than loopback.
+func (b *binding) serving() bool {
+	if !b.perAddress {
+		return len(b.socks) > 0
+	}
+	return slices.ContainsFunc(b.socks, func(p *sockPair) bool { return !p.ip.IsLoopback() })
+}
+
 // Listen binds UDP and TCP on addr in place of the current sockets. When
 // the host is empty and the wildcard address is taken (systemd-resolved
-// on 127.0.0.53:53), every local address is bound one by one instead.
+// on 127.0.0.53:53), every local address is bound one by one instead; that
+// succeeds when an address other than loopback is bound.
 func (s *Server) Listen(addr string) error {
 	s.init()
 	s.mu.Lock()
@@ -296,7 +307,7 @@ func (s *Server) Listen(addr string) error {
 		s.cur.close()
 		s.cur = nil
 	}
-	b := &binding{listen: addr, conns: map[net.Conn]struct{}{}}
+	b := &binding{listen: addr, conns: map[net.Conn]struct{}{}, skipped: map[netip.Addr]string{}}
 	s.cur = b
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -311,10 +322,12 @@ func (s *Server) Listen(addr string) error {
 	}
 	if host == "" && inUse(err) {
 		b.perAddress = true
-		if s.rescanLocked(b) > 0 {
-			s.Log.Info("the wildcard DNS address is taken; listening on each local address", "listen", addr, "err", err)
+		s.rescanLocked(b)
+		if b.serving() {
+			s.Log.Info("the wildcard DNS address is taken; listening on each local address", "listen", addr, "addresses", len(b.socks), "err", err)
 			return nil
 		}
+		return b.err
 	}
 	b.err = explain(err, port)
 	return b.err
@@ -326,31 +339,53 @@ func (s *Server) Rescan() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cur != nil && s.cur.perAddress {
-		if s.rescanLocked(s.cur) > 0 && s.cur.err != nil {
-			s.cur.err = nil
-		}
+		s.rescanLocked(s.cur)
 	}
 }
 
-func (s *Server) rescanLocked(b *binding) int {
+// rescanLocked binds every local address not bound yet and sets b.err: nil
+// once an address other than loopback answers. An address that cannot be
+// bound never keeps the others from being bound.
+func (s *Server) rescanLocked(b *binding) {
 	addrs, err := s.localAddrs()
 	if err != nil {
-		return 0
+		err = listError(b.listen, err)
+		if b.err == nil || b.err.Error() != err.Error() {
+			s.Log.Warn("nameserver cannot list the local addresses", "listen", b.listen, "err", err)
+		}
+		b.err = err
+		return
 	}
-	n := 0
+	var failed error // first failure on an address other than loopback
 	for _, a := range addrs {
-		if b.has(a) {
+		if resolvedStub(a) || b.has(a) {
 			continue
 		}
 		p, err := bindPair(a.String(), b.port)
 		if err != nil {
-			continue // taken by another server (127.0.0.53) or gone
+			// Taken by another server, not usable yet (IPv6 duplicate
+			// address detection) or gone: the next rescan tries again.
+			if failed == nil && !a.IsLoopback() {
+				failed = err
+			}
+			if b.skipped[a] != err.Error() {
+				b.skipped[a] = err.Error()
+				s.Log.Info("nameserver skips a local address it cannot bind", "address", a.String(), "err", err)
+			}
+			continue
 		}
+		delete(b.skipped, a)
 		p.ip = a
 		b.add(s, p)
-		n++
 	}
-	return n
+	switch {
+	case b.serving():
+		b.err = nil
+	case failed != nil:
+		b.err = explain(failed, b.port)
+	default:
+		b.err = fmt.Errorf("listen %s: the wildcard address is taken and this server has no address besides loopback to listen on", b.listen)
+	}
 }
 
 func (s *Server) localAddrs() ([]netip.Addr, error) {
@@ -391,7 +426,8 @@ func (s *Server) Close() {
 }
 
 // Status reports the sockets: listening, the bound address and the error
-// of the last bind.
+// of the last bind or, in per-address mode, of the last address listing
+// (which can fail while the sockets bound earlier keep answering).
 func (s *Server) Status() (listening bool, bound string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -399,13 +435,13 @@ func (s *Server) Status() (listening bool, bound string, err error) {
 	if b == nil {
 		return false, "", nil
 	}
-	if len(b.socks) == 0 {
+	if !b.serving() {
 		return false, "", b.err
 	}
 	if len(b.socks) == 1 && !b.perAddress {
 		return true, b.socks[0].udp.LocalAddr().String(), nil
 	}
-	return true, b.listen, nil
+	return true, b.listen, b.err
 }
 
 // Listen address as configured ("" while none).
@@ -445,6 +481,24 @@ func explain(err error, port string) error {
 		return fmt.Errorf("%w (ports below 1024 need CAP_NET_BIND_SERVICE or root)", err)
 	}
 	return err
+}
+
+// listError says that the wildcard address is taken and the local
+// addresses to bind instead are unknown. It leaves out the wildcard's own
+// "address already in use": the controller turns that phrase into advice
+// about another DNS service, which is not what is wrong here. The "listen"
+// prefix marks a listener error (Node.clearListenErr).
+func listError(listen string, err error) error {
+	hint := ""
+	if strings.Contains(err.Error(), "address family not supported") {
+		hint = "; eridian.service must allow AF_NETLINK in RestrictAddressFamilies: update the package and restart, or set nameserver.listen to this server's address"
+	}
+	return fmt.Errorf("listen %s: the wildcard address is taken and Eridian could not list this server's addresses: %w%s", listen, err, hint)
+}
+
+// resolvedStub reports the addresses systemd-resolved's stub listeners use.
+func resolvedStub(a netip.Addr) bool {
+	return a == netip.AddrFrom4([4]byte{127, 0, 0, 53}) || a == netip.AddrFrom4([4]byte{127, 0, 0, 54})
 }
 
 func bindPair(host, port string) (*sockPair, error) {

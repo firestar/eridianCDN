@@ -15,7 +15,7 @@ replaced.
 | Windows installer | Adds the Windows Firewall rules "Eridian nameserver (UDP 53)" and "(TCP 53)" for `eridian.exe` (removed on uninstall). Windows services may bind 53 without extra rights. |
 | Cloud servers Eridian created | UDP 53 and TCP 53 from anywhere are opened while the switch is on and closed when it is turned off, also for servers created before 1.3.0 (nothing is recreated). AWS: managed security group `eridian-nodes-dns` per VPC, added to and removed from the server's network interface (needs `ec2:ModifyNetworkInterfaceAttribute` in the policy in addition to the provisioning permissions). Azure: rules `eridian-dns-udp` and `eridian-dns-tcp` in the server's own network security group. GCP: rule `eridian-dns-<network>` targeting the network tag `eridian-dns`, which the server carries only while the switch is on; Shared VPC networks get no rule (ask the host project to allow udp:53 and tcp:53 to that tag). The cost estimate lists these rules when the request's placement group or the cluster default turns the switch on. |
 | Cloud servers' own firewall (1.4.0) | The cloud installer opens UDP and TCP 53 (with the control and role ports) in an active ufw or firewalld at install and never closes them there; the provider firewall above follows the switch, and nothing listens on 53 while it is off. Eridian cannot change the host firewall later (the node service has no rights on it; the setup access is removed after enrollment). The server's page shows what was opened (`host_firewall`). Linux servers installed before 1.4.0 get a problem with the commands to run once (`sudo ufw allow 53/udp && sudo ufw allow 53/tcp`, or `sudo firewall-cmd --permanent --add-port=53/udp --add-port=53/tcp && sudo firewall-cmd --reload`) while their switch is on, until the port check gets answers. |
-| Cloud servers with only Eridian's nftables (1.4.1) | OVHcloud projects without security group quota get servers whose only inbound filter is the nftables table `inet eridian` from the first-boot data (`host_firewall: eridian-nftables`). There is no provider rule: the table opens UDP and TCP 53 while the switch is on (`eridian-hostfw-dns.path`). The DNS page, `GET /api/v1/dns/nameservers` (`host_firewall`) and the MCP tools say so instead of asking for a security group rule. Ubuntu's systemd-resolved holds `127.0.0.53:53`, so set `nameserver.listen` to the public address when the server reports not listening. |
+| Cloud servers with only Eridian's nftables (1.4.1) | OVHcloud projects without security group quota get servers whose only inbound filter is the nftables table `inet eridian` from the first-boot data (`host_firewall: eridian-nftables`). There is no provider rule: the table opens UDP and TCP 53 while the switch is on (`eridian-hostfw-dns.path`). The DNS page, `GET /api/v1/dns/nameservers` (`host_firewall`) and the MCP tools say so instead of asking for a security group rule. Beside Ubuntu's systemd-resolved (`127.0.0.53:53`) the default `:53` works from 1.4.4; on older servers set `nameserver.listen` to the public address. |
 | Controller | Every 5 minutes it asks each switched-on server for an SOA over UDP and over TCP at its LAN and public addresses (reach role `dns`, else the hosts of its other roles). A missing answer, a port held by another program, a missing capability, a cloud firewall failure and an address that is not fixed show as problems of the nameserver. The check runs from the controller's network only; the delegation check is the outside view. |
 
 ## Servers Eridian does not manage
@@ -30,12 +30,16 @@ Open UDP and TCP 53 from anywhere yourself:
    `tcp`. Windows: the installer's rules, or
    `New-NetFirewallRule -Name eridian-dns-udp -DisplayName 'Eridian nameserver (UDP 53)' -Direction Inbound -Protocol UDP -LocalPort 53 -Action Allow`
    and the same with `-Protocol TCP`.
-3. Free the port: systemd-resolved's stub listener holds `127.0.0.53:53` and
-   keeps `:53` from binding. Set `nameserver.listen` to the server's public
-   address (such as `203.0.113.5:53`), or set `DNSStubListener=no` in
-   `/etc/systemd/resolved.conf` and restart systemd-resolved. Stop bind
-   (named), dnsmasq or unbound on that address. On Windows the DNS Server
-   role and Internet Connection Sharing hold 53.
+3. Port 53 beside systemd-resolved: its stub listener holds `127.0.0.53:53`.
+   From 1.4.4 the default `:53` works beside it: the nameserver then binds
+   each of the server's addresses instead, and looks for new ones every 30
+   seconds. Up to 1.4.3 the Linux service unit kept it from listing the
+   addresses, so set `nameserver.listen` to the server's own address there
+   (such as `203.0.113.5:53`; behind NAT the private one). That setting
+   stays possible, as does `DNSStubListener=no` in
+   `/etc/systemd/resolved.conf`. Stop bind (named), dnsmasq or unbound on
+   the server's addresses. On Windows the DNS Server role and Internet
+   Connection Sharing hold 53.
 4. Check: `dig @203.0.113.5 example.com SOA +norecurse` and the same with
    `+tcp` from outside your network.
 
