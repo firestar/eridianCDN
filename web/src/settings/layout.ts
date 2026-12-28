@@ -26,8 +26,9 @@ export interface SettingsGroup {
 
 export const SETTINGS_GROUPS: SettingsGroup[] = [
   // shares: uploads into a share go through the controller (v45). geoip: the database global zones route by (v44).
+  // dns: the domain automatic nameserver names are in (v50).
   { id: "controller", title: "Controller", sections: ["console", "listen", "smtp", "mcp", "shares"] },
-  { id: "delivery", title: "Delivery", sections: ["origins", "acme", "geoip"] },
+  { id: "delivery", title: "Delivery", sections: ["origins", "acme", "geoip", "dns"] },
   { id: "servers", title: "Servers", sections: ["edge", "node", "listeners", "agents"] },
   { id: "provisioning", title: "Provisioning", sections: ["cloud", "currency", "remote", "file-credentials"] },
   { id: "audit", title: "Audit", sections: ["delivery", "history"] },
@@ -137,6 +138,7 @@ function fallbackSections(): SettingSection[] {
     origins: "Origins",
     acme: "Managed certificates (ACME)",
     geoip: "IP geolocation",
+    dns: "DNS nameservers",
     shares: "Shares",
     edge: "Edge",
     node: "Servers",
@@ -190,5 +192,7 @@ export function sectionOff(section: string, effective: (key: string) => JsonValu
   if (section === "smtp") return empty(effective("smtp.host"));
   if (section === "acme") return empty(effective("acme.directory_url"));
   if (section === "mcp") return effective("mcp.enabled") === false;
+  // Automatic nameserver names are off until a domain is chosen.
+  if (section === "dns") return empty(effective("dns.nameserver_domain"));
   return false;
 }

@@ -65,6 +65,21 @@ describe("settings groups", () => {
     expect(groups.find((g) => g.id === "delivery")!.sections.map((s) => s.id)).toEqual(["origins", "geoip"]);
     expect(navGroupsOf(null).flatMap((g) => g.sections.map((s) => s.id))).toEqual(expect.arrayContaining(["shares", "geoip"]));
   });
+
+  it("places the DNS nameservers section under Delivery and marks it off until a domain is chosen", () => {
+    const groups = navGroupsOf([
+      { id: "console", title: "Console addresses" },
+      { id: "acme", title: "Managed certificates (ACME)" },
+      { id: "dns", title: "DNS nameservers" },
+    ]);
+    expect(groups.find((g) => g.id === "other")).toBeUndefined();
+    expect(groups.find((g) => g.id === "delivery")!.sections.map((s) => s.id)).toEqual(["acme", "dns"]);
+    expect(navGroupsOf(null).flatMap((g) => g.sections.map((s) => s.id))).toContain("dns");
+    expect(sectionOff("dns", () => "")).toBe(true);
+    expect(sectionOff("dns", () => undefined)).toBe(true);
+    expect(sectionOff("dns", () => "dnsd_1")).toBe(false);
+    expect(cardsOf("dns", [k("dns.nameserver_domain", { ref: "dns_domain" })])).toHaveLength(1);
+  });
 });
 
 describe("section cards", () => {

@@ -26,6 +26,8 @@ import {
   draftChanges,
   draftOf,
   fmtValue,
+  NAMESERVER_DOMAIN_KEY,
+  needsNameserverConfirm,
   NODE_STATES,
   problemKey,
   problemPrefix,
@@ -46,6 +48,8 @@ import {
   type SettingSource,
   type SettingsValidation,
 } from "./api";
+import { DomainPick, domainNames, useDnsDomains, type DomainList } from "../dns/DomainPick";
+import type { DnsDomain } from "../dns/types";
 import { ObjectListEditor } from "./editors";
 import { cardsOf, mergeSection, navGroupsOf, PAGE_SECTIONS, sectionOff, sectionOfPath, sectionPath, settingsRedirect } from "./layout";
 import { CurrencyRatesCard } from "../cloud/CurrencyRates";
@@ -56,6 +60,8 @@ import "./settings.css";
 
 const sourceTone: Record<SettingSource, Tone> = { default: "muted", file: "warn", cluster: "accent", group: "good", server: "good" };
 const stateTone: Record<NodeState, Tone> = { applied: "good", pending: "warn", offline: "muted", failed: "bad" };
+/** No domain list wanted (a section without a key that names a DNS domain). */
+const NO_DOMAINS: DnsDomain[] = [];
 const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 
 export function SourceBadge({ source }: { source: SettingSource }) {
@@ -221,6 +227,15 @@ function ClusterForm({
   const byKey = useMemo(() => new Map(keys.map((k) => [k.key, k])), [keys]);
   const eff = useMemo(() => new Map(s.effective.map((e) => [e.key, e])), [s.effective]);
   const needReauth = val ? reauthKeys(keys, val.changes) : [];
+  // Keys that name a DNS domain (ref) are picked from the domain list and shown by name, never by ID.
+  const wantDomains = keys.some((k) => k.ref === "dns_domain");
+  const domainList = useDnsDomains(wantDomains ? undefined : NO_DOMAINS);
+  const refNames = useMemo(() => domainNames(domainList.domains), [domainList.domains]);
+  // The controller refused the save until the user confirms what it does to nameservers (v50).
+  const [nsConfirm, setNsConfirm] = useState("");
+  const [nsAck, setNsAck] = useState(false);
+  // A warning on the nameserver domain was shown and acknowledged in the review: that is the confirmation.
+  const nsWarned = !!val?.warnings.some((w) => problemKey(w.field) === NAMESERVER_DOMAIN_KEY);
 
   useEffect(() => {
     if (!dirty && base !== cur.revision) {
@@ -288,6 +303,8 @@ function ClusterForm({
       setSent(all);
       setVal(v);
       setAck(false);
+      setNsConfirm("");
+      setNsAck(false);
       setPassword("");
       setCode("");
       setBase(v.base_revision);
@@ -301,11 +318,15 @@ function ClusterForm({
     }
   };
   const apply = async () => {
-    if (!val || !sent || (val.warnings.length && !ack) || (needReauth.length && !password)) return;
+    if (!val || !sent || (val.warnings.length && !ack) || (needReauth.length && !password) || (nsConfirm && !nsAck)) return;
     setBusy(true);
     setError(null);
     try {
-      const next = await settingsApi.apply(base, sent, note.trim(), needReauth.length ? { password, ...(code ? { code } : {}) } : undefined);
+      const next = await settingsApi.apply(base, sent, note.trim(), needReauth.length ? { password, ...(code ? { code } : {}) } : undefined, {
+        confirmNameserver: (nsWarned && ack) || (!!nsConfirm && nsAck),
+      });
+      setNsConfirm("");
+      setNsAck(false);
       onApplied(next);
       setDraft(draftOf(keys, next.current.values));
       setStart(sectionValues(keys, next.current.values));
@@ -324,7 +345,12 @@ function ClusterForm({
         navigate(to, { force: true });
       }
     } catch (err) {
-      setError(toApiError(err));
+      const e = toApiError(err);
+      // Refused until confirmed: ask in the review instead of failing.
+      if (needsNameserverConfirm(e) && !nsConfirm) {
+        setNsConfirm(e.message);
+        setNsAck(false);
+      } else setError(e);
     } finally {
       setBusy(false);
     }
@@ -338,6 +364,8 @@ function ClusterForm({
     setSent(null);
     setLocal({});
     setError(null);
+    setNsConfirm("");
+    setNsAck(false);
   };
   const setKey = (key: string, v: Partial<Draft[string]>) => {
     setDraft((d) => ({ ...d, [key]: { set: d[key]?.set ?? false, text: d[key]?.text ?? "", ...v } }));
@@ -387,13 +415,13 @@ function ClusterForm({
                         <ObjectListEditor k={k} text={d.text} errors={nestedFor(k.key)} onChange={(text) => setKey(k.key, { text })} />
                       </>
                     ) : (
-                      <ValueEditor k={k} text={d.text} error={err} onChange={(text) => setKey(k.key, { text })} />
+                      <ValueEditor k={k} text={d.text} error={err} domains={domainList} onChange={(text) => setKey(k.key, { text })} />
                     )
                   ) : (
                     <>
                       <p className="set-default">
                         {e && e.source !== "default" ? "Effective: " : "Using the default: "}
-                        <span className="mono">{fmtValue(k, e && e.source !== "default" ? e.value : k.default)}</span>
+                        <span className="mono">{fmtValue(k, e && e.source !== "default" ? e.value : k.default, refNames)}</span>
                       </p>
                       {err ? (
                         <p className="field-error" role="alert">
@@ -437,6 +465,15 @@ function ClusterForm({
           </fieldset>
           {section === "smtp" && ci === 0 ? (
             <TestEmail edit={edit} enabled={eff.get("smtp.host")?.value !== "" && eff.get("smtp.host")?.value !== undefined} dirty={dirty} />
+          ) : null}
+          {section === "dns" && ci === 0 ? (
+            <p className="muted small set-after">
+              The name, number and address records of each nameserver are under{" "}
+              <a href="/dns/servers" onClick={linkHandler("/dns/servers")}>
+                DNS, Nameserver servers
+              </a>
+              .
+            </p>
           ) : null}
         </Card>
       ))}
@@ -513,8 +550,8 @@ function ClusterForm({
             const d = draft[key];
             return (
               <li key={key}>
-                <strong>{k?.title ?? key}</strong>: <span className="mono">{fmtValue(k, cur.values[key])}</span> →{" "}
-                <span className="mono">{k && d?.set ? d.text.trim() || "(empty)" : "default"}</span>
+                <strong>{k?.title ?? key}</strong>: <span className="mono">{fmtValue(k, cur.values[key], refNames)}</span> →{" "}
+                <span className="mono">{k && d?.set ? (k.ref ? fmtValue(k, d.text.trim(), refNames) : d.text.trim() || "(empty)") : "default"}</span>
               </li>
             );
           })}
@@ -526,7 +563,11 @@ function ClusterForm({
         <ReviewDialog
           open={review}
           title={`Save as r${next}`}
-          changes={val.changes.map((c) => ({ label: byKey.get(c.key)?.title ?? catalog.keys.find((x) => x.key === c.key)?.title ?? c.key, before: fmtValue(byKey.get(c.key), c.from), after: fmtValue(byKey.get(c.key), c.to) }))}
+          changes={val.changes.map((c) => ({
+            label: byKey.get(c.key)?.title ?? catalog.keys.find((x) => x.key === c.key)?.title ?? c.key,
+            before: fmtValue(byKey.get(c.key), c.from, refNames),
+            after: fmtValue(byKey.get(c.key), c.to, refNames),
+          }))}
           impact={
             <>
               <p>
@@ -554,6 +595,15 @@ function ClusterForm({
                   </label>
                 </div>
               ) : null}
+              {nsConfirm ? (
+                <div className="ops-warnings" role="alert">
+                  <StatusBadge tone="warn">Nameservers change</StatusBadge>
+                  <p>{nsConfirm}</p>
+                  <label className="check">
+                    <input type="checkbox" checked={nsAck} onChange={(e) => setNsAck(e.target.checked)} /> Change the nameserver names
+                  </label>
+                </div>
+              ) : null}
               {needReauth.length ? (
                 <div className="set-reauth">
                   <p>
@@ -571,7 +621,7 @@ function ClusterForm({
             </>
           }
           confirmLabel={`Save as r${next}`}
-          blocked={(val.warnings.length > 0 && !ack) || (needReauth.length > 0 && !password)}
+          blocked={(val.warnings.length > 0 && !ack) || (needReauth.length > 0 && !password) || (!!nsConfirm && !nsAck)}
           busy={busy}
           error={error ? error.message : undefined}
           onConfirm={() => void apply()}
@@ -717,7 +767,7 @@ export function FileCredentials({ edit }: { edit: boolean }) {
   );
 }
 
-function ValueEditor({ k, text, error, onChange }: { k: SettingKey; text: string; error?: string; onChange: (t: string) => void }) {
+function ValueEditor({ k, text, error, domains, onChange }: { k: SettingKey; text: string; error?: string; domains: DomainList; onChange: (t: string) => void }) {
   const hint =
     k.type === "cidr_list"
       ? `One CIDR network per line${k.max_items ? `, at most ${k.max_items}` : ""}.`
@@ -733,6 +783,14 @@ function ValueEditor({ k, text, error, onChange }: { k: SettingKey; text: string
   return (
     <Field label={`Value for ${k.title}`} hint={hint} error={error}>
       {(p) => {
+        // A key that names a resource is a list of those resources, never a text input (v50).
+        if (k.ref === "dns_domain") {
+          return <DomainPick id={p.id} value={text.trim()} onChange={onChange} list={domains} describedBy={p["aria-describedby"]} invalid={p["aria-invalid"]} />;
+        }
+        if (k.ref) {
+          const v = text.trim();
+          return <Combobox id={p.id} value={v} options={[{ value: "", label: "None" }, ...(v ? [{ value: v, label: "The current choice" }] : [])]} onChange={onChange} placeholder="Search…" />;
+        }
         switch (k.type) {
           case "cidr_list":
           case "string_list":
@@ -929,6 +987,9 @@ function History({ s, catalog, edit, onApplied }: { s: Settings; catalog: Settin
   const [code, setCode] = useState("");
   const cur = s.current;
   const byKey = new Map(catalog.keys.map((k) => [k.key, k]));
+  // Values that name a DNS domain are shown by the domain's name.
+  const domainList = useDnsDomains(catalog.keys.some((k) => k.ref === "dns_domain") ? undefined : NO_DOMAINS);
+  const refNames = useMemo(() => domainNames(domainList.domains), [domainList.domains]);
   const same = (a: SettingsDocument, b: SettingsDocument) => JSON.stringify(sorted(a.values)) === JSON.stringify(sorted(b.values));
   const versions = [cur, ...s.history].map((v, i) => ({ v, i }));
   const empty: SettingsDocument = { schema: "", scope: "cluster", revision: 0, values: {} };
@@ -955,7 +1016,7 @@ function History({ s, catalog, edit, onApplied }: { s: Settings; catalog: Settin
   const changes = (t: SettingsDocument) =>
     [...new Set([...Object.keys(cur.values), ...Object.keys(t.values)])]
       .filter((k) => JSON.stringify(cur.values[k]) !== JSON.stringify(t.values[k]))
-      .map((k) => ({ label: byKey.get(k)?.title ?? k, before: fmtValue(byKey.get(k), cur.values[k]), after: fmtValue(byKey.get(k), t.values[k]) }));
+      .map((k) => ({ label: byKey.get(k)?.title ?? k, before: fmtValue(byKey.get(k), cur.values[k], refNames), after: fmtValue(byKey.get(k), t.values[k], refNames) }));
   const columns: Column<{ v: SettingsDocument; i: number }>[] = [
     {
       id: "rev",
@@ -972,7 +1033,7 @@ function History({ s, catalog, edit, onApplied }: { s: Settings; catalog: Settin
       header: "Values",
       cell: ({ v }) => {
         const ks = Object.keys(v.values);
-        return ks.length ? ks.map((k) => <div key={k} className="small">{`${byKey.get(k)?.title ?? k}: ${fmtValue(byKey.get(k), v.values[k])}`}</div>) : <span className="muted">all defaults</span>;
+        return ks.length ? ks.map((k) => <div key={k} className="small">{`${byKey.get(k)?.title ?? k}: ${fmtValue(byKey.get(k), v.values[k], refNames)}`}</div>) : <span className="muted">all defaults</span>;
       },
     },
     {

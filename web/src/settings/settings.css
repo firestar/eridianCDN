@@ -49,6 +49,10 @@
 .set-default {
   margin: 0;
 }
+/* A line under a card's keys that points to where the setting shows its effect. */
+.set-after {
+  margin: var(--sp-3) 0 0;
+}
 .set-default .mono,
 .set-shadow .mono,
 .set-key .mono {
