@@ -340,32 +340,43 @@ func (s *Service) challengeCert(ctx context.Context, id, name string) string {
 
 type ownerMap struct {
 	zone map[string]string // "<absolute name>/<type>" -> zone ID
+	ns   map[string]string // "<absolute name>/<type>" -> server ID (nameserver names, v50)
 	acme map[string]string // absolute TXT name -> certificate ID
 }
 
 // ownersOf reads which records of provider id Eridian keeps: managed zone
-// address records (dns_managed_records, v41) and DNS-01 challenges now.
+// address records (dns_managed_records, v41), the addresses of nameserver
+// names (dns_nameserver_records, v50) and DNS-01 challenges now.
 func (s *Service) ownersOf(ctx context.Context, id string) (ownerMap, error) {
-	o := ownerMap{zone: map[string]string{}, acme: s.challenges.active(id)}
+	o := ownerMap{zone: map[string]string{}, ns: map[string]string{}, acme: s.challenges.active(id)}
 	st, err := s.store()
 	if err != nil {
 		return o, err
 	}
 	err = st.View(ctx, func(r *store.ReadTx) error {
-		rows, err := r.Query(`SELECT zone_id, name, type FROM dns_managed_records WHERE provider_id = ? AND managed = 1`, id)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var zone, name, typ string
-			if err := rows.Scan(&zone, &name, &typ); err != nil {
+		for into, q := range map[*map[string]string]string{
+			&o.zone: `SELECT zone_id, name, type FROM dns_managed_records WHERE provider_id = ? AND managed = 1`,
+			&o.ns:   `SELECT node_id, name, type FROM dns_nameserver_records WHERE provider_id = ? AND managed = 1`,
+		} {
+			rows, err := r.Query(q, id)
+			if err != nil {
 				return err
 			}
-			zone, _, _ = strings.Cut(zone, "|") // a record kept after the zone moved provider (D4, dnsrecords)
-			o.zone[apiv1.NormalizeDomain(name)+"/"+typ] = zone
+			for rows.Next() {
+				var ref, name, typ string
+				if err := rows.Scan(&ref, &name, &typ); err != nil {
+					rows.Close()
+					return err
+				}
+				ref, _, _ = strings.Cut(ref, "|") // a record kept after the zone moved provider (D4, dnsrecords)
+				(*into)[apiv1.NormalizeDomain(name)+"/"+typ] = ref
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
 		}
-		return rows.Err()
+		return nil
 	})
 	if err != nil {
 		return o, store.DBError(ctx, err, "read managed DNS records")
@@ -377,6 +388,10 @@ func (s *Service) ownersOf(ctx context.Context, id string) (ownerMap, error) {
 func (o ownerMap) apply(rs *apiv1.DNSRecordSet, abs string) {
 	if z, ok := o.zone[abs+"/"+string(rs.Type)]; ok {
 		rs.Owner, rs.OwnerRef = apiv1.OwnerZone, z
+		return
+	}
+	if n, ok := o.ns[abs+"/"+string(rs.Type)]; ok {
+		rs.Owner, rs.OwnerRef = apiv1.OwnerNameserver, n
 		return
 	}
 	if c, ok := o.acme[abs]; ok && rs.Type == apiv1.RecordTXT {
@@ -999,8 +1014,8 @@ func (s *Service) ImportFromProvider(ctx context.Context, id, domain string) (Pr
 			warn(set, apiv1.WarnProxiedExposesAddress, "the record is proxied at Cloudflare: importing it publishes its real origin address "+
 				strings.Join(set.Values, ", ")+" instead of Cloudflare's")
 		}
-		if rs.Owner == apiv1.OwnerZone {
-			warn(set, apiv1.WarnOwnedRecord, "managed DNS of zone "+rs.OwnerRef+" keeps this record at "+title+"; it is imported as an ordinary record")
+		if note := ownedImportNote(rs, title); note != "" {
+			warn(set, apiv1.WarnOwnedRecord, note)
 		}
 		switch {
 		case set.TTL != 0 && set.TTL < apiv1.MinRecordTTL:

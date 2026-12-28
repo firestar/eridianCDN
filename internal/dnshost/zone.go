@@ -149,21 +149,18 @@ func canonical(rs apiv1.DNSRecordSet) apiv1.DNSRecordSet {
 
 // systemSets are the derived sets of a hosted domain: apex NS (the
 // nameservers' public names in order) and A/AAAA of public names inside
-// the domain (glue). The SOA is listed separately (soaSet).
+// the domain (glue; in the nameserver domain also of servers that are not
+// its nameservers). The SOA is listed separately (soaSet).
 func systemSets(dom *apiv1.DNSDomain, ts []target) []apiv1.DNSRecordSet {
 	var out []apiv1.DNSRecordSet
-	var names []string
+	names := nsNames(ts)
 	glue := map[string][2][]string{}
 	for _, t := range ts {
-		if t.name == "" || slices.Contains(names, t.name) {
+		rel, in := apiv1.RelativeName(t.name, dom.Name)
+		if _, dup := glue[rel]; t.name == "" || t.noGlue || !in || rel == apiv1.ApexName || dup {
 			continue
 		}
-		names = append(names, t.name)
-		if rel, in := apiv1.RelativeName(t.name, dom.Name); in && rel != apiv1.ApexName {
-			g := glue[rel]
-			g[0], g[1] = append(g[0], t.v4...), append(g[1], t.v6...)
-			glue[rel] = g
-		}
+		glue[rel] = [2][]string{t.v4, t.v6}
 	}
 	if len(names) > 0 {
 		vals := slices.Clone(names)
@@ -188,11 +185,12 @@ func systemSets(dom *apiv1.DNSDomain, ts []target) []apiv1.DNSRecordSet {
 	return out
 }
 
-// nsNames are the public names of ts in order, without duplicates.
+// nsNames are the public names of the assigned nameservers of ts in order,
+// without duplicates.
 func nsNames(ts []target) []string {
 	var out []string
 	for _, t := range ts {
-		if t.name != "" && !slices.Contains(out, t.name) {
+		if t.name != "" && !t.extra && !slices.Contains(out, t.name) {
 			out = append(out, t.name)
 		}
 	}

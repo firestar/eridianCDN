@@ -79,7 +79,7 @@ func (s *Service) MoveCheck(ctx context.Context, id string, names []string) (api
 	}
 	current := s.firstAddr(ctx, out.CurrentNS, glue, nil)
 	var eridian string
-	for _, t := range state0.ts {
+	for _, t := range assigned(state0.ts) {
 		if a := append(append([]string{}, t.v4...), t.v6...); len(a) > 0 {
 			eridian, out.EridianNS = net.JoinHostPort(a[0], res.port()), t.name
 			break

@@ -13,6 +13,7 @@ import (
 	"eridian/internal/auth"
 	"eridian/internal/control"
 	"eridian/internal/httpapi"
+	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
 
@@ -218,8 +219,9 @@ func (s *Service) checkSwitchOff(ctx context.Context, scope string, rec apiv1.Ag
 			if json.Unmarshal(res.Data, &n) != nil {
 				return nil
 			}
-			was := control.NameserverSettings(resolve(recs, groups, n)).Enabled
-			now := control.NameserverSettings(resolve(after, groups, n)).Enabled
+			// Only the switch counts here, so automatic names do not matter.
+			was := control.NameserverSettings(resolve(recs, groups, n), n.ID, nsauto.Names{}).Enabled
+			now := control.NameserverSettings(resolve(after, groups, n), n.ID, nsauto.Names{}).Enabled
 			if was && !now {
 				off = append(off, n.Name)
 				for _, d := range names {

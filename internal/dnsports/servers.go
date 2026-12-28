@@ -5,8 +5,8 @@
 // reachability checks from the controller over UDP and TCP, and the
 // manual firewall steps for servers Eridian does not manage.
 //
-// The package depends only on api/v1, the store and auth so that the cloud
-// engine and the nameserver engine can both import it.
+// The package depends only on api/v1, the store, nsauto and auth so that the
+// cloud engine and the nameserver engine can both import it.
 package dnsports
 
 import (
@@ -16,16 +16,19 @@ import (
 	"strconv"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
 
 // Server is one approved server with its resolved nameserver settings.
 type Server struct {
-	NodeID     string
-	Name       string
-	Platform   string // linux, windows
-	GroupIDs   []string
-	Enabled    bool
+	NodeID   string
+	Name     string
+	Platform string // linux, windows
+	GroupIDs []string
+	Enabled  bool
+	// PublicName is the effective nameserver name (its own, else the
+	// automatic one: nsauto.Names.Effective).
 	PublicName string
 	// Listen is the resolved nameserver.listen (default ":53").
 	Listen string
@@ -73,13 +76,17 @@ func Servers(r *store.ReadTx) ([]Server, error) {
 	}); err != nil {
 		return nil, err
 	}
+	names, err := nsauto.Read(r)
+	if err != nil {
+		return nil, err
+	}
 	var out []Server
 	err = each(r, apiv1.ResourceNode, func(res store.Resource) {
 		var n apiv1.NodeIdentity
 		if json.Unmarshal(res.Data, &n) != nil || n.Membership != apiv1.MembershipApproved {
 			return
 		}
-		out = append(out, resolve(n, groups, recs))
+		out = append(out, resolve(n, groups, recs, names))
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
 	return out, err
@@ -146,10 +153,11 @@ func PlannedFor(r *store.ReadTx, groupIDs []string) (bool, error) {
 		}
 	}
 	n := apiv1.NodeIdentity{ID: "", GroupIDs: groupIDs}
-	return resolve(n, groups, recs).Enabled, nil
+	// A server that does not exist yet has no name.
+	return resolve(n, groups, recs, nsauto.Names{}).Enabled, nil
 }
 
-func resolve(n apiv1.NodeIdentity, groups map[string]apiv1.Group, recs map[string]apiv1.AgentSettings) Server {
+func resolve(n apiv1.NodeIdentity, groups map[string]apiv1.Group, recs map[string]apiv1.AgentSettings, names nsauto.Names) Server {
 	s := Server{NodeID: n.ID, Name: n.Name, Platform: n.Platform.OS, GroupIDs: n.GroupIDs, Listen: apiv1.DefaultNameserverListen}
 	var override, cluster *apiv1.AgentSettings
 	if rec, ok := recs[n.ID]; ok && n.ID != "" {
@@ -198,9 +206,11 @@ func resolve(n apiv1.NodeIdentity, groups map[string]apiv1.Group, recs map[strin
 	if raw, ok := value(apiv1.NodeKeyNameserverEnabled); ok {
 		_ = json.Unmarshal(raw, &s.Enabled)
 	}
+	manual := ""
 	if raw, ok := value(apiv1.NodeKeyNameserverPublicName); ok {
-		_ = json.Unmarshal(raw, &s.PublicName)
+		_ = json.Unmarshal(raw, &manual)
 	}
+	s.PublicName, _ = names.Effective(n.ID, manual, s.Enabled)
 	if raw, ok := value(apiv1.NodeKeyNameserverListen); ok {
 		var l string
 		if json.Unmarshal(raw, &l) == nil && l != "" {

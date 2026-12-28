@@ -77,9 +77,15 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 		next[k] = rs
 	}
 	sys := map[string]bool{}
+	kept := map[string]bool{} // names whose addresses Eridian keeps
 	if hosted {
 		for _, rs := range systemSets(st.dom, st.ts) {
 			sys[rs.Key()] = true
+		}
+		for _, t := range st.ts {
+			if rel, in := apiv1.RelativeName(t.name, st.dom.Name); in && t.kept && !t.noGlue {
+				kept[rel] = true
+			}
 		}
 	}
 	ownedAt := map[string]apiv1.DNSRecordSet{} // name -> an owned set there
@@ -111,6 +117,11 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 		switch {
 		case sys[key]:
 			p.problem(f+".name", apiv1.CodeFailedPrecondition, "%s %s is derived from the domain's nameservers; change nameserver_node_ids or the servers' public names instead", n.Name, n.Type)
+			continue
+		case kept[n.Name] && n.Op != apiv1.DNSDelete && holdsName(n.Type):
+			// The other address family or a CNAME beside a nameserver's
+			// address would send resolvers elsewhere (contract v50).
+			p.problem(f+".name", apiv1.CodeFailedPrecondition, "%s is a nameserver's name; its address records follow the server", n.Name)
 			continue
 		case has && before.ReadOnly:
 			p.problem(f+".name", apiv1.CodeFailedPrecondition, "%s %s is read-only: %s", n.Name, n.Type, before.ReadOnlyReason)
@@ -170,7 +181,7 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 			item.After = &a
 			next[key] = after
 			if hosted && n.Type == apiv1.RecordALIAS {
-				for _, t := range st.ts {
+				for _, t := range assigned(st.ts) {
 					if sv := st.f.byID[t.nodeID]; sv != nil && !sv.view.Report.Has(apiv1.FeatureDNSAlias) {
 						p.problem(f+".type", apiv1.CodeFailedPrecondition, "nameserver %s cannot answer ALIAS records (its build lacks feature alias)", t.nodeName)
 						break
@@ -283,6 +294,8 @@ func ownerNoun(o apiv1.RecordOwner) string {
 		return "zone route"
 	case apiv1.OwnerACME:
 		return "certificate"
+	case apiv1.OwnerNameserver:
+		return "the nameserver name of server"
 	}
 	return string(o)
 }

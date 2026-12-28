@@ -102,6 +102,13 @@ func (s *Service) Nameservers(ctx context.Context) (apiv1.DNSNameserverList, err
 		if err != nil {
 			return err
 		}
+		states, err := nameStates(r, f)
+		if err != nil {
+			return err
+		}
+		if f.names.On() {
+			out.NameserverDomainID, out.NameserverDomainName = f.names.Domain.ID, f.names.Domain.Name
+		}
 		for _, id := range f.order {
 			sv := f.byID[id]
 			if sv.n.Membership != apiv1.MembershipApproved {
@@ -119,9 +126,14 @@ func (s *Service) Nameservers(ctx context.Context) (apiv1.DNSNameserverList, err
 					ns.DomainIDs = append(ns.DomainIDs, d.ID)
 				}
 			}
-			if sv.set.PublicName == "" {
+			switch {
+			case sv.set.PublicName != "":
+			case !f.names.On():
 				ns.Problems = append(ns.Problems, "nameserver.public_name is not set on this server")
+			case sv.set.Enabled:
+				ns.Problems = append(ns.Problems, "the automatic nameserver name is not assigned yet")
 			}
+			addNameState(&ns, f, sv, states)
 			if sv.set.GroupPublicName {
 				ns.Problems = append(ns.Problems, "nameserver.public_name is set on a group or the cluster default; it only counts on the server's own settings")
 			}

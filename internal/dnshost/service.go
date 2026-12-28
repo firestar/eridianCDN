@@ -11,6 +11,10 @@
 // Provider domains (backend provider) are read and edited through
 // Options.Providers (card D3); Eridian keeps no copy of their records.
 //
+// Automatic nameserver names (contract v50: autonames.go, autorecords.go)
+// give servers ns1, ns2, ... in the domain of setting
+// dns.nameserver_domain and keep the names' addresses there.
+//
 // The controller is private: every DNS query here is outbound (UDP/TCP 53)
 // and nothing listens.
 package dnshost
@@ -53,6 +57,12 @@ type Providers interface {
 	// ImportFromProvider reads the provider zone named domain converted
 	// for a hosted domain (contract 5.1 warnings).
 	ImportFromProvider(ctx context.Context, providerID, domain string) (sets []apiv1.DNSRecordSet, skipped, warnings []apiv1.DNSWarning, err error)
+	// ReadRecordSet reads one set of zone with its owner and version (nil:
+	// absent).
+	ReadRecordSet(ctx context.Context, providerID, zone, name string, typ apiv1.RecordType) (*apiv1.DNSRecordSet, error)
+	// WriteNameserverSet makes the A or AAAA set of a nameserver name
+	// values (none: delete it) if it still has version ("": is absent).
+	WriteNameserverSet(ctx context.Context, providerID, zone, name string, typ apiv1.RecordType, values []string, ttl int, version string) error
 }
 
 // ProviderFuncs adapts functions to Providers (controller wiring).
@@ -61,6 +71,10 @@ type ProviderFuncs struct {
 	Preview func(ctx context.Context, providerID, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangePreview, error)
 	Apply   func(ctx context.Context, providerID, zone string, cs apiv1.DNSChangeSet) (apiv1.DNSChangeResult, error)
 	Import  func(ctx context.Context, providerID, domain string) ([]apiv1.DNSRecordSet, []apiv1.DNSWarning, []apiv1.DNSWarning, error)
+	// Read and WriteNameserver keep nameserver names (contract v50); nil:
+	// unavailable.
+	Read            func(ctx context.Context, providerID, zone, name string, typ apiv1.RecordType) (*apiv1.DNSRecordSet, error)
+	WriteNameserver func(ctx context.Context, providerID, zone, name string, typ apiv1.RecordType, values []string, ttl int, version string) error
 }
 
 func (p ProviderFuncs) ListRecordSets(ctx context.Context, id, zone string) ([]apiv1.DNSRecordSet, error) {
@@ -77,6 +91,22 @@ func (p ProviderFuncs) ApplyChanges(ctx context.Context, id, zone string, cs api
 
 func (p ProviderFuncs) ImportFromProvider(ctx context.Context, id, domain string) ([]apiv1.DNSRecordSet, []apiv1.DNSWarning, []apiv1.DNSWarning, error) {
 	return p.Import(ctx, id, domain)
+}
+
+var errNoNameserverRecords = apiv1.NewError(apiv1.CodeUnavailable, "nameserver records at DNS providers are not available in this build")
+
+func (p ProviderFuncs) ReadRecordSet(ctx context.Context, id, zone, name string, typ apiv1.RecordType) (*apiv1.DNSRecordSet, error) {
+	if p.Read == nil {
+		return nil, errNoNameserverRecords
+	}
+	return p.Read(ctx, id, zone, name, typ)
+}
+
+func (p ProviderFuncs) WriteNameserverSet(ctx context.Context, id, zone, name string, typ apiv1.RecordType, values []string, ttl int, version string) error {
+	if p.WriteNameserver == nil {
+		return errNoNameserverRecords
+	}
+	return p.WriteNameserver(ctx, id, zone, name, typ, values, ttl, version)
 }
 
 // Options configure the Service.
@@ -129,8 +159,11 @@ type Service struct {
 	opts Options
 	log  *slog.Logger
 	kick chan struct{}
+	// nameKick asks Run to check the automatic names (KickNames).
+	nameKick chan struct{}
 
-	writeMu sync.Mutex // serializes content refreshes with each other
+	writeMu  sync.Mutex // serializes content refreshes with each other
+	recordMu sync.Mutex // one pass over nameserver records at a time
 
 	mu        sync.Mutex
 	nextCheck map[string]time.Time // delegation checks due, by domain
@@ -139,6 +172,11 @@ type Service struct {
 	resolved  map[string]bool      // alert keys resolved once since start
 	addrs     map[string]string    // node -> last seen glue addresses
 	addrMoved map[string]time.Time // node -> when its addresses changed
+	// Automatic names: what the last check and record pass saw, and the
+	// backoff of names a provider refused.
+	namesFP, recordsFP string
+	recordsAt          time.Time
+	nameRetries        map[string]nameRetry
 }
 
 // New returns a Service.
@@ -164,8 +202,9 @@ func New(src auth.StoreSource, opts Options) *Service {
 	if opts.Resolver == nil {
 		opts.Resolver = DefaultResolver()
 	}
-	return &Service{src: src, opts: opts, log: opts.Logger, kick: make(chan struct{}, 1),
-		nextCheck: map[string]time.Time{}, since: map[string]time.Time{}, raised: map[string]bool{},
+	return &Service{src: src, opts: opts, log: opts.Logger, kick: make(chan struct{}, 1), nameKick: make(chan struct{}, 1),
+		nameRetries: map[string]nameRetry{},
+		nextCheck:   map[string]time.Time{}, since: map[string]time.Time{}, raised: map[string]bool{},
 		resolved: map[string]bool{}, addrs: map[string]string{}, addrMoved: map[string]time.Time{}}
 }
 
@@ -203,7 +242,7 @@ func (s *Service) changed() {
 
 // Run refreshes derived content (nameserver names and glue addresses),
 // evaluates alerts and runs due delegation checks every Tick and on Kick,
-// until ctx ends.
+// and checks the automatic nameserver names on KickNames, until ctx ends.
 func (s *Service) Run(ctx context.Context) error {
 	select {
 	case <-s.src.Ready():
@@ -214,11 +253,19 @@ func (s *Service) Run(ctx context.Context) error {
 	defer t.Stop()
 	for {
 		s.Step(ctx)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-		case <-s.kick:
+		for again := true; again; {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-t.C:
+				again = false
+			case <-s.kick:
+				again = false
+			case <-s.nameKick:
+				if err := s.syncNames(ctx); err != nil && ctx.Err() == nil {
+					s.log.Warn("nameserver names not brought up to date; retrying", "err", err)
+				}
+			}
 		}
 	}
 }
@@ -227,6 +274,9 @@ func (s *Service) Run(ctx context.Context) error {
 func (s *Service) Step(ctx context.Context) {
 	if err := s.Refresh(ctx); err != nil && ctx.Err() == nil {
 		s.log.Warn("DNS content refresh failed; retrying", "err", err)
+	}
+	if err := s.SyncNameRecords(ctx); err != nil && ctx.Err() == nil {
+		s.log.Warn("nameserver address records not brought up to date; retrying", "err", err)
 	}
 	s.runDueChecks(ctx)
 	if err := s.EvaluateAlerts(ctx); err != nil && ctx.Err() == nil {

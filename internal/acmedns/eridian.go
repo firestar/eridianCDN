@@ -195,6 +195,9 @@ func (s *Service) SetZoneAddressRecords(ctx context.Context, id, zoneID, name, t
 		return err
 	}
 	if p.Kind != apiv1.DNSEridian {
+		if err := s.checkNotNameserver(ctx, id, name, typ); err != nil {
+			return err
+		}
 		return s.SetAddressRecords(ctx, id, name, typ, values, ttl)
 	}
 	api, z, err := s.addressTarget(ctx, id, name, typ)

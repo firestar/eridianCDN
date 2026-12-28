@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
 
@@ -157,9 +158,18 @@ func (s *Service) ServingTargets(ctx context.Context, id string) (apiv1.DNSDomai
 }
 
 // DomainUsers names the zone routes and managed certificates that use
-// hosted domain name through a DNS provider of kind eridian (deleting
-// the domain is refused while there are any).
-func DomainUsers(r *store.ReadTx, name string) (providers, zones, certs []string, err error) {
+// hosted domain name through a DNS provider of kind eridian, and the
+// cluster settings that name the domain (either backend: the nameserver
+// domain, contract v50). Deleting the domain is refused while there are
+// any.
+func DomainUsers(r *store.ReadTx, name string) (providers, zones, certs, settings []string, err error) {
+	names, err := nsauto.Read(r)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if names.On() && names.Domain.Name == name {
+		settings = append(settings, apiv1.SettingDNSNameserverDomain)
+	}
 	zonesOf := map[string][]string{} // eridian providers listing name -> their zones
 	if err := listAll(r, apiv1.ResourceDNSProvider, func(res store.Resource) error {
 		var p apiv1.DNSProvider
@@ -169,10 +179,10 @@ func DomainUsers(r *store.ReadTx, name string) (providers, zones, certs []string
 		}
 		return nil
 	}); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if len(providers) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, settings, nil
 	}
 	// A user lands in this domain when the provider's longest zone for
 	// its name is this domain.
@@ -187,7 +197,7 @@ func DomainUsers(r *store.ReadTx, name string) (providers, zones, certs []string
 		}
 		return nil
 	}); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	if err := listAll(r, apiv1.ResourceCertificate, func(res store.Resource) error {
 		var c apiv1.Certificate
@@ -202,9 +212,16 @@ func DomainUsers(r *store.ReadTx, name string) (providers, zones, certs []string
 		}
 		return nil
 	}); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	return providers, zones, certs, nil
+	return providers, zones, certs, settings, nil
+}
+
+// settingError is the refusal to delete domain name while cluster settings
+// name it.
+func settingError(name string, settings []string) error {
+	return apiv1.Errorf(apiv1.CodeFailedPrecondition, "domain %s has the names of your nameservers (setting %s); choose another domain or none there first",
+		name, strings.Join(settings, ", ")).WithDetail("reason", "nameserver_domain").WithDetail("settings", strings.Join(settings, ","))
 }
 
 // usersError is the refusal to delete hosted domain name while zones or

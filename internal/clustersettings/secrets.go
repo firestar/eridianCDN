@@ -91,10 +91,17 @@ func usedBy(r *store.ReadTx, id string) (int, error) {
 }
 
 // checkRefs verifies that every secret_ref value names an existing
-// stored credential of the key's kind.
+// stored credential of the key's kind, and every value of a key with Ref
+// an existing resource.
 func checkRefs(r *store.ReadTx, keys map[string]apiv1.SettingKey, values map[string]json.RawMessage) error {
 	for k, v := range values {
 		key := keys[k]
+		if key.Ref != "" {
+			if err := checkResourceRef(r, key, v); err != nil {
+				return err
+			}
+			continue
+		}
 		if key.Type != apiv1.SettingSecretRef {
 			continue
 		}

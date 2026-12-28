@@ -350,7 +350,8 @@ func diffSystem(a *apiv1.DNSDomain, ta []target, b *apiv1.DNSDomain, tb []target
 
 // Delete removes domain id. Hosted domains drop their records, content,
 // history and checks (audit events stay); refused while a DNS provider of
-// kind eridian lists the domain. Provider domains are only forgotten.
+// kind eridian lists the domain or it is the nameserver domain (setting
+// dns.nameserver_domain). Provider domains are only forgotten.
 func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expected uint64) error {
 	st, err := s.store()
 	if err != nil {
@@ -365,10 +366,14 @@ func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expe
 			return err
 		}
 		// Card D4: the refusal names the zone routes and certificates
-		// that use the domain through the provider.
-		providers, zones, certs, err := DomainUsers(&tx.ReadTx, cur.Name)
+		// that use the domain through the provider; contract v50: the
+		// cluster setting that names it.
+		providers, zones, certs, settings, err := DomainUsers(&tx.ReadTx, cur.Name)
 		if err != nil {
 			return err
+		}
+		if len(settings) > 0 {
+			return settingError(cur.Name, settings)
 		}
 		if len(providers) > 0 {
 			return usersError(cur.Name, providers, zones, certs)
@@ -391,9 +396,10 @@ func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expe
 	return err
 }
 
-// Refresh regenerates the content of every hosted domain whose derived
-// data (nameserver public names, glue addresses) moved since it was
-// written, as a history entry of kind settings with a new serial.
+// Refresh assigns the automatic nameserver names, then regenerates the
+// content of every hosted domain whose derived data (nameserver names,
+// their addresses) moved since it was written, as a history entry of kind
+// settings with a new serial.
 func (s *Service) Refresh(ctx context.Context) error {
 	st, err := s.store()
 	if err != nil {
@@ -401,6 +407,15 @@ func (s *Service) Refresh(ctx context.Context) error {
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	moved, err := s.assignNumbers(ctx, st)
+	if err != nil {
+		return err
+	}
+	if adopted, err := s.adoptEqual(ctx, st); err != nil {
+		return err
+	} else if adopted {
+		moved = true
+	}
 	var stale []string
 	if err := st.View(ctx, func(r *store.ReadTx) error {
 		ds, err := liveDomains(r)
@@ -433,7 +448,6 @@ func (s *Service) Refresh(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	moved := false
 	for _, id := range stale {
 		err := st.Update(ctx, func(tx *store.Tx) error {
 			state, err := s.readState(&tx.ReadTx, id)

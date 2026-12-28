@@ -405,13 +405,18 @@ func (s *Service) Validate(ctx context.Context, next apiv1.SettingsDocument) (ap
 	var (
 		doc   stored
 		nodes []apiv1.NodeIdentity
+		// Referenced resources (contract v50).
+		refErrs, refWarns []apiv1.SettingsProblem
 	)
 	if err := st.View(ctx, func(r *store.ReadTx) error {
 		var err error
 		if doc, _, err = load(r); err != nil {
 			return err
 		}
-		nodes, err = approved(r)
+		if nodes, err = approved(r); err != nil {
+			return err
+		}
+		refErrs, refWarns, err = checkResourceRefs(r, s.opts.Keys, next.Values)
 		return err
 	}); err != nil {
 		return apiv1.SettingsValidation{}, err
@@ -425,7 +430,7 @@ func (s *Service) Validate(ctx context.Context, next apiv1.SettingsDocument) (ap
 	errs, warns := next.Problems(s.opts.Keys)
 	if len(errs) == 0 {
 		ce, cw := s.crossCheck(next)
-		errs, warns = append(errs, ce...), append(warns, cw...)
+		errs, warns = append(append(errs, ce...), refErrs...), append(append(warns, cw...), refWarns...)
 	}
 	v := apiv1.SettingsValidation{Schema: apiv1.SchemaSettingsValidation, Valid: len(errs) == 0, Errors: errs, Warnings: warns,
 		Changes: apiv1.DiffSettings(doc.Current.Values, next.Values), BaseRevision: doc.Current.Revision, Targets: len(nodes)}

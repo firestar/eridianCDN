@@ -69,11 +69,11 @@ func (s *Service) Answers(ctx context.Context, id, name string, typ apiv1.Record
 	// The servers to ask.
 	var ask []apiv1.DNSServerAnswer
 	if st.hosted() {
-		if len(st.ts) == 0 {
+		if len(assigned(st.ts)) == 0 {
 			out.Message = "no nameservers are assigned to this domain"
 			return out, nil
 		}
-		for _, t := range st.ts {
+		for _, t := range assigned(st.ts) {
 			base := apiv1.DNSServerAnswer{Name: t.name, NodeID: t.nodeID, NodeName: t.nodeName}
 			addrs := append(append([]string{}, t.v4...), t.v6...)
 			if t.name == "" {

@@ -10,6 +10,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/control"
+	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
 
@@ -34,6 +35,10 @@ func (sv *server) addrs() []string { return append(slices.Clone(sv.v4), sv.v6...
 type fleet struct {
 	byID  map[string]*server
 	order []string
+	// names are the automatic nameserver names; auto the names inside the
+	// nameserver domain by server ID (autonames.go).
+	names nsauto.Names
+	auto  map[string]*autoName
 }
 
 func (s *Service) readFleet(r *store.ReadTx) (*fleet, error) {
@@ -81,9 +86,13 @@ func (s *Service) readFleet(r *store.ReadTx) (*fleet, error) {
 			return nil, err
 		}
 	}
+	var err error
+	if f.names, err = nsauto.Read(r); err != nil {
+		return nil, err
+	}
 	for _, n := range nodes {
 		sv := &server{n: n}
-		sv.set = control.NameserverSettings(resolve(recs, groups, n))
+		sv.set = control.NameserverSettings(resolve(recs, groups, n), n.ID, f.names)
 		res := apiv1.ResolveReach(reach, n.ID, n.GroupIDs)
 		var site *apiv1.Site
 		if st, ok := sites[n.SiteID]; ok {
@@ -100,7 +109,7 @@ func (s *Service) readFleet(r *store.ReadTx) (*fleet, error) {
 		f.order = append(f.order, n.ID)
 	}
 	slices.Sort(f.order)
-	return f, nil
+	return f, readAutoNames(r, f)
 }
 
 // resolve is a node's settings resolution (as control resolves it).
@@ -184,23 +193,62 @@ func glueAddrs(res apiv1.ReachResolution) (v4, v6, problems []string) {
 	return v4, v6, problems
 }
 
-// target is one assigned nameserver of a domain.
+// target is one assigned nameserver of a domain, or (extra) a server that
+// is not assigned but has its nameserver name in it.
 type target struct {
 	nodeID, nodeName string
 	name             string // public name ("" when not set)
 	v4, v6           []string
+	// extra: not a nameserver of the domain; only its address is derived.
+	extra bool
+	// kept: the name is in the nameserver domain and its address records
+	// are Eridian's (contract v50); noGlue: other records hold the name, or
+	// another server has it, so no address is derived for this server.
+	kept, noGlue bool
 }
 
 // targets are the domain's nameservers in order (servers that are not in
-// the fleet any more are skipped).
+// the fleet any more are skipped), then, in the nameserver domain, the
+// other servers named in it.
 func targets(f *fleet, dom *apiv1.DNSDomain) []target {
 	var out []target
+	holder := map[string]string{} // kept name -> the server that has it
+	if f.names.On() && dom.ID == f.names.Domain.ID {
+		for id, a := range f.auto {
+			if a.dup == "" {
+				holder[a.name] = id
+			}
+		}
+	}
 	for _, id := range dom.NameserverNodeIDs {
 		sv := f.byID[id]
 		if sv == nil {
 			continue
 		}
-		out = append(out, target{nodeID: id, nodeName: sv.n.Name, name: sv.set.PublicName, v4: sv.v4, v6: sv.v6})
+		t := target{nodeID: id, nodeName: sv.n.Name, name: sv.set.PublicName, v4: sv.v4, v6: sv.v6}
+		if h := holder[t.name]; h != "" {
+			t.kept, t.noGlue = true, h != id || len(f.auto[id].found) > 0
+		}
+		out = append(out, t)
+	}
+	for _, id := range f.order {
+		a := f.auto[id]
+		if a == nil || holder[a.name] != id || slices.Contains(dom.NameserverNodeIDs, id) {
+			continue
+		}
+		out = append(out, target{nodeID: id, nodeName: f.byID[id].n.Name, name: a.name, v4: a.v4, v6: a.v6,
+			extra: true, kept: true, noGlue: len(a.found) > 0})
+	}
+	return out
+}
+
+// assigned are the targets that are nameservers of the domain.
+func assigned(ts []target) []target {
+	var out []target
+	for _, t := range ts {
+		if !t.extra {
+			out = append(out, t)
+		}
 	}
 	return out
 }

@@ -170,6 +170,8 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	var zdns *dnsrecords.Service
 	// IP geolocation database of global zones (contract v44).
 	var geo *geoip.Controller
+	// Hosted domains, nameservers and their automatic names (v48, v50).
+	var dnsh *dnshost.Service
 	// Card ST3: node settings import and stored origin credentials.
 	var ags *agentsettings.Service
 	var oc *origincreds.Service
@@ -219,6 +221,11 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			// A new global zone or country rule starts the geolocation download.
 			if geo != nil {
 				geo.Kick()
+			}
+			// A server switched on, renamed, moved or removed changes the
+			// automatic nameserver names (contract v50).
+			if dnsh != nil {
+				dnsh.KickNames()
 			}
 		},
 		// Lookups of global zones and edges with country rules fetch the
@@ -428,7 +435,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			}
 			return ""
 		}})
-	dnsh := dnshost.New(st, dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
+	dnsh = dnshost.New(st, dnshost.Options{Logger: log.With("component", "dns"), Nodes: ctl, Changed: ctl.Notify, Alerts: opsSvc,
 		Reach: reach.Read, AgentSettings: agentsettings.Read, AgentSettingsHistory: agentsettings.ReadHistory, PortProblems: ports.Problems,
 		Providers: dnshost.ProviderFuncs{
 			List: func(ctx context.Context, id, zone string) ([]apiv1.DNSRecordSet, error) {
@@ -436,10 +443,13 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 				return zr.Sets, err
 			},
 			Preview: dnsp.PreviewChanges, Apply: dnsp.ApplyChanges,
+			Read: dnsp.ReadRecordSet, WriteNameserver: dnsp.WriteNameserverSet,
 			Import: func(ctx context.Context, id, domain string) ([]apiv1.DNSRecordSet, []apiv1.DNSWarning, []apiv1.DNSWarning, error) {
 				pi, err := dnsp.ImportFromProvider(ctx, id, domain)
 				return pi.Sets, pi.Skipped, pi.Warnings, err
 			}}})
+	// Setting dns.nameserver_domain (contract v50) applies at once.
+	cset.OnChange(dnsh.KickNames)
 	// Card D4: DNS providers of kind eridian write zone records and DNS-01
 	// challenges into hosted domains.
 	dnsp.UseHosted(dnsh)

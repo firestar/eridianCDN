@@ -11,6 +11,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/httpapi"
+	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
 
@@ -46,6 +47,8 @@ type dnsDelivery struct {
 	// ns and aliasOK are the servers whose last report lists feature
 	// nameserver or alias.
 	ns, aliasOK map[string]bool
+	// names are the automatic nameserver names (contract v50).
+	names nsauto.Names
 }
 
 func (s *Service) dnsEntriesLocked() map[string]*nsEntry {
@@ -192,6 +195,10 @@ func (s *Service) readDNS(r *store.ReadTx, cs *clusterState) error {
 		}
 	}
 	s.mu.Unlock()
+	var err error
+	if d.names, err = nsauto.Read(r); err != nil {
+		return err
+	}
 	type content struct {
 		serial uint32
 		sha    string
@@ -256,12 +263,13 @@ func (s *Service) readDNS(r *store.ReadTx, cs *clusterState) error {
 
 // nodeNameserver is n's ClusterSnapshot.nameserver (nil: none). Only
 // servers reporting the feature with nameserver.enabled resolved true get
-// one; nameserver.public_name counts only from the server's own record.
+// one. The name is the effective one: the server's own
+// nameserver.public_name, else its automatic name.
 func nodeNameserver(cs *clusterState, n apiv1.NodeIdentity) *apiv1.NodeNameserver {
 	if cs.dns == nil || !cs.dns.ns[n.ID] {
 		return nil
 	}
-	set := NameserverSettings(resolveNode(*cs, n))
+	set := NameserverSettings(resolveNode(*cs, n), n.ID, cs.dns.names)
 	if !set.Enabled {
 		return nil
 	}
@@ -280,16 +288,20 @@ func nodeNameserver(cs *clusterState, n apiv1.NodeIdentity) *apiv1.NodeNameserve
 
 // NameserverSetting are a server's resolved nameserver settings.
 type NameserverSetting struct {
-	Enabled    bool
+	Enabled bool
+	// PublicName is the effective name and Source where it comes from
+	// (nsauto.Names.Effective).
 	PublicName string
+	Source     apiv1.NameserverNameSource
 	Listen     string
 	// GroupPublicName: a group or the cluster default sets
 	// nameserver.public_name, which only counts on server records.
 	GroupPublicName bool
 }
 
-// NameserverSettings reads the nameserver keys of a resolution.
-func NameserverSettings(res apiv1.NodeResolution) NameserverSetting {
+// NameserverSettings reads the nameserver keys of server nodeID's
+// resolution; names gives its automatic name when it has none of its own.
+func NameserverSettings(res apiv1.NodeResolution, nodeID string, names nsauto.Names) NameserverSetting {
 	out := NameserverSetting{Listen: apiv1.DefaultNameserverListen}
 	if v, ok := res.Values[apiv1.NodeKeyNameserverEnabled]; ok {
 		out.Enabled = bytes.Equal(bytes.TrimSpace(v), []byte("true"))
@@ -300,15 +312,17 @@ func NameserverSettings(res apiv1.NodeResolution) NameserverSetting {
 			out.Listen = l
 		}
 	}
+	manual := ""
 	if v, ok := res.Values[apiv1.NodeKeyNameserverPublicName]; ok {
 		var p string
 		_ = json.Unmarshal(v, &p)
 		if res.ValueSources[apiv1.NodeKeyNameserverPublicName] == apiv1.AgentSourceNode {
-			out.PublicName = p
+			manual = p
 		} else if p != "" {
 			out.GroupPublicName = true
 		}
 	}
+	out.PublicName, out.Source = names.Effective(nodeID, manual, out.Enabled)
 	return out
 }
 

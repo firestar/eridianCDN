@@ -57,6 +57,7 @@ func ifMatch(r *http.Request) (uint64, error) {
 //	POST   /api/v1/dns/domains/{id}/move-check         eridian.dns_move_check/v1 (?name= repeated)
 //	GET    /api/v1/dns/domains/{id}/status             eridian.dns_domain_status/v1
 //	GET    /api/v1/dns/nameservers                     eridian.dns_nameserver_list/v1
+//	POST   /api/v1/dns/nameservers/{node_id}/take-over eridian.dns_nameserver_list/v1 (contract v50, no body)
 func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	actor := func(r *http.Request) apiv1.Actor {
 		p, _ := auth.PrincipalFrom(r.Context())
@@ -208,6 +209,10 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	}))
 	mux.Handle("GET /api/v1/dns/nameservers", h(read, func(w http.ResponseWriter, r *http.Request) error {
 		l, err := s.Nameservers(r.Context())
+		return ok(w, l, err)
+	}))
+	mux.Handle("POST /api/v1/dns/nameservers/{node_id}/take-over", h(edit, func(w http.ResponseWriter, r *http.Request) error {
+		l, err := s.TakeOver(r.Context(), actor(r), r.PathValue("node_id"))
 		return ok(w, l, err)
 	}))
 }
