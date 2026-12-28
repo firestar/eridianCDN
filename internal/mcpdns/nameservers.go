@@ -30,7 +30,7 @@ type NameserversOut struct {
 // public name or listen address (node settings of that server).
 type NameserverChangeIn struct {
 	NodeID     string `json:"node_id" jsonschema:"the server (node_...)"`
-	Action     string `json:"action" jsonschema:"enable, disable, set_public_name or set_listen"`
+	Action     string `json:"action" jsonschema:"enable, disable, set_public_name, set_listen or take_over_records"`
 	PublicName string `json:"public_name,omitempty" jsonschema:"set_public_name: host name such as ns1.example.com (empty: remove the server's value)"`
 	Listen     string `json:"listen,omitempty" jsonschema:"set_listen: host:port for UDP and TCP, e.g. 203.0.113.5:53 when another DNS service holds port 53 on other addresses (empty: default :53)"`
 	Note       string `json:"note,omitempty" jsonschema:"why, kept with the settings version"`
@@ -87,8 +87,10 @@ func (m *module) nameservers(r *mcpserver.Registry) {
 			"disable turns it off; set_public_name sets nameserver.public_name (the NS name registrars and resolvers use, such as " +
 			"ns1.example.com); set_listen sets nameserver.listen (default :53). Taking a server that answers for hosted domains out of " +
 			"service (disable, or a new public name or listen address) returns the affected domains and a confirmation code first, " +
-			"as the console asks; call again with confirm=<code>. Assign servers to a domain with eridian_dns_domain_change.",
-		Schema: schemas(confirmSchema, enumOf("action", "enable", "disable", "set_public_name", "set_listen"))},
+			"as the console asks; call again with confirm=<code>. take_over_records (also needs dns.edit) replaces the address records " +
+			"found at the server's name in the nameserver domain (setting dns.nameserver_domain) when eridian_dns_nameservers shows " +
+			"record_state clash and can_take_over; it is always confirmed. Assign servers to a domain with eridian_dns_domain_change.",
+		Schema: schemas(confirmSchema, enumOf("action", "enable", "disable", "set_public_name", "set_listen", "take_over_records"))},
 		m.nameserverChange)
 }
 
@@ -124,8 +126,10 @@ func (m *module) nameserverChange(ctx context.Context, c *mcpserver.Call, in Nam
 		if in.Listen != "" {
 			value, _ = json.Marshal(strings.TrimSpace(in.Listen))
 		}
+	case "take_over_records":
+		return m.takeOverRecords(ctx, c, in)
 	default:
-		return out{}, invalid("action", "action must be enable, disable, set_public_name or set_listen, got %q", in.Action)
+		return out{}, invalid("action", "action must be enable, disable, set_public_name, set_listen or take_over_records, got %q", in.Action)
 	}
 	if value != nil {
 		v, err := apiv1.CheckNameserverValue(key, value)

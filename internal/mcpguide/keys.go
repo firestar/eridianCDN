@@ -824,6 +824,10 @@ func controllerSettingKeys() []ConfigKey {
 		if k.Reauth {
 			ck.Availability += " Trust/secret change: the console asks for your password; an API credential or MCP client needs the permission credentials.secret_write."
 		}
+		if k.Key == apiv1.SettingDNSNameserverDomain {
+			ck.Values = "ID of a DNS domain (dnsd_..., eridian_dns_domains), or empty for none"
+			ck.Related = append(ck.Related, "dns-hosting")
+		}
 		out = append(out, ck)
 	}
 	return out

@@ -167,6 +167,7 @@ func routeBodies() map[string]body {
 		"POST /api/v1/dns/domains/{id}/import":             {doc: apiv1.DNSImportRequest{}},
 		"POST /api/v1/dns/domains/{id}/delegation/check":   none,
 		"POST /api/v1/dns/domains/{id}/move-check":         none, // extra names travel as ?name= (input names)
+		"POST /api/v1/dns/nameservers/{node_id}/take-over": none,
 	}
 	return b
 }
