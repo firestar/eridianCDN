@@ -44,7 +44,17 @@ var migrations = []migration{
 	{15, "dns_hosted", schemaV15DNS},
 	{16, "dns_nameserver_names", schemaV16NameserverNames},
 	{17, "dns_nameserver_adopted", schemaV17NameserverAdopted},
+	{18, "dns_nameserver_pending", schemaV18NameserverPending},
 }
+
+// schemaV18NameserverPending adds the write under way of a nameserver
+// name's set at a DNS provider: pending_values is a JSON array of the
+// addresses, stored before the provider is asked and emptied with the
+// outcome. A controller that stops in between finds its own record by it
+// and does not take it for one that was there before (adopted).
+const schemaV18NameserverPending = `
+ALTER TABLE dns_nameserver_records ADD COLUMN pending_values TEXT NOT NULL DEFAULT '[]';
+`
 
 // schemaV17NameserverAdopted remembers which address sets of nameserver
 // names existed before Eridian and were adopted because they already had the
