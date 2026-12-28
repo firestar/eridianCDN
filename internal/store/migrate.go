@@ -43,7 +43,30 @@ var migrations = []migration{
 	{14, "control_node_edge", schemaV14NodeEdge},
 	{15, "dns_hosted", schemaV15DNS},
 	{16, "dns_nameserver_names", schemaV16NameserverNames},
+	{17, "dns_nameserver_adopted", schemaV17NameserverAdopted},
 }
+
+// schemaV17NameserverAdopted remembers which address sets of nameserver
+// names existed before Eridian and were adopted because they already had the
+// wanted values. They are not Eridian's to delete: when the name is not
+// needed any more they stay and only the ownership goes.
+//   - dns_nameserver_records.adopted: such a set at a DNS provider.
+//   - dns_nameserver_adopted: such a set of a hosted domain. The derived
+//     set takes its place while the name is needed, then record (the JSON
+//     apiv1.DNSRecordSet with the values last published) is stored again.
+//     name is relative.
+const schemaV17NameserverAdopted = `
+ALTER TABLE dns_nameserver_records ADD COLUMN adopted INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE dns_nameserver_adopted (
+	domain_id  TEXT    NOT NULL,
+	name       TEXT    NOT NULL,
+	type       TEXT    NOT NULL CHECK (type IN ('A', 'AAAA')),
+	record     TEXT    NOT NULL,
+	adopted_at INTEGER NOT NULL,
+	PRIMARY KEY (domain_id, name, type)
+) WITHOUT ROWID;
+`
 
 // schemaV16NameserverNames holds the automatic nameserver names (contract
 // v50, docs/dns-contract.md "Automatic nameserver names"):

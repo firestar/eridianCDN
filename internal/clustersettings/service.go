@@ -615,6 +615,9 @@ func (s *Service) write(ctx context.Context, actor apiv1.Actor, expected uint64,
 		if err != nil {
 			return err
 		}
+		if err := checkDNSEdit(ctx, doc.Current.Values, next.Values); err != nil {
+			return err
+		}
 		if err := checkRefs(&tx.ReadTx, s.idx, next.Values); err != nil {
 			return err
 		}

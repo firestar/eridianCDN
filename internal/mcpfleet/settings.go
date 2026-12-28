@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -93,10 +94,11 @@ type SettingsChangeInput struct {
 	Values           map[string]any `json:"values" jsonschema:"keys to change; a null value resets the key (unset, inherit or built-in value)"`
 	Note             string         `json:"note,omitempty" jsonschema:"why (recorded with the new version in the history)"`
 	ExpectedRevision *uint64        `json:"expected_revision,omitempty" jsonschema:"revision the change is based on (from eridian_settings_get); default: the current one"`
-	// ConfirmNameserver (node documents) confirms turning nameserver.enabled
-	// off on servers assigned to hosted DNS domains; without it the
-	// controller refuses with reason nameserver_assigned.
-	ConfirmNameserver bool   `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow turning the nameserver off on servers assigned to hosted DNS domains (they stop answering); only after the user explicitly agrees"`
+	// ConfirmNameserver confirms turning nameserver.enabled off on servers
+	// assigned to hosted DNS domains (node documents; else refused with
+	// reason nameserver_assigned) and a cluster change of
+	// dns.nameserver_domain that renames nameservers (nameserver_renamed).
+	ConfirmNameserver bool   `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow turning the nameserver off on servers assigned to hosted DNS domains (they stop answering); cluster: allow a change of dns.nameserver_domain that renames nameservers or takes their name away; only after the user explicitly agrees"`
 	Mode              string `json:"mode,omitempty"`
 	Confirmation      string `json:"confirmation,omitempty"`
 }
@@ -137,11 +139,11 @@ type SettingsRollbackInput struct {
 	Note         string `json:"note,omitempty"`
 	Mode         string `json:"mode,omitempty"`
 	Confirmation string `json:"confirmation,omitempty"`
-	// ConfirmNameserver (node documents) confirms restoring a version that
-	// turns nameserver.enabled off on servers assigned to hosted DNS
-	// domains; without it the controller refuses with reason
-	// nameserver_assigned.
-	ConfirmNameserver bool `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow restoring a version that turns the nameserver off on servers assigned to hosted DNS domains (they stop answering); only after the user explicitly agrees"`
+	// ConfirmNameserver confirms restoring a version that turns
+	// nameserver.enabled off on servers assigned to hosted DNS domains (node
+	// documents; reason nameserver_assigned) or that renames nameservers
+	// (cluster, dns.nameserver_domain; reason nameserver_renamed).
+	ConfirmNameserver bool `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow restoring a version that turns the nameserver off on servers assigned to hosted DNS domains (they stop answering); cluster: allow restoring another dns.nameserver_domain, which renames nameservers; only after the user explicitly agrees"`
 }
 
 func docSchema(in *jsonschema.Schema, docs ...string) {
@@ -183,7 +185,9 @@ func (m *module) settings(r *mcpserver.Registry) {
 			"(null resets a key). Preview first (default): nothing changes; show the diff to the user, then apply with the confirmation. " +
 			"The write is conditional on the previewed revision, so a concurrent change is refused (revision_mismatch). Trust and secret keys " +
 			"(reauth in the key catalog of eridian_settings_get) need a credential granted " + PermSecretWrite + "; without it they are " +
-			"refused with reason reauth_required.",
+			"refused with reason reauth_required. The cluster key dns.nameserver_domain (automatic nameserver names) also needs dns.edit, and a " +
+			"change that renames nameservers is refused (reason nameserver_renamed, with the servers) unless confirm_nameserver is set after " +
+			"the user agrees.",
 		Schema: func(in *jsonschema.Schema) { docSchema(in); modeSchema(in); maxLen(in, 256, "note") },
 	}, m.settingsSet)
 	mcpserver.Register(r, mcpserver.ToolSpec{
@@ -198,7 +202,8 @@ func (m *module) settings(r *mcpserver.Registry) {
 			"revision. Preview first (default): shows the diff; apply with the confirmation after the user approves. The write is " +
 			"conditional on the previewed revision, so a concurrent change is refused (revision_mismatch). A node settings version that " +
 			"turns the nameserver off on servers assigned to hosted DNS domains is refused (reason nameserver_assigned) unless " +
-			"confirm_nameserver is set after the user agrees.",
+			"confirm_nameserver is set after the user agrees; so is a cluster version whose dns.nameserver_domain renames nameservers " +
+			"(reason nameserver_renamed; also needs dns.edit).",
 		Schema: func(in *jsonschema.Schema) { docSchema(in); modeSchema(in); maxLen(in, 256, "note") },
 	}, m.settingsRollback)
 }
@@ -717,8 +722,8 @@ func (m *module) settingsSet(ctx context.Context, c *mcpserver.Call, in Settings
 		return R{}, err
 	}
 	s, imp := p.state, p.imp
-	if in.ConfirmNameserver && !s.ref.agent() {
-		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, "confirm_nameserver applies only to node_defaults, group and server documents").WithField("confirm_nameserver")
+	if err := checkConfirmNameserver(s.ref, imp.Changes, in.ConfirmNameserver); err != nil {
+		return R{}, err
 	}
 	if g != nil && g.revs[s.ref.key()] != s.rev {
 		return R{}, apiv1.Errorf(apiv1.CodeRevisionMismatch, "the %s settings changed since the preview (now revision %d): preview again", s.ref.doc, s.rev)
@@ -728,6 +733,7 @@ func (m *module) settingsSet(ctx context.Context, c *mcpserver.Call, in Settings
 	for _, w := range imp.Warnings {
 		out.Warnings = append(out.Warnings, w.Field+": "+w.Message)
 	}
+	out.Warnings = append(out.Warnings, renameWarning(s.ref, imp, in.ConfirmNameserver)...)
 	if !imp.Valid {
 		e := imp.Errors[0]
 		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, strings.TrimPrefix(e.Field+": ", ": ")+e.Message).WithField(e.Field)
@@ -826,9 +832,6 @@ func (m *module) settingsRollback(ctx context.Context, c *mcpserver.Call, in Set
 		Note                      string
 		ConfirmNameserver         bool
 	}{d.doc, d.groupID, d.nodeID, in.Revision, in.Note, in.ConfirmNameserver}
-	if in.ConfirmNameserver && !d.agent() {
-		return R{}, apiv1.NewError(apiv1.CodeInvalidArgument, "confirm_nameserver applies only to node_defaults, group and server documents").WithField("confirm_nameserver")
-	}
 	var g *grant
 	if mode == ModeApply && in.Confirmation != "" {
 		if g, err = m.conf.redeem(c, tool, in.Confirmation, key); err != nil {
@@ -861,12 +864,16 @@ func (m *module) settingsRollback(ctx context.Context, c *mcpserver.Call, in Set
 	}
 	imp := SettingsImpact{Document: d.doc, BaseRevision: s.rev, Valid: true, Errors: []apiv1.SettingsProblem{}, Warnings: []apiv1.SettingsProblem{},
 		Changes: apiv1.DiffSettings(s.flat, target), Targets: len(s.out.Nodes)}
+	if err := checkConfirmNameserver(d, imp.Changes, in.ConfirmNameserver); err != nil {
+		return R{}, err
+	}
 	if len(imp.Changes) == 0 {
 		return R{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "the %s settings already have revision %d's values", d.doc, in.Revision).WithField("revision")
 	}
-	if d.agent() || d.doc == DocOps {
+	if d.agent() || d.doc == DocOps || d.doc == DocCluster && changesNameserverDomain(imp.Changes) {
 		// Check the restored values as they stand today (a server may have
-		// left the group a version names, bounds may have changed).
+		// left the group a version names, bounds may have changed, the
+		// nameserver domain may be gone or rename nameservers).
 		body, err := s.body(target, in.Note)
 		if err != nil {
 			return R{}, err
@@ -879,6 +886,7 @@ func (m *module) settingsRollback(ctx context.Context, c *mcpserver.Call, in Set
 	for _, w := range imp.Warnings {
 		out.Warnings = append(out.Warnings, w.Field+": "+w.Message)
 	}
+	out.Warnings = append(out.Warnings, renameWarning(d, imp, in.ConfirmNameserver)...)
 	if !imp.Valid {
 		e := imp.Errors[0]
 		return R{}, apiv1.Errorf(apiv1.CodeFailedPrecondition, "revision %d can no longer be restored: %s", in.Revision,
@@ -912,4 +920,33 @@ func (m *module) settingsRollback(ctx context.Context, c *mcpserver.Call, in Set
 	}
 	out.Applied, out.Result = true, &res.out
 	return out, nil
+}
+
+// ---- nameserver confirmation ----
+
+func changesNameserverDomain(changes []apiv1.SettingsChange) bool {
+	return slices.ContainsFunc(changes, func(c apiv1.SettingsChange) bool { return c.Key == apiv1.SettingDNSNameserverDomain })
+}
+
+// checkConfirmNameserver refuses confirm_nameserver where it confirms
+// nothing: it goes with node settings and with a change of the cluster
+// setting dns.nameserver_domain.
+func checkConfirmNameserver(d docRef, changes []apiv1.SettingsChange, confirm bool) error {
+	if !confirm || d.agent() || d.doc == DocCluster && changesNameserverDomain(changes) {
+		return nil
+	}
+	return apiv1.NewError(apiv1.CodeInvalidArgument, "confirm_nameserver applies only to node_defaults, group and server documents "+
+		"and to a change of "+apiv1.SettingDNSNameserverDomain+" in the cluster document").WithField(dnsConfirmNameserver)
+}
+
+// renameWarning says in a preview that the controller asks for
+// confirm_nameserver when the nameserver domain renames nameservers.
+func renameWarning(d docRef, imp SettingsImpact, confirmed bool) []string {
+	if confirmed || d.doc != DocCluster || !slices.ContainsFunc(imp.Warnings, func(w apiv1.SettingsProblem) bool {
+		return w.Field == "values."+apiv1.SettingDNSNameserverDomain
+	}) {
+		return nil
+	}
+	return []string{"a change that renames nameservers or takes their name away is refused (reason nameserver_renamed, details servers and " +
+		"domains_without_nameservers) unless confirm_nameserver is true; preview again with confirm_nameserver after the user agrees"}
 }

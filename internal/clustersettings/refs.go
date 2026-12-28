@@ -1,10 +1,12 @@
 package clustersettings
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/auth"
 	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
@@ -76,8 +78,22 @@ func checkResourceRefs(r *store.ReadTx, keys []apiv1.SettingKey, next map[string
 			what = "lose their automatic names (a hosted domain whose nameservers all have none stops being answered)"
 		}
 		warns = append(warns, apiv1.SettingsProblem{Field: "values." + apiv1.SettingDNSNameserverDomain,
-			Message: fmt.Sprintf("%d nameserver(s) named in %s %s, and the records Eridian keeps for them there are removed: update the registrars of the domains that use them",
+			Message: fmt.Sprintf("%d nameserver(s) named in %s %s, and the records Eridian created for them there are removed: update the registrars of the domains that use them",
 				n, names.Domain.Name, what)})
 	}
 	return errs, warns, nil
+}
+
+// checkDNSEdit requires dns.edit besides cluster.edit to change the value
+// of dns.nameserver_domain: it renames nameservers and writes DNS records
+// (contract v50). Calls without a principal (the controller itself) are not
+// checked.
+func checkDNSEdit(ctx context.Context, cur, next map[string]json.RawMessage) error {
+	if nsauto.ValueDomainID(cur) == nsauto.ValueDomainID(next) {
+		return nil
+	}
+	if p, ok := auth.PrincipalFrom(ctx); ok && !p.Can(auth.PermDNSEdit) {
+		return p.Denied(auth.PermDNSEdit).WithField("values." + apiv1.SettingDNSNameserverDomain)
+	}
+	return nil
 }

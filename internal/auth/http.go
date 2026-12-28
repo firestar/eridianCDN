@@ -235,21 +235,34 @@ func (s *Service) Require(perm Permission, h http.Handler) http.Handler {
 			return
 		}
 		if !p.allowed(perm) {
-			s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
-				denyData(r, p, map[string]any{"permission": string(perm)})))
-			msg := apiv1.Errorf(apiv1.CodePermissionDenied, "your role does not allow %s", perm)
-			switch {
-			case p.cred != nil && Allowed(p.User, perm):
-				msg = apiv1.Errorf(apiv1.CodePermissionDenied, "this API credential is not granted %s", perm)
-			case p.User.Status == apiv1.UserActive && roleGrants(p.User, perm):
-				msg = apiv1.Errorf(apiv1.CodePermissionDenied, "%s needs infrastructure scope; your access is limited to selected customers", perm)
-			}
-			writeError(w, msg.WithDetail("permission", string(perm)))
+			s.AuditDenied(r, perm)
+			writeError(w, p.Denied(perm))
 			return
 		}
 		p.gated.Store(true)
 		h.ServeHTTP(w, r)
 	})
+}
+
+// Denied is the error of a caller without perm (as Require answers it).
+func (p *Principal) Denied(perm Permission) *apiv1.Error {
+	msg := apiv1.Errorf(apiv1.CodePermissionDenied, "your role does not allow %s", perm)
+	switch {
+	case p.cred != nil && Allowed(p.User, perm):
+		msg = apiv1.Errorf(apiv1.CodePermissionDenied, "this API credential is not granted %s", perm)
+	case p.User.Status == apiv1.UserActive && roleGrants(p.User, perm):
+		msg = apiv1.Errorf(apiv1.CodePermissionDenied, "%s needs infrastructure scope; your access is limited to selected customers", perm)
+	}
+	return msg.WithDetail("permission", string(perm))
+}
+
+// AuditDenied records that r's caller lacks perm, for handlers that check a
+// further permission than their route's (Require does it itself).
+func (s *Service) AuditDenied(r *http.Request, perm Permission) {
+	if p, ok := principalFrom(r.Context()); ok {
+		s.audit(r.Context(), event("access.denied", p.Actor(), apiv1.Subject{Kind: apiv1.ResourceUser, ID: p.User.ID},
+			denyData(r, p, map[string]any{"permission": string(perm)})))
+	}
 }
 
 func writeError(w http.ResponseWriter, err error) {

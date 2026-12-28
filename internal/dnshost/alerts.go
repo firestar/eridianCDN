@@ -95,6 +95,11 @@ func (s *Service) EvaluateAlerts(ctx context.Context) error {
 				used[id] = append(used[id], d)
 			}
 		}
+		// Nameserver names whose address records cannot be kept (v50).
+		states, err := nameStates(r, f)
+		if err != nil {
+			return err
+		}
 		// Changed nameserver addresses, until a check after the change
 		// passed for every domain using the server.
 		now := s.now()
@@ -125,6 +130,15 @@ func (s *Service) EvaluateAlerts(ctx context.Context) error {
 				grace: s.opts.AddressGrace, active: active, subject: apiv1.Subject{Kind: apiv1.ResourceNode, ID: id},
 				message: fmt.Sprintf("Nameserver %s (%s) has a new public address %s: update its glue or address record at the registrar for %s",
 					sv.n.Name, sv.set.PublicName, strings.Join(sv.addrs(), ", "), strings.Join(doms, ", "))})
+			rec := states[id] // zero without a name in the nameserver domain
+			node := apiv1.Subject{Kind: apiv1.ResourceNode, ID: id}
+			conds = append(conds,
+				condition{key: apiv1.AlertDNSNameserverClash + ":" + id, kind: apiv1.AlertDNSNameserverClash, grace: s.opts.RecordGrace,
+					active: rec.state == apiv1.NSRecordClash, subject: node,
+					message: fmt.Sprintf("Nameserver %s: %s", sv.n.Name, rec.reason)},
+				condition{key: apiv1.AlertDNSNameserverRecord + ":" + id, kind: apiv1.AlertDNSNameserverRecord, grace: s.opts.RecordGrace,
+					active: rec.state == apiv1.NSRecordError, subject: node,
+					message: fmt.Sprintf("Nameserver %s (%s): its address records cannot be kept: %s", sv.n.Name, sv.set.PublicName, rec.reason)})
 		}
 		return nil
 	})

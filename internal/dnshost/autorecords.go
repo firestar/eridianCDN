@@ -17,8 +17,10 @@ import (
 // writes each name's A and AAAA sets there. Ownership is a
 // dns_nameserver_records row with managed = 1 (owner nameserver, the
 // server), written only after Eridian created or adopted the set. A set
-// without one is never changed or deleted. Every write names the version
-// it read, so a set changed in between is left alone.
+// without one is never changed or deleted. adopted = 1 marks a set that was
+// there before with the wanted values: Eridian keeps its addresses current
+// but leaves it in place when the name is not needed any more. Every write
+// names the version it read, so a set changed in between is left alone.
 
 // nsKey identifies a record row: one name and type at one provider.
 type nsKey struct{ provider, name, typ string }
@@ -29,6 +31,7 @@ type nsRow struct {
 	nodeID           string
 	values           []string // last written or adopted
 	managed          bool
+	adopted          bool
 	state            apiv1.NameserverRecordState
 	reason           string
 	found            []apiv1.NameserverFoundRecord
@@ -37,7 +40,7 @@ type nsRow struct {
 }
 
 func readNSRows(r *store.ReadTx) (map[nsKey]nsRow, error) {
-	rows, err := r.Query(`SELECT provider_id, name, type, domain_id, domain, node_id, record_values, managed, state, reason, found,
+	rows, err := r.Query(`SELECT provider_id, name, type, domain_id, domain, node_id, record_values, managed, adopted, state, reason, found,
 		created_at, changed_at, checked_at FROM dns_nameserver_records`)
 	if err != nil {
 		return nil, err
@@ -50,7 +53,7 @@ func readNSRows(r *store.ReadTx) (map[nsKey]nsRow, error) {
 			values, state, found      string
 			created, changed, checked int64
 		)
-		if err := rows.Scan(&w.key.provider, &w.key.name, &w.key.typ, &w.domainID, &w.domain, &w.nodeID, &values, &w.managed, &state,
+		if err := rows.Scan(&w.key.provider, &w.key.name, &w.key.typ, &w.domainID, &w.domain, &w.nodeID, &values, &w.managed, &w.adopted, &state,
 			&w.reason, &found, &created, &changed, &checked); err != nil {
 			return nil, store.DBError(r.Context(), err, "read nameserver records")
 		}
@@ -79,12 +82,12 @@ func upsertNSRow(tx *store.Tx, w nsRow) error {
 		}
 		return store.Nanos(t)
 	}
-	_, err := tx.Exec(`INSERT INTO dns_nameserver_records (provider_id, name, type, domain_id, domain, node_id, record_values, managed, state, reason,
-		found, created_at, changed_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.Exec(`INSERT INTO dns_nameserver_records (provider_id, name, type, domain_id, domain, node_id, record_values, managed, adopted, state, reason,
+		found, created_at, changed_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (provider_id, name, type) DO UPDATE SET domain_id = excluded.domain_id, domain = excluded.domain, node_id = excluded.node_id,
-		record_values = excluded.record_values, managed = excluded.managed, state = excluded.state, reason = excluded.reason,
+		record_values = excluded.record_values, managed = excluded.managed, adopted = excluded.adopted, state = excluded.state, reason = excluded.reason,
 		found = excluded.found, changed_at = excluded.changed_at, checked_at = excluded.checked_at`,
-		w.key.provider, w.key.name, w.key.typ, w.domainID, w.domain, w.nodeID, list(w.values), w.managed, string(w.state), w.reason,
+		w.key.provider, w.key.name, w.key.typ, w.domainID, w.domain, w.nodeID, list(w.values), w.managed, w.adopted, string(w.state), w.reason,
 		string(mustJSON(found)), store.Nanos(w.created), at(w.changed), at(w.checked))
 	return err
 }
@@ -370,8 +373,9 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 			return nil, fail(err)
 		}
 		if cur[i] == nil {
-			// Gone at the provider: what was ours is written again.
-			mine[i] = w.managed
+			// Gone at the provider: what was ours is written again, and is
+			// Eridian's own then.
+			mine[i], w.adopted = w.managed, false
 			continue
 		}
 		f := foundRecord(cur[i])
@@ -379,9 +383,9 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 		case w.managed && f.Owner == apiv1.OwnerNameserver && !f.ReadOnly:
 			mine[i] = true
 		case ownerEditable(f.Owner) && !f.ReadOnly && !f.Proxied && len(f.Values) > 0 && slices.Equal(f.Values, a.want(t)):
-			mine[i] = true // equal values are adopted silently
+			mine[i], w.adopted = true, true // equal values are adopted silently
 		default:
-			w.managed = false // someone else's now (e.g. a zone route)
+			w.managed, w.adopted = false, false // someone else's now (e.g. a zone route)
 			foreign = append(foreign, f)
 		}
 	}
@@ -407,7 +411,7 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 		}
 		switch {
 		case len(want) == 0 && cur[i] == nil:
-			w.managed, w.values = false, nil
+			w.managed, w.adopted, w.values = false, false, nil
 			continue
 		case len(want) == 0:
 			act = apiv1.DNSRemove
@@ -420,6 +424,9 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 		}
 		note(a.name+"/"+string(t), act)
 		w.managed, w.values, w.changed = len(want) > 0, slices.Clone(want), now
+		if len(want) == 0 {
+			w.adopted = false
+		}
 	}
 	if len(foreign) > 0 {
 		settle(apiv1.NSRecordClash, clashReason(a.name, foreign), foreign)
@@ -429,10 +436,15 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 	return replaced, nil
 }
 
-// removeNameSet deletes the set of a row no name needs any more, if it is
-// still Eridian's and unchanged; gone reports that the row can be dropped.
+// removeNameSet deletes the set of a row no name needs any more, if Eridian
+// created it or took it over and it is unchanged; gone reports that the row
+// can be dropped.
 func (s *Service) removeNameSet(ctx context.Context, w nsRow, note func(apiv1.DNSChangeAction)) (gone bool, err error) {
 	if !w.managed {
+		return true, nil
+	}
+	if w.adopted {
+		s.log.Info("adopted nameserver record left at the provider", "domain", w.domain, "name", w.key.name, "type", w.key.typ)
 		return true, nil
 	}
 	t := apiv1.RecordType(w.key.typ)

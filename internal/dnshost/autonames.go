@@ -21,8 +21,9 @@ import (
 // the numbers and keeps the names' addresses in a hosted domain, where they
 // are derived sets like the glue of assigned nameservers; autorecords.go
 // keeps them at a DNS provider.
-//
-// A record set Eridian does not own is never changed: while one with other
+// operator takes it over or removes it. A set that already has the wanted
+// values is adopted silently and stays when the name is not needed any more
+// (adopted.go).
 // values holds a name, nothing is published there (state clash) until an
 // operator takes it over or removes it. A set that already has the wanted
 // values is adopted silently.
@@ -310,6 +311,8 @@ func (s *Service) adoptEqual(ctx context.Context, st *store.Store) (bool, error)
 
 // replaceStored deletes the stored address sets at the names as of hosted
 // domain id, so the derived ones take their place, as one history entry.
+// Sets that already had the wanted values are remembered as adopted; the
+// others (a take-over) are Eridian's from now on.
 func (s *Service) replaceStored(tx *store.Tx, actor apiv1.Actor, id string, as []*autoName, comment string) error {
 	before, err := loadSets(&tx.ReadTx, id)
 	if err != nil {
@@ -317,11 +320,21 @@ func (s *Service) replaceStored(tx *store.Tx, actor apiv1.Actor, id string, as [
 	}
 	var gone []apiv1.DNSRecordSet
 	for _, rs := range before {
-		if isAddress(rs.Type) && slices.ContainsFunc(as, func(a *autoName) bool { return a.rel == rs.Name }) {
-			gone = append(gone, rs)
-			if _, err := tx.Exec(`DELETE FROM dns_records WHERE domain_id = ? AND name = ? AND type = ?`, id, rs.Name, string(rs.Type)); err != nil {
-				return err
-			}
+		i := slices.IndexFunc(as, func(a *autoName) bool { return a.rel == rs.Name })
+		if i < 0 || !isAddress(rs.Type) {
+			continue
+		}
+		gone = append(gone, rs)
+		if _, err := tx.Exec(`DELETE FROM dns_records WHERE domain_id = ? AND name = ? AND type = ?`, id, rs.Name, string(rs.Type)); err != nil {
+			return err
+		}
+		if slices.Equal(sortedCopy(rs.Values), as[i].want(rs.Type)) {
+			err = s.writeAdopted(tx, adoptedSet{domainID: id, set: rs})
+		} else {
+			err = deleteAdopted(tx, id, rs.Name, rs.Type)
+		}
+		if err != nil {
+			return err
 		}
 	}
 	// The state without them derives the addresses.
@@ -611,6 +624,7 @@ func (s *Service) TakeOver(ctx context.Context, actor apiv1.Actor, nodeID string
 			return fail(err)
 		}
 	}
+	s.Kick() // resolves the clash alert
 	s.changed()
 	return s.Nameservers(ctx)
 }
