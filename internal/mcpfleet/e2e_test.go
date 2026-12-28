@@ -74,6 +74,7 @@ type fixture struct {
 	clk    *clock
 	reg    *mcpserver.Registry
 	reps   *reportOverlay
+	cset   *clustersettings.Service
 	fops   *mcpFileOps // contracts v45, v46: members that take uploads and show files
 
 	mu    sync.Mutex
@@ -150,7 +151,8 @@ func newFixtureWrap(t *testing.T, wrap func(a *auth.Service, st *store.Store, ne
 		p, _ := auth.PrincipalFrom(r.Context())
 		return a.Reauthenticate(r.Context(), p, pw, code, auth.Client(r))
 	}
-	clustersettings.New(auth.Static(st), clustersettings.Options{Changed: ctl.Notify, Acks: ctl.SettingsAcks, Reauth: reauth}).Routes(api, a)
+	f.cset = clustersettings.New(auth.Static(st), clustersettings.Options{Changed: ctl.Notify, Acks: ctl.SettingsAcks, Reauth: reauth})
+	f.cset.Routes(api, a)
 	// Card ST4: every settings document the MCP settings tools edit.
 	transport.New(auth.Static(st), transport.Options{Changed: ctl.Notify, Acks: ctl.TransportAcks}).Routes(api, a)
 	agentsettings.New(auth.Static(st), agentsettings.Options{Changed: ctl.Notify, Acks: ctl.AgentAcks, Heartbeat: ctl.HeartbeatSeconds,

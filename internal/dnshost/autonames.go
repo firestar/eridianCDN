@@ -20,13 +20,18 @@ import (
 // number N (internal/nsauto) and the name ns<N>.<domain>. This file assigns
 // the numbers and keeps the names' addresses in a hosted domain, where they
 // are derived sets like the glue of assigned nameservers; autorecords.go
-// keeps them at a DNS provider.
-// operator takes it over or removes it. A set that already has the wanted
-// values is adopted silently and stays when the name is not needed any more
-// (adopted.go).
-// values holds a name, nothing is published there (state clash) until an
-// operator takes it over or removes it. A set that already has the wanted
-// values is adopted silently.
+// keeps them at a DNS provider. While a record with other values holds a
+// name, nothing is published there (state clash) until an operator takes it
+// over or removes it. A set that already has the wanted values is adopted
+// silently and stays when the name is not needed any more (adopted.go).
+
+// Problems of a nameserver, for people: a setting is named by its title,
+// with the key only where it is what to change.
+const (
+	problemNoName    = "this server has no nameserver name: set its Nameserver name (nameserver.public_name)"
+	problemGroupName = "a Nameserver name (nameserver.public_name) is set on a group or the cluster default; it only counts in a server's own settings"
+	problemNoAddress = "no public IP address: add a public address with the role Nameserver (DNS) to this server"
+)
 
 // nsNamesActor is the actor of automatic writes (history and audit).
 var nsNamesActor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "nameserver_names"}
@@ -173,19 +178,19 @@ func readAutoNames(r *store.ReadTx, f *fleet) error {
 
 // ---- numbers ----
 
-// candidates are the servers that have a number: approved, nameserver on.
+// candidates are the servers that have a number (approved, nameserver on)
+// and those that are off with a typed name, which nobody else gets.
 func candidates(f *fleet) []nsauto.Candidate {
 	var out []nsauto.Candidate
 	for _, id := range f.order {
 		sv := f.byID[id]
-		if sv.n.Membership != apiv1.MembershipApproved || !sv.set.Enabled {
-			continue
-		}
-		c := nsauto.Candidate{NodeID: id, NodeName: sv.n.Name}
+		c := nsauto.Candidate{NodeID: id, NodeName: sv.n.Name, Off: !sv.set.Enabled}
 		if sv.set.Source == apiv1.NameSourceManual {
 			c.Manual = sv.set.PublicName
 		}
-		out = append(out, c)
+		if sv.n.Membership == apiv1.MembershipApproved && (!c.Off || c.Manual != "") {
+			out = append(out, c)
+		}
 	}
 	return out
 }
@@ -395,7 +400,7 @@ func nameStates(r *store.ReadTx, f *fleet) (map[string]nameState, error) {
 		case a.dup != "":
 			ns = nameState{state: apiv1.NSRecordError, reason: fmt.Sprintf("%s is also the name of server %s; give this server another name", a.name, serverLabel(f, a.dup))}
 		case a.noAddress():
-			ns = nameState{state: apiv1.NSRecordError, reason: "the server has no public IP address to publish (add a reach record with role dns)"}
+			ns = nameState{state: apiv1.NSRecordError, reason: problemNoAddress}
 		case hosted:
 			ns = hostedNameState(a, content)
 		default:

@@ -95,7 +95,7 @@ func (m *module) nameservers(r *mcpserver.Registry) {
 			"ns<N>.<domain> and Eridian keeps its A and AAAA records. disable turns it off and frees that number. set_public_name sets " +
 			"nameserver.public_name (the NS name registrars and resolvers use, such as ns1.example.com), overriding the automatic name; an " +
 			"empty public_name returns to the automatic one. set_listen sets nameserver.listen (default :53). Taking a server that answers for hosted domains out of " +
-			"service (disable, or a new public name or listen address) returns the affected domains and a confirmation code first, " +
+			"service (disable, a new public name or listen address), or typing a name another server has automatically (that one gets another number), returns the affected domains and a confirmation code first, " +
 			"as the console asks; call again with confirm=<code>. take_over_records (also needs dns.edit) replaces the address records " +
 			"found at the server's name in the nameserver domain (setting dns.nameserver_domain) when eridian_dns_nameservers shows " +
 			"record_state clash and can_take_over; it is always confirmed. Assign servers to a domain with eridian_dns_domain_change.",
@@ -154,10 +154,11 @@ func (m *module) nameserverChange(ctx context.Context, c *mcpserver.Call, in Nam
 		}
 		value = v
 	}
-	srv, domain, err := nameserverIn(ctx, c, in.NodeID)
+	srv, all, err := nameserverIn(ctx, c, in.NodeID)
 	if err != nil {
 		return out{}, err
 	}
+	domain := all.NameserverDomainName
 	var rec apiv1.NodeAgentSettings
 	path := "/api/v1/nodes/" + esc(in.NodeID) + "/agent-settings"
 	if err := get(ctx, c, path, nil, &rec); err != nil {
@@ -183,6 +184,8 @@ func (m *module) nameserverChange(ctx context.Context, c *mcpserver.Call, in Nam
 	case domain != "":
 		auto = "the lowest free ns<N>." + domain
 	}
+	// The server that has the typed name automatically and gets another one.
+	takenFrom := ""
 	imp := Impact{Action: in.Action + " nameserver on " + srv.NodeName}
 	switch in.Action {
 	case "enable":
@@ -207,6 +210,11 @@ func (m *module) nameserverChange(ctx context.Context, c *mcpserver.Call, in Nam
 		}
 	case "set_public_name":
 		next := strings.Trim(string(value), `"`)
+		for _, o := range all.Items {
+			if next != "" && o.NodeID != in.NodeID && o.PublicName == next && o.PublicNameSource == apiv1.NameSourceAuto {
+				takenFrom = o.NodeName
+			}
+		}
 		if next == "" && auto != "" {
 			next = auto + " (automatic)"
 		}
@@ -222,14 +230,20 @@ func (m *module) nameserverChange(ctx context.Context, c *mcpserver.Call, in Nam
 		imp.Warnings = append(imp.Warnings, "the server answers for "+strings.Join(srv.DomainIDs, ", ")+
 			": until it serves again, those domains depend on their other nameservers (take it out of the domains first with eridian_dns_domain_change)")
 	}
+	if takenFrom != "" {
+		disruptive, imp.Disruptive = true, true
+		imp.Warnings = append(imp.Warnings, takenFrom+" has this name automatically and gets another ns<N>."+domain+" (a typed name wins): "+
+			"the registrars of the domains it answers for must list its new name")
+	}
 	pv := NameserverPreview{Server: srv, Key: key, Value: value, Domains: srv.DomainIDs}
 	return run(ctx, m, c, in.Confirm, plan[NameserverPreview, apiv1.DNSNameserver]{impact: imp, preview: pv, direct: !disruptive,
-		bind: []any{in.NodeID, rec.Override.Revision, key, string(value), srv.DomainIDs},
+		bind: []any{in.NodeID, rec.Override.Revision, key, string(value), srv.DomainIDs, takenFrom},
 		apply: func(ctx context.Context) (apiv1.DNSNameserver, error) {
 			var q url.Values
 			if disruptive {
 				// The user approved taking an assigned nameserver out of
-				// service: the same confirmation the console sends.
+				// service, or taking a name from another one: the same
+				// confirmation the console sends.
 				q = url.Values{"confirm_nameserver": {"true"}}
 			}
 			if err := send(ctx, c, http.MethodPut, path, q, rec.Override.Revision, body, nil); err != nil {
@@ -244,19 +258,18 @@ func nameserver(ctx context.Context, c *mcpserver.Call, id string) (apiv1.DNSNam
 	return srv, err
 }
 
-// nameserverIn is server id's state and the name of the domain of
-// automatic nameserver names ("": off).
-func nameserverIn(ctx context.Context, c *mcpserver.Call, id string) (apiv1.DNSNameserver, string, error) {
+// nameserverIn is server id's state and the whole list.
+func nameserverIn(ctx context.Context, c *mcpserver.Call, id string) (apiv1.DNSNameserver, apiv1.DNSNameserverList, error) {
 	var l apiv1.DNSNameserverList
 	if err := get(ctx, c, "/api/v1/dns/nameservers", nil, &l); err != nil {
-		return apiv1.DNSNameserver{}, "", err
+		return apiv1.DNSNameserver{}, l, err
 	}
 	for _, s := range l.Items {
 		if s.NodeID == id {
-			return s, l.NameserverDomainName, nil
+			return s, l, nil
 		}
 	}
-	return apiv1.DNSNameserver{}, "", apiv1.Errorf(apiv1.CodeNotFound, "no approved server %s (eridian_dns_nameservers lists them)", id).WithField("node_id")
+	return apiv1.DNSNameserver{}, l, apiv1.Errorf(apiv1.CodeNotFound, "no approved server %s (eridian_dns_nameservers lists them)", id).WithField("node_id")
 }
 
 // enablePortWarning is the port 53 advice when a server's nameserver is

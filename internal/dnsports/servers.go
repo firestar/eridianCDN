@@ -80,16 +80,22 @@ func Servers(r *store.ReadTx) ([]Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Server
-	err = each(r, apiv1.ResourceNode, func(res store.Resource) {
+	var nodes []apiv1.NodeIdentity
+	if err := each(r, apiv1.ResourceNode, func(res store.Resource) {
 		var n apiv1.NodeIdentity
-		if json.Unmarshal(res.Data, &n) != nil || n.Membership != apiv1.MembershipApproved {
-			return
+		if json.Unmarshal(res.Data, &n) == nil && n.Membership == apiv1.MembershipApproved {
+			nodes = append(nodes, n)
 		}
+	}); err != nil {
+		return nil, err
+	}
+	names.Reserve(nodes, recs)
+	var out []Server
+	for _, n := range nodes {
 		out = append(out, resolve(n, groups, recs, names))
-	})
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
-	return out, err
+	return out, nil
 }
 
 // EnabledNodes is the set of approved servers whose nameserver switch is

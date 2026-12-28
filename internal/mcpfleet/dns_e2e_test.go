@@ -42,6 +42,7 @@ func dnsFixture(t *testing.T, extra ...func(a *auth.Service, st *store.Store, ho
 		}
 		return svc.Guard(a, h)
 	})
+	f.cset.SetNameserverCheck(svc.NameserverDomainWarning)
 	ns := f.enroll("ns-a")
 	nsID = ns.ID
 	views[ns.ID] = control.NameserverView{Report: &apiv1.NameserverReport{Features: []string{apiv1.FeatureNameserver}, Listening: true},

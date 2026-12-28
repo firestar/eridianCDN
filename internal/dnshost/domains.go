@@ -418,6 +418,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 		moved = true
 	}
 	var stale []string
+	renamed := map[string]bool{} // stale domains whose nameserver names change
 	if released, err := s.releaseAdopted(ctx, st); err != nil {
 		return err
 	} else if released {
@@ -448,6 +449,7 @@ func (s *Service) Refresh(ctx context.Context) error {
 			z, err := zoneDoc(&d, sets, targets(f, &d), s.now())
 			if err != nil || !sameContent(old, z) {
 				stale = append(stale, d.ID)
+				renamed[d.ID] = err == nil && old != nil && (z == nil || !slices.Equal(old.Nameservers, z.Nameservers))
 			}
 		}
 		return nil
@@ -469,6 +471,11 @@ func (s *Service) Refresh(ctx context.Context) error {
 			continue
 		}
 		moved = true
+		if renamed[id] {
+			// The registrar still lists the old names: check soon, so that
+			// the delegation alert follows a rename.
+			s.scheduleCheck(id)
+		}
 	}
 	if moved {
 		s.changed()

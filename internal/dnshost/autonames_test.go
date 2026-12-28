@@ -138,7 +138,7 @@ func TestAutoNamesHosted(t *testing.T) {
 	f.enable(off.ID, false)
 	d := f.hosted("example.com")
 	f.sync()
-	if n := f.want(a.ID, "", "", 0, ""); !slices.Contains(n.Problems, "nameserver.public_name is not set on this server") {
+	if n := f.want(a.ID, "", "", 0, ""); !slices.Contains(n.Problems, problemNoName) {
 		t.Fatalf("feature off: %v", n.Problems)
 	}
 	if l, _ := f.svc.Nameservers(f.ctx); l.NameserverDomainID != "" || l.NameserverDomainName != "" {
@@ -242,17 +242,24 @@ func TestAutoNamesManual(t *testing.T) {
 	f.sync()
 	f.want(other.ID, "ns4.example.com", apiv1.NameSourceAuto, 4, apiv1.NSRecordInSync)
 
-	// A name another server has is reported, not shared.
+	// A typed name wins over an automatic one, which moves.
 	f.setName(n3.ID, "ns2.example.com")
 	f.sync()
-	if n := f.want(n3.ID, "ns2.example.com", apiv1.NameSourceManual, 3, apiv1.NSRecordError); !strings.Contains(n.RecordError, "new") || len(n.Problems) == 0 {
-		t.Fatalf("duplicate: %+v", n)
-	}
-	f.want(auto.ID, "ns2.example.com", apiv1.NameSourceAuto, 2, apiv1.NSRecordInSync)
-	if got := f.served(d.ID, "ns2", apiv1.RecordA); !slices.Equal(got, []string{"192.0.2.2"}) {
+	f.want(n3.ID, "ns2.example.com", apiv1.NameSourceManual, 2, apiv1.NSRecordInSync)
+	f.want(auto.ID, "ns3.example.com", apiv1.NameSourceAuto, 3, apiv1.NSRecordInSync)
+	if got := f.served(d.ID, "ns2", apiv1.RecordA); !slices.Equal(got, []string{"192.0.2.3"}) {
 		t.Fatalf("ns2 %v", got)
 	}
-	if _, err := f.svc.TakeOver(f.ctx, owner, n3.ID); reasonOf(err) != "duplicate_public_name" {
+
+	// The same name typed twice (stored before that was refused) is
+	// reported, not shared: the server that has it keeps the records.
+	f.setName(other.ID, "ns2.example.com")
+	f.sync()
+	if n := f.want(other.ID, "ns2.example.com", apiv1.NameSourceManual, 4, apiv1.NSRecordError); !strings.Contains(n.RecordError, "x3") || len(n.Problems) == 0 {
+		t.Fatalf("duplicate: %+v", n)
+	}
+	f.want(n3.ID, "ns2.example.com", apiv1.NameSourceManual, 2, apiv1.NSRecordInSync)
+	if _, err := f.svc.TakeOver(f.ctx, owner, other.ID); reasonOf(err) != "duplicate_public_name" {
 		t.Fatalf("take-over of a duplicate: %v", err)
 	}
 }

@@ -129,16 +129,16 @@ func (s *Service) Nameservers(ctx context.Context) (apiv1.DNSNameserverList, err
 			switch {
 			case sv.set.PublicName != "":
 			case !f.names.On():
-				ns.Problems = append(ns.Problems, "nameserver.public_name is not set on this server")
+				ns.Problems = append(ns.Problems, problemNoName)
 			case sv.set.Enabled:
 				ns.Problems = append(ns.Problems, "the automatic nameserver name is not assigned yet")
 			}
 			addNameState(&ns, f, sv, states)
 			if sv.set.GroupPublicName {
-				ns.Problems = append(ns.Problems, "nameserver.public_name is set on a group or the cluster default; it only counts on the server's own settings")
+				ns.Problems = append(ns.Problems, problemGroupName)
 			}
 			if len(ns.Addresses) == 0 {
-				ns.Problems = append(ns.Problems, "no public IP address (add a reach record with role dns)")
+				ns.Problems = append(ns.Problems, problemNoAddress)
 			}
 			if sv.internal {
 				ns.Problems = append(ns.Problems, "exposure internal: resolvers on the internet cannot reach it")

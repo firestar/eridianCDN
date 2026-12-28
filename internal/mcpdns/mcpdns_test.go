@@ -104,6 +104,7 @@ type fixture struct {
 	ns2   string
 	reg   *mcpserver.Registry
 	clk   *clock
+	dns   *dnshost.Service
 }
 
 type clock struct {
@@ -158,6 +159,7 @@ func newFixture(t *testing.T) (*fixture, *client) {
 				}
 				return nil, fmt.Errorf("no such host %s", h)
 			}}})
+	f.dns = dns
 	health := httpapi.NewHealth(apiv1.RoleController)
 	health.Set(apiv1.HealthOK)
 	// The guard is in front, as in the controller: taking an assigned

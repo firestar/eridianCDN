@@ -12,8 +12,8 @@ import (
 )
 
 // TestNameserverDomainRef: dns.nameserver_domain must name an existing DNS
-// domain, on validate, put and rollback; a change that renames nameservers
-// is a warning.
+// domain, on validate, put and rollback; what a change does to nameservers is a
+// warning.
 func TestNameserverDomainRef(t *testing.T) {
 	ctx := context.Background()
 	st := openStore(t, t.TempDir())
@@ -54,17 +54,24 @@ func TestNameserverDomainRef(t *testing.T) {
 	if s.StringValue(key) != d1 {
 		t.Fatalf("live value %q", s.StringValue(key))
 	}
-	if err := st.Update(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO dns_nameserver_numbers (node_id, number, assigned_at) VALUES ('node_x', 1, 1)`)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	for id, want := range map[string]string{d1: "", d2: "new names", "": "lose"} {
+	// The warning is what the check of the confirmation says, asked with the
+	// new value; none without one, and none beside errors.
+	asked := []string{}
+	s.SetNameserverCheck(func(_ context.Context, _ *store.ReadTx, id string) (string, error) {
+		asked = append(asked, id)
+		if id == d1 {
+			return "", nil
+		}
+		return "renames a", nil
+	})
+	for _, id := range []string{d1, d2, ""} {
 		v, err := s.Validate(ctx, val(id))
-		if err != nil || !v.Valid || (want == "") != (len(v.Warnings) == 0) || (want != "" && !strings.Contains(v.Warnings[0].Message, want)) {
+		if err != nil || !v.Valid || (id == d1) != (len(v.Warnings) == 0) || (id != d1 && (v.Warnings[0].Message != "renames a" || v.Warnings[0].Field != "values."+key)) {
 			t.Errorf("change to %q: %+v %v", id, v.Warnings, err)
 		}
+	}
+	if v, err := s.Validate(ctx, val(apiv1.NewID(apiv1.PrefixDNSDomain))); err != nil || v.Valid || len(v.Warnings) != 0 || len(asked) != 3 {
+		t.Errorf("missing domain: %+v %v, asked %v", v, err, asked)
 	}
 	// A rollback cannot bring back a domain that is gone.
 	if _, err := s.Put(ctx, owner, 1, val(d2)); err != nil {
