@@ -331,3 +331,33 @@ console reads and writes:
   with `?confirm_nameserver=true` after the user confirmed.
 - Permissions: `dns.read` (viewers and up), `dns.edit` (operators and
   owners); nameserver settings need `cluster.edit`.
+
+## Automatic nameserver names (contract v50)
+
+Binding contract: `docs/dns-contract.md` section 22.
+
+- Setting `dns.nameserver_domain` (cluster settings, new section `dns`):
+  `type: "string"` with `ref?: "dns_domain"` in the catalog. A key with `ref`
+  is never a text input: render a searchable list of `GET
+  /api/v1/dns/domains` (`value` the domain's `id`) plus "none" (`""`). Show
+  the `warnings` of `POST /api/v1/settings/cluster/validate` before saving a
+  change: it renames nameservers. Errors: `invalid_argument`, field
+  `values.dns.nameserver_domain`.
+- `GET /api/v1/dns/nameservers`: list fields `nameserver_domain_id?`,
+  `nameserver_domain_name?` (absent: off); item fields
+  `public_name_source?: "manual" | "auto"`, `number?: int`,
+  `record_state?: "in_sync" | "pending" | "clash" | "error"`,
+  `record_error?: string`, `record_found?: [{type, values, owner?,
+  owner_ref?, read_only?, proxied?}]` and `can_take_over?: true` (both with
+  `clash`). `public_name` is the effective name. To override it write
+  `nameserver.public_name` in the server's node settings; remove the value (or
+  write `""`) to return to the automatic name.
+- `POST /api/v1/dns/nameservers/{node_id}/take-over` (`dns.edit`, no body)
+  → the same list. Offer it only with `can_take_over`, after a confirmation
+  that shows `record_found`. `failed_precondition` details `reason`:
+  `feature_off`, `no_record_name`, `duplicate_public_name`,
+  `no_public_address`, `not_replaceable`.
+- Record lists have a new `owner` `nameserver` (`owner_ref` a server ID) on
+  provider domains: read-only like `zone`.
+- Deleting the chosen domain: `failed_precondition`, details `reason`
+  `nameserver_domain`; link to the setting.

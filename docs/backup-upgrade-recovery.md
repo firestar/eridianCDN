@@ -245,6 +245,9 @@ exact checksums):
 | 11 | mcp_oauth (remote MCP clients, grants and signing keys) | remote MCP |
 | 12 | control_origin_imports (pending origin credential imports) | origin credentials |
 | 13 | dns_managed_records (DNS records Eridian manages for zones) | managed zone DNS |
+| 14 | control_node_edge (edge feature reports per server) | edge features |
+| 15 | dns_hosted (hosted domains: records, history, content, checks) | DNS editor and nameservers |
+| 16 | dns_nameserver_names (numbers and provider records of automatic nameserver names) | automatic nameserver names |
 
 A feature that needs new tables adds the next version. The list in the code is
 `migrations` in `internal/store/migrate.go`; `eridian upgrade check` shows the

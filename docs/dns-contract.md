@@ -1,4 +1,4 @@
-# DNS editor and nameservers contract (v48, revision 1)
+# DNS editor and nameservers contract (v48, revision 3; automatic nameserver names v50)
 
 Target release **1.3.0**. Card D0 wrote this contract, the API types
 (`api/v1/dns.go`, `api/v1/dns_names.go`), the store migration (15) and the
@@ -20,7 +20,7 @@ settings, delivery and reports · 8 API, permissions, errors · 9 Store · 10
 Provider domains · 11 Provider kind `eridian` · 12 Port 53 · 13 Console · 14
 MCP, guides, docs · 15 Mixed versions and upgrade · 16 Tests · 17 Build plan
 and file ownership · 18 Left out, room left · 19 Risks · 20 Changes made by D0 ·
-21 Revisions
+21 Revisions · 22 Automatic nameserver names (v50)
 
 ## 1. Decisions in short
 
@@ -345,7 +345,7 @@ no wildcard NS; CNAME/ALIAS not pointing at itself. Errors name
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `nameserver.enabled` | bool | false | the runtime switch |
-| `nameserver.public_name` | string | "" | host name such as `ns1.example.com`; **server records only**: a group or cluster default write (PUT or validate) is refused, `invalid_argument` (400) with field `values.nameserver.public_name`; a value stored before that check is ignored and shown as a problem |
+| `nameserver.public_name` | string | "" | host name such as `ns1.example.com`; **server records only**: a group or cluster default write (PUT or validate) is refused, `invalid_argument` (400) with field `values.nameserver.public_name`; a value stored before that check is ignored and shown as a problem. Empty: the server's automatic name when the cluster setting `dns.nameserver_domain` is set (v50, section 22), else no name |
 | `nameserver.listen` | string host:port | `:53` | UDP and TCP on the same address |
 
 Defined in `NameserverSettingKeys()` with section `NameserverSettingSection()`
@@ -936,3 +936,152 @@ ignore the new field).
   (others are conflicts), and `service.edit` may issue certificates whose
   DNS-01 TXT records go through it (`_acme-challenge`, transient). Other
   provider kinds are unchanged (`cluster.edit` adopts).
+
+## 22. Automatic nameserver names (v50)
+
+Instead of typing `nameserver.public_name` on every server, one cluster
+setting names a domain under DNS > Domains and the controller gives every
+server with `nameserver.enabled` the name `ns1.<domain>`, `ns2.<domain>`, ...
+and keeps the A and AAAA records of those names. Additive: with the setting
+empty nothing changes, no new field appears and older clients keep working
+(`api/v1/testdata/v49`, the decoder of release 1.4.3, reads the new
+documents; golden `dns_nameserver_list_auto.json`).
+
+### 22.1 Setting
+
+| Key | Section | Type | Default |
+|---|---|---|---|
+| `dns.nameserver_domain` | `dns` ("DNS nameservers", new) | `string` with `"ref": "dns_domain"` | `""` (off) |
+
+Value: the ID of a DNS domain (`dnsd_...`), hosted or at a DNS provider.
+Read and written like every cluster setting (`GET`/`PUT
+/api/v1/settings/cluster`, `cluster.edit`, no password).
+
+`ref` is new in the settings catalog (`SettingKey.ref`): the value is the ID
+of a resource of that kind, or `""` for none. `dns_domain` is the only kind
+so far (`apiv1.SettingRefDNSDomain`): render a searchable list of `GET
+/api/v1/dns/domains` with an empty choice. Catalog entry:
+
+```json
+{"key": "dns.nameserver_domain", "section": "dns", "scope": "cluster", "title": "Nameserver domain", "help": "...",
+ "type": "string", "default": "", "max_len": 64, "applies_to": "controller", "ref": "dns_domain"}
+```
+
+Refused with `invalid_argument` (400), field `values.dns.nameserver_domain`
+(also by a rollback; `POST .../validate` lists it in `errors`): not a
+`dnsd_` ID; the domain does not exist; the domain is too long for
+`ns99999.<domain>`. Changing or clearing the setting while servers have
+numbers is allowed; `POST .../validate` answers a warning on that field.
+
+The chosen domain cannot be deleted: `failed_precondition` (422), details
+`reason=nameserver_domain`, `settings=dns.nameserver_domain`.
+
+### 22.2 Numbers and names
+
+- A server has a number while it is approved and `nameserver.enabled`
+  resolves to true. New servers take the lowest free number (several at
+  once: in the order of their names). Numbers are stored
+  (`dns_nameserver_numbers`) and never move by themselves. Switching the
+  nameserver off, revoking or decommissioning frees the number for the next
+  new nameserver.
+- The server's own `nameserver.public_name` wins; clearing it returns to the
+  automatic name. A server that had a number keeps it meanwhile; one that
+  never had an automatic name gets none while it has a name of its own.
+- A typed name `ns<N>.<domain>` (no leading zeros) gives the server number N
+  if N is free, at the first activation and later: existing `ns1` to `ns4`
+  keep their numbers. A name another server already has is not shared: the
+  server shows `record_state: "error"`.
+- Another domain in the setting: the same numbers in the new domain. The
+  numbers are kept while the setting is empty.
+- One lookup resolves the name everywhere (`internal/nsauto`,
+  `Names.Effective`): the node snapshot (`ClusterSnapshot.nameserver
+  .public_name`, exactly as if typed), hosted zones, the nameserver list and
+  the port checks. Assigning a server to a domain (7.5) accepts an automatic
+  name. The removal guard (7.1) works the same with automatic names.
+- Applied at once after a change, else within a minute. Audit
+  `dns.nameserver_number_changed` (subject the server; `from`, `to`, 0:
+  none).
+
+### 22.3 Address records
+
+For every enabled server whose name, automatic or typed, is inside the
+nameserver domain, the controller keeps the A and AAAA sets of the name equal
+to the server's glue addresses (7.6), TTL the domain's default.
+
+- **Hosted domain**: derived sets with owner `system`, as for in-domain
+  nameservers (7.5), but also for servers that are not nameservers of that
+  domain. While a name is published, change sets may not write A, AAAA or
+  CNAME there (`failed_precondition`, `changes[i].name`).
+- **Provider domain**: written through the provider. Record sets show owner
+  **`nameserver`** (new `RecordOwner`; `owner_ref` the server) and are not
+  editable. Ownership is a row in `dns_nameserver_records`; every write names
+  the version it read. Checked when something changes and every 5 minutes;
+  failures are retried after 30 seconds, doubling up to 5 minutes. A managed
+  zone record cannot take such a name.
+- **Clash**: a set that Eridian does not own is never changed or deleted.
+  While an A, AAAA or CNAME with other values holds the name, nothing new is
+  written there. Proxied Cloudflare records clash even with equal values.
+  Sets that already have the wanted values are adopted silently.
+- **Removal**: when a name is not needed any more (server off or removed,
+  other setting) its owned sets are deleted, adopted ones included; a set
+  someone changed at the provider since stays. A server that loses its
+  public addresses keeps its record at a provider (state `error`). When the
+  domain moves to another DNS provider, the records at the previous one stay.
+
+### 22.4 Nameserver list
+
+`GET /api/v1/dns/nameservers` (`dns.read`, unchanged schema
+`eridian.dns_nameserver_list/v1`) gains
+
+| Field of the list | |
+|---|---|
+| `nameserver_domain_id`, `nameserver_domain_name` | the chosen domain; absent while off |
+
+| Field of an item | |
+|---|---|
+| `public_name` | now the effective name |
+| `public_name_source` | `manual` or `auto`; absent without a name |
+| `number` | 1 to 99999; absent when none or while off |
+| `record_state` | `in_sync`, `pending`, `clash`, `error`; absent while off, while the nameserver is off, and for names outside the domain |
+| `record_error` | why it is not `in_sync`; may be absent for `pending` |
+| `record_found` | with `clash`: the sets found, `[{type, values, owner?, owner_ref?, read_only?, proxied?}]` |
+| `can_take_over` | with `clash`: the take-over below can replace them |
+
+`clash` and `error` texts are also in `problems`. A hosted nameserver domain
+without nameservers of its own is `pending`: nothing answers for it yet.
+
+```json
+{"schema": "eridian.dns_nameserver_list/v1", "nameserver_domain_id": "dnsd_...", "nameserver_domain_name": "example.com",
+ "items": [{"node_id": "node_...", "node_name": "fra-edge-01", "supported": true, "enabled": true,
+   "public_name": "ns2.example.com", "public_name_source": "auto", "number": 2,
+   "record_state": "clash", "record_error": "ns2.example.com already has other records (A 203.0.113.7), ...",
+   "record_found": [{"type": "A", "values": ["203.0.113.7"], "owner": "user"}], "can_take_over": true}]}
+```
+
+### 22.5 Take-over
+
+`POST /api/v1/dns/nameservers/{node_id}/take-over` (`dns.edit`, no body)
+replaces the A and AAAA sets found at the server's name with its addresses
+and answers the nameserver list (200). Without a clash it changes nothing
+(200). Audit `dns.nameserver_records_taken_over` (subject the server; `name`,
+`domain_id`, `domain`, `replaced`, `values`); hosted domains also get a
+history entry of kind `settings`.
+
+| Error | When |
+|---|---|
+| `not_found` (404), field `node_id` | no approved server with that ID |
+| `failed_precondition` (422), details `reason` | `feature_off`; `no_record_name` (nameserver off, or its name is in another domain); `duplicate_public_name`; `no_public_address`; `not_replaceable` (a CNAME, a set kept by a zone route or a read-only provider record: details `type`, `owner`, `owner_ref`) |
+| `revision_mismatch` (412) | the set changed at the provider in between; repeat |
+| the provider's error (10.2) | the provider refused or cannot be reached |
+
+MCP: action `take_over_records` of `eridian_dns_nameserver_change` (always
+confirmed; the caller also needs `dns.edit`).
+
+### 22.6 Store and mixed versions
+
+Migration **16** `dns_nameserver_names`: `dns_nameserver_numbers`
+(`node_id`, unique `number`, `assigned_at`) and `dns_nameserver_records`
+(key `provider_id`, `name`, `type`; `domain_id`, `domain`, `node_id`,
+`record_values`, `managed`, state). A controller of 1.4.x refuses the upgraded
+database; restore the pre-upgrade backup to go back. Nodes need no upgrade:
+any build with the nameserver takes the name from its snapshot.
