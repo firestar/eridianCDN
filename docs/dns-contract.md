@@ -368,6 +368,9 @@ are checked like a PUT of the version they restore (revision 0: nothing set).
 The MCP tools `eridian_fleet_action`, `eridian_settings_set` and
 `eridian_settings_rollback` take `confirm_nameserver` (bound into the
 preview's confirmation) and send it.
+Changing the cluster setting `dns.nameserver_domain` so that nameservers are
+renamed is refused the same way with reason `nameserver_renamed` (22.1).
+
 **Delivery rule.** A 1.2.1 node refuses a whole snapshot whose
 `node_settings.values` has a key it does not know
 (`TestNameserverKeysBreakOldNodes`). So: card D2 appends the keys to
@@ -556,6 +559,7 @@ Source `dns` (`AlertSourceDNS`), key `<kind>:<id>`:
 for 5 minutes; subject the domain), `dns_delegation` (last check `mismatch`,
 `lame` or `stale_serial` for an hour; `not_delegated` raises nothing),
 `dns_provider_error` (a provider domain cannot be read). Resolved when clean.
+Since v50 also `dns_nameserver_clash` and `dns_nameserver_record` (22.7).
 
 ## 9. Store (migration 15 `dns_hosted`)
 
@@ -955,7 +959,7 @@ documents; golden `dns_nameserver_list_auto.json`).
 
 Value: the ID of a DNS domain (`dnsd_...`), hosted or at a DNS provider.
 Read and written like every cluster setting (`GET`/`PUT
-/api/v1/settings/cluster`, `cluster.edit`, no password).
+/api/v1/settings/cluster`, no password).
 
 `ref` is new in the settings catalog (`SettingKey.ref`): the value is the ID
 of a resource of that kind, or `""` for none. `dns_domain` is the only kind
@@ -970,8 +974,37 @@ so far (`apiv1.SettingRefDNSDomain`): render a searchable list of `GET
 Refused with `invalid_argument` (400), field `values.dns.nameserver_domain`
 (also by a rollback; `POST .../validate` lists it in `errors`): not a
 `dnsd_` ID; the domain does not exist; the domain is too long for
-`ns99999.<domain>`. Changing or clearing the setting while servers have
-numbers is allowed; `POST .../validate` answers a warning on that field.
+`ns99999.<domain>`.
+
+**Permission.** A write that changes the value of this key (PUT or rollback)
+needs `dns.edit` besides `cluster.edit`, because it renames nameservers and
+writes DNS records: `permission_denied` (403), field
+`values.dns.nameserver_domain`, details `permission=dns.edit`, audited as
+`access.denied`. The same holds for API credentials and MCP grants. Other keys
+of the document need `cluster.edit` only.
+
+**Confirmation.** Storing another value (another domain, or empty) that
+renames at least one nameserver or takes its name away is refused by `PUT
+/api/v1/settings/cluster` and `POST /api/v1/settings/cluster/rollback`
+(checked by the version it restores) unless the request carries
+`?confirm_nameserver=true`: `failed_precondition` (422), field
+`confirm_nameserver`, a message naming the servers, and the details
+
+| Detail | |
+|---|---|
+| `reason` | `nameserver_renamed` |
+| `servers` | JSON array (as a string) of `{"node_id", "node_name", "from", "to"}`, at most 100; `to` is `""` when the server is left without a name |
+| `server_count` | how many servers change |
+| `domains` | hosted domains with such a server among their nameservers, comma-separated (may be empty) |
+| `domains_without_nameservers` | those of them that would have no nameserver with a name left and stop being answered, comma-separated (may be empty) |
+
+No confirmation is needed when nobody's name changes: the first domain, and
+servers whose typed names stay. `POST .../validate` never needs it and
+answers a warning on that field while servers have numbers (it counts them all,
+also those whose typed name stays). A caller without `dns.edit` gets the
+permission error, not this list. MCP: `confirm_nameserver` of
+`eridian_settings_set` and `eridian_settings_rollback`, document `cluster`, only
+with a change of this key; it is bound into the preview's confirmation.
 
 The chosen domain cannot be deleted: `failed_precondition` (422), details
 `reason=nameserver_domain`, `settings=dns.nameserver_domain`.
@@ -983,7 +1016,8 @@ The chosen domain cannot be deleted: `failed_precondition` (422), details
   once: in the order of their names). Numbers are stored
   (`dns_nameserver_numbers`) and never move by themselves. Switching the
   nameserver off, revoking or decommissioning frees the number for the next
-  new nameserver.
+  new nameserver. A server that is offline, stale, held or draining keeps
+  its number.
 - The server's own `nameserver.public_name` wins; clearing it returns to the
   automatic name. A server that had a number keeps it meanwhile; one that
   never had an automatic name gets none while it has a name of its own.
@@ -1022,11 +1056,20 @@ to the server's glue addresses (7.6), TTL the domain's default.
   While an A, AAAA or CNAME with other values holds the name, nothing new is
   written there. Proxied Cloudflare records clash even with equal values.
   Sets that already have the wanted values are adopted silently.
+  Names typed on a server inside the domain follow the same rules: their
+  records are kept, clash and can be taken over like automatic ones.
 - **Removal**: when a name is not needed any more (server off or removed,
-  other setting) its owned sets are deleted, adopted ones included; a set
-  someone changed at the provider since stays. A server that loses its
-  public addresses keeps its record at a provider (state `error`). When the
-  domain moves to another DNS provider, the records at the previous one stay.
+  other setting) the sets Eridian created or an operator let it take over
+  are deleted. A set that was there before and was adopted because it
+  already matched stays, with the last addresses; only the ownership goes
+  (in a hosted domain it is an ordinary user record again, with its own
+  TTL). While Eridian keeps an adopted set it updates its addresses, and
+  removes one address family the server no longer has. A set someone changed
+  at the provider since stays. If a new server then gets the number of an
+  adopted record's name, that record is a clash until it is taken over. A
+  server that loses its public addresses keeps its record at a provider
+  (state `error`). When the domain moves to another DNS provider, the records
+  at the previous one stay while the names are needed.
 
 ### 22.4 Nameserver list
 
@@ -1082,6 +1125,19 @@ confirmed; the caller also needs `dns.edit`).
 Migration **16** `dns_nameserver_names`: `dns_nameserver_numbers`
 (`node_id`, unique `number`, `assigned_at`) and `dns_nameserver_records`
 (key `provider_id`, `name`, `type`; `domain_id`, `domain`, `node_id`,
-`record_values`, `managed`, state). A controller of 1.4.x refuses the upgraded
+`record_values`, `managed`, state). Migration **17** `dns_nameserver_adopted`:
+column `adopted` of `dns_nameserver_records` and table
+`dns_nameserver_adopted` (key `domain_id`, `name`, `type`; `record`, the
+adopted set of a hosted domain). A controller of 1.4.x refuses the upgraded
 database; restore the pre-upgrade backup to go back. Nodes need no upgrade:
 any build with the nameserver takes the name from its snapshot.
+
+### 22.7 Alerts
+
+Source `dns`, subject the server, key `<kind>:<node id>`, raised after 5
+minutes and resolved when clean (take-over, fixed, name no longer needed):
+
+| Kind | Condition |
+|---|---|
+| `dns_nameserver_clash` | `record_state` is `clash` |
+| `dns_nameserver_record` | `record_state` is `error` (no public address, provider failure, name used twice) |

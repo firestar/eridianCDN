@@ -248,6 +248,7 @@ exact checksums):
 | 14 | control_node_edge (edge feature reports per server) | edge features |
 | 15 | dns_hosted (hosted domains: records, history, content, checks) | DNS editor and nameservers |
 | 16 | dns_nameserver_names (numbers and provider records of automatic nameserver names) | automatic nameserver names |
+| 17 | dns_nameserver_adopted (records at nameserver names that were there before and stay) | automatic nameserver names |
 
 A feature that needs new tables adds the next version. The list in the code is
 `migrations` in `internal/store/migrate.go`; `eridian upgrade check` shows the

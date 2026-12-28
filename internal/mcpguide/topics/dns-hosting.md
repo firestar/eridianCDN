@@ -3,7 +3,7 @@ id: dns-hosting
 title: Hosting a domain on your own servers
 category: workflow
 summary: Turn servers into authoritative nameservers, host a domain (start with a subdomain), give the registrar the names and glue, check the delegation, move a domain from a DNS provider and back, and what is not supported.
-keywords: dns, nameserver, authoritative, hosted domain, registrar, glue, delegation, ns record, move domain, migrate, subdomain, dnssec, ds record, port 53, eridian_dns_domains, eridian_dns_domain_change, eridian_dns_nameserver_change, eridian_dns_delegation, eridian_dns_delegation_check
+keywords: dns, nameserver, authoritative, hosted domain, registrar, glue, delegation, ns record, automatic nameserver names, nameserver domain, ns1, move domain, migrate, subdomain, dnssec, ds record, port 53, eridian_dns_domains, eridian_dns_domain_change, eridian_dns_nameserver_change, eridian_dns_delegation, eridian_dns_delegation_check
 related: dns-editor, troubleshoot-dns, ports, reachability, agent-settings
 sources: docs/dns-contract.md, docs/operator-guide.md, internal/dnshost/delegation.go, internal/dnshost/move.go, internal/mcpdns/mcpdns.go, internal/nameserver/doc.go
 ---
@@ -38,6 +38,17 @@ its mail and its DNSSEC stay where they are, and undoing it is one record.
    name must resolve to the server's address: inside the hosted domain the
    controller adds the address records itself (glue), elsewhere add them where
    that name lives.
+   From 1.5.0 Eridian can name them for you: set the cluster setting
+   `dns.nameserver_domain` to the ID of a domain (`eridian_dns_domains`) with
+   `eridian_settings_set` (needs `dns.edit` too). Then `enable` is enough: each
+   server becomes the lowest free `ns1`, `ns2`, ... in that domain and Eridian
+   keeps the name's A and AAAA records. `set_public_name` overrides a name, an
+   empty one returns to the automatic name. An offline server keeps its
+   number; disabling, revoking or decommissioning frees it. Check
+   `record_state` in `eridian_dns_nameservers` (`troubleshoot-dns` for `clash`
+   and `error`). Changing the domain later renames the servers: it is refused
+   (reason `nameserver_renamed`) until the user agrees to `confirm_nameserver`,
+   and the registrars must then get the new names.
 3. Open UDP and TCP 53 to the internet on each server's public address
    (cloud servers created by Eridian with the nameserver planned get the
    rule; others: see `troubleshoot-dns`). The address used for glue and

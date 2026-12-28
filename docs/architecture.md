@@ -2255,7 +2255,7 @@ Release 1.3.0. Binding contract: `docs/dns-contract.md` (types in
   Glue addresses come from the reach role `dns` (else the other roles'
   public host). Alerts (source `dns`): `dns_nameserver_down`,
   `dns_delegation`, `dns_provider_error`, `dns_copy_stale`,
-  `dns_nameserver_address`.
+  `dns_nameserver_address`, `dns_nameserver_clash`, `dns_nameserver_record`.
 - **Automatic nameserver names** (contract v50, section 22): cluster setting
   `dns.nameserver_domain` names a domain; servers with the nameserver on get
   stored numbers and the names `ns<N>.<domain>`. `internal/nsauto` is the one
@@ -2266,8 +2266,13 @@ Release 1.3.0. Binding contract: `docs/dns-contract.md` (types in
   with ownership rows in `dns_nameserver_records` (owner `nameserver`) and
   versioned writes (`acmedns.WriteNameserverSet`). Records it does not own
   are a clash until `POST /api/v1/dns/nameservers/{node_id}/take-over`.
+  Sets adopted because they already matched are marked (migration 17;
+  `adopted.go` for hosted domains) and stay when the name is not needed.
   `KickNames` runs it after every rebuild and settings change; it works only
-  when names, switches or addresses changed.
+  when names, switches or addresses changed. Changing the setting needs
+  `dns.edit` (`clustersettings`, checked in the write transaction) and, when
+  it renames a nameserver, `?confirm_nameserver=true` (`rename.go`, in
+  `dnshost.Guard`).
 - **Taking a nameserver out of service** (decommission, revoke, drain,
   `nameserver.enabled` resolving to off) is refused while it is assigned to
   a hosted domain unless the request carries `?confirm_nameserver=true`

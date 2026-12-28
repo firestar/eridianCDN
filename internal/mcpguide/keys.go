@@ -708,10 +708,11 @@ func nameserverSettingKeys() []ConfigKey {
 			Interactions: "Takes effect only on servers whose build has the nameserver (1.3.0 or later, eridian_dns_nameservers supported); " +
 				"older servers ignore it. Needs UDP and TCP 53 open (troubleshoot-dns)."},
 		apiv1.NodeKeyNameserverPublicName: {Precedence: "Server records only: a group or cluster default value is refused (failed_precondition).",
-			Interactions: "Required before the server can be assigned to a domain. Names inside a hosted domain get their address records (glue) " +
+			Interactions: "Overrides the automatic name of the cluster setting dns.nameserver_domain; without that setting it is required before the " +
+				"server can be assigned to a domain. Names inside a hosted domain get their address records (glue) " +
 				"from the server's reach role dns, else its public address; the registrar needs the same addresses.", Example: `"ns1.example.com"`},
 		apiv1.NodeKeyNameserverListen: {Precedence: "server record → defaults group → cluster default → built-in :53.",
-			Interactions: "Resolvers only use port 53. From 1.4.4 :53 works beside systemd-resolved (127.0.0.53:53); on older servers set " +
+			Interactions: "Resolvers only use port 53. From 1.5.0 :53 works beside systemd-resolved (127.0.0.53:53); on older servers set " +
 				"the server's own address (such as 203.0.113.5:53) instead.", Example: `"203.0.113.5:53"`},
 	}
 	var out []ConfigKey
@@ -826,7 +827,11 @@ func controllerSettingKeys() []ConfigKey {
 		}
 		if k.Key == apiv1.SettingDNSNameserverDomain {
 			ck.Values = "ID of a DNS domain (dnsd_..., eridian_dns_domains), or empty for none"
-			ck.Related = append(ck.Related, "dns-hosting")
+			ck.Related = append(ck.Related, "dns-hosting", "troubleshoot-dns")
+			ck.Availability += " Needs dns.edit besides cluster.edit."
+			ck.Interactions = "Servers with nameserver.enabled and no nameserver.public_name become ns<N> in this domain. A change that renames a " +
+				"nameserver or takes its name away is refused (reason nameserver_renamed) unless confirm_nameserver is set after the user agrees. " +
+				"The domain cannot be deleted while it is chosen."
 		}
 		out = append(out, ck)
 	}

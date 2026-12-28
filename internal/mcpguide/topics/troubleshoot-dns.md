@@ -3,7 +3,7 @@ id: troubleshoot-dns
 title: Troubleshooting DNS hosting
 category: troubleshooting
 summary: A nameserver that does not answer (port 53 in use, firewall, switched off), wrong or missing glue, a stale copy, DNSSEC still on at the registrar, and what each delegation state means.
-keywords: dns, port 53, address already in use, systemd-resolved, dnsmasq, firewall, ufw, firewalld, nftables, windows firewall, lame, mismatch, not_delegated, stale_serial, glue, servfail, stale, expired, dnssec, ds record, alert, dns_nameserver_down, dns_delegation, dns_copy_stale, dns_nameserver_address
+keywords: dns, port 53, address already in use, systemd-resolved, dnsmasq, firewall, ufw, firewalld, nftables, windows firewall, lame, mismatch, not_delegated, stale_serial, glue, servfail, stale, expired, dnssec, ds record, alert, dns_nameserver_down, dns_delegation, dns_copy_stale, dns_nameserver_address, dns_nameserver_clash, dns_nameserver_record, record_state, clash, take_over_records
 related: dns-hosting, dns-editor, ports, reachability
 sources: docs/dns-contract.md, internal/dnsports/manual.go, internal/dnsports/servers.go, internal/nameserver/server.go, internal/dnshost/delegation.go, packaging/linux/eridian.service
 ---
@@ -20,12 +20,12 @@ Report `last_error` "listen udp ...: bind: address already in use
 systemd-resolved) holds port 53".
 
 On Linux the systemd-resolved stub listens on 127.0.0.53:53, so binding every
-address at once (`:53`) fails. From 1.4.4 the default `:53` works beside it:
+address at once (`:53`) fails. From 1.5.0 the default `:53` works beside it:
 the nameserver binds each of the server's addresses instead and looks for new
 ones every 30 seconds. If the error remains, bind, dnsmasq or another DNS
 server holds the server's own address: stop or move it.
 
-Servers before 1.4.4 lack this (their service unit blocks listing the
+Servers before 1.5.0 lack this (their service unit blocks listing the
 addresses). Upgrade the package, or:
 
 - set the listen address to the public one: `eridian_dns_nameserver_change`
@@ -78,6 +78,25 @@ group and the cluster default with `eridian_settings_get` document server),
 or it is not listening. `offline`: no heartbeat. `unsupported`: the server
 runs a build without the nameserver (before 1.3.0); upgrade it. Turning an
 assigned server off asks for confirmation; take it out of the domain first.
+
+## Nameserver name: clash or error
+
+With automatic names (cluster setting `dns.nameserver_domain`) Eridian keeps
+the address records of every nameserver name in that domain.
+`eridian_dns_nameservers` shows `record_state` per server:
+
+- `clash` (alert `dns_nameserver_clash` after 5 minutes): other records hold
+  the name (`record_found`) and are not overwritten. If `can_take_over` is
+  true and the user agrees that nothing else needs them,
+  `eridian_dns_nameserver_change` action `take_over_records` replaces them.
+  A CNAME, a record of a managed zone or a read-only provider record must be
+  deleted or moved first, or give the server another name
+  (`set_public_name`). A Cloudflare proxied record clashes even with the right
+  address.
+- `error` (alert `dns_nameserver_record`): `record_error` says why: no public
+  IP address (add a reach entry with role `dns`), two servers with the same
+  name, or the DNS provider refused the write (it is retried).
+- `pending`: not written yet, or the domain has no nameserver of its own.
 
 ## Wrong or missing glue
 
