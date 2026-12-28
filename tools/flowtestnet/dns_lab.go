@@ -70,7 +70,7 @@ func (c *cluster) startDNSLab(ctlBin string) {
 	l.parent = c.nextAddr()
 	l.serveParent()
 	cfDNS, cfHTTP := c.nextAddr(), c.nextAddr()
-	l.cf = dnstest.NewOn(tb{}, cfDNS, cfHTTP, "moved.flow.test")
+	l.cf = dnstest.NewOn(tb{}, cfDNS, cfHTTP, "moved.flow.test", autoProvider)
 	l.cfURL = "http://" + cfHTTP
 	for i, ns := range []string{"ns1.cfmock.test", "ns2.cfmock.test"} {
 		ip := fmt.Sprintf("127.0.1.%d", 201+i)
@@ -157,6 +157,8 @@ func values(r *dns.Msg, qtype uint16) []string {
 			out = append(out, x.AAAA.String())
 		case *dns.TXT:
 			out = append(out, wireText(strings.Join(x.Txt, "")))
+		case *dns.NS:
+			out = append(out, strings.TrimSuffix(x.Ns, "."))
 		case *dns.CNAME:
 			out = append(out, strings.TrimSuffix(x.Target, "."))
 		case *dns.MX:
@@ -263,16 +265,23 @@ func (c *cluster) agentSettings(n *node, query string, vals map[string]any) (int
 
 // enableNS turns the nameserver of n on (public name, a loopback port) and
 // gives it a reach address of role dns (public ip:53, mapped to the port).
+// Without a public name the server is left to the automatic names (19a).
 func (c *cluster) enableNS(n *node, public, ip string) *nsNode {
 	s := &nsNode{n: n, name: public, listen: c.nextAddr(), public: ip}
 	c.setReach(n, apiv1.ReachAddress{Role: apiv1.ReachRoleDNS, LAN: s.listen, Public: ip + ":53"})
-	if code, body := c.agentSettings(n, "", map[string]any{apiv1.NodeKeyNameserverEnabled: true, apiv1.NodeKeyNameserverPublicName: public,
-		apiv1.NodeKeyNameserverListen: s.listen}); code != 200 {
+	vals := map[string]any{apiv1.NodeKeyNameserverEnabled: true, apiv1.NodeKeyNameserverListen: s.listen}
+	if public != "" {
+		vals[apiv1.NodeKeyNameserverPublicName] = public
+	}
+	if code, body := c.agentSettings(n, "", vals); code != 200 {
 		must(fmt.Errorf("nameserver settings of %s: %d %s", n.name, code, body))
 	}
 	l := c.dns
 	l.mu.Lock()
-	l.ports[ip+":53"], l.hosts[public] = s.listen, ip
+	l.ports[ip+":53"] = s.listen
+	if public != "" {
+		l.hosts[public] = ip
+	}
 	l.mu.Unlock()
 	l.write()
 	return s

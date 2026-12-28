@@ -474,6 +474,7 @@ func (c *cluster) waitController() {
 
 type client struct {
 	base, csrf string
+	bearer     string // an API credential instead of a session
 	hc         *http.Client
 }
 
@@ -492,6 +493,9 @@ func (c *client) call(method, path string, rev uint64, body, out any) (int, stri
 	req, _ := http.NewRequest(method, c.base+path, rd)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
 	}
 	if c.csrf != "" {
 		req.Header.Set(apiv1.CSRFHeader, c.csrf)

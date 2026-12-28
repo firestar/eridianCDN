@@ -4,5 +4,8 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
  && rm -rf /var/lib/apt/lists/* \
  && systemctl mask systemd-logind.service getty.target console-getty.service systemd-firstboot.service \
  && systemctl set-default multi-user.target
+# ns-lib.sh starts systemd-resolved itself; off for every other check.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd-resolved iproute2 \
+ && rm -rf /var/lib/apt/lists/* && systemctl disable systemd-resolved.service
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

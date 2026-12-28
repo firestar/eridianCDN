@@ -58,6 +58,9 @@ Steps (exit 1 if any check fails; manifest and notes are still written):
      `lifecycle|upgrade-rollback:linux-arm64-deb`.
    Build the images once with `scripts/test-packages/systemd/run.sh <v1> <v2>
    all amd64`, `... all arm64` and `... rpm arm64-user`.
+   The nameserver checks of these suites (default `:53` beside the real
+   systemd-resolved) run only with `ERIDIAN_NS_DRILL` set to a static build
+   of `tools/nsdrill` for the arch; `release-candidate.sh` does not set it.
 6. Writes `release-manifest.json` (`eridian.release_manifest/v1`) and
    `RELEASE-NOTES.md` (hand-written `docs/release/notes-<version>.md` + generated
    artifact table, platform matrix, checks and the explicit list of

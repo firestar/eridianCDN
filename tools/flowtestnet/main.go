@@ -31,7 +31,8 @@
 // editing (API and MCP, UDP and TCP), 19o controller outage, 19d one
 // nameserver down, 19c zone and wildcard certificate on a hosted domain,
 // 19m moving from a mock DNS provider and back, 19p a controller-dialed
-// nameserver and a 1.2.1 server, 19s open resolver, amplification and
+// nameserver and a 1.2.1 server, 19a automatic nameserver names (contract
+// v50), hosted and at the provider, 19s open resolver, amplification and
 // secrets, 19l a query flood, 19u the upgrade of a 1.2.1 cluster with
 // Cloudflare-managed zones (its own cluster). Its controller is
 // tools/flowtestnet/dnsctl (the real controller services with the DNS
@@ -108,7 +109,7 @@ func portRange(first int, avoid string) (out []int) {
 
 func main() {
 	dir := flag.String("dir", ".fixture/flowtestnet", "work directory (wiped first)")
-	port := flag.Int("port", 7700, "first port; up to 37 ports from there on are used")
+	port := flag.Int("port", 7700, "first port; up to 55 ports from there on are used")
 	avoid := flag.String("avoid", "", "comma-separated ports to leave out")
 	oldEdge := flag.String("old-edge", "", "eridian binary of the previous release (1.1.14), for 18o and 18u")
 	oldNode := flag.String("old-node", "", "eridian binary of release 1.2.1, for 19p and 19u")
@@ -159,7 +160,7 @@ func main() {
 			must(fmt.Errorf("build eridian: %v %s", err, out))
 		}
 		flows := strings.Split(strings.Replace(strings.Replace(","+*only+",", ",18,", ",18s,18i,18g,18c,18x,18o,18u,", 1),
-			",19,", ",19h,19o,19d,19c,19m,19p,19s,19l,19u,", 1), ",")
+			",19,", ",19h,19o,19d,19c,19m,19p,19a,19s,19l,19u,", 1), ",")
 		flows = slices.DeleteFunc(flows, func(f string) bool { return f == "" })
 		if slices.ContainsFunc(flows, func(f string) bool { return strings.HasPrefix(f, "19") && f != "19u" }) {
 			ctl := abs + "-dnsctl"
@@ -282,7 +283,7 @@ func (c *cluster) run(flows []string, oldEdge, oldNode string) {
 				part(f, func() { c.flowOldServers(oldEdge) })
 			}
 		case "18u", "19u":
-		case "19h", "19o", "19d", "19c", "19m", "19p", "19s", "19l":
+		case "19h", "19o", "19d", "19c", "19m", "19p", "19a", "19s", "19l":
 			part(f, func() { c.flowDNS(f, oldNode) })
 		case "gaps":
 			c.flowGaps()

@@ -88,6 +88,8 @@ func (c *cluster) flowDNS(p, oldNode string) {
 		c.dnsMove()
 	case "19p":
 		c.dnsPrivate(oldNode)
+	case "19a":
+		c.dnsAutoNames()
 	case "19s":
 		c.dnsSecurity()
 	case "19l":
