@@ -1,8 +1,4 @@
-## Eridian 1.5.0 (draft, not released)
-
-> Draft. 1.5.0 is not released: there is no package, no download and no
-> version change yet. Complete and check every section before the release.
-
+## Eridian 1.5.0
 1.5.0 upgrades 1.4.x and 1.3.0 in place. Controllers and nodes keep their
 data; the controller's database gets migrations 16, 17 and 18.
 
@@ -51,11 +47,32 @@ package.
 
 ## What was and was not tested
 
-- To be completed before the release.
-- Automatic names were tested against simulated DNS provider APIs
-  (Cloudflare, Route 53, Azure DNS, Google Cloud DNS, RFC 2136) and hosted
-  domains in automated tests, not yet with a real provider account.
+- Automatic names were tested with real server processes answering DNS
+  over UDP and TCP: numbering, a replacement server taking the freed number
+  while the other nameserver kept answering, typed names, renaming with the
+  confirmation, clash, take-over and switching off.
+- Records at DNS providers were tested against simulated provider APIs
+  (Cloudflare, Route 53, Azure DNS, Google Cloud DNS, RFC 2136), not with a
+  real provider account before this release.
+- The console was walked in a browser against a local controller. Two
+  messages were checked in automated tests only: the refusal for a user
+  without `dns.edit`, and the reasons a take-over can be refused.
+- Port 53 was tested with the packaged service under systemd next to the
+  real systemd-resolved, on Debian 13 and Fedora 41, amd64 and arm64: the
+  released 1.4.3 does not listen, and after the package upgrade with no
+  settings change it answers over UDP and TCP. The query came from the same
+  host; a query from another machine, IPv6 and a reboot were not tested.
+- Known limits: changing a provider domain's default TTL does not change
+  existing nameserver records; two servers that already had the same typed
+  name before this version keep it, and one of them shows an error.
+- Cloud providers: unchanged since 1.4.1. Hetzner Cloud is still tested
+  against a simulated API only.
 
 ## Packages
 
-- To be completed at the release.
+- Linux amd64 / arm64: `.deb`, `.rpm` and `.tar.gz`.
+- Windows x64: no 1.5.0 Windows download. The Windows download stays on
+  1.2.1 until a newer MSI has been tested on a Windows device; 1.2.1 nodes
+  work with a 1.5.0 controller but cannot be DNS nameservers.
+- Every file has a `.sig` (eridian.package/v1) and a raw Ed25519
+  `.ed25519.sig`.
