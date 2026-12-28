@@ -20,14 +20,10 @@ import (
 // number N (internal/nsauto) and the name ns<N>.<domain>. This file assigns
 // the numbers and keeps the names' addresses in a hosted domain, where they
 // are derived sets like the glue of assigned nameservers; autorecords.go
-// keeps them at a DNS provider.
-// operator takes it over or removes it. A set that already has the wanted
-// values is adopted silently and stays when the name is not needed any more
-// (adopted.go).
-// values holds a name, nothing is published there (state clash) until an
-// operator takes it over or removes it. A set that already has the wanted
-// values is adopted silently.
-
+// keeps them at a DNS provider. While a record set with other values holds a
+// name, nothing is published there (state clash) until an operator takes it
+// over or removes it. A set that already has the wanted values is adopted
+// silently and stays when the name is not needed any more (adopted.go).
 // nsNamesActor is the actor of automatic writes (history and audit).
 var nsNamesActor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "nameserver_names"}
 
