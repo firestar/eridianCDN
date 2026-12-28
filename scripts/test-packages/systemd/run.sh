@@ -21,6 +21,11 @@
 #              arch (card D5): the lifecycle suite then proves the v2 unit
 #              binds UDP+TCP 53 as eridian with CAP_NET_BIND_SERVICE only,
 #              and checks the in-use and permission messages (amd64).
+#      ERIDIAN_NS_DRILL  a static linux/amd64 build of tools/nsdrill: the
+#              nameserver on its default :53 answers beside the real
+#              systemd-resolved (ns-lib.sh). lifecycle: the v2 unit, and that
+#              the unit line of 1.4.3 fails the same check; upgrade: v1
+#              (1.3.0 or later) before, after and rolled back (amd64).
 #      V1_VERSION / V2_VERSION  semver the v1 / v2 binaries print
 #              (default 0.9.0 / 0.9.1).
 #      ERIDIAN_RESULTS  directory for per-suite logs
@@ -89,6 +94,7 @@ one() { # kind image suite script args...
 	drillmount=
 	[ -n "${ERIDIAN_SETTINGS_DRILL:-}" ] && drillmount="-v $(cd "$(dirname "$ERIDIAN_SETTINGS_DRILL")" && pwd):/d:ro"
 	[ -n "${ERIDIAN_PORT_PROBE:-}" ] && drillmount="$drillmount -v $(cd "$(dirname "$ERIDIAN_PORT_PROBE")" && pwd)/$(basename "$ERIDIAN_PORT_PROBE"):/pp/portprobe:ro"
+	[ -n "${ERIDIAN_NS_DRILL:-}" ] && drillmount="$drillmount -v $(cd "$(dirname "$ERIDIAN_NS_DRILL")" && pwd)/$(basename "$ERIDIAN_NS_DRILL"):/nsd/nsdrill:ro"
 	# shellcheck disable=SC2086 # drillmount is empty or -v pairs
 	docker run -d --rm --name "$name" --privileged --cgroupns=private \
 		--network none --tmpfs /run --tmpfs /run/lock $drillmount \

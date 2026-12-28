@@ -9,6 +9,10 @@
 # PREV is an earlier eridian package.
 # Usage: host-upgrade.sh rpm|deb <prev-package> <rc-package> <prev-version> <rc-version>
 #        versions in the semver form the binary prints (1.0.0-rc.2).
+# With /nsd/nsdrill (ERIDIAN_NS_DRILL; PREV 1.3.0 or later) PREV also runs the
+# nameserver on its default :53 beside systemd-resolved: silent while PREV's
+# unit lacks AF_NETLINK (up to 1.4.3), answering after the upgrade without a
+# settings change, silent again after the rollback.
 set -uo pipefail
 kind=$1 prev=$2 rc=$3 prevver=$4 rcver=$5
 case $kind in
@@ -129,6 +133,22 @@ code=$(curl -s -o /tmp/owner.json -w '%{http_code}' -H 'Content-Type: applicatio
 	$base/api/v1/setup/owner)
 [ "${code:0:1}" = 2 ] || { cat /tmp/owner.json; fail "owner setup $code"; }
 bootstrapped || fail "owner not recorded"
+ns=
+if [ -x /nsd/nsdrill ]; then
+	ns=1 pw='upgrade drill password'
+	. /t/ns-lib.sh
+	ns_host
+	systemctl stop "$cur"
+	ns_config
+	svc start || fail "start with every role"
+	assert_running "with every role"
+	ns_setup "$pw"
+fi
+ns_prev() { # what: PREV's behaviour depends on its unit
+	[ -n "$ns" ] || return 0
+	if ns_unit_new; then ns_answers "$pw" "$1"; else ns_silent "$pw" "$1"; fi
+}
+ns_prev "$prevver"
 ca0=$(sha256sum $ca | cut -d' ' -f1)
 cp $conf /tmp/conf.before
 systemctl stop "$cur" || fail "stop for backup"
@@ -158,6 +178,7 @@ cmp -s $conf /tmp/conf.before || fail "upgrade changed config"
 [ "$(sha256sum $ca | cut -d' ' -f1)" = "$ca0" ] || fail "upgrade changed CA"
 bootstrapped || fail "owner lost on upgrade"
 ok "upgrade $prevpkg $prevver -> eridian $rcver: service restarted on new binary, config, CA and owner kept"
+[ -z "$ns" ] || ns_answers "$pw" "after the upgrade to $rcver, no setting changed"
 
 # 4. Rollback (docs/backup-upgrade-recovery.md): stop, restore, older package.
 systemctl stop "$cur" || fail "stop for rollback"
@@ -172,6 +193,7 @@ cmp -s $conf /tmp/conf.before || fail "rollback changed config"
 [ "$(sha256sum $ca | cut -d' ' -f1)" = "$ca0" ] || fail "rollback changed CA"
 bootstrapped || fail "owner lost on rollback"
 ok "rollback $rcver -> $prevver: backup restored, $kind downgrade, service up with CA, config and owner"
+ns_prev "after the rollback to $prevver"
 
 # 5. Roll forward again.
 pm_install "$rc" >/tmp/fwd.out 2>&1 || { cat /tmp/fwd.out; fail "roll forward"; }
@@ -179,6 +201,7 @@ assert_version eridian "$rcver"
 assert_running "after roll forward"
 bootstrapped || fail "owner lost on roll forward"
 ok "roll forward to $rcver"
+[ -z "$ns" ] || ns_answers "$pw" "after rolling forward to $rcver"
 
 # 6. Uninstall: remove keeps state; purge (deb) keeps state; manual wipe.
 pm_remove >/tmp/remove.out 2>&1 || { cat /tmp/remove.out; fail "remove"; }
