@@ -103,5 +103,8 @@ None found. One garbled code comment repaired (`internal/dnshost/autonames.go`).
   values". Both fixed; the whole-flow run is the first with the final test.
 - The amd64 suites ran twice (before and after the arm64 extension of the
   scripts), 4 of 4 both times; the logs are of the second run.
-- `scripts/release-candidate.sh` does not set `ERIDIAN_NS_DRILL`, so a release
-  candidate does not run these checks by itself.
+- Since these runs `scripts/release-candidate.sh` builds `tools/nsdrill` and
+  sets `ERIDIAN_NS_DRILL`; `port53:<host>` fails the candidate when the checks
+  were skipped. It builds the previous version from the same tree, so its
+  upgrade suite does not show the silence of 1.4.3: the logs here, with the
+  released packages, do.

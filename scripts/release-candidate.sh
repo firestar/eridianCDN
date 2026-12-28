@@ -11,7 +11,8 @@
 #                         a throwaway TEST key in a temp dir, deleted on exit
 #        KEY_KIND         test (default) | release — only the release owner
 #        CONTAINER_TESTS  auto (default: run every drill whose docker images are
-#                         local; nothing is pulled) | no
+#                         local; nothing is pulled) | no; the port53 checks are
+#                         mandatory and fail when their hosts do not run
 #        TEST_IMAGE       local Debian-family image (default postgres:18)
 #        ERIDIAN_ARM64_IMAGES  arm64 cloud images for the qemu guests
 #                         (default dist/pkgtest/arm64-images; never downloaded here)
@@ -82,6 +83,9 @@ cd "$src"
 echo "== tools"
 CGO_ENABLED=0 go build -trimpath -o "$work/release" ./tools/release
 CGO_ENABLED=0 go build -trimpath -o "$work/signpkg" ./tools/signpkg
+for a in amd64 arm64; do # runs inside the systemd test hosts (port 53 checks)
+	CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -o "$work/nsdrill-$a" ./tools/nsdrill
+done
 
 # assemble DIR: binaries for every target, Linux packages and the SBOM.
 assemble() {
@@ -251,14 +255,18 @@ fi
 # qemu-system-aarch64 guests (Fedora 41 / Debian 13 cloud images). Each runs
 # the lifecycle suite (host-test.sh) and the upgrade/rollback suite
 # (host-upgrade.sh) with PREV_VERSION -> VERSION. --network none throughout.
+# ERIDIAN_NS_DRILL turns on the port 53 checks of both suites. They are
+# mandatory: port53:<host> fails when they were skipped or did not run.
 pkgres=$work/pkgres
 mkdir -p "$pkgres"
 sysd() { # arch kind
 	ERIDIAN_RESULTS=$pkgres SUITES="lifecycle upgrade" V1_VERSION=$PREV_VERSION V2_VERSION=$VERSION \
-		ERIDIAN_ARM64_IMAGES=$arm64imgs sh scripts/test-packages/systemd/run.sh "$work/prev" "$out" "$2" "$1" \
+		ERIDIAN_NS_DRILL=$work/nsdrill-$1 ERIDIAN_ARM64_IMAGES=$arm64imgs \
+		sh scripts/test-packages/systemd/run.sh "$work/prev" "$out" "$2" "$1" \
 		>"$pkgres/run-$1-$2.out" 2>&1
 }
 sysd_record() { # arch kind where
+	ns_bad=
 	for s in lifecycle upgrade; do
 		log=$pkgres/$1-$2-$s.log
 		case $s in
@@ -275,7 +283,20 @@ sysd_record() { # arch kind where
 		else
 			record "$id" fail "see $ev: $(grep -m1 '^FAIL' "$out/$ev" || tail -n1 "$out/$ev")"
 		fi
+		if grep -qF 'port 53 checks SKIPPED' "$out/$ev"; then
+			ns_bad="$ns_bad $s: port 53 checks SKIPPED, see $ev;"
+		elif ! grep -qF "$want" "$out/$ev" || ! grep -q '^ok: .*DNS answered over UDP and TCP on' "$out/$ev"; then
+			ns_bad="$ns_bad $s: port 53 checks did not complete, see $ev;"
+		fi
 	done
+	if [ -z "$ns_bad" ]; then
+		record "port53:linux-$1-$2" pass "nameserver on its default :53 answers over UDP and TCP beside the real systemd-resolved: packaged unit, after the upgrade to $VERSION and after roll forward; the same check fails with the unit line of 1.4.3 ($3)"
+	else
+		record "port53:linux-$1-$2" fail "${ns_bad# }"
+	fi
+}
+port53_missing() { # arch kind
+	record "port53:linux-$1-$2" fail "port 53 checks did not run: systemd suites skipped (see lifecycle:linux-$1-$2); a release candidate needs them"
 }
 if img_ok $rpmimg; then
 	sysd amd64 rpm || true
@@ -283,6 +304,7 @@ if img_ok $rpmimg; then
 else
 	record lifecycle:linux-amd64-rpm skip "docker or local image $rpmimg unavailable (build it once with scripts/test-packages/systemd/run.sh)"
 	record upgrade-rollback:linux-amd64-rpm skip "docker or local image $rpmimg unavailable"
+	port53_missing amd64 rpm
 fi
 if img_ok eridian-pkg-vm && [ -s "$arm64imgs/fedora.qcow2" ] && [ -s "$arm64imgs/debian.qcow2" ]; then
 	echo "booting arm64 rpm + deb guests in parallel (qemu TCG, ~10-20 min)"
@@ -299,6 +321,7 @@ else
 	for k in rpm deb; do
 		record lifecycle:linux-arm64-$k skip "no arm64 host; local image eridian-pkg-vm or arm64 cloud images in $arm64imgs missing (scripts/test-packages/systemd/fetch-arm64-images.sh)"
 		record upgrade-rollback:linux-arm64-$k skip "no arm64 host; eridian-pkg-vm or arm64 cloud images missing"
+		port53_missing arm64 $k
 	done
 fi
 

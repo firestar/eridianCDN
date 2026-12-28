@@ -13,10 +13,9 @@ v1ver=$(cat /root/t/v1ver 2>/dev/null || echo 0.9.0)
 v2ver=$(cat /root/t/v2ver 2>/dev/null || echo 0.9.1)
 echo "guest: $(uname -srm); seccomp actions: $(cat /proc/sys/kernel/seccomp/actions_avail 2>/dev/null)"
 command -v getenforce >/dev/null && echo "selinux: $(getenforce)"
-if [ -f /root/t/nsdrill ]; then # where run.sh mounts them on amd64
-	install -D -m 0755 /root/t/nsdrill /nsd/nsdrill
-	install -D -m 0644 /root/t/ns-lib.sh /t/ns-lib.sh
-fi
+# Same places as run.sh mounts them on amd64.
+install -D -m 0644 /root/t/ns-lib.sh /t/ns-lib.sh
+[ ! -f /root/t/nsdrill ] || install -D -m 0755 /root/t/nsdrill /nsd/nsdrill
 rc=0
 for s in $suites; do
 	echo "SUITE $s"

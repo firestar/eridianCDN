@@ -25,7 +25,9 @@
 #              the nameserver on its default :53 answers beside the real
 #              systemd-resolved (ns-lib.sh). lifecycle: the v2 unit, and that
 #              the unit line of 1.4.3 fails the same check; upgrade: v1
-#              (1.3.0 or later) before, after and rolled back.
+#              (1.3.0 or later) before, after and rolled back; only a v1
+#              without the fix must be silent. Unset: the suite logs say
+#              "port 53 checks SKIPPED: ERIDIAN_NS_DRILL not set".
 #      V1_VERSION / V2_VERSION  semver the v1 / v2 binaries print
 #              (default 0.9.0 / 0.9.1).
 #      ERIDIAN_RESULTS  directory for per-suite logs
@@ -48,6 +50,11 @@ res=${ERIDIAN_RESULTS:-$(mktemp -d)}
 mkdir -p "$res"
 res=$(cd "$res" && pwd)
 has_suite() { case " $SUITES " in *" $1 "*) return 0 ;; esac; return 1; }
+# docker would create a directory for a missing file.
+if [ -n "${ERIDIAN_NS_DRILL:-}" ] && { [ ! -f "$ERIDIAN_NS_DRILL" ] || [ ! -x "$ERIDIAN_NS_DRILL" ]; }; then
+	echo "ERIDIAN_NS_DRILL=$ERIDIAN_NS_DRILL is not an executable file" >&2
+	exit 2
+fi
 if [ "$arch" = arm64-user ]; then
 	docker build -q -t eridian-pkg-qemu -f "$here/Dockerfile.qemu" "$here" >/dev/null
 	exec docker run --rm --network none -v "$v1:/p:ro" -v "$here:/t:ro" eridian-pkg-qemu bash /t/arm64-qemu.sh \
