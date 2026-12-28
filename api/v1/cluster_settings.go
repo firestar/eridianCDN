@@ -168,7 +168,20 @@ type SettingKey struct {
 	// (SettingsDocument.Reauth). API-credential and MCP callers cannot type
 	// a password: they need the credentials.secret_write grant (ST2).
 	Reauth bool `json:"reauth,omitempty"`
+	// Ref (v50) says the string value is the ID of a resource of that kind
+	// (SettingRef*), or "" for none: the console renders a searchable list
+	// of those resources, and the controller refuses an ID that does not
+	// exist.
+	Ref string `json:"ref,omitempty"`
 }
+
+// Values of SettingKey.Ref.
+const (
+	SettingRefDNSDomain = "dns_domain" // a DNS domain (dnsd_..., GET /api/v1/dns/domains)
+)
+
+// settingRefPrefixes are the ID prefixes of SettingKey.Ref kinds.
+var settingRefPrefixes = map[string]string{SettingRefDNSDomain: PrefixDNSDomain}
 
 func i64(v int64) *int64 { return &v }
 
@@ -182,6 +195,7 @@ func SettingSections() []SettingSection {
 		{ID: "acme", Title: "Managed certificates (ACME)", Description: "The ACME CA the controller orders managed certificates from. Off while no directory URL is set."},
 		{ID: "geoip", Title: "IP geolocation", Description: "The IP geolocation database: global zones use it to send clients to the nearest site, services with country rules to find the country of a client. " + GeoIPAttribution + "."},
 		{ID: "smtp", Title: "Email (SMTP)", Description: "Outgoing mail for alert and automation notifications. Off while no host is set."},
+		{ID: "dns", Title: "DNS nameservers", Description: "The domain whose ns1, ns2, ... names the controller gives to servers with the nameserver on, and keeps the address records of."},
 		{ID: "shares", Title: "Shares", Description: "File uploads into shares through the controller."},
 		{ID: "mcp", Title: "Remote MCP", Description: "The /mcp endpoint for AI agents on your network (or over stdio) and its OAuth authorization server. Changes apply without a restart."},
 		{ID: "agents", Title: "Agents", Description: "Per-server agent settings; group defaults and server overrides (agent settings)."},
@@ -302,6 +316,11 @@ func (k SettingKey) CheckValue(raw json.RawMessage) (json.RawMessage, error) {
 			}
 			if !validText(s, max) {
 				return nil, bad("must be at most %d printable characters", max)
+			}
+			if k.Ref != "" && s != "" {
+				if p := settingRefPrefixes[k.Ref]; ValidateID(s, p) != nil {
+					return nil, bad("must be the ID of a %s (%s_...), or empty", strings.ReplaceAll(k.Ref, "_", " "), p)
+				}
 			}
 		}
 		return json.Marshal(s)

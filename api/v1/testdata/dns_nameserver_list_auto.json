@@ -1,0 +1,101 @@
+{
+  "schema": "eridian.dns_nameserver_list/v1",
+  "items": [
+    {
+      "node_id": "node_04000000000000000000000004",
+      "node_name": "sfo-edge-01",
+      "version": "1.5.0",
+      "supported": true,
+      "enabled": true,
+      "public_name": "ns1.example.com",
+      "listen": ":53",
+      "addresses": [
+        "192.0.2.53"
+      ],
+      "domain_ids": [
+        "dnsd_50000000000000000000000050"
+      ],
+      "report": {
+        "features": [
+          "nameserver",
+          "alias"
+        ],
+        "listening": true,
+        "listen": ":53",
+        "domains": [
+          {
+            "id": "dnsd_50000000000000000000000050",
+            "serial": 2026122401,
+            "sha256": "abababababababababababababababababababababababababababababababab",
+            "state": "serving",
+            "loaded_at": "2026-12-18T10:30:00Z"
+          },
+          {
+            "id": "dnsd_58000000000000000000000058",
+            "state": "error",
+            "error": "digest mismatch"
+          }
+        ],
+        "counters": {
+          "queries": 120,
+          "noerror": 100,
+          "nxdomain": 15,
+          "refused": 5,
+          "servfail": 0,
+          "truncated": 2,
+          "tcp": 3
+        },
+        "last_error": "digest mismatch",
+        "last_error_at": "2026-12-18T10:30:00Z"
+      },
+      "reported_at": "2026-12-18T10:30:00Z",
+      "public_name_source": "auto",
+      "number": 1,
+      "record_state": "in_sync"
+    },
+    {
+      "node_id": "node_08000000000000000000000008",
+      "node_name": "fra-edge-01",
+      "version": "1.5.0",
+      "supported": true,
+      "enabled": true,
+      "public_name": "ns2.example.com",
+      "listen": ":53",
+      "addresses": [
+        "198.51.100.53"
+      ],
+      "problems": [
+        "ns2.example.com already has other records (A 203.0.113.7), which Eridian does not overwrite: take them over or delete them"
+      ],
+      "public_name_source": "auto",
+      "number": 2,
+      "record_state": "clash",
+      "record_error": "ns2.example.com already has other records (A 203.0.113.7), which Eridian does not overwrite: take them over or delete them",
+      "record_found": [
+        {
+          "type": "A",
+          "values": [
+            "203.0.113.7"
+          ],
+          "owner": "user"
+        }
+      ],
+      "can_take_over": true
+    },
+    {
+      "node_id": "node_0c00000000000000000000000c",
+      "node_name": "ams-edge-01",
+      "version": "1.5.0",
+      "supported": true,
+      "enabled": true,
+      "public_name": "dns.example.net",
+      "listen": ":53",
+      "addresses": [
+        "203.0.113.53"
+      ],
+      "public_name_source": "manual"
+    }
+  ],
+  "nameserver_domain_id": "dnsd_50000000000000000000000050",
+  "nameserver_domain_name": "example.com"
+}

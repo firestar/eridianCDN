@@ -222,6 +222,13 @@ func controllerSettingKeys() []SettingKey {
 			Fields: []SettingField{str("id", "Client ID", true, 64), str("name", "Name", true, 100),
 				list("redirect_uris", "Redirect URIs", true, 10, 2000)}}),
 
+		// ---- automatic nameserver names (contract v50) ----
+		ctl(SettingKey{Key: SettingDNSNameserverDomain, Section: "dns", Title: "Nameserver domain",
+			Help: "A domain already under DNS > Domains (hosted, or at a DNS provider). Every server with the nameserver on gets the lowest free " +
+				"name ns1, ns2, ... in it, and the controller keeps that name's A and AAAA records pointing at the server. A name typed on a " +
+				"server wins. Records it did not write are never replaced without asking. Empty: names are typed on each server. Changing it " +
+				"renames the automatic nameservers: update the registrars of the domains that use them.",
+			Type: SettingString, Ref: SettingRefDNSDomain, Default: json.RawMessage(`""`), MaxLen: 64}),
 		// ---- shares (contract v45) ----
 		ctl(SettingKey{Key: SettingShareUploadMaxBytes, Section: "shares", Title: "Largest file upload",
 			Help: "Largest file (bytes) the API, console and MCP may upload into a share through the controller. The controller streams " +

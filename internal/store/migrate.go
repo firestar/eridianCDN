@@ -42,7 +42,45 @@ var migrations = []migration{
 	{13, "dns_managed_records", schemaV13DNSManagedRecords},
 	{14, "control_node_edge", schemaV14NodeEdge},
 	{15, "dns_hosted", schemaV15DNS},
+	{16, "dns_nameserver_names", schemaV16NameserverNames},
 }
+
+// schemaV16NameserverNames holds the automatic nameserver names (contract
+// v50, docs/dns-contract.md "Automatic nameserver names"):
+//   - dns_nameserver_numbers: the number N of each server named ns<N> in
+//     the domain of setting dns.nameserver_domain. A number never moves
+//     between servers by itself.
+//   - dns_nameserver_records: the A/AAAA sets the controller keeps for
+//     those names at DNS providers. managed = 1: Eridian wrote or adopted
+//     the set (owner nameserver, node_id the server); only those are ever
+//     changed or deleted. record_values is what it last wrote. A row with
+//     managed = 0 only carries the last state (clash, error). name is
+//     absolute. Names in hosted domains are derived, not stored.
+const schemaV16NameserverNames = `
+CREATE TABLE dns_nameserver_numbers (
+	node_id     TEXT    PRIMARY KEY,
+	number      INTEGER NOT NULL UNIQUE CHECK (number >= 1),
+	assigned_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE dns_nameserver_records (
+	provider_id   TEXT    NOT NULL,
+	domain_id     TEXT    NOT NULL,
+	domain        TEXT    NOT NULL,
+	name          TEXT    NOT NULL,
+	type          TEXT    NOT NULL CHECK (type IN ('A', 'AAAA')),
+	node_id       TEXT    NOT NULL,
+	record_values TEXT    NOT NULL DEFAULT '[]',
+	managed       INTEGER NOT NULL DEFAULT 0,
+	state         TEXT    NOT NULL DEFAULT '',
+	reason        TEXT    NOT NULL DEFAULT '',
+	found         TEXT    NOT NULL DEFAULT '[]',
+	created_at    INTEGER NOT NULL,
+	changed_at    INTEGER NOT NULL DEFAULT 0,
+	checked_at    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (provider_id, name, type)
+) WITHOUT ROWID;
+`
 
 // schemaV15DNS holds the DNS editor and nameservers (contract v48,
 // docs/dns-contract.md section 9). Domains themselves are revisioned

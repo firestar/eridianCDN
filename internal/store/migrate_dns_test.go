@@ -104,14 +104,15 @@ func TestMigrationDNSFromRelease121(t *testing.T) {
 	}
 	n.Close()
 	tables := rawTables(t, path)
-	for _, want := range []string{"dns_records", "dns_history", "dns_zone_content", "dns_node_reports", "dns_delegation_checks"} {
+	for _, want := range []string{"dns_records", "dns_history", "dns_zone_content", "dns_node_reports", "dns_delegation_checks",
+		"dns_nameserver_numbers", "dns_nameserver_records"} {
 		if !slices.Contains(tables, want) {
 			t.Errorf("table %s missing: %v", want, tables)
 		}
 	}
 	// The original is untouched, and the build of release 1.2.1 refuses the
 	// upgraded copy.
-	if st, err := inspect(ctx, old, migrations); err != nil || st.Version != 14 || len(st.Pending) != 1 {
+	if st, err := inspect(ctx, old, migrations); err != nil || st.Version != 14 || len(st.Pending) != len(migrations)-14 {
 		t.Fatalf("original: %+v %v", st, err)
 	}
 	if _, err := Open(ctx, path, Options{migrations: v14}); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {

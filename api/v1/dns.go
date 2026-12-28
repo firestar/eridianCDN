@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/mail"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -304,11 +305,16 @@ const (
 	// OwnerSystem: derived from the domain itself (apex SOA and NS of a
 	// hosted domain); OwnerRef empty.
 	OwnerSystem RecordOwner = "system"
+	// OwnerNameserver (v50): the address record of an automatic nameserver
+	// name at a DNS provider (setting dns.nameserver_domain); OwnerRef is
+	// the server (node_...). In hosted domains these sets are derived
+	// (OwnerSystem), never stored.
+	OwnerNameserver RecordOwner = "nameserver"
 )
 
 // Valid reports whether o is a known owner ("" is OwnerUser).
 func (o RecordOwner) Valid() bool {
-	return o == "" || o == OwnerUser || o == OwnerZone || o == OwnerACME || o == OwnerSystem
+	return o == "" || o == OwnerUser || o == OwnerZone || o == OwnerACME || o == OwnerSystem || o == OwnerNameserver
 }
 
 // Editable reports whether users may change a set with this owner.
@@ -949,13 +955,96 @@ type DNSNameserver struct {
 	HostFirewall string            `json:"host_firewall,omitempty"`
 	Report       *NameserverReport `json:"report,omitempty"`
 	ReportedAt   *time.Time        `json:"reported_at,omitempty"`
+	// Automatic names (v50, setting dns.nameserver_domain; all absent
+	// from older controllers). PublicNameSource says where PublicName
+	// comes from: manual (the server's own nameserver.public_name) or auto
+	// (ns<Number>.<nameserver domain>); empty without a name.
+	PublicNameSource NameserverNameSource `json:"public_name_source,omitempty"`
+	// Number is the server's number while automatic names are on; it is
+	// kept while a manual name overrides the automatic one.
+	Number int `json:"number,omitempty"`
+	// RecordState is the state of the name's A/AAAA records in the
+	// nameserver domain; absent while automatic names are off, the
+	// nameserver is off or the name is outside that domain. RecordError
+	// says why it is not in_sync.
+	RecordState NameserverRecordState `json:"record_state,omitempty"`
+	RecordError string                `json:"record_error,omitempty"`
+	// RecordFound (clash only) are the sets found at the name.
+	RecordFound []NameserverFoundRecord `json:"record_found,omitempty"`
+	// CanTakeOver (clash only): POST .../take-over can replace them.
+	CanTakeOver bool `json:"can_take_over,omitempty"`
 }
+
+// NameserverNameSource says where a server's nameserver name comes from.
+type NameserverNameSource string
+
+const (
+	NameSourceManual NameserverNameSource = "manual"
+	NameSourceAuto   NameserverNameSource = "auto"
+)
+
+// NameserverRecordState is the state of a nameserver name's address
+// records.
+type NameserverRecordState string
+
+const (
+	NSRecordInSync  NameserverRecordState = "in_sync" // published with the server's addresses
+	NSRecordPending NameserverRecordState = "pending" // not written yet
+	NSRecordClash   NameserverRecordState = "clash"   // other records hold the name; never overwritten without take-over
+	NSRecordError   NameserverRecordState = "error"   // cannot be written (no public address, provider failure, name used twice)
+)
+
+// NameserverFoundRecord is a record set found at a nameserver's name.
+type NameserverFoundRecord struct {
+	Type     RecordType  `json:"type"`
+	Values   []string    `json:"values"`
+	Owner    RecordOwner `json:"owner,omitempty"`
+	OwnerRef string      `json:"owner_ref,omitempty"`
+	// ReadOnly: the provider holds it in a form Eridian does not write (an
+	// alias, a routing policy); Proxied: Cloudflare answers its own
+	// addresses, so even equal values do not lead to the server.
+	ReadOnly bool `json:"read_only,omitempty"`
+	Proxied  bool `json:"proxied,omitempty"`
+}
+
+// AutoNameserverName is the automatic name of number n in domain.
+func AutoNameserverName(n int, domain string) string { return fmt.Sprintf("ns%d.%s", n, domain) }
+
+// NameserverNumber is the number n when name is ns<n>.domain in canonical
+// form (n from 1, no leading zeros), else 0.
+func NameserverNumber(name, domain string) int {
+	label, ok := strings.CutSuffix(name, "."+domain)
+	if !ok {
+		return 0
+	}
+	digits, ok := strings.CutPrefix(label, "ns")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(digits)
+	if err != nil || n < 1 || n > MaxNameserverNumber || strconv.Itoa(n) != digits {
+		return 0
+	}
+	return n
+}
+
+// MaxNameserverNumber bounds automatic nameserver numbers.
+const MaxNameserverNumber = 99999
+
+// SettingDNSNameserverDomain is the cluster setting naming the domain
+// (dnsd_...) whose ns1, ns2, ... names the controller gives to servers with
+// nameserver.enabled (v50; empty: every server's name is typed by hand).
+const SettingDNSNameserverDomain = "dns.nameserver_domain"
 
 // DNSNameserverList is GET /api/v1/dns/nameservers
 // (eridian.dns_nameserver_list/v1): every approved server.
+// NameserverDomainID and NameserverDomainName (v50) name the domain of
+// automatic nameserver names, absent while they are off.
 type DNSNameserverList struct {
-	Schema string          `json:"schema"`
-	Items  []DNSNameserver `json:"items"`
+	Schema               string          `json:"schema"`
+	Items                []DNSNameserver `json:"items"`
+	NameserverDomainID   string          `json:"nameserver_domain_id,omitempty"`
+	NameserverDomainName string          `json:"nameserver_domain_name,omitempty"`
 }
 
 // ---- node settings ----
@@ -988,7 +1077,7 @@ func NameserverSettingKeys() []SettingKey {
 			Help: "Answer DNS queries for the hosted domains this server is assigned to (UDP and TCP).",
 			Type: SettingBool, Default: json.RawMessage(`false`)}),
 		node(SettingKey{Key: NodeKeyNameserverPublicName, Title: "Nameserver name",
-			Help: "The name registrars and NS records use for this server, such as ns1.example.com. Set it per server; it must resolve to the server's public address.",
+			Help: "The name registrars and NS records use for this server, such as ns1.example.com. Set it per server; it must resolve to the server's public address. Not set: the automatic name (ns1, ns2, ... in the cluster setting dns.nameserver_domain), if that is on.",
 			Type: SettingString, Default: json.RawMessage(`""`), MaxLen: MaxDNSNameLen}),
 		node(SettingKey{Key: NodeKeyNameserverListen, Title: "Nameserver listener",
 			Help: "host:port the nameserver listens on, UDP and TCP. Public nameservers must be reached on port 53.",
@@ -1278,6 +1367,12 @@ const (
 	AuditDNSRecordsImported = "dns.records_imported"
 	AuditDNSChangeUndone    = "dns.change_undone"
 	AuditDNSDelegationCheck = "dns.delegation_checked"
+	// AuditDNSNameserverTakeOver (v50): an operator let Eridian replace the
+	// records found at a nameserver's name (subject the server).
+	AuditDNSNameserverTakeOver = "dns.nameserver_records_taken_over"
+	// AuditDNSNameserverNumber (v50): a server got, lost or changed its
+	// automatic nameserver number (subject the server).
+	AuditDNSNameserverNumber = "dns.nameserver_number_changed"
 )
 
 // String helps logs and errors name a domain.
