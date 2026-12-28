@@ -1,0 +1,63 @@
+host: Debian GNU/Linux 13 (trixie) x86_64 systemd 257 state=degraded
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=22))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=20))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=21))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=23))
+ok: real systemd-resolved holds 127.0.0.53:53 over UDP and TCP; this host is 198.51.100.10
+ok: server node_g0dydw4n9wqqsrjmm14erf84y8: nameserver.enabled on, nameserver.listen default (:53), drill.example hosted on it
+  unit allows: AF_INET AF_INET6 AF_UNIX
+  server 1.4.3 reports nameserver.listen :53 listening=false last_error="listen udp :53: bind: address already in use (systemd-resolved? another DNS service holds port 53: set nameserver.listen to this server's address, such as 203.0.113.5:53)"
+  udp 198.51.100.10:53: read udp 198.51.100.10:49105->198.51.100.10:53: read: connection refused
+  tcp 198.51.100.10:53: dial tcp 198.51.100.10:53: connect: connection refused
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=22))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=20))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=21))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=23))
+ok: 1.4.3: nothing answers on 198.51.100.10:53
+ok: installed eridian 1.4.3 (1.4.3) with deb, owner set up, backup taken
+ok: candidate binary reports existing state compatible
+ok: upgrade eridian 1.4.3 -> eridian 1.5.0-rc.1: service restarted on new binary, config, CA and owner kept
+  unit allows: AF_INET AF_INET6 AF_NETLINK AF_UNIX
+  server 1.5.0-rc.1 reports nameserver.listen :53 listening=true last_error=""
+  udp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  tcp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  udp 198.51.100.10:53 users:(("eridian",pid=772,fd=26))
+  udp 127.0.0.1:53 users:(("eridian",pid=772,fd=22))
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=22))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=20))
+  udp [::1]:53 users:(("eridian",pid=772,fd=28))
+  tcp 198.51.100.10:53 users:(("eridian",pid=772,fd=27))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=21))
+  tcp 127.0.0.1:53 users:(("eridian",pid=772,fd=25))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=23))
+  tcp [::1]:53 users:(("eridian",pid=772,fd=30))
+ok: after the upgrade to 1.5.0-rc.1, no setting changed: DNS answered over UDP and TCP on 198.51.100.10:53 beside systemd-resolved
+ok: rollback 1.5.0-rc.1 -> 1.4.3: backup restored, deb downgrade, service up with CA, config and owner
+  unit allows: AF_INET AF_INET6 AF_UNIX
+  server 1.4.3 reports nameserver.listen :53 listening=false last_error="listen udp :53: bind: address already in use (systemd-resolved? another DNS service holds port 53: set nameserver.listen to this server's address, such as 203.0.113.5:53)"
+  udp 198.51.100.10:53: read udp 198.51.100.10:53680->198.51.100.10:53: read: connection refused
+  tcp 198.51.100.10:53: dial tcp 198.51.100.10:53: connect: connection refused
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=22))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=20))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=21))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=23))
+ok: after the rollback to 1.4.3: nothing answers on 198.51.100.10:53
+ok: roll forward to 1.5.0-rc.1
+  unit allows: AF_INET AF_INET6 AF_NETLINK AF_UNIX
+  server 1.5.0-rc.1 reports nameserver.listen :53 listening=true last_error=""
+  udp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  tcp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  udp 198.51.100.10:53 users:(("eridian",pid=1329,fd=26))
+  udp 127.0.0.1:53 users:(("eridian",pid=1329,fd=23))
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=22))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=20))
+  udp [::1]:53 users:(("eridian",pid=1329,fd=30))
+  tcp 198.51.100.10:53 users:(("eridian",pid=1329,fd=27))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=343,fd=21))
+  tcp 127.0.0.1:53 users:(("eridian",pid=1329,fd=24))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=343,fd=23))
+  tcp [::1]:53 users:(("eridian",pid=1329,fd=32))
+ok: after rolling forward to 1.5.0-rc.1: DNS answered over UDP and TCP on 198.51.100.10:53 beside systemd-resolved
+ok: uninstall: remove keeps state, manual wipe leaves nothing
+ok: clean install after wipe starts a new cluster
+ALL PASSED (upgrade-rollback deb)

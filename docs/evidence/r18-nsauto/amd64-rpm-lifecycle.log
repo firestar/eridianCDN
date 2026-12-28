@@ -1,0 +1,63 @@
+host: Fedora Linux 41 (Container Image) x86_64 systemd 256 state=running
+ok: rpm install: enabled, active, serving
+ok: sandbox: uid eridian, seccomp=2, NoNewPrivs, no caps, ro system; idle 10s without kill
+ok: systemctl restart keeps bootstrap token
+ok: owner setup succeeds in sandbox (201)
+ok: systemctl restart keeps identity and owner
+ok: Restart=on-failure recovers from SIGKILL
+ok: upgrade -> 1.5.0-rc.1 restarts service, keeps config and state (eridian 1.5.0-rc.1 (commit b3006bd, built 2026-12-28T03:00:00Z) go1.26.12 linux/amd64 api v1)
+ok: v2 unit: every capability set is exactly 0x400 (CAP_NET_BIND_SERVICE), NoNewPrivs, seccomp
+ok: without the unit, user eridian cannot bind 53 (ip_unprivileged_port_start=1024, as on real hosts)
+ok: unit binds UDP+TCP 53 as eridian (uid 998) with CAP_NET_BIND_SERVICE only; queries answered over UDP and TCP
+ok: port 53 held by 127.0.0.53: clear error naming systemd-resolved and nameserver.listen
+ok: without the capability: clear permission error naming CAP_NET_BIND_SERVICE
+ok: remove: stopped, disabled, /etc/eridian + /var/lib/eridian + user kept
+ok: reinstall resumes identity
+ok: controller,agent,lookup,edge run 20s under sandbox
+ok: root eridian enroll leaves node dir owned by eridian
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=20))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=18))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=19))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=21))
+ok: real systemd-resolved holds 127.0.0.53:53 over UDP and TCP; this host is 198.51.100.10
+ok: server node_kgseps8fvrv1kk2ejn3zefg4z0: nameserver.enabled on, nameserver.listen default (:53), drill.example hosted on it
+  unit allows: AF_INET AF_INET6 AF_NETLINK AF_UNIX
+  server 1.5.0-rc.1 reports nameserver.listen :53 listening=true last_error=""
+  udp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  tcp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  udp 198.51.100.10:53 users:(("eridian",pid=1290,fd=41))
+  udp 127.0.0.1:53 users:(("eridian",pid=1290,fd=39))
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=20))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=18))
+  udp [::1]:53 users:(("eridian",pid=1290,fd=43))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=19))
+  tcp 127.0.0.1:53 users:(("eridian",pid=1290,fd=40))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=21))
+  tcp 198.51.100.10:53 users:(("eridian",pid=1290,fd=38))
+  tcp [::1]:53 users:(("eridian",pid=1290,fd=42))
+ok: packaged unit: DNS answered over UDP and TCP on 198.51.100.10:53 beside systemd-resolved
+  unit allows: AF_INET AF_INET6 AF_UNIX
+  server 1.5.0-rc.1 reports nameserver.listen :53 listening=false last_error="listen :53: the wildcard address is taken and Eridian could not list this server's addresses: route ip+net: netlinkrib: address family not supported by protocol; eridian.service must allow AF_NETLINK in RestrictAddressFamilies: update the package and restart, or set nameserver.listen to this server's address"
+  udp 198.51.100.10:53: read udp 198.51.100.10:43348->198.51.100.10:53: read: connection refused
+  tcp 198.51.100.10:53: dial tcp 198.51.100.10:53: connect: connection refused
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=20))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=18))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=19))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=21))
+ok: unit line of 1.4.3 (no AF_NETLINK): nothing answers on 198.51.100.10:53
+  unit allows: AF_INET AF_INET6 AF_NETLINK AF_UNIX
+  server 1.5.0-rc.1 reports nameserver.listen :53 listening=true last_error=""
+  udp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  tcp 198.51.100.10:53: NOERROR aa=true [www.drill.example.	60	IN	A	192.0.2.80]
+  udp 198.51.100.10:53 users:(("eridian",pid=1519,fd=28))
+  udp 127.0.0.1:53 users:(("eridian",pid=1519,fd=26))
+  udp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=20))
+  udp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=18))
+  udp [::1]:53 users:(("eridian",pid=1519,fd=30))
+  tcp 127.0.0.53%lo:53 users:(("systemd-resolve",pid=1332,fd=19))
+  tcp 127.0.0.1:53 users:(("eridian",pid=1519,fd=27))
+  tcp 127.0.0.54:53 users:(("systemd-resolve",pid=1332,fd=21))
+  tcp 198.51.100.10:53 users:(("eridian",pid=1519,fd=29))
+  tcp [::1]:53 users:(("eridian",pid=1519,fd=24))
+ok: packaged unit again: DNS answered over UDP and TCP on 198.51.100.10:53 beside systemd-resolved
+ALL PASSED (rpm)

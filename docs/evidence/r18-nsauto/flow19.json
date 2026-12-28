@@ -1,0 +1,311 @@
+{
+  "checks": [
+    {
+      "id": "19.10",
+      "name": "domain hosted on two nameservers: both answer over UDP and TCP, authoritative, with the domain's serial",
+      "status": "PASS",
+      "evidence": "after 200ms: ns1.nsflow.test/udp [192.0.2.10] serial 2026122802, ns1.nsflow.test/tcp [192.0.2.10] serial 2026122802, ns2.nsflow.test/udp [192.0.2.10] serial 2026122802, ns2.nsflow.test/tcp [192.0.2.10] serial 2026122802",
+      "at_seconds": 12.665751302
+    },
+    {
+      "id": "19.11",
+      "name": "edit through the API the console uses: both nameservers answer the new value and serial over UDP and TCP",
+      "status": "PASS",
+      "evidence": "serial 2026122803 after 200ms: ns1.nsflow.test/udp [192.0.2.11] serial 2026122803, ns1.nsflow.test/tcp [192.0.2.11] serial 2026122803, ns2.nsflow.test/udp [192.0.2.11] serial 2026122803, ns2.nsflow.test/tcp [192.0.2.11] serial 2026122803",
+      "at_seconds": 12.878848572999999
+    },
+    {
+      "id": "19.12",
+      "name": "edit through MCP (eridian mcp stdio, preview then confirm): both nameservers answer it over UDP and TCP",
+      "status": "PASS",
+      "evidence": "confirmation asked true, applied true (err \u003cnil\u003e), serial 2026122804 after 200ms: ns1.nsflow.test/udp [192.0.2.12] serial 2026122804, ns1.nsflow.test/tcp [192.0.2.12] serial 2026122804, ns2.nsflow.test/udp [192.0.2.12] serial 2026122804, ns2.nsflow.test/tcp [192.0.2.12] serial 2026122804",
+      "at_seconds": 13.408222349
+    },
+    {
+      "id": "19.13",
+      "name": "history names both edits and who made them",
+      "status": "PASS",
+      "evidence": "3:change:user:flow 19: MCP edit, 2:change:user:flow 19: console edit, 1:change:user:flow 19: first records",
+      "at_seconds": 13.409763832
+    },
+    {
+      "id": "19.20",
+      "name": "controller down: both nameservers keep answering the last content",
+      "status": "PASS",
+      "evidence": "ns1.nsflow.test/udp [192.0.2.12] serial 2026122804, ns1.nsflow.test/tcp [192.0.2.12] serial 2026122804, ns2.nsflow.test/udp [192.0.2.12] serial 2026122804, ns2.nsflow.test/tcp [192.0.2.12] serial 2026122804",
+      "at_seconds": 16.422709443
+    },
+    {
+      "id": "19.21",
+      "name": "controller down: a nameserver restarted answers from its disk copy before the controller is back",
+      "status": "PASS",
+      "evidence": "sfo-edge-01 answered 200ms after its start: ns1.nsflow.test/udp [192.0.2.12] serial 2026122804, ns1.nsflow.test/tcp [192.0.2.12] serial 2026122804",
+      "at_seconds": 17.69617916
+    },
+    {
+      "id": "19.22",
+      "name": "controller back: a change reaches both nameservers",
+      "status": "PASS",
+      "evidence": "serial 2026122805 after 200ms: ns1.nsflow.test/udp [192.0.2.13] serial 2026122805, ns1.nsflow.test/tcp [192.0.2.13] serial 2026122805, ns2.nsflow.test/udp [192.0.2.13] serial 2026122805, ns2.nsflow.test/tcp [192.0.2.13] serial 2026122805",
+      "at_seconds": 24.382601385
+    },
+    {
+      "id": "19.30",
+      "name": "one nameserver down: clients walking the NS set still resolve (10 of 10)",
+      "status": "PASS",
+      "evidence": "answered by 127.0.0.1:7726: [192.0.2.13] (err \u003cnil\u003e)",
+      "at_seconds": 25.440658028
+    },
+    {
+      "id": "19.31",
+      "name": "one nameserver down: alert dns_nameserver_down raised after its 5 minute grace",
+      "status": "PASS",
+      "evidence": "after 7m53s: \"Domain hosted.flow.test: nameserver(s) not answering serial 2026122805: lax-edge-01 (offline)\"",
+      "at_seconds": 498.023316377
+    },
+    {
+      "id": "19.32",
+      "name": "nameserver back: answers the current serial, the alert is resolved",
+      "status": "PASS",
+      "evidence": "answering true (ns2.nsflow.test/udp [192.0.2.13] serial 2026122805, ns2.nsflow.test/tcp [192.0.2.13] serial 2026122805), alert resolved true after 1m0s",
+      "at_seconds": 558.159123273
+    },
+    {
+      "id": "19.40",
+      "name": "wildcard certificate issued with DNS-01 records written into the hosted domain and removed after",
+      "status": "PASS",
+      "evidence": "state active after 4s (\u0026{LastAttemptAt:2026-12-28 03:25:26.9399851 +0000 UTC LastSuccessAt:2026-12-28 03:25:26.9399851 +0000 UTC NextAttemptAt:\u003cnil\u003e Failures:0 LastError: Requested:false}); dns-01 validations 2; _acme-challenge sets left 0",
+      "at_seconds": 562.423188763
+    },
+    {
+      "id": "19.41",
+      "name": "zone route on the hosted domain: its address records are written there, owner zone",
+      "status": "PASS",
+      "evidence": "zone records in sync 3 of 3; sets owned by the zone 3",
+      "at_seconds": 562.475524892
+    },
+    {
+      "id": "19.42",
+      "name": "a file fetched over HTTPS using only Eridian DNS: zone name -\u003e lookup -\u003e edge host, CNAME into the zone, wildcard edge host; certificate from the CA, nothing else trusted",
+      "status": "PASS",
+      "evidence": "sfo-edge-01.edge.hosted.flow.test [127.0.1.21] -\u003e sfo-edge-01 200 \"\u003ch1\u003eflow test\u003c/h1\u003e\" (issuer Fake ACME CA) (\u003cnil\u003e); files.hosted.flow.test [127.0.1.21] -\u003e sfo-edge-01 200 \"\u003ch1\u003eflow test\u003c/h1\u003e\" (issuer Fake ACME CA) (\u003cnil\u003e); sfo-edge-02.edge.hosted.flow.test [127.0.1.22] -\u003e sfo-edge-02 200 \"guide\" (issuer Fake ACME CA) (\u003cnil\u003e)",
+      "at_seconds": 564.709849855
+    },
+    {
+      "id": "19.50",
+      "name": "import from the provider: every record set becomes a hosted set",
+      "status": "PASS",
+      "evidence": "8 changes, problems [], warnings/skipped [owned_record owned_record owned_record]",
+      "at_seconds": 564.889983701
+    },
+    {
+      "id": "19.51",
+      "name": "compare before the switch: the Eridian nameservers answer every set the provider's nameservers answer",
+      "status": "PASS",
+      "evidence": "same 8, differing 0, current [ns1.cfmock.test ns2.cfmock.test], eridian ns1.nsflow.test []",
+      "at_seconds": 565.113802579
+    },
+    {
+      "id": "19.52",
+      "name": "switch: delegation check ok; zone records now in the hosted domain and answered there; those at the provider kept until removed",
+      "status": "PASS",
+      "evidence": "delegation ok; zone in sync 3, kept at provider 3, errors 0; ns1 answers cdn [127.0.1.23 127.0.1.24]; provider records unchanged true",
+      "at_seconds": 565.209608136
+    },
+    {
+      "id": "19.53",
+      "name": "move back: zone records at the provider again, unchanged; the copies in the hosted domain kept until removed, then removed; delegation no longer ok for Eridian",
+      "status": "PASS",
+      "evidence": "back in sync with 3 kept in the hosted domain; remove_previous 200 {\"schema\":\"eridian.zone_dns_status/v1\",\"zone_id\":\"zone_1av57h30hmf94knv1p9zm5khmg\",\"dns\":{\"provider_; then in sync 3 of 3, zone sets left in the hosted domain 0; provider records same true (9 records, 0 writes during the move); delegation not_delegated",
+      "at_seconds": 565.338662382
+    },
+    {
+      "id": "19.60",
+      "name": "a server the controller dials (no controller_url; private controller never dialed) fetches the zone and serves changes",
+      "status": "PASS",
+      "evidence": "no controller_url, enrolled by reach enrollment rch_qeas2vgd3e2ha19gnjqny9zd24: true; first ns3.nsflow.test/udp [192.0.2.13] serial 2026122814, ns3.nsflow.test/tcp [192.0.2.13] serial 2026122814; after a change ns1.nsflow.test/udp [192.0.2.14] serial 2026122815, ns1.nsflow.test/tcp [192.0.2.14] serial 2026122815, ns2.nsflow.test/udp [192.0.2.14] serial 2026122815, ns2.nsflow.test/tcp [192.0.2.14] serial 2026122815, ns3.nsflow.test/udp [192.0.2.14] serial 2026122815, ns3.nsflow.test/tcp [192.0.2.14] serial 2026122815",
+      "at_seconds": 600.971168881
+    },
+    {
+      "id": "19.61",
+      "name": "a 1.2.1 server cannot be chosen as a nameserver",
+      "status": "PASS",
+      "evidence": "listed supported=false version 1.2.1; assigning it: 422 {\"schema\":\"eridian.error/v1\",\"error\":{\"code\":\"failed_precondition\",\"message\":\"server sfo-lookup-old (node_pcmffts9295b102886eqwpj8jm) runs a build without the nameserver; upgrade it first\",\"field\":\"na",
+      "at_seconds": 607.409636483
+    },
+    {
+      "id": "19.62",
+      "name": "the 1.2.1 server is unaffected: with nameserver settings set for it, it keeps taking snapshots and answering lookups",
+      "status": "PASS",
+      "evidence": "settings write 200 {\"schema\":\"eridian.node_agent_settings/v1\",\"node_id\":\"node_pcmffts9295b102886eqwpj8jm\",\"override\":{\"schema\":\"eridian.age; snapshot revision 4 -\u003e 5, new zone served true; lookup sfo-edge-02 200 HTTP/1.1 \"\u003ch1\u003eflow test\u003c/h1\u003e\"; snapshot refusals in its log 0 ",
+      "at_seconds": 612.288323562
+    },
+    {
+      "id": "19.a1",
+      "name": "hosted domain chosen: two servers without a typed name get ns1 and ns2, in the list and in their snapshots",
+      "status": "PASS",
+      "evidence": "before: auto-ns-01 \"\"  #0 , auto-ns-02 \"\"  #0 ; setting the first domain (no confirmation) 200 ; auto-ns-01 \"ns1.auto.flow.test\" auto #1 pending after 200ms; auto-ns-02 \"ns2.auto.flow.test\" auto #2 pending after 0s; auto-ns-01 \"ns1.auto.flow.test\" auto #1 in_sync after 0s; auto-ns-02 \"ns2.auto.flow.test\" auto #2 in_sync after 0s; snapshots on the servers' disks: auto-ns-01 \"ns1.auto.flow.test\", auto-ns-02 \"ns2.auto.flow.test\"; typed name in another domain untouched: sfo-edge-01 \"ns1.nsflow.test\" manual #0 ",
+      "at_seconds": 617.82185793
+    },
+    {
+      "id": "19.a2",
+      "name": "both servers answer ns1 and ns2 with the servers' addresses over UDP and TCP; the apex NS of the domain and of another hosted domain list the automatic names",
+      "status": "PASS",
+      "evidence": "ns1.auto.flow.test A: auto-ns-01/udp NOERROR [127.0.1.41], auto-ns-01/tcp NOERROR [127.0.1.41], auto-ns-02/udp NOERROR [127.0.1.41], auto-ns-02/tcp NOERROR [127.0.1.41]; ns2.auto.flow.test A: auto-ns-01/udp NOERROR [127.0.1.42], auto-ns-01/tcp NOERROR [127.0.1.42], auto-ns-02/udp NOERROR [127.0.1.42], auto-ns-02/tcp NOERROR [127.0.1.42]; auto.flow.test NS: auto-ns-01/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-01/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-02/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-02/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test]; site.flow.test NS: auto-ns-01/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-01/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-02/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-02/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test]",
+      "at_seconds": 617.825306891
+    },
+    {
+      "id": "19.a3",
+      "name": "the names' records are system records an edit cannot replace, and a delegation to the names checks ok",
+      "status": "PASS",
+      "evidence": "delegation check with the automatic names at the parent: ok ; ns1 A [127.0.1.41] owner system; writing ns1 A through the editor: 422 ns1 A is derived from the domain's nameservers; change nameserver_node_ids or the servers' public names instead",
+      "at_seconds": 617.841646721
+    },
+    {
+      "id": "19.a4",
+      "name": "a dead server decommissioned, a new one takes its number: ns2 moves to the new address, ns1 untouched",
+      "status": "PASS",
+      "evidence": "killed and stale, keeps its number: auto-ns-02 \"ns2.auto.flow.test\" auto #2 in_sync; decommission without confirmation: 422 nameserver_assigned; auto-ns-03 \"ns2.auto.flow.test\" auto #2 in_sync after 200ms; ns2.auto.flow.test A: auto-ns-01/udp NOERROR [127.0.1.43], auto-ns-01/tcp NOERROR [127.0.1.43], auto-ns-03/udp NOERROR [127.0.1.43], auto-ns-03/tcp NOERROR [127.0.1.43]; ns1.auto.flow.test A: auto-ns-01/udp NOERROR [127.0.1.41], auto-ns-01/tcp NOERROR [127.0.1.41], auto-ns-03/udp NOERROR [127.0.1.41], auto-ns-03/tcp NOERROR [127.0.1.41]; auto.flow.test NS: auto-ns-01/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-01/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-03/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-03/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test]; site.flow.test NS: auto-ns-01/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-01/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-03/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-03/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test]; snapshot of auto-ns-03 \"ns2.auto.flow.test\"; ns1 asked 1194 times meanwhile, 0 wrong or lost; auto-ns-01 \"ns1.auto.flow.test\" auto #1 in_sync",
+      "at_seconds": 678.62365135
+    },
+    {
+      "id": "19.a5",
+      "name": "a typed name wins (NS set follows, ns1 no longer published, number kept); clearing it returns to ns1",
+      "status": "PASS",
+      "evidence": "auto-ns-01 \"dns1.nsflow.test\" manual #1  after 0s; auto.flow.test NS: auto-ns-01/udp NOERROR [dns1.nsflow.test ns2.auto.flow.test], auto-ns-01/tcp NOERROR [dns1.nsflow.test ns2.auto.flow.test], auto-ns-03/udp NOERROR [dns1.nsflow.test ns2.auto.flow.test], auto-ns-03/tcp NOERROR [dns1.nsflow.test ns2.auto.flow.test]; ns1.auto.flow.test A: auto-ns-01/udp NXDOMAIN [], auto-ns-01/tcp NXDOMAIN [], auto-ns-03/udp NXDOMAIN [], auto-ns-03/tcp NXDOMAIN []; auto-ns-01 \"ns1.auto.flow.test\" auto #1 in_sync after 200ms; auto.flow.test NS: auto-ns-01/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-01/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-03/udp NOERROR [ns1.auto.flow.test ns2.auto.flow.test], auto-ns-03/tcp NOERROR [ns1.auto.flow.test ns2.auto.flow.test]; ns1.auto.flow.test A: auto-ns-01/udp NOERROR [127.0.1.41], auto-ns-01/tcp NOERROR [127.0.1.41], auto-ns-03/udp NOERROR [127.0.1.41], auto-ns-03/tcp NOERROR [127.0.1.41]",
+      "at_seconds": 679.082839706
+    },
+    {
+      "id": "19.a6",
+      "name": "a typed name ns7.\u003cdomain\u003e gives the server number 7, which it keeps when the typed name is cleared",
+      "status": "PASS",
+      "evidence": "auto-ns-04 \"ns7.auto.flow.test\" manual #7 in_sync after 200ms; ns7.auto.flow.test A: auto-ns-01/udp NOERROR [127.0.1.44], auto-ns-01/tcp NOERROR [127.0.1.44], auto-ns-03/udp NOERROR [127.0.1.44], auto-ns-03/tcp NOERROR [127.0.1.44]; auto-ns-04 \"ns7.auto.flow.test\" auto #7 in_sync after 0s",
+      "at_seconds": 679.339301363
+    },
+    {
+      "id": "19.a7",
+      "name": "the chosen hosted domain cannot be deleted",
+      "status": "PASS",
+      "evidence": "DELETE auto.flow.test: 422 reason nameserver_domain: domain auto.flow.test has the names of your nameservers (setting dns.nameserver_domain); choose another domain or none there first",
+      "at_seconds": 679.340828546
+    },
+    {
+      "id": "19.a8",
+      "name": "changing the setting needs dns.edit besides cluster.edit (403)",
+      "status": "PASS",
+      "evidence": "cluster.edit without dns.edit: 403 permission_denied values.dns.nameserver_domain permission=dns.edit; cluster.edit without dns.edit?confirm_nameserver=true: 403 permission_denied values.dns.nameserver_domain permission=dns.edit; the same caller changing cloud.concurrency only: 200 ; setting still auto.flow.test",
+      "at_seconds": 679.610825742
+    },
+    {
+      "id": "19.a9",
+      "name": "another domain renames servers: refused with nameserver_renamed and the list of servers, applied with the confirmation; hosted domains list the new names",
+      "status": "PASS",
+      "evidence": "without confirmation: 422 reason nameserver_renamed field confirm_nameserver servers [{\"node_id\":\"node_278sdtz9tfsdjxyq4b50qe9180\",\"node_name\":\"auto-ns-04\",\"from\":\"ns7.auto.flow.test\",\"to\":\"ns7.autons.flow.test\"},{\"node_id\":\"node_dch0yne9w7rhhrb83t6qb1b6dg\",\"node_name\":\"auto-ns-01\",\"from\":\"ns1.auto.flow.test\",\"to\":\"ns1.autons.flow.test\"},{\"node_id\":\"node_gqrh9eq8pjhg4a171jf9086wjg\",\"node_name\":\"auto-ns-03\",\"from\":\"ns2.auto.flow.test\",\"to\":\"ns2.autons.flow.test\"}] domains auto.flow.test,site.flow.test without nameservers \"\"; nothing changed: auto-ns-01 \"ns1.auto.flow.test\" auto #1 in_sync; with confirm_nameserver=true: 200 ; auto-ns-01 \"ns1.autons.flow.test\" auto #1 in_sync after 200ms; site.flow.test NS: auto-ns-01/udp NOERROR [ns1.autons.flow.test ns2.autons.flow.test], auto-ns-01/tcp NOERROR [ns1.autons.flow.test ns2.autons.flow.test], auto-ns-03/udp NOERROR [ns1.autons.flow.test ns2.autons.flow.test], auto-ns-03/tcp NOERROR [ns1.autons.flow.test ns2.autons.flow.test]; ns1.auto.flow.test A: auto-ns-01/udp NXDOMAIN [], auto-ns-01/tcp NXDOMAIN [], auto-ns-03/udp NXDOMAIN [], auto-ns-03/tcp NXDOMAIN []; snapshot of auto-ns-01 \"ns1.autons.flow.test\"",
+      "at_seconds": 679.845908455
+    },
+    {
+      "id": "19.a10",
+      "name": "names at a DNS provider: record created and updated with the server's address; a foreign record is a clash and left alone; a matching one adopted; the domain cannot be deleted",
+      "status": "PASS",
+      "evidence": "created at the mock: [rec0018 ns1.autons.flow.test A 127.0.1.41 ttl=3600 proxied=false comment=]; auto-ns-03 \"ns2.autons.flow.test\" auto #2 clash after 0s; found [{Type:A Values:[203.0.113.7] Owner:user OwnerRef: ReadOnly:false Proxied:false}] can_take_over true; auto-ns-04 \"ns7.autons.flow.test\" auto #7 in_sync after 0s; records that were there are unchanged: [rec0016 ns2.autons.flow.test A 203.0.113.7 ttl=300 proxied=false comment=] [rec0017 ns7.autons.flow.test A 127.0.1.44 ttl=300 proxied=false comment=]; address of auto-ns-01 changed: mock has [127.0.1.45] after 200ms; DELETE autons.flow.test: 422 reason nameserver_domain: domain autons.flow.test has the names of your nameservers (setting dns.nameserver_domain); choose another domain or none there first",
+      "at_seconds": 680.071229685
+    },
+    {
+      "id": "19.a11",
+      "name": "a clash raises its alert after 5 minutes and the foreign record stays until the take-over, which replaces it and resolves the alert",
+      "status": "PASS",
+      "evidence": "alert dns_nameserver_clash after 5m58s: \"Nameserver auto-ns-03: ns2.autons.flow.test already has other records (A 203.0.113.7), which Eridian does not overwrite: take them over or delete them\"; foreign record still [rec0016 ns2.autons.flow.test A 203.0.113.7 ttl=300 proxied=false comment=]; take-over: 200 ; mock has [rec0016 ns2.autons.flow.test A 127.0.1.43 ttl=3600 proxied=false comment=]; auto-ns-03 \"ns2.autons.flow.test\" auto #2 in_sync after 0s; alert resolved true",
+      "at_seconds": 1038.342360309
+    },
+    {
+      "id": "19.a12",
+      "name": "switched off: records Eridian created or took over are removed at the provider, the adopted one stays, servers have no name, the domains can be deleted",
+      "status": "PASS",
+      "evidence": "without confirmation: 422 reason nameserver_renamed field confirm_nameserver servers [{\"node_id\":\"node_278sdtz9tfsdjxyq4b50qe9180\",\"node_name\":\"auto-ns-04\",\"from\":\"ns7.autons.flow.test\",\"to\":\"\"},{\"node_id\":\"node_dch0yne9w7rhhrb83t6qb1b6dg\",\"node_name\":\"auto-ns-01\",\"from\":\"ns1.autons.flow.test\",\"to\":\"\"},{\"node_id\":\"node_gqrh9eq8pjhg4a171jf9086wjg\",\"node_name\":\"auto-ns-03\",\"from\":\"ns2.autons.flow.test\",\"to\":\"\"}] domains auto.flow.test,site.flow.test without nameservers \"auto.flow.test,site.flow.test\"; confirmed: 200 ; created and taken-over records removed: [] []; adopted record still there: [rec0017 ns7.autons.flow.test A 127.0.1.44 ttl=300 proxied=false comment=]; names gone: auto-ns-01 \"\"  #0 , auto-ns-03 \"\"  #0 , auto-ns-04 \"\"  #0 , snapshot of auto-ns-01 \"\"; DELETE site.flow.test 204 ; DELETE auto.flow.test 204 ; DELETE autons.flow.test 204 ",
+      "at_seconds": 1043.587721536
+    },
+    {
+      "id": "19.80",
+      "name": "no open resolver: names outside REFUSED, never recursion, no zone transfer, minimal ANY",
+      "status": "PASS",
+      "evidence": "4 cases",
+      "at_seconds": 1043.625541982
+    },
+    {
+      "id": "19.81",
+      "name": "amplification bounded: a UDP answer too large for the 1232-byte cap is TC with no records, whatever buffer the query offers; TCP has the whole set",
+      "status": "PASS",
+      "evidence": "query 49 bytes, UDP answer 49 bytes (x1.0), tc=true, 0 records; TCP answer 20 values",
+      "at_seconds": 1046.639375316
+    },
+    {
+      "id": "19.82",
+      "name": "TXT text with zone file syntax is data: answered as written, escaped in the export, re-import changes nothing",
+      "status": "PASS",
+      "evidence": "answer [\"a \\\"quoted\\\" ; $INCLUDE /etc/passwd \\\\ end\\t$ORIGIN evil.example.\"]; export line \"inject\\t60 IN\\tTXT\\t\\\"a \\\\\\\"quoted\\\\\\\" ; $INCLUDE /etc/passwd \\\\\\\\ end\\\\009$ORIGIN evil.example.\\\"\"; re-import 0 changed, problems []",
+      "at_seconds": 1049.663721085
+    },
+    {
+      "id": "19.83",
+      "name": "names and values with line breaks, apex NS, a TTL below 30, bad addresses and nested wildcards are refused",
+      "status": "PASS",
+      "evidence": "status codes [400 400 400 422 400 400 400]",
+      "at_seconds": 1049.699602892
+    },
+    {
+      "id": "19.84",
+      "name": "no API credential, provider token or confirmation code in any file of the cluster or any answer",
+      "status": "PASS",
+      "evidence": "203 files searched; found []; answers []",
+      "at_seconds": 1049.724447187
+    },
+    {
+      "id": "19.90",
+      "name": "query flood on an edge with two CPUs: its edge and the lookup keep answering",
+      "status": "PASS",
+      "evidence": "edge 867 requests, 0 failed, p99 7ms ; lookup 805, 0 failed, p99 14ms ",
+      "at_seconds": 1106.059009668
+    },
+    {
+      "id": "19.91",
+      "name": "query flood: a client on another network still resolves (rate limit per /24; TCP after a lost UDP query, as resolvers do)",
+      "status": "PASS",
+      "evidence": "292 queries, 0 failed, 15 UDP tries lost (answered over TCP), p99 2.002s ; flood sent 42647320 UDP (1542795 answered), 32000 TCP answers; counters {Queries:3112001 NoError:1540795 NXDomain:33222 Refused:1253 ServFail:0 Truncated:1536756 TCP:32017 Dropped:1536731}",
+      "at_seconds": 1106.05913877
+    },
+    {
+      "id": "19.92",
+      "name": "query flood: memory stays bounded",
+      "status": "PASS",
+      "evidence": "RSS before 43 MiB, peak 48 MiB, 15 s after 48 MiB",
+      "at_seconds": 1106.0591425
+    },
+    {
+      "id": "19.70",
+      "name": "1.2.1 cluster: Cloudflare-managed zone records written through the stock binary (HTTPS to the mock via a proxy)",
+      "status": "PASS",
+      "evidence": "provider test 200 {\"schema\":\"eridian.dns_provider/v1\",\"id\":\"dnsp_9kdv15x8k47bstbf9aa6bsgqwc\",\"name\":\"cloudflare\",\"kind\":\"cloudflare\",\"auth; 8 writes; records 10; in sync 6 of 6 ",
+      "at_seconds": 1118.095600021
+    },
+    {
+      "id": "19.71",
+      "name": "controller upgraded to this build: no DNS record changed, nothing written to Cloudflare, zones still in sync",
+      "status": "PASS",
+      "evidence": "10 records same true; writes 8 -\u003e 8; in sync 6 of 6 ",
+      "at_seconds": 1288.54895272
+    },
+    {
+      "id": "19.72",
+      "name": "servers upgraded too: still no record change or write; every server can be a nameserver, none is one; no DNS domain appears",
+      "status": "PASS",
+      "evidence": "records same true; writes 8 -\u003e 8; in sync 6 of 6 ; domains 0; open alerts []",
+      "at_seconds": 1353.146480048
+    }
+  ],
+  "completed": true,
+  "failed": 0,
+  "passed": 43,
+  "seconds": 1357.537069708,
+  "skipped": 0,
+  "started": "2026-12-28T03:16:04.718053703Z"
+}
