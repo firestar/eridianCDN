@@ -699,14 +699,11 @@ export function isNameserverDomainRefusal(e: { code?: string; details?: Record<s
   return e.code === "failed_precondition" && e.details?.["reason"] === "nameserver_domain";
 }
 
-/**
- * The server that already has a name typed by hand which a rename would give
- * to another server ("" = nobody). Two servers cannot share a name: the
- * typed one then shows its address records as not written.
- */
-export function nameTakenBy(name: string, nodeId: string, servers: readonly Pick<DnsNameserver, "node_id" | "node_name" | "public_name" | "public_name_source">[]): string {
-  if (!name) return "";
-  return servers.find((s) => s.node_id !== nodeId && s.public_name === name && s.public_name_source !== "auto")?.node_name ?? "";
+/** A refused name for a server in plain words: the setting key in front of the controller's message says nothing to the reader. */
+export function publicNameRefusal(e: { field?: string; message: string }): string {
+  const key = "values.nameserver.public_name";
+  if (e.field !== key) return e.message;
+  return `This name ${e.message.startsWith(key) ? e.message.slice(key.length).trim() : e.message}.`.replace(/\.\.$/, ".");
 }
 
 // ---- zone file ----

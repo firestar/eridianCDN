@@ -1,21 +1,21 @@
-// What a change of the nameserver domain does to the nameservers, as the
-// controller listed it when it refused the save (contract v50, 22.1):
+// What a change of the nameserver domain, or a name typed on a server that
+// another one has automatically, does to the other nameservers, as the
+// controller listed it when it refused the save (contract v50, 22.1, 22.2):
 // every rename, the domains that would lose all their nameservers, and the
-// registrars to update. Shown before the user confirms, on DNS > Nameservers
-// and in the settings review and rollback.
+// registrars to update. The names are the ones the servers really get. Shown
+// before the user confirms, on DNS > Nameservers and in the settings review
+// and rollback.
 
 import { orphanedWarning, registrarNote, type NameserverRenames } from "../settings/api";
-import { nameTakenBy } from "./model";
-import type { DnsNameserver } from "./types";
 import "./dns.css";
 
 export function NameserverRenameList({
   info,
-  servers,
+  records = "Address records Eridian made for the old names are removed. Records that were already there and matched stay as they are.",
 }: {
   info: NameserverRenames;
-  /** The nameserver list, when the page has it: a new name that another server has typed by hand is pointed out. */
-  servers?: readonly DnsNameserver[];
+  /** What happens to the address records. */
+  records?: string;
 }) {
   const more = info.count - info.servers.length;
   const orphaned = orphanedWarning(info);
@@ -24,21 +24,12 @@ export function NameserverRenameList({
     <>
       {info.servers.length ? (
         <ul className="dns-renames">
-          {info.servers.map((s) => {
-            const taken = servers ? nameTakenBy(s.to, s.node_id, servers) : "";
-            return (
-              <li key={s.node_id || s.from}>
-                <span className="mono">{s.from}</span> {s.to ? "becomes" : "loses its name"} {s.to ? <span className="mono">{s.to}</span> : null}{" "}
-                {s.node_name ? <span className="dns-renames-server">({s.node_name})</span> : null}
-                {taken ? (
-                  <strong className="dns-renames-taken">
-                    {taken} already has this name, typed by hand. Two servers cannot share a name: give {taken} another name first, or its address records stop being
-                    kept.
-                  </strong>
-                ) : null}
-              </li>
-            );
-          })}
+          {info.servers.map((s) => (
+            <li key={s.node_id || s.from}>
+              <span className="mono">{s.from}</span> {s.to ? "becomes" : "loses its name"} {s.to ? <span className="mono">{s.to}</span> : null}{" "}
+              {s.node_name ? <span className="dns-renames-server">({s.node_name})</span> : null}
+            </li>
+          ))}
           {more > 0 ? <li>and {more.toLocaleString()} more</li> : null}
         </ul>
       ) : null}
@@ -48,7 +39,7 @@ export function NameserverRenameList({
         </p>
       ) : null}
       {registrar ? <p>{registrar}</p> : null}
-      <p>Address records Eridian made for the old names are removed. Records that were already there and matched stay as they are.</p>
+      <p>{records}</p>
     </>
   );
 }

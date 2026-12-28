@@ -26,9 +26,9 @@ import {
   foundText,
   isNameserverDomainRefusal,
   nameSourceText,
-  nameTakenBy,
   NAMES_BY_HAND,
   ownerHref,
+  publicNameRefusal,
   recordStateDetail,
   recordStateView,
   takeOverBlocker,
@@ -291,17 +291,11 @@ describe("automatic nameserver names", () => {
     expect(takeOverRefusal({ code: "unavailable", message: "The provider cannot be reached." })).toBe("The provider cannot be reached.");
   });
 
-  it("points out a new name another server already has typed by hand", () => {
-    const servers = [
-      ns("typed", { public_name: "ns1.new.example", public_name_source: "manual" }),
-      ns("auto", { public_name: "ns1.old.example", public_name_source: "auto", number: 1 }),
-      ns("other", { public_name: "ns2.new.example", public_name_source: "auto", number: 2 }),
-    ];
-    expect(nameTakenBy("ns1.new.example", "auto", servers)).toBe("typed");
-    // Its own name, an automatic name of another server (it moves too) and no name are no clash.
-    expect(nameTakenBy("ns1.new.example", "typed", servers)).toBe("");
-    expect(nameTakenBy("ns2.new.example", "auto", servers)).toBe("");
-    expect(nameTakenBy("", "auto", servers)).toBe("");
+  it("says why a typed name is refused without the setting key", () => {
+    expect(
+      publicNameRefusal({ field: "values.nameserver.public_name", message: "values.nameserver.public_name is already the name typed on server lax-01: every nameserver needs its own name" }),
+    ).toBe("This name is already the name typed on server lax-01: every nameserver needs its own name.");
+    expect(publicNameRefusal({ message: "The controller cannot be reached." })).toBe("The controller cannot be reached.");
   });
   it("knows the refused delete of the nameserver domain and the new record owner", () => {
     expect(isNameserverDomainRefusal({ code: "failed_precondition", details: { reason: "nameserver_domain", settings: "dns.nameserver_domain" } })).toBe(true);

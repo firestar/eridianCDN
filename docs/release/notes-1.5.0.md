@@ -4,7 +4,7 @@
 > version change yet. Complete and check every section before the release.
 
 1.5.0 upgrades 1.4.x and 1.3.0 in place. Controllers and nodes keep their
-data; the controller's database gets migrations 16 and 17.
+data; the controller's database gets migrations 16, 17 and 18.
 
 Make a backup before you upgrade. A 1.4.x controller refuses the upgraded
 database, so going back means restoring that backup and installing the older
@@ -19,7 +19,8 @@ package.
   and AAAA records of those names pointing at the servers.
 - **It is off until you choose a domain.** Names typed on a server keep
   working and win over the automatic one. Servers already called `ns1` to
-  `ns4` in that domain keep those numbers.
+  `ns4` in that domain keep those numbers. Typing a name another server has
+  automatically asks first; that server then gets the lowest free number.
 - **A server keeps its number** while it is offline or draining. Turning its
   nameserver off, revoking or decommissioning it frees the number, and the
   next new nameserver takes the lowest free one.

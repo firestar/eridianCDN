@@ -142,7 +142,7 @@ export function NameserverDomainCard({
                 <strong>{askTo ? `Move the nameserver names${current ? ` from ${current.name}` : ""} to ${askTo}?` : `Stop naming nameservers${current ? ` in ${current.name}` : ""}?`}</strong>
                 {/* Without a list the controller's own sentence says what changes. */}
                 {ask.renames.servers.length === 0 ? <p>{ask.message}</p> : null}
-                <NameserverRenameList info={ask.renames} servers={servers} />
+                <NameserverRenameList info={ask.renames} />
               </Note>
               {note ? (
                 <p className="field-hint" role="status">
