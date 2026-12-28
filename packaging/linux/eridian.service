@@ -42,7 +42,10 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# AF_NETLINK: listing this server's own addresses needs a netlink socket
+# (the nameserver binds them one by one when systemd-resolved holds port 53).
+# Changing network settings would need CAP_NET_ADMIN, which is not granted.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

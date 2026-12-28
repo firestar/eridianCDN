@@ -711,8 +711,8 @@ func nameserverSettingKeys() []ConfigKey {
 			Interactions: "Required before the server can be assigned to a domain. Names inside a hosted domain get their address records (glue) " +
 				"from the server's reach role dns, else its public address; the registrar needs the same addresses.", Example: `"ns1.example.com"`},
 		apiv1.NodeKeyNameserverListen: {Precedence: "server record → defaults group → cluster default → built-in :53.",
-			Interactions: "Resolvers only use port 53. When systemd-resolved holds 127.0.0.53:53, set the public address (such as " +
-				"203.0.113.5:53) instead of :53.", Example: `"203.0.113.5:53"`},
+			Interactions: "Resolvers only use port 53. From 1.4.4 :53 works beside systemd-resolved (127.0.0.53:53); on older servers set " +
+				"the server's own address (such as 203.0.113.5:53) instead.", Example: `"203.0.113.5:53"`},
 	}
 	var out []ConfigKey
 	for _, k := range apiv1.NameserverSettingKeys() {

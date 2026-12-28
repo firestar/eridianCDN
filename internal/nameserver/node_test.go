@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -359,26 +360,63 @@ func TestNodeListenChangesAndBindErrors(t *testing.T) {
 	}
 }
 
-// TestPerAddressFallback: when the wildcard address is taken (as
-// systemd-resolved's 127.0.0.53:53 takes it), every local address that is
-// free is bound one by one.
-func TestPerAddressFallback(t *testing.T) {
+// holdPort takes UDP and TCP of one port on 127.0.0.1, as
+// systemd-resolved's stub does on 127.0.0.53:53, so that binding the
+// wildcard address fails. The port is below the ephemeral range and free on
+// outside, so connections of other programs do not get in the way.
+func holdPort(t *testing.T, outside netip.Addr) (port string) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("loopback aliases are Linux-only")
+		t.Skip("wildcard and loopback conflicts differ outside Linux")
 	}
-	busy, err := net.ListenPacket("udp", "127.0.0.1:0")
+	for range 50 {
+		port = strconv.Itoa(20000 + rand.IntN(12000))
+		free, err := bindPair(outside.String(), port)
+		if err != nil {
+			continue
+		}
+		free.udp.Close()
+		free.tcp.Close()
+		p, err := bindPair("127.0.0.1", port)
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { p.udp.Close(); p.tcp.Close() })
+		if w, err := bindPair("", port); err == nil {
+			w.udp.Close()
+			w.tcp.Close()
+			t.Skip("this kernel lets the wildcard share the port")
+		}
+		return port
+	}
+	t.Fatal("no free port")
+	return ""
+}
+
+// outsideAddr is a local address other than loopback.
+func outsideAddr(t *testing.T) netip.Addr {
+	t.Helper()
+	addrs, err := (&Server{}).localAddrs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer busy.Close()
-	port := strconv.Itoa(busy.LocalAddr().(*net.UDPAddr).Port)
-	if p, err := net.ListenPacket("udp", ":"+port); err == nil {
-		p.Close()
-		t.Skip("this kernel lets the wildcard share the port")
+	for _, a := range addrs {
+		if a.Is4() && !a.IsLoopback() {
+			return a
+		}
 	}
-	s := &Server{RateLimit: -1, Interfaces: func() ([]netip.Addr, error) {
-		return []netip.Addr{netip.MustParseAddr("127.0.0.1"), netip.MustParseAddr("127.0.0.2")}, nil
-	}}
+	t.Skip("no IPv4 address besides loopback")
+	return netip.Addr{}
+}
+
+// TestPerAddressFallback: when the wildcard address is taken (as
+// systemd-resolved's 127.0.0.53:53 takes it), every local address that is
+// free is bound one by one, with the machine's real address list.
+func TestPerAddressFallback(t *testing.T) {
+	outside := outsideAddr(t)
+	port := holdPort(t, outside)
+	addr := net.JoinHostPort(outside.String(), port)
+	s := &Server{RateLimit: -1}
 	s.setTable(tableOf(t, comZone(t, 1)))
 	if err := s.Listen(":" + port); err != nil {
 		t.Fatalf("fallback: %v", err)
@@ -388,11 +426,158 @@ func TestPerAddressFallback(t *testing.T) {
 	if !ok || bound != ":"+port || err != nil {
 		t.Fatalf("status %v %q %v", ok, bound, err)
 	}
-	wantAnswer(t, ask(t, "127.0.0.2:"+port, "udp", "example.com.", dns.TypeA), 1, dns.TypeA)
-	wantAnswer(t, ask(t, "127.0.0.2:"+port, "tcp", "example.com.", dns.TypeA), 1, dns.TypeA)
+	wantAnswer(t, ask(t, addr, "udp", "example.com.", dns.TypeA), 1, dns.TypeA)
+	wantAnswer(t, ask(t, addr, "tcp", "example.com.", dns.TypeA), 1, dns.TypeA)
 	s.Rescan() // nothing new: no change
-	if ok, _, _ := s.Status(); !ok {
-		t.Fatal("rescan broke the sockets")
+	if ok, _, err := s.Status(); !ok || err != nil {
+		t.Fatalf("rescan broke the sockets: %v", err)
+	}
+}
+
+// TestPerAddressSkips: addresses that cannot be bound (taken, not on this
+// machine) and the systemd-resolved stubs do not fail the rest; loopback
+// alone does not count as listening; an address that appears later is
+// bound by Rescan.
+func TestPerAddressSkips(t *testing.T) {
+	outside := outsideAddr(t)
+	port := holdPort(t, outside)
+	ip := netip.MustParseAddr
+	addrs := []netip.Addr{ip("127.0.0.1"), ip("127.0.0.2"), ip("127.0.0.53"), ip("127.0.0.54")}
+	s := &Server{RateLimit: -1, Interfaces: func() ([]netip.Addr, error) { return addrs, nil }}
+	s.setTable(tableOf(t, comZone(t, 1)))
+	defer s.Close()
+	err := s.Listen(":" + port)
+	if ok, _, serr := s.Status(); ok || err == nil || serr == nil || !strings.Contains(err.Error(), "besides loopback") {
+		t.Fatalf("loopback only: listening %v, err %v", ok, err)
+	}
+	if s.cur.has(ip("127.0.0.53")) || s.cur.has(ip("127.0.0.54")) || !s.cur.has(ip("127.0.0.2")) {
+		t.Fatalf("bound %+v", s.cur.socks)
+	}
+	// 192.0.2.1 (documentation range) is not on this machine: its error
+	// is reported while nothing else is left, and skipped otherwise.
+	addrs = append(addrs, ip("192.0.2.1"))
+	s.Rescan()
+	if ok, _, err := s.Status(); ok || err == nil || !strings.Contains(err.Error(), "192.0.2.1") {
+		t.Fatalf("unusable address: listening %v, err %v", ok, err)
+	}
+	addrs = append(addrs, outside)
+	s.Rescan()
+	if ok, _, err := s.Status(); !ok || err != nil {
+		t.Fatalf("address appeared: listening %v, err %v", ok, err)
+	}
+	wantAnswer(t, ask(t, net.JoinHostPort(outside.String(), port), "udp", "example.com.", dns.TypeA), 1, dns.TypeA)
+}
+
+// TestAddressListError: when the local addresses cannot be listed (a
+// systemd unit without AF_NETLINK), the report says so instead of blaming
+// another DNS service, and listening recovers once listing works.
+func TestAddressListError(t *testing.T) {
+	ctx := context.Background()
+	outside := outsideAddr(t)
+	port := holdPort(t, outside)
+	listErr := errors.New("route ip+net: netlinkrib: address family not supported by protocol")
+	fail := true
+	srv := &Server{RateLimit: -1, Interfaces: func() ([]netip.Addr, error) {
+		if fail {
+			return nil, listErr
+		}
+		return []netip.Addr{outside}, nil
+	}}
+	ctl := &fakeController{}
+	snaps := &fakeSnaps{}
+	clock := &tclock{t: time.Now()}
+	n := &Node{Snapshots: snaps, Fetch: ctl.fetch, Dir: t.TempDir(), Server: srv, Now: clock.Now}
+	defer srv.Close()
+	snaps.set(&apiv1.NodeNameserver{Listen: ":" + port, Domains: []apiv1.NodeDNSDomain{domainOf(t, ctl, comZone(t, 1))}})
+	wantListErr := func(r *apiv1.NameserverReport, listening bool) {
+		t.Helper()
+		validReport(t, r)
+		if r.Listening != listening || !strings.Contains(r.LastError, "could not list this server's addresses") ||
+			!strings.Contains(r.LastError, listErr.Error()) || !strings.Contains(r.LastError, "AF_NETLINK") ||
+			inUse(errors.New(r.LastError)) || strings.Contains(r.LastError, "systemd-resolved") {
+			t.Fatalf("report %+v", r)
+		}
+	}
+	n.Step(ctx)
+	wantListErr(n.Report(), false)
+	t.Logf("reported: %s", n.Report().LastError)
+	// Server.Rescan alone recovers.
+	fail = false
+	srv.Rescan()
+	if ok, _, err := srv.Status(); !ok || err != nil {
+		t.Fatalf("rescan: listening %v, err %v", ok, err)
+	}
+	// So does the node's retry, which also clears the reported error.
+	fail = true
+	srv.Close()
+	clock.Add(listenRetry + time.Second)
+	n.Step(ctx)
+	wantListErr(n.Report(), false)
+	fail = false
+	clock.Add(listenRetry + time.Second)
+	n.Step(ctx)
+	if r := n.Report(); !r.Listening || r.LastError != "" {
+		t.Fatalf("after recovery: %+v", r)
+	}
+	// A listing that fails later keeps the sockets and is reported until
+	// it works again.
+	fail = true
+	clock.Add(rescanEvery + time.Second)
+	n.Step(ctx)
+	wantListErr(n.Report(), true)
+	if serial(t, net.JoinHostPort(outside.String(), port)) != 1 {
+		t.Fatal("stopped answering")
+	}
+	fail = false
+	clock.Add(rescanEvery + time.Second)
+	n.Step(ctx)
+	if r := n.Report(); !r.Listening || r.LastError != "" {
+		t.Fatalf("after the later failure: %+v", r)
+	}
+}
+
+// TestUnitsAllowNetlink: every systemd unit in the repository (packaged, or
+// written by a script or an installer template) that restricts address
+// families allows AF_NETLINK, which listing the local addresses needs.
+func TestUnitsAllowNetlink(t *testing.T) {
+	root := filepath.Join("..", "..")
+	packaged := false
+	for _, dir := range []string{"packaging", "scripts", "internal", "tools", "installer"} {
+		if _, err := os.Stat(filepath.Join(root, dir)); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() && d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			if info, err := d.Info(); err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
+				return err
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			for i, line := range strings.Split(string(b), "\n") {
+				v, ok := strings.CutPrefix(strings.TrimSpace(line), "RestrictAddressFamilies=")
+				if !ok {
+					continue
+				}
+				packaged = packaged || d.Name() == "eridian.service"
+				if !strings.Contains(" "+v+" ", " AF_NETLINK ") {
+					t.Errorf("%s:%d: no AF_NETLINK in %q", path, i+1, line)
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !packaged {
+		t.Error("packaging/linux/eridian.service not checked")
 	}
 }
 

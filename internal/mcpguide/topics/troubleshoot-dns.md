@@ -15,18 +15,31 @@ expire.
 
 ## Port 53 already in use
 
-Report `last_error` "listen udp :53: bind: address already in use
+Report `last_error` "listen udp ...: bind: address already in use
 (systemd-resolved? ...)", problem "another DNS service (often
-systemd-resolved) holds port 53". On Linux the systemd-resolved stub listens
-on 127.0.0.53:53, so binding every address (`:53`) fails. Either:
+systemd-resolved) holds port 53".
+
+On Linux the systemd-resolved stub listens on 127.0.0.53:53, so binding every
+address at once (`:53`) fails. From 1.4.4 the default `:53` works beside it:
+the nameserver binds each of the server's addresses instead and looks for new
+ones every 30 seconds. If the error remains, bind, dnsmasq or another DNS
+server holds the server's own address: stop or move it.
+
+Servers before 1.4.4 lack this (their service unit blocks listing the
+addresses). Upgrade the package, or:
 
 - set the listen address to the public one: `eridian_dns_nameserver_change`
   action `set_listen`, `listen` `203.0.113.5:53` (behind NAT: the server's
-  private address that the public address forwards to); or
+  private address that the public address forwards to); this stays possible
+  in every version; or
 - turn the stub off: `DNSStubListener=no` in /etc/systemd/resolved.conf, then
   `systemctl restart systemd-resolved`.
 
-bind, dnsmasq or another DNS server on the same host must stop or move.
+"could not list this server's addresses": the running service unit lacks
+`AF_NETLINK` in `RestrictAddressFamilies` (an old unit or a drop-in). Update
+the package, run `systemctl daemon-reload` and restart the service, or set
+the listen address as above.
+
 "may not bind port 53": the service unit of 1.3.0 grants
 `CAP_NET_BIND_SERVICE`; update the package and restart (a drop-in that clears
 `AmbientCapabilities` keeps it from working).
@@ -50,9 +63,8 @@ large ones (truncated). Open inbound UDP and TCP 53 from anywhere:
 Servers with `host_firewall: eridian-nftables` (OVHcloud projects without
 room for security groups) have no provider firewall to change: their own
 nftables table `inet eridian` opens UDP and TCP 53 while the switch is on.
-If such a server is on but not listening, systemd-resolved holds
-127.0.0.53:53 (Ubuntu): set `nameserver.listen` to its public address
-(`eridian_dns_nameserver_change` action `set_listen`). On the server,
+If such a server is on but not listening, read its `last_error` and see
+"Port 53 already in use" above. On the server,
 `sudo nft list set inet eridian dns_ports` lists 53 while the switch is on.
 
 A server whose exposure is internal, or without a public address, cannot be

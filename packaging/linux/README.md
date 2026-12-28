@@ -83,10 +83,11 @@ turning it on:
 
     sudo ss -ulpn 'sport = :53'; sudo ss -tlpn 'sport = :53'
 
-systemd-resolved's stub listener holds `127.0.0.53:53` and keeps `:53` from
-binding on most distributions: set `nameserver.listen` to the server's
-public address (for example `203.0.113.5:53`), or set `DNSStubListener=no` in
-`/etc/systemd/resolved.conf` and `systemctl restart systemd-resolved`. Stop
+systemd-resolved's stub listener holds `127.0.0.53:53` on most
+distributions. From 1.4.4 the default `:53` works beside it (the nameserver
+binds each of the server's addresses; the unit allows `AF_NETLINK` so it can
+list them). Setting `nameserver.listen` to one address (for example
+`203.0.113.5:53`) stays possible and is needed up to 1.4.3. Stop
 other DNS servers (bind/named, dnsmasq, unbound) on that address. Open UDP
 and TCP 53 in the host firewall (`firewall-cmd --permanent
 --add-port=53/udp --add-port=53/tcp && firewall-cmd --reload`, or `ufw allow

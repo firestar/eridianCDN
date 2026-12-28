@@ -542,9 +542,9 @@ and undoing it is deleting that NS record set.
 4. The address used for glue and checks is the server's reachability entry
    with role **Nameserver (DNS)** (`dns`), public part `IP:53`; without it,
    the public host of its other roles.
-5. If the server runs systemd-resolved (most desktop and many server
-   distributions), its stub holds 127.0.0.53:53 and binding `:53` fails
-   ("address already in use"). Set **Nameserver listener**
+5. From 1.4.4 the default listener `:53` works beside systemd-resolved,
+   whose stub holds 127.0.0.53:53. On older servers binding fails
+   ("address already in use"): upgrade, or set **Nameserver listener**
    (`nameserver.listen`) to the public address, such as `203.0.113.5:53`
    (behind NAT: the private address the public one forwards to), or set
    `DNSStubListener=no` in `/etc/systemd/resolved.conf` and restart
