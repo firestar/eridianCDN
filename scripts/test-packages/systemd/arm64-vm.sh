@@ -12,7 +12,8 @@ kind=$1 base=$2 p1=$3 p2=$4
 SUITES=${SUITES:-lifecycle}
 w=$(mktemp -d)
 mkdir -p "$w/seed/t/v1" "$w/seed/t/v2"
-cp /t/host-test.sh /t/host-upgrade.sh /t/arm64-guest.sh "$w/seed/t/"
+cp /t/host-test.sh /t/host-upgrade.sh /t/arm64-guest.sh /t/ns-lib.sh "$w/seed/t/"
+[ ! -f /nsd/nsdrill ] || cp /nsd/nsdrill "$w/seed/t/nsdrill"
 cp "$p1" "$w/seed/t/v1/"
 cp "$p2" "$w/seed/t/v2/"
 echo "$kind" >"$w/seed/t/kind"
@@ -47,7 +48,7 @@ rm -rf "$w"
 # no getty can hang it up), else to the serial console (console.log).
 res=$out/result.log
 grep -q '^RESULT rc=' "$res" || res=$out/console.log
-tr -d '\r' <"$res" | awk '/^(guest|selinux|host|ok|FAIL|diag|RESULT|SUITE|ALL PASSED|Warning|error)/' >"$out/summary.log"
+tr -d '\r' <"$res" | awk '/^(guest|selinux|host|ok|FAIL|diag|RESULT|SUITE|ALL PASSED|Warning|error|  (unit|server|udp|tcp) )/' >"$out/summary.log"
 cat "$out/summary.log"
 [ $qrc = 0 ] || { echo "FAIL: qemu exit $qrc (124 = timeout); see $out/console.log" >&2; tail -n 20 "$out/console.log" >&2; exit 1; }
 grep -q '^RESULT rc=0' "$out/summary.log" || { tail -n 40 "$res"; exit 1; }

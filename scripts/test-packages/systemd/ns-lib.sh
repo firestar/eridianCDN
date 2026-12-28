@@ -4,18 +4,21 @@
 # listeners hold 127.0.0.53:53 and 127.0.0.54:53. Used when run.sh mounts
 # tools/nsdrill (ERIDIAN_NS_DRILL).
 nsd=/nsd/nsdrill
-ns_ip=198.51.100.10 # this host's only address besides loopback
+ns_ip=198.51.100.10 # an address of this host that is not loopback
 
 # ns_sockets prints the port 53 sockets: protocol, address, process.
 ns_sockets() { ss -Hlntup 'sport = :53' | awk '{print "  " $1, $5, $7}'; }
 ns_indent() { awk '{print "  " $0}' "$1"; }
 
-# ns_host gives the host (--network none) an address that is not loopback,
+# ns_host gives the host that address (amd64 containers have only loopback),
 # makes port 53 privileged as on real hosts (container runtimes set
-# ip_unprivileged_port_start=0) and starts systemd-resolved.
+# ip_unprivileged_port_start=0) and starts systemd-resolved. The arm64 guest
+# runs both suites in one boot, so the interface may be there.
 ns_host() {
-	ip link add nsdrill0 type veth peer name nsdrill1 && ip addr add $ns_ip/24 dev nsdrill0 &&
-		ip link set nsdrill0 up && ip link set nsdrill1 up || fail "no test interface"
+	ip link show nsdrill0 >/dev/null 2>&1 || {
+		ip link add nsdrill0 type veth peer name nsdrill1 && ip addr add $ns_ip/24 dev nsdrill0 &&
+			ip link set nsdrill0 up && ip link set nsdrill1 up
+	} || fail "no test interface"
 	echo 1024 >/proc/sys/net/ipv4/ip_unprivileged_port_start || fail "cannot make port 53 privileged"
 	systemctl start systemd-resolved || fail "systemd-resolved does not start"
 	local s proto
