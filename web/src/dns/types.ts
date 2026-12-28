@@ -3,7 +3,8 @@
 
 export type DnsBackend = "eridian" | "provider";
 export type RecordType = "A" | "AAAA" | "CNAME" | "MX" | "TXT" | "NS" | "SRV" | "CAA" | "ALIAS" | (string & {});
-export type RecordOwner = "user" | "zone" | "acme" | "system" | "";
+/** nameserver (v50): an address record Eridian keeps for a nameserver's name at a DNS provider. */
+export type RecordOwner = "user" | "zone" | "acme" | "system" | "nameserver" | "";
 export type DelegationState = "unchecked" | "ok" | "not_delegated" | "mismatch" | "lame" | "stale_serial" | "error";
 
 /** Editable record types (api/v1 RecordTypes), select order. */
@@ -252,13 +253,36 @@ export interface NameserverReport {
   last_error?: string;
 }
 
+/** Where a nameserver's public name comes from (v50): typed on the server, or ns<number>.<nameserver domain>. */
+export type NameserverNameSource = "manual" | "auto";
+/** State of the address records Eridian keeps for a nameserver's name (v50). */
+export type NameserverRecordState = "in_sync" | "pending" | "clash" | "error";
+
+/** A record set found at a nameserver's name that Eridian does not own (v50, with record_state clash). */
+export interface NameserverFoundRecord {
+  type: RecordType;
+  values: string[];
+  owner?: RecordOwner;
+  owner_ref?: string;
+  read_only?: boolean;
+  proxied?: boolean;
+}
+
 export interface DnsNameserver {
   node_id: string;
   node_name: string;
   version?: string;
   supported: boolean;
   enabled: boolean;
+  /** The effective name: typed on the server, else the automatic one. */
   public_name?: string;
+  public_name_source?: NameserverNameSource;
+  /** Number of the automatic name (ns<number>); kept while the server has a name of its own. */
+  number?: number;
+  record_state?: NameserverRecordState;
+  record_error?: string;
+  record_found?: NameserverFoundRecord[];
+  can_take_over?: boolean;
   listen?: string;
   addresses?: string[];
   domain_ids?: string[];
@@ -271,6 +295,9 @@ export interface DnsNameserver {
 
 export interface DnsNameserverList {
   schema: string;
+  /** The domain automatic nameserver names are in (v50); absent while off. */
+  nameserver_domain_id?: string;
+  nameserver_domain_name?: string;
   items: DnsNameserver[];
 }
 

@@ -40,8 +40,12 @@ export interface DnsContext {
   session: Session;
   canEdit: boolean;
   domains: DnsDomain[];
+  /** false until the domain list answered once (a chosen ID is not "gone" while it loads). */
+  domainsLoaded: boolean;
   reloadDomains: () => void;
   nameservers: DnsNameserver[];
+  /** The domain automatic nameserver names are in (v50); null while they are off. */
+  nameserverDomain: { id: string; name: string } | null;
   reloadNameservers: () => void;
   /** Site id of a server ("" when unknown). */
   siteOf: (nodeId: string) => string;
@@ -102,8 +106,10 @@ export function DnsPage({ section, session, headingRef }: { section: Section; se
     session,
     canEdit: can(session, "dns.edit"),
     domains: list,
+    domainsLoaded: !!domains.data,
     reloadDomains,
     nameservers: ns.data?.items ?? [],
+    nameserverDomain: ns.data?.nameserver_domain_id ? { id: ns.data.nameserver_domain_id, name: ns.data.nameserver_domain_name ?? "" } : null,
     reloadNameservers: reloadNs,
     siteOf: (id) => sites.nodes[id] ?? "",
     siteName: (id) => sites.names[id] ?? "",

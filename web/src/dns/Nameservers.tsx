@@ -1,8 +1,11 @@
 // Nameservers: which servers answer for a domain (Nameservers tab), and the
 // per-server switch, public name and listen address (DNS page "Nameserver
-// servers" and the server page).
+// servers" and the server page). With a nameserver domain chosen (v50) the
+// names are automatic: the editor shows the name with its number and the
+// state of its address records, and a name typed by hand overrides it.
 
 import { useEffect, useMemo, useState } from "react";
+import { can } from "../access";
 import { isApiError } from "../api/client";
 import { ErrorState, Loading } from "../components/States";
 import { MultiPick } from "../delivery/MultiPick";
@@ -12,7 +15,20 @@ import { nodePath, usePoll } from "../servers/common";
 import { StatusBadge } from "../ui";
 import { dnsApi, setServerNameserver } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
-import { HOST_FIREWALL_ERIDIAN, nameserverWarnings, portAdvice, unsupportedReason } from "./model";
+import {
+  foundText,
+  HOST_FIREWALL_ERIDIAN,
+  nameserverWarnings,
+  nameSourceText,
+  portAdvice,
+  recordStateDetail,
+  recordStateView,
+  takeOverBlocker,
+  takeOverPlan,
+  takeOverRefusal,
+  unsupportedReason,
+} from "./model";
+import { NameserverDomainCard } from "./NameserverDomain";
 import { Note } from "./parts";
 import type { DnsDomain, DnsDomainStatus, DnsNameserver, NameserverDomainState } from "./types";
 import "./dns.css";
@@ -180,12 +196,25 @@ export function NameserverServers({ ctx }: { ctx: DnsContext }) {
       .sort((a, b) => Number(b.enabled && b.supported) - Number(a.enabled && a.supported) || a.node_name.localeCompare(b.node_name));
   }, [ctx.nameservers, q]);
   const on = ctx.nameservers.filter((s) => s.enabled && s.supported);
+  const nsd = ctx.nameserverDomain;
+  const list = useMemo(() => ({ domains: ctx.domains, loaded: ctx.domainsLoaded, error: "" }), [ctx.domains, ctx.domainsLoaded]);
   return (
     <div className="dns-stack">
       <Note>
-        A server with the nameserver on answers DNS questions for the domains assigned to it, on port 53 (UDP and TCP). It needs a public name (such as
-        ns1.example.com) and a fixed public address. {on.length} of {ctx.nameservers.length} servers have it on.
+        A server with the nameserver on answers DNS questions for the domains assigned to it, on port 53 (UDP and TCP). It needs{" "}
+        {nsd ? `a fixed public address; Eridian gives it a name in ${nsd.name}` : "a public name (such as ns1.example.com) and a fixed public address"}. {on.length} of{" "}
+        {ctx.nameservers.length} servers have it on.
       </Note>
+      <NameserverDomainCard
+        canEdit={can(ctx.session, "cluster.edit")}
+        list={list}
+        current={nsd}
+        servers={ctx.nameservers}
+        onSaved={() => {
+          ctx.reloadNameservers();
+          ctx.reloadDomains();
+        }}
+      />
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search servers" aria-label="Search servers" className="dns-search" />
       <ul className="dns-server-list">
         {shown.map((s) => (
@@ -207,36 +236,54 @@ export function ServerNameserverEditor({
   heading = "h3",
   showLink = true,
 }: {
-  ctx: Pick<DnsContext, "canEdit" | "domains">;
+  ctx: Pick<DnsContext, "canEdit" | "domains" | "nameserverDomain">;
   server: DnsNameserver;
   onSaved: () => void;
   heading?: "h2" | "h3";
   showLink?: boolean;
 }) {
+  const nsd = ctx.nameserverDomain;
+  const auto = server.public_name_source === "auto";
+  // The name typed on this server ("" while it uses the automatic one).
+  const ownName = auto ? "" : (server.public_name ?? "");
   const [enabled, setEnabled] = useState(server.enabled);
-  const [name, setName] = useState(server.public_name ?? "");
+  const [name, setName] = useState(ownName);
+  // With a nameserver domain the name is automatic unless one is typed here.
+  const [byHand, setByHand] = useState(!nsd || !!ownName);
   const [listen, setListen] = useState(server.listen && server.listen !== ":53" ? server.listen : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState("");
+  const [takeOver, setTakeOver] = useState(false);
+  const nsdId = nsd?.id ?? "";
   useEffect(() => {
     setEnabled(server.enabled);
-    setName(server.public_name ?? "");
+    setName(ownName);
+    setByHand(!nsdId || !!ownName);
     setListen(server.listen && server.listen !== ":53" ? server.listen : "");
-  }, [server.enabled, server.public_name, server.listen]);
+  }, [server.enabled, ownName, server.listen, nsdId]);
+  useEffect(() => {
+    if (server.record_state !== "clash") setTakeOver(false);
+  }, [server.record_state]);
+  // Another nameserver domain: what was said about the old name no longer holds.
+  useEffect(() => {
+    setSaved("");
+    setError("");
+  }, [nsdId]);
   const H = heading;
   const [allDoms, setAllDoms] = useState(false);
   const doms = (server.domain_ids ?? []).map((id) => ctx.domains.find((d) => d.id === id)).filter((d): d is DnsDomain => !!d);
-  const changed = enabled !== server.enabled || name.trim() !== (server.public_name ?? "") || listen.trim() !== (server.listen && server.listen !== ":53" ? server.listen : "");
+  const sentName = byHand ? name.trim() : "";
+  const changed = enabled !== server.enabled || sentName !== ownName || listen.trim() !== (server.listen && server.listen !== ":53" ? server.listen : "");
   const save = async (confirmed = false) => {
     setBusy(true);
     setError("");
-    setSaved(false);
+    setSaved("");
     try {
-      await setServerNameserver(server.node_id, { enabled, public_name: name, listen }, confirmed);
+      await setServerNameserver(server.node_id, { enabled, public_name: sentName, listen }, confirmed);
       setConfirm("");
-      setSaved(true);
+      setSaved("Saved. The server picks it up within a minute.");
       onSaved();
     } catch (e) {
       if (isApiError(e) && e.details?.["reason"] === "nameserver_assigned") setConfirm(e.message);
@@ -245,9 +292,33 @@ export function ServerNameserverEditor({
       setBusy(false);
     }
   };
+  const replace = async () => {
+    setBusy(true);
+    setError("");
+    setSaved("");
+    try {
+      await dnsApi.takeOver(server.node_id);
+      setTakeOver(false);
+      setSaved(`Replaced. ${server.public_name ?? "The name"} now leads to this server.`);
+      onSaved();
+    } catch (e) {
+      setTakeOver(false);
+      setError(isApiError(e) ? takeOverRefusal(e) : String(e));
+      onSaved();
+    } finally {
+      setBusy(false);
+    }
+  };
   const id = `ns-${server.node_id}`;
   const r = server.report;
   const advice = portAdvice(server);
+  const rec = recordStateView(server);
+  const recDetail = recordStateDetail(server);
+  const source = nameSourceText(server, nsd?.name ?? "");
+  const found = server.record_found ?? [];
+  // Clash and error texts are also in problems: say them once, with the record state.
+  const problems = (server.problems ?? []).filter((p) => !(server.record_state && p === server.record_error));
+  const nextAuto = nsd && server.number ? `ns${server.number}.${nsd.name}` : "";
   return (
     <section className="ui-card dns-pad dns-server" aria-labelledby={`${id}-h`}>
       <div className="dns-server-head">
@@ -283,11 +354,60 @@ export function ServerNameserverEditor({
               <p className="field-hint" id={`${id}-sw`}>
                 {advice.switchHint}
               </p>
-              <div className="field">
-                <label htmlFor={`${id}-name`}>Public name</label>
-                <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder="ns1.example.com" spellCheck={false} autoComplete="off" />
-                <p className="field-hint">The name the internet uses for this nameserver. Set it on this server only; every server needs its own.</p>
-              </div>
+              {nsd && !byHand ? (
+                <div className="field dns-autoname" role="group" aria-labelledby={`${id}-nl`}>
+                  <span className="dns-autoname-label" id={`${id}-nl`}>
+                    Public name
+                  </span>
+                  <p className="dns-autoname-value">
+                    {ownName ? (
+                      <>
+                        <span className="mono">{nextAuto || `A name in ${nsd.name}`}</span> <StatusBadge tone="warn">Automatic after saving</StatusBadge>
+                      </>
+                    ) : server.public_name ? (
+                      <>
+                        <span className="mono">{server.public_name}</span> <StatusBadge tone="accent">Automatic{server.number ? ` · number ${server.number}` : ""}</StatusBadge>
+                      </>
+                    ) : (
+                      <span className="muted">{enabled ? `Gets the next free name in ${nsd.name} when you save.` : `Gets a name in ${nsd.name} when the nameserver is on.`}</span>
+                    )}
+                  </p>
+                  {ownName || server.public_name ? (
+                    <p className="field-hint">
+                      {ownName ? `Save to drop ${ownName} and use the automatic name.` : `Eridian names this server in ${nsd.name} and keeps the name's address records.`}
+                    </p>
+                  ) : null}
+                  <div className="dns-autoname-actions">
+                    <button type="button" className="link" onClick={() => setByHand(true)}>
+                      {ownName ? `Keep ${ownName}` : "Set a name by hand"}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="field">
+                  <label htmlFor={`${id}-name`}>Public name</label>
+                  <input id={`${id}-name`} value={name} onChange={(e) => setName(e.target.value)} placeholder={nsd ? `ns1.${nsd.name}` : "ns1.example.com"} spellCheck={false} autoComplete="off" aria-describedby={`${id}-nh`} />
+                  <p className="field-hint" id={`${id}-nh`}>
+                    {nsd
+                      ? `A name typed here replaces this server's automatic name in ${nsd.name}. Every server needs its own.`
+                      : "The name the internet uses for this nameserver. Set it on this server only; every server needs its own."}
+                  </p>
+                  {nsd ? (
+                    <div className="dns-autoname-actions">
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => {
+                          setByHand(false);
+                          setName(ownName);
+                        }}
+                      >
+                        Use the automatic name
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              )}
               <details className="dns-adv" open={advice.openListen || undefined}>
                 <summary>Advanced: listen address</summary>
                 <div className="field">
@@ -303,7 +423,10 @@ export function ServerNameserverEditor({
               </div>
             </div>
           ) : (
-            <p className="mono">{server.public_name || "No public name"}</p>
+            <>
+              <p className="mono">{server.public_name || "No public name"}</p>
+              {source ? <p className="field-hint">{source}</p> : null}
+            </>
           )}
           {advice.notListening ? (
             <Note tone="warn">
@@ -315,6 +438,15 @@ export function ServerNameserverEditor({
               <>
                 <dt>Firewall</dt>
                 <dd>This server's own (nftables); port 53 opens while the nameserver is on. No cloud security group.</dd>
+              </>
+            ) : null}
+            {rec ? (
+              <>
+                <dt>Address records</dt>
+                <dd>
+                  <StatusBadge tone={rec.tone}>{rec.text}</StatusBadge>
+                  {recDetail && server.record_state !== "clash" ? <span className="dns-fact-note">{recDetail}</span> : null}
+                </dd>
               </>
             ) : null}
             <dt>Public addresses</dt>
@@ -356,7 +488,73 @@ export function ServerNameserverEditor({
           </dl>
         </>
       )}
-      {[...(server.problems ?? []), ...(r?.last_error && !(server.problems ?? []).includes(r.last_error) ? [r.last_error] : [])].map((p, i) => (
+      {server.record_state === "clash" ? (
+        <div className="dns-clash">
+          <Note tone="bad">
+            <strong>{recDetail}</strong>
+            <p className="dns-clash-found">Found there now:</p>
+            <ul className="dns-plain-list">
+              {found.map((f, i) => (
+                <li key={i} className="mono">
+                  {foundText(f)}
+                </li>
+              ))}
+            </ul>
+            {!server.can_take_over ? (
+              <p>{takeOverBlocker(found)}</p>
+            ) : !ctx.canEdit ? (
+              <p>Someone who can edit DNS can replace them with this server's addresses.</p>
+            ) : !takeOver ? (
+              <p>Take over to replace them with this server's addresses, or give this server another name to leave them alone.</p>
+            ) : null}
+          </Note>
+          {server.can_take_over && ctx.canEdit && !takeOver ? (
+            <div className="actions">
+              <button type="button" onClick={() => setTakeOver(true)}>
+                Take over…
+              </button>
+            </div>
+          ) : null}
+          {takeOver ? (
+            <div className="dns-confirm" role="alert">
+              <Note tone="bad">
+                <strong>Replace the records at {server.public_name}?</strong>
+                <ul className="dns-plain-list">
+                  {takeOverPlan(found, server.addresses).map((row) => (
+                    <li key={row.type}>
+                      {row.from.length ? (
+                        <>
+                          <span className="mono">
+                            {row.type} {row.from.join(", ")}
+                          </span>{" "}
+                          {row.to.length ? "is replaced by " : "is removed: this server has no address of that kind."}
+                        </>
+                      ) : (
+                        "Added: "
+                      )}
+                      {row.to.length ? (
+                        <span className="mono">
+                          {row.type} {row.to.join(", ")}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+                <p>Anything that used the old records stops reaching them.</p>
+              </Note>
+              <div className="actions">
+                <button type="button" onClick={() => setTakeOver(false)}>
+                  Keep them
+                </button>
+                <button type="button" className="danger" aria-disabled={busy || undefined} onClick={busy ? undefined : () => void replace()}>
+                  Replace records
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {[...problems, ...(r?.last_error && !problems.includes(r.last_error) ? [r.last_error] : [])].map((p, i) => (
         <Note key={i} tone="warn">
           {p}
         </Note>
@@ -381,7 +579,7 @@ export function ServerNameserverEditor({
       ) : null}
       {saved ? (
         <p className="field-hint" role="status">
-          Saved. The server picks it up within a minute.
+          {saved}
         </p>
       ) : null}
     </section>
@@ -396,9 +594,18 @@ export function ServerNameserverCard({ nodeId, canEdit }: { nodeId: string; canE
   if (list.state === "error") return list.error.code === "permission_denied" ? null : <ErrorState error={list.error} onRetry={reload} />;
   const s = list.data.items.find((x) => x.node_id === nodeId);
   if (!s) return null;
+  const nameserverDomain = list.data.nameserver_domain_id ? { id: list.data.nameserver_domain_id, name: list.data.nameserver_domain_name ?? "" } : null;
   return (
     <div className="dns-node-card" id="area-nameserver">
-      <ServerNameserverEditor ctx={{ canEdit, domains: domains.state === "ready" ? domains.data : [] }} server={s} onSaved={reload} heading="h2" showLink={false} />
+      <ServerNameserverEditor ctx={{ canEdit, domains: domains.state === "ready" ? domains.data : [], nameserverDomain }} server={s} onSaved={reload} heading="h2" showLink={false} />
+      {nameserverDomain ? (
+        <p className="field-hint dns-node-card-hint">
+          Nameserver names are automatic in {nameserverDomain.name}.{" "}
+          <a href={`${DNS}/servers`} onClick={linkHandler(`${DNS}/servers`)}>
+            Nameserver domain
+          </a>
+        </p>
+      ) : null}
     </div>
   );
 }

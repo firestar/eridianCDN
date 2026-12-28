@@ -66,7 +66,8 @@ export function OwnerBadge({ set, link = false }: { set: DnsRecordSet; link?: bo
   if (!set.owner || set.owner === "user") {
     return set.read_only ? <StatusBadge tone="muted">Read only</StatusBadge> : null;
   }
-  const label = `${ownerText[set.owner] ?? set.owner}${set.owner_ref && set.owner !== "system" ? ` ${name || shortRef(set.owner_ref)}` : ""}`;
+  // A zone or certificate is named; a server ID says nothing to a person.
+  const label = `${ownerText[set.owner] ?? set.owner}${set.owner_ref && (set.owner === "zone" || set.owner === "acme") ? ` ${name || shortRef(set.owner_ref)}` : ""}`;
   const href = ownerHref(set);
   if (link && href) {
     return (

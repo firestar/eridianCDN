@@ -9,6 +9,7 @@ import type {
   DnsNameserver,
   DnsProblem,
   DnsRecordSet,
+  NameserverFoundRecord,
   RecordType,
 } from "./types";
 import { CAA_TAGS, MAX_TTL, MIN_TTL } from "./types";
@@ -370,6 +371,7 @@ export const ownerText: Record<string, string> = {
   zone: "Zone",
   acme: "Certificate",
   system: "Eridian",
+  nameserver: "Nameserver",
 };
 
 /** Why a set cannot be edited, in plain words. */
@@ -377,6 +379,7 @@ export function lockReason(s: DnsRecordSet): string {
   if (s.owner === "system") return "Eridian keeps this record from the domain's nameservers. Change the nameservers to change it.";
   if (s.owner === "zone") return "A zone keeps this record pointing at its servers. Change it in the zone.";
   if (s.owner === "acme") return "A certificate request uses this record for a few minutes. It disappears when the request ends.";
+  if (s.owner === "nameserver") return "Eridian keeps this record so the name leads to one of your nameservers. It follows the nameserver domain and the server's addresses.";
   if (s.read_only) return s.read_only_reason || "The provider stores options the editor cannot show. Change it at the provider.";
   return "";
 }
@@ -385,6 +388,7 @@ export function lockReason(s: DnsRecordSet): string {
 export function ownerHref(s: DnsRecordSet): string {
   if (s.owner === "zone" && s.owner_ref) return `/zones?zone=${encodeURIComponent(s.owner_ref)}#zones`;
   if (s.owner === "acme") return "/delivery#domains";
+  if (s.owner === "nameserver") return "/dns/servers";
   return "";
 }
 
@@ -549,6 +553,178 @@ export function portAdvice(s: DnsNameserver): PortAdvice {
     notListening: "",
     openListen: false,
   };
+}
+
+// ---- automatic nameserver names (v50) ----
+
+/** The choice that turns automatic names off, on the Nameservers page. */
+export const NAMES_BY_HAND = "None (type names by hand)";
+
+export interface DomainOption {
+  value: string;
+  label: string;
+  hint?: string;
+}
+
+/**
+ * Options of a list of DNS domains: the empty choice first, then the domains
+ * by name. A chosen ID the list does not have stays selectable, so the value
+ * is never dropped silently (still loading, or the domain is gone).
+ */
+export function domainOptions(domains: readonly DnsDomain[], value: string, loaded: boolean, none = "None"): DomainOption[] {
+  const out: DomainOption[] = [{ value: "", label: none }];
+  for (const d of [...domains].sort((a, b) => a.name.localeCompare(b.name))) {
+    const where = d.backend === "provider" ? "At a DNS provider" : "On your servers";
+    out.push({ value: d.id, label: d.display_name || d.name, hint: d.display_name && d.display_name !== d.name ? `${d.name} · ${where}` : where });
+  }
+  if (value && !domains.some((d) => d.id === value)) out.push({ value, label: loaded ? "A domain that no longer exists" : "Loading…" });
+  return out;
+}
+
+/** Where a server's nameserver name comes from, in a few words ("" = nothing to say). */
+export function nameSourceText(s: Pick<DnsNameserver, "public_name" | "public_name_source" | "number">, nameserverDomain: string): string {
+  if (!s.public_name) return nameserverDomain ? "No name yet: it gets one when its nameserver is on." : "";
+  if (s.public_name_source === "auto") return `Automatic${s.number ? `, number ${s.number}` : ""}${nameserverDomain ? ` in ${nameserverDomain}` : ""}`;
+  if (!nameserverDomain) return "";
+  const auto = s.number ? `ns${s.number}.${nameserverDomain}` : "";
+  return auto && auto !== s.public_name ? `Set by hand on this server (its automatic name would be ${auto})` : "Set by hand on this server";
+}
+
+export interface RecordStateView {
+  tone: "good" | "warn" | "bad";
+  text: string;
+}
+
+/** State of the address records Eridian keeps for a nameserver's name (null: none kept). */
+export function recordStateView(s: Pick<DnsNameserver, "record_state">): RecordStateView | null {
+  switch (s.record_state) {
+    case "in_sync":
+      return { tone: "good", text: "Address records in sync" };
+    case "pending":
+      return { tone: "warn", text: "Address records pending" };
+    case "clash":
+      return { tone: "bad", text: "Name used by other records" };
+    case "error":
+      return { tone: "bad", text: "Address records not written" };
+    default:
+      return null;
+  }
+}
+
+/** The sentence under a record state that is not in sync ("" when in sync or nothing kept). */
+export function recordStateDetail(s: Pick<DnsNameserver, "record_state" | "record_error" | "public_name">): string {
+  if (s.record_state === "pending") return s.record_error || "Eridian is writing the address records. This takes up to a minute.";
+  if (s.record_state === "error") return s.record_error || "Eridian could not write the address records.";
+  if (s.record_state === "clash") return `${s.public_name || "This name"} already has records Eridian did not make. Eridian never overwrites them on its own.`;
+  return "";
+}
+
+/** One found record set in words: "A 203.0.113.7 (proxied)". */
+export function foundText(f: NameserverFoundRecord): string {
+  const notes: string[] = [];
+  if (f.proxied) notes.push("proxied");
+  if (f.owner === "zone") notes.push("kept by a zone");
+  else if (f.owner === "acme") notes.push("used by a certificate request");
+  else if (f.owner === "system" || f.owner === "nameserver") notes.push("kept by Eridian");
+  if (f.read_only) notes.push("read only at the provider");
+  return `${f.type} ${f.values.join(", ") || "(no value)"}${notes.length ? ` (${notes.join(", ")})` : ""}`;
+}
+
+/** Why Eridian cannot replace the records found at a name, and what to do instead. */
+export function takeOverBlocker(found: readonly NameserverFoundRecord[] | undefined): string {
+  const list = found ?? [];
+  const zone = list.find((f) => f.owner === "zone");
+  if (zone) return "A zone keeps a record at this name pointing at its servers. Give the zone another host name, or give this server another name.";
+  const acme = list.find((f) => f.owner === "acme");
+  if (acme) return "A certificate request is using this name for a few minutes. It clears by itself; look again shortly.";
+  const other = list.find((f) => f.type !== "A" && f.type !== "AAAA");
+  if (other) return `A ${other.type} record holds this name, and Eridian only replaces address records. Delete or move it in the domain's records, or give this server another name.`;
+  if (list.some((f) => f.read_only)) return "The DNS provider stores this record in a form Eridian cannot write. Delete or move it at the provider, or give this server another name.";
+  return "Eridian cannot replace these records. Delete or move them in the domain's records, or give this server another name.";
+}
+
+export interface TakeOverRow {
+  type: "A" | "AAAA";
+  /** Values there now (empty: no such set). */
+  from: string[];
+  /** The server's addresses that replace them (empty: the set is removed). */
+  to: string[];
+}
+
+/**
+ * What a take-over does at a name: the A and AAAA sets found are replaced
+ * with the server's public addresses; a set without an address of that
+ * family is removed.
+ */
+export function takeOverPlan(found: readonly NameserverFoundRecord[] | undefined, addresses: readonly string[] | undefined): TakeOverRow[] {
+  const v4 = (addresses ?? []).filter((a) => !a.includes(":"));
+  const v6 = (addresses ?? []).filter((a) => a.includes(":"));
+  const rows: TakeOverRow[] = [];
+  for (const [type, to] of [
+    ["A", v4],
+    ["AAAA", v6],
+  ] as const) {
+    const from = (found ?? []).filter((f) => f.type === type).flatMap((f) => f.values);
+    if (from.length || to.length) rows.push({ type, from, to });
+  }
+  return rows;
+}
+
+/** A refused take-over in plain words (reason of failed_precondition, else the controller's message). */
+export function takeOverRefusal(e: { code?: string; message: string; details?: Record<string, string> }): string {
+  switch (e.details?.["reason"]) {
+    case "feature_off":
+      return "Automatic nameserver names were turned off meanwhile, so there is nothing to take over. Choose a nameserver domain first.";
+    case "no_record_name":
+      return "This server has no name in the nameserver domain any more: its nameserver is off, or its name is in another domain.";
+    case "duplicate_public_name":
+      return "Another server already has this name. Give one of them another name, then try again.";
+    case "no_public_address":
+      return "This server has no public address to publish. Add a public address for DNS on the server's page, then try again.";
+    case "not_replaceable": {
+      // details name the first set in the way: a type that is no address, a
+      // set a zone or certificate keeps, or a read-only provider record.
+      const type = e.details["type"] || "A";
+      const owner = (e.details["owner"] ?? "") as NameserverFoundRecord["owner"];
+      const address = type === "A" || type === "AAAA";
+      return takeOverBlocker([{ type, values: [], ...(owner ? { owner } : {}), ...(address && owner !== "zone" && owner !== "acme" && e.details["type"] ? { read_only: true } : {}) }]);
+    }
+  }
+  if (e.code === "revision_mismatch") return "The records at this name changed just now. Look at what is there and try again.";
+  return e.message;
+}
+
+/** A refused delete of a domain: true when it is the one automatic nameserver names are in. */
+export function isNameserverDomainRefusal(e: { code?: string; details?: Record<string, string> }): boolean {
+  return e.code === "failed_precondition" && e.details?.["reason"] === "nameserver_domain";
+}
+
+export interface NameChange {
+  server: string;
+  from: string;
+  /** "" = the server is left without a name. */
+  to: string;
+  /** Another server that already has the new name, typed by hand: the two will clash. */
+  takenBy?: string;
+}
+
+/**
+ * What another nameserver domain ("" = none) does to the automatic names of
+ * today: every server keeps its number, in the new domain. Names typed by
+ * hand stay as they are and are not listed; one that equals a new automatic
+ * name is flagged, since two servers cannot share a name.
+ */
+export function nameChanges(servers: readonly DnsNameserver[], toDomain: string): NameChange[] {
+  const typed = new Map(servers.filter((s) => s.public_name_source !== "auto" && !!s.public_name).map((s) => [s.public_name ?? "", s.node_name]));
+  return servers
+    .filter((s) => s.public_name_source === "auto" && !!s.public_name && !!s.number)
+    .sort((a, b) => (a.number ?? 0) - (b.number ?? 0))
+    .map((s) => {
+      const to = toDomain ? `ns${s.number}.${toDomain}` : "";
+      const takenBy = to ? typed.get(to) : undefined;
+      return { server: s.node_name, from: s.public_name ?? "", to, ...(takenBy ? { takenBy } : {}) };
+    })
+    .filter((c) => c.from !== c.to);
 }
 
 // ---- zone file ----

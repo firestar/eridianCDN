@@ -156,7 +156,7 @@ function Locked({ set, hosted, ttlDefault }: { set: DnsRecordSet; hosted: boolea
         {lockReason(set)}{" "}
         {href ? (
           <a href={href} onClick={linkHandler(href)}>
-            Open the {set.owner === "zone" ? "zone" : "certificates"}
+            {set.owner === "nameserver" ? "Open Nameservers" : `Open the ${set.owner === "zone" ? "zone" : "certificates"}`}
           </a>
         ) : null}
       </Note>

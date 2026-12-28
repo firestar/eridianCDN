@@ -5,12 +5,12 @@ import { useState } from "react";
 import { isApiError } from "../api/client";
 import { Combobox } from "../components/Combobox";
 import { MultiPick } from "../delivery/MultiPick";
-import { navigate } from "../router";
+import { linkHandler, navigate } from "../router";
 import { Dialog } from "../ui";
 import { dnsApi } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
 import { useProviders } from "./ImportExport";
-import { fmtSeconds, nameserverWarnings, unsupportedReason } from "./model";
+import { fmtSeconds, isNameserverDomainRefusal, nameserverWarnings, unsupportedReason } from "./model";
 import { Note } from "./parts";
 import { UseForZones } from "./UseForZones";
 import { MAX_TTL, MIN_TTL, type DnsBackend, type DnsDomain, type DnsSoa } from "./types";
@@ -219,7 +219,12 @@ export function DomainSettingsDialog({ ctx, domain, onClose }: { ctx: DnsContext
   const [errors, setErrors] = useState<Errors>({});
   const [del, setDel] = useState(false);
   const [sure, setSure] = useState(false);
+  // The controller refused the delete because nameserver names are in this domain.
+  const [refused, setRefused] = useState(false);
   const hosted = domain.backend === "eridian";
+  // Automatic nameserver names live in this domain (v50): it cannot be deleted while it is chosen.
+  const namesHere = refused || ctx.nameserverDomain?.id === domain.id;
+  const nameservers = `${DNS}/servers`;
   const save = async () => {
     setBusy(true);
     setErrors({});
@@ -243,12 +248,21 @@ export function DomainSettingsDialog({ ctx, domain, onClose }: { ctx: DnsContext
   };
   const remove = async () => {
     setBusy(true);
+    setErrors({});
     try {
       await dnsApi.remove(domain);
       ctx.reloadDomains();
       navigate(DNS, { force: true });
     } catch (e) {
-      setErrors(apiErrors(e));
+      if (isApiError(e) && isNameserverDomainRefusal(e)) {
+        setRefused(true);
+        ctx.reloadNameservers();
+      } else if (isApiError(e) && e.code === "revision_mismatch") {
+        // Records or settings changed since the dialog opened: read the domain again so the next try names its current version.
+        ctx.reloadDomains();
+        ctx.reloadNameservers();
+        setErrors({ "": `${domain.name} changed while this dialog was open. Try again.` });
+      } else setErrors(apiErrors(e));
       setBusy(false);
     }
   };
@@ -264,9 +278,11 @@ export function DomainSettingsDialog({ ctx, domain, onClose }: { ctx: DnsContext
             <button type="button" onClick={() => setDel(false)}>
               Back
             </button>
-            <button type="button" className="danger" aria-disabled={!sure || busy || undefined} onClick={sure && !busy ? remove : undefined}>
-              {hosted ? "Delete domain" : "Forget domain"}
-            </button>
+            {namesHere ? null : (
+              <button type="button" className="danger" aria-disabled={!sure || busy || undefined} onClick={sure && !busy ? remove : undefined}>
+                {hosted ? "Delete domain" : "Forget domain"}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -283,7 +299,25 @@ export function DomainSettingsDialog({ ctx, domain, onClose }: { ctx: DnsContext
         )
       }
     >
-      {del ? (
+      {del && namesHere ? (
+        <div className="dns-form">
+          <Note tone="warn">
+            <span role="alert">
+              {domain.name} cannot be {hosted ? "deleted" : "forgotten"}: it is the nameserver domain, so Eridian names your nameservers in it (ns1.{domain.name}, ns2.
+              {domain.name}, …). Choose another nameserver domain, or none, first.
+            </span>{" "}
+            <a
+              href={nameservers}
+              onClick={(e) => {
+                onClose();
+                linkHandler(nameservers)(e);
+              }}
+            >
+              Open Nameservers
+            </a>
+          </Note>
+        </div>
+      ) : del ? (
         <div className="dns-form">
           <Note tone="bad">
             {hosted

@@ -704,6 +704,72 @@
 .dns-confirm {
   margin-top: 8px;
 }
+
+/* ---- automatic nameserver names (v50) ---- */
+.dns-nsdomain h3 {
+  margin: 0 0 4px;
+}
+.dns-nsdomain > .muted {
+  margin: 0 0 12px;
+  max-width: 78ch;
+}
+.dns-nsdomain-field {
+  max-width: 460px;
+  margin-bottom: 6px;
+}
+.dns-nsdomain .dns-note p,
+.dns-clash .dns-note p {
+  margin: 6px 0 0;
+}
+.dns-renames {
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+}
+.dns-renames li {
+  overflow-wrap: anywhere;
+}
+.dns-renames-server {
+  opacity: 0.85;
+}
+.dns-renames-taken {
+  display: block;
+  margin: 2px 0 4px;
+}
+.dns-autoname-label {
+  font-weight: 550;
+}
+.dns-autoname-value {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  min-width: 0;
+}
+.dns-autoname-actions {
+  display: flex;
+}
+.dns-fact-note {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.dns-clash {
+  margin-top: 8px;
+}
+.dns-clash .dns-plain-list li {
+  overflow-wrap: anywhere;
+}
+.dns-node-card .dns-node-card-hint {
+  margin: 10px 2px 0;
+}
+/* The saved/failed line under a server's facts. */
+.dns-server > .field-hint,
+.dns-server > .form-error {
+  margin-top: 8px;
+}
 .dns-move {
   max-width: 980px;
 }
