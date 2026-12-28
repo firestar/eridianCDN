@@ -196,8 +196,11 @@ func TestAutoNamesEndToEnd(t *testing.T) {
 			Values: map[string]json.RawMessage{apiv1.NodeKeyNameserverEnabled: json.RawMessage(`true`), apiv1.NodeKeyNameserverPublicName: v}}, h)
 	}
 	refused(typed(two.ID, "ns1.example.com", 0, ""), "ns2.example.com")
-	if r = typed(two.ID, "ns1.example.com", 0, confirmed); r.status != 200 {
+	if r = typed(two.ID, "NS1.Example.com", 0, confirmed); r.status != 200 {
 		t.Fatalf("confirmed typed name: %d %s", r.status, r.body)
+	}
+	if s := nameOf(two.ID); s.PublicName != "ns1.example.com" {
+		t.Fatalf("typed in mixed case: %+v", s)
 	}
 	if s := nameOf(n.ID); s.PublicName == "ns1.example.com" {
 		t.Fatalf("two servers are ns1.example.com: %+v", l)

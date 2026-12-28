@@ -71,11 +71,12 @@ func (s *Service) Import(ctx context.Context, id string, req apiv1.DNSImportRequ
 			sys[rs.Key()] = true
 		}
 	}
+	kept := keptNames(st)
 	inSrc := map[string]bool{}
 	for _, rs := range src {
 		key := rs.Key()
 		inSrc[key] = true
-		if sys[key] {
+		if sys[key] || kept[rs.Name] && holdsName(rs.Type) {
 			skipped = append(skipped, warn(apiv1.WarnApexNSReplaced, rs.Name, rs.Type, "%s %s is the address of one of the domain's nameservers; it follows the server", rs.Name, rs.Type))
 			continue
 		}
