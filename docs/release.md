@@ -22,7 +22,8 @@ VERSION=1.0.0-rc.1 PREV_VERSION=0.9.0 COMMIT=<sha> SOURCE_DATE_EPOCH=<commit tim
 
 Steps (exit 1 if any check fails; manifest and notes are still written):
 
-1. Builds `tools/release` and `tools/signpkg`.
+1. Builds `tools/release`, `tools/signpkg` and, for linux/amd64 and
+   linux/arm64, `tools/nsdrill`.
 2. Snapshots the source tree (excluding `dist/`, `web/node_modules/`) into a
    temp dir and records its SHA-256, so concurrent edits cannot leak in. Builds
    everything **twice** from it, the second time with an empty `GOCACHE`
@@ -58,9 +59,19 @@ Steps (exit 1 if any check fails; manifest and notes are still written):
      `lifecycle|upgrade-rollback:linux-arm64-deb`.
    Build the images once with `scripts/test-packages/systemd/run.sh <v1> <v2>
    all amd64`, `... all arm64` and `... rpm arm64-user`.
-   The nameserver checks of these suites (default `:53` beside the real
-   systemd-resolved) run only with `ERIDIAN_NS_DRILL` set to a static build
-   of `tools/nsdrill` for the arch; `release-candidate.sh` does not set it.
+   Both systemd suites also check the nameserver on its default `:53` beside
+   the real systemd-resolved, with `tools/nsdrill` passed as
+   `ERIDIAN_NS_DRILL` → `port53:linux-amd64-rpm`, `port53:linux-arm64-rpm`,
+   `port53:linux-arm64-deb`. These are mandatory: they are `fail`, not `skip`,
+   when the checks were skipped or the images are missing, so a run with
+   `CONTAINER_TESTS=no` exits 1. In a manual `run.sh` without
+   `ERIDIAN_NS_DRILL` the suites pass and their logs say
+   `port 53 checks SKIPPED: ERIDIAN_NS_DRILL not set`.
+   The upgrade suite expects the previous version to be silent on `:53` only
+   if it is older than 1.5.0 and its unit lacks the fix (`AF_NETLINK`). The
+   script builds `PREV_VERSION` from the current tree, so there the previous
+   version answers too; to see the old defect and its repair, run `run.sh` by
+   hand with the released 1.4.3 packages as v1.
 6. Writes `release-manifest.json` (`eridian.release_manifest/v1`) and
    `RELEASE-NOTES.md` (hand-written `docs/release/notes-<version>.md` + generated
    artifact table, platform matrix, checks and the explicit list of

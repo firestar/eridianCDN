@@ -296,8 +296,8 @@ ok "root eridian enroll leaves node dir owned by eridian"
 # 11. The nameserver on its default :53 beside the real systemd-resolved:
 # per-address binding needs AF_NETLINK in the unit. The unit line of 1.4.3
 # (a drop-in) must fail the same check, or the check proves nothing.
-if [ -x /nsd/nsdrill ]; then
-	. /t/ns-lib.sh
+. /t/ns-lib.sh
+if ns_wanted; then
 	pw='systemd host test password'
 	ns_host
 	ns_setup "$pw"
@@ -312,8 +312,6 @@ if [ -x /nsd/nsdrill ]; then
 	systemctl daemon-reload
 	systemctl restart eridian && wait_http || fail "restart with the packaged unit"
 	ns_answers "$pw" "packaged unit again"
-else
-	echo "note: ERIDIAN_NS_DRILL not set; nameserver beside systemd-resolved skipped"
 fi
 
 if [ "$kind" = deb ]; then

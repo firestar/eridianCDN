@@ -10,9 +10,11 @@
 # Usage: host-upgrade.sh rpm|deb <prev-package> <rc-package> <prev-version> <rc-version>
 #        versions in the semver form the binary prints (1.0.0-rc.2).
 # With /nsd/nsdrill (ERIDIAN_NS_DRILL; PREV 1.3.0 or later) PREV also runs the
-# nameserver on its default :53 beside systemd-resolved: silent while PREV's
-# unit lacks AF_NETLINK (up to 1.4.3), answering after the upgrade without a
-# settings change, silent again after the rollback.
+# nameserver on its default :53 beside systemd-resolved. A PREV older than
+# 1.5.0 whose unit lacks AF_NETLINK (the released packages up to 1.4.3) must be
+# silent before the upgrade and after the rollback. A PREV with the fix (1.5.0
+# or later, or an older version stamp on a build of a newer tree, as in
+# release-candidate.sh) must answer. The candidate must always answer.
 set -uo pipefail
 kind=$1 prev=$2 rc=$3 prevver=$4 rcver=$5
 case $kind in
@@ -134,9 +136,9 @@ code=$(curl -s -o /tmp/owner.json -w '%{http_code}' -H 'Content-Type: applicatio
 [ "${code:0:1}" = 2 ] || { cat /tmp/owner.json; fail "owner setup $code"; }
 bootstrapped || fail "owner not recorded"
 ns=
-if [ -x /nsd/nsdrill ]; then
+. /t/ns-lib.sh
+if ns_wanted; then
 	ns=1 pw='upgrade drill password'
-	. /t/ns-lib.sh
 	ns_host
 	systemctl stop "$cur"
 	ns_config
@@ -144,9 +146,15 @@ if [ -x /nsd/nsdrill ]; then
 	assert_running "with every role"
 	ns_setup "$pw"
 fi
-ns_prev() { # what: PREV's behaviour depends on its unit
+ns_prev() { # what: PREV's behaviour depends on its version and unit
 	[ -n "$ns" ] || return 0
-	if ns_unit_new; then ns_answers "$pw" "$1"; else ns_silent "$pw" "$1"; fi
+	if ns_unit_new; then
+		ns_answers "$pw" "$1 (unit has the port 53 fix)"
+	elif ns_has_fix "$prevver"; then
+		fail "$1: the unit does not allow AF_NETLINK, which every release from 1.5.0 on must"
+	else
+		ns_silent "$pw" "$1 (unit before the port 53 fix)"
+	fi
 }
 ns_prev "$prevver"
 ca0=$(sha256sum $ca | cut -d' ' -f1)
