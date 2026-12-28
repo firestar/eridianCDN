@@ -75,7 +75,28 @@ func TestTakeOverRecords(t *testing.T) {
 	if s := summary(f.ns2, map[string]any{"action": "enable"}); !strings.Contains(s, "lowest free ns<N>.example.test") || strings.Contains(s, "no public name yet") {
 		t.Fatalf("enable without a name: %s", s)
 	}
-	if s := summary(f.ns1, map[string]any{"action": "disable"}); !strings.Contains(s, "ns1.example.test is freed") {
+	// A name another server has automatically is taken from it only after
+	// a confirmation; the controller asks for the same one.
+	var l2 mcpdns.NameserversOut
+	ed.call("eridian_dns_nameservers", map[string]any{"node_id": f.ns1}, &l2)
+	if n := l2.Items[0]; n.PublicName != "ns1.example.test" || n.PublicNameSource != apiv1.NameSourceAuto {
+		t.Fatalf("ns1 %+v", n)
+	}
+	typed := map[string]any{"node_id": f.ns2, "action": "set_public_name", "public_name": "ns1.example.test"}
+	tpv := ed.preview("eridian_dns_nameserver_change", typed)
+	if s := strings.Join(tpv.Impact.Warnings, " "); !tpv.Impact.Disruptive || !strings.Contains(s, l2.Items[0].NodeName+" has this name automatically") {
+		t.Fatalf("typed over an automatic name: %+v", tpv.Impact)
+	}
+	ed.confirm("eridian_dns_nameserver_change", typed, tpv, &after)
+	if after.PublicName != "ns1.example.test" || after.PublicNameSource != apiv1.NameSourceManual {
+		t.Fatalf("typed name %+v", after)
+	}
+	must(t, f.dns.Refresh(context.Background()))
+	ed.call("eridian_dns_nameservers", map[string]any{"node_id": f.ns1}, &l2)
+	if n := l2.Items[0]; n.PublicName != "ns2.example.test" {
+		t.Fatalf("ns1 was not renumbered: %+v", n)
+	}
+	if s := summary(f.ns1, map[string]any{"action": "disable"}); !strings.Contains(s, "ns2.example.test is freed") {
 		t.Fatalf("disable: %s", s)
 	}
 }

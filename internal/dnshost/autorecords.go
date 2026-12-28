@@ -16,8 +16,9 @@ import (
 // The nameserver domain may be kept at a provider: the controller then
 // writes each name's A and AAAA sets there. Ownership is a
 // dns_nameserver_records row with managed = 1 (owner nameserver, the
-// server), written only after Eridian created or adopted the set. A set
-// without one is never changed or deleted. adopted = 1 marks a set that was
+// server). What is about to be written is stored first (pending), so that a
+// controller that stops in between still knows its own record. A set
+// without either is never changed or deleted. adopted = 1 marks a set that was
 // there before with the wanted values: Eridian keeps its addresses current
 // but leaves it in place when the name is not needed any more. Every write
 // names the version it read, so a set changed in between is left alone.
@@ -30,6 +31,7 @@ type nsRow struct {
 	domainID, domain string
 	nodeID           string
 	values           []string // last written or adopted
+	pending          []string // being written, or the outcome is not known
 	managed          bool
 	adopted          bool
 	state            apiv1.NameserverRecordState
@@ -41,7 +43,7 @@ type nsRow struct {
 
 func readNSRows(r *store.ReadTx) (map[nsKey]nsRow, error) {
 	rows, err := r.Query(`SELECT provider_id, name, type, domain_id, domain, node_id, record_values, managed, adopted, state, reason, found,
-		created_at, changed_at, checked_at FROM dns_nameserver_records`)
+		created_at, changed_at, checked_at, pending_values FROM dns_nameserver_records`)
 	if err != nil {
 		return nil, err
 	}
@@ -49,15 +51,16 @@ func readNSRows(r *store.ReadTx) (map[nsKey]nsRow, error) {
 	out := map[nsKey]nsRow{}
 	for rows.Next() {
 		var (
-			w                         nsRow
-			values, state, found      string
-			created, changed, checked int64
+			w                          nsRow
+			values, state, found, pend string
+			created, changed, checked  int64
 		)
 		if err := rows.Scan(&w.key.provider, &w.key.name, &w.key.typ, &w.domainID, &w.domain, &w.nodeID, &values, &w.managed, &w.adopted, &state,
-			&w.reason, &found, &created, &changed, &checked); err != nil {
+			&w.reason, &found, &created, &changed, &checked, &pend); err != nil {
 			return nil, store.DBError(r.Context(), err, "read nameserver records")
 		}
 		_ = json.Unmarshal([]byte(values), &w.values)
+		_ = json.Unmarshal([]byte(pend), &w.pending)
 		w.state, w.found = apiv1.NameserverRecordState(state), unmarshalFound(found)
 		w.created, w.changed, w.checked = store.FromNanos(created), store.FromNanos(changed), store.FromNanos(checked)
 		out[w.key] = w
@@ -83,12 +86,13 @@ func upsertNSRow(tx *store.Tx, w nsRow) error {
 		return store.Nanos(t)
 	}
 	_, err := tx.Exec(`INSERT INTO dns_nameserver_records (provider_id, name, type, domain_id, domain, node_id, record_values, managed, adopted, state, reason,
-		found, created_at, changed_at, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		found, created_at, changed_at, checked_at, pending_values) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (provider_id, name, type) DO UPDATE SET domain_id = excluded.domain_id, domain = excluded.domain, node_id = excluded.node_id,
 		record_values = excluded.record_values, managed = excluded.managed, adopted = excluded.adopted, state = excluded.state, reason = excluded.reason,
-		found = excluded.found, changed_at = excluded.changed_at, checked_at = excluded.checked_at`,
+		found = excluded.found, changed_at = excluded.changed_at, checked_at = excluded.checked_at,
+		pending_values = excluded.pending_values`,
 		w.key.provider, w.key.name, w.key.typ, w.domainID, w.domain, w.nodeID, list(w.values), w.managed, w.adopted, string(w.state), w.reason,
-		string(mustJSON(found)), store.Nanos(w.created), at(w.changed), at(w.checked))
+		string(mustJSON(found)), store.Nanos(w.created), at(w.changed), at(w.checked), list(w.pending))
 	return err
 }
 
@@ -223,7 +227,7 @@ func (s *Service) syncNameRecords(ctx context.Context, takeOver string) ([]apiv1
 			retries[key] = b
 			continue
 		}
-		rep, err := s.reconcileName(ctx, dom, a, pair, takeOver == a.nodeID, now, func(k string, act apiv1.DNSChangeAction) { note(dom.ID, dom.Name, k, act) })
+		rep, err := s.reconcileName(ctx, st, dom, a, pair, takeOver == a.nodeID, now, func(k string, act apiv1.DNSChangeAction) { note(dom.ID, dom.Name, k, act) })
 		replaced = append(replaced, rep...)
 		if err != nil {
 			failure = err
@@ -311,7 +315,7 @@ func recordsFingerprint(dom *apiv1.DNSDomain, wants []*autoName, rows map[nsKey]
 		fmt.Fprintln(&b, retryKey("", a))
 	}
 	for _, k := range sortedNSKeys(rows) {
-		fmt.Fprintf(&b, "row|%s|%s|%s|%s|%t\n", k.provider, k.name, k.typ, rows[k].nodeID, rows[k].managed)
+		fmt.Fprintf(&b, "row|%s|%s|%s|%s|%t|%s\n", k.provider, k.name, k.typ, rows[k].nodeID, rows[k].managed, strings.Join(rows[k].pending, ","))
 	}
 	return b.String()
 }
@@ -343,9 +347,62 @@ func (s *Service) nameRows(dom *apiv1.DNSDomain, a *autoName, rows map[nsKey]nsR
 	return out
 }
 
+// ours reports whether f, found at a name, is what an earlier write of
+// Eridian left there whose outcome is not stored (pending): all of it, or a
+// part when the provider stopped in the middle.
+func ours(f apiv1.NameserverFoundRecord, pending []string) bool {
+	return len(pending) > 0 && len(f.Values) > 0 && (ownerEditable(f.Owner) || f.Owner == apiv1.OwnerNameserver) && !f.ReadOnly && !f.Proxied &&
+		!slices.ContainsFunc(f.Values, func(v string) bool { return !slices.Contains(pending, v) })
+}
+
+// writeSet makes w's set at the provider want (none: delete it) if it still
+// has version. What is about to be written is stored first (pending), so a
+// record is known as Eridian's own also when the controller stops before it
+// can store the outcome.
+func (s *Service) writeSet(ctx context.Context, st *store.Store, dom *apiv1.DNSDomain, w *nsRow, want []string, version string, now time.Time) error {
+	p, t := s.opts.Providers, apiv1.RecordType(w.key.typ)
+	if len(want) > 0 {
+		next := *w
+		next.pending, next.state, next.reason, next.found = slices.Clone(want), apiv1.NSRecordPending, "", nil
+		if err := st.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error { return upsertNSRow(tx, next) }); err != nil {
+			return err
+		}
+		w.pending = next.pending
+	}
+	err := p.WriteNameserverSet(ctx, w.key.provider, dom.Name, w.key.name, t, want, dom.EffectiveTTL(), version)
+	if err == nil {
+		w.managed, w.values, w.changed, w.pending = len(want) > 0, slices.Clone(want), now, nil
+		if len(want) == 0 {
+			w.adopted = false
+		}
+		return nil
+	}
+	if len(want) == 0 {
+		return err
+	}
+	if apiv1.CodeOf(err) == apiv1.CodeRevisionMismatch {
+		w.pending = nil // refused before anything was written
+		return err
+	}
+	// An error does not say that nothing was written. Look, so that a record
+	// someone makes by hand after a refusal is not taken for this write;
+	// when that is not possible either, the next pass decides.
+	cur, rerr := p.ReadRecordSet(ctx, w.key.provider, dom.Name, w.key.name, t)
+	if rerr != nil {
+		return err
+	}
+	if cur != nil {
+		if f := foundRecord(cur); ours(f, w.pending) {
+			w.managed, w.values, w.changed = true, f.Values, now
+		}
+	}
+	w.pending = nil
+	return err
+}
+
 // reconcileName brings one name to its addresses. Both rows of pair get the
 // name's state. With force, foreign address sets are replaced (returned).
-func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *autoName, pair []*nsRow, force bool, now time.Time,
+func (s *Service) reconcileName(ctx context.Context, st *store.Store, dom *apiv1.DNSDomain, a *autoName, pair []*nsRow, force bool, now time.Time,
 	note func(key string, act apiv1.DNSChangeAction)) (replaced []apiv1.NameserverFoundRecord, err error) {
 	settle := func(state apiv1.NameserverRecordState, reason string, found []apiv1.NameserverFoundRecord) {
 		for _, w := range pair {
@@ -372,6 +429,9 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 		if cur[i], err = p.ReadRecordSet(ctx, dom.ProviderID, dom.Name, a.name, t); err != nil {
 			return nil, fail(err)
 		}
+		// What is there now tells how an interrupted write ended.
+		pending := w.pending
+		w.pending = nil
 		if cur[i] == nil {
 			// Gone at the provider: what was ours is written again, and is
 			// Eridian's own then.
@@ -380,6 +440,8 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 		}
 		f := foundRecord(cur[i])
 		switch {
+		case ours(f, pending):
+			mine[i], w.managed, w.values = true, true, f.Values
 		case w.managed && f.Owner == apiv1.OwnerNameserver && !f.ReadOnly:
 			mine[i] = true
 		case ownerEditable(f.Owner) && !f.ReadOnly && !f.Proxied && len(f.Values) > 0 && slices.Equal(f.Values, a.want(t)):
@@ -419,14 +481,10 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 			w.managed, w.values = true, slices.Clone(want)
 			continue
 		}
-		if err := p.WriteNameserverSet(ctx, dom.ProviderID, dom.Name, a.name, t, want, dom.EffectiveTTL(), version); err != nil {
+		if err := s.writeSet(ctx, st, dom, w, want, version, now); err != nil {
 			return replaced, fail(err)
 		}
 		note(a.name+"/"+string(t), act)
-		w.managed, w.values, w.changed = len(want) > 0, slices.Clone(want), now
-		if len(want) == 0 {
-			w.adopted = false
-		}
 	}
 	if len(foreign) > 0 {
 		settle(apiv1.NSRecordClash, clashReason(a.name, foreign), foreign)
@@ -440,7 +498,7 @@ func (s *Service) reconcileName(ctx context.Context, dom *apiv1.DNSDomain, a *au
 // created it or took it over and it is unchanged; gone reports that the row
 // can be dropped.
 func (s *Service) removeNameSet(ctx context.Context, w nsRow, note func(apiv1.DNSChangeAction)) (gone bool, err error) {
-	if !w.managed {
+	if !w.managed && len(w.pending) == 0 {
 		return true, nil
 	}
 	if w.adopted {
@@ -459,7 +517,8 @@ func (s *Service) removeNameSet(ctx context.Context, w nsRow, note func(apiv1.DN
 	if cur == nil {
 		return true, nil
 	}
-	if f := foundRecord(cur); f.Owner != apiv1.OwnerNameserver || f.ReadOnly || !slices.Equal(f.Values, w.values) {
+	f := foundRecord(cur)
+	if unchanged := w.managed && f.Owner == apiv1.OwnerNameserver && !f.ReadOnly && slices.Equal(f.Values, w.values); !unchanged && !ours(f, w.pending) {
 		s.log.Info("nameserver record changed by someone else; left at the provider", "domain", w.domain, "name", w.key.name, "type", t)
 		return true, nil
 	}

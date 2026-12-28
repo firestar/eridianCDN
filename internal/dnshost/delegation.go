@@ -73,7 +73,7 @@ func registrar(st *state, check *apiv1.DNSDelegationCheck) apiv1.DNSDelegation {
 		t := apiv1.DNSNameserverTarget{NodeID: id, NodeName: sv.n.Name, Name: sv.set.PublicName, Addresses: sv.addrs(),
 			Problems: slices.Clone(sv.problems)}
 		if t.Name == "" {
-			t.Problems = append(t.Problems, "nameserver.public_name is not set on this server")
+			t.Problems = append(t.Problems, problemNoName)
 		} else {
 			names = append(names, t.Name)
 			if rel, in := apiv1.RelativeName(t.Name, st.dom.Name); in && rel != apiv1.ApexName {
@@ -82,7 +82,7 @@ func registrar(st *state, check *apiv1.DNSDelegationCheck) apiv1.DNSDelegation {
 			}
 		}
 		if len(t.Addresses) == 0 {
-			t.Problems = append(t.Problems, "no public IP address (reach record, role dns)")
+			t.Problems = append(t.Problems, problemNoAddress)
 		}
 		if sv.internal {
 			t.Problems = append(t.Problems, "its exposure is internal: resolvers on the internet cannot reach it")

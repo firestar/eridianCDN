@@ -2260,19 +2260,21 @@ Release 1.3.0. Binding contract: `docs/dns-contract.md` (types in
   `dns.nameserver_domain` names a domain; servers with the nameserver on get
   stored numbers and the names `ns<N>.<domain>`. `internal/nsauto` is the one
   name lookup (`Names.Effective`: the server's own name, else the automatic
-  one) for the snapshot, `dnshost` and `dnsports`. `dnshost.Refresh` assigns
+  one, never a name typed on another server: `Names.Reserve`) for the snapshot, `dnshost` and `dnsports`. `dnshost.Refresh` assigns
   numbers (`autonames.go`) and derives the addresses in a hosted domain;
   `dnshost.SyncNameRecords` (`autorecords.go`) keeps them at a DNS provider
   with ownership rows in `dns_nameserver_records` (owner `nameserver`) and
   versioned writes (`acmedns.WriteNameserverSet`). Records it does not own
   are a clash until `POST /api/v1/dns/nameservers/{node_id}/take-over`.
+  What is about to be written is stored first (migration 18,
+  `pending_values`), so a crash after the write loses no ownership.
   Sets adopted because they already matched are marked (migration 17;
   `adopted.go` for hosted domains) and stay when the name is not needed.
   `KickNames` runs it after every rebuild and settings change; it works only
   when names, switches or addresses changed. Changing the setting needs
   `dns.edit` (`clustersettings`, checked in the write transaction) and, when
   it renames a nameserver, `?confirm_nameserver=true` (`rename.go`, in
-  `dnshost.Guard`).
+  `dnshost.Guard`); so does typing a name another server has automatically.
 - **Taking a nameserver out of service** (decommission, revoke, drain,
   `nameserver.enabled` resolving to off) is refused while it is assigned to
   a hosted domain unless the request carries `?confirm_nameserver=true`

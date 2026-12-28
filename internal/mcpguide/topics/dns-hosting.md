@@ -44,7 +44,9 @@ its mail and its DNSSEC stay where they are, and undoing it is one record.
    server becomes the lowest free `ns1`, `ns2`, ... in that domain and Eridian
    keeps the name's A and AAAA records. `set_public_name` overrides a name, an
    empty one returns to the automatic name. An offline server keeps its
-   number; disabling, revoking or decommissioning frees it. Check
+   number; disabling, revoking or decommissioning frees it. A typed name wins:
+   typing one another server has automatically needs a confirmation, and that
+   server gets the lowest free number. Check
    `record_state` in `eridian_dns_nameservers` (`troubleshoot-dns` for `clash`
    and `error`). Changing the domain later renames the servers: it is refused
    (reason `nameserver_renamed`) until the user agrees to `confirm_nameserver`,

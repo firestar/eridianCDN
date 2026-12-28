@@ -30,16 +30,20 @@ func TestAutoNamesEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := apiv1.NodeIdentity{Schema: apiv1.SchemaNode, ID: apiv1.NewID(apiv1.PrefixNode), Name: "sfo-ns", Hostname: "sfo-ns",
-		Fingerprint: "sha256:" + strings.Repeat("ab", 32), Platform: apiv1.Platform{OS: "linux", Arch: "amd64"},
-		Roles: []apiv1.Role{apiv1.RoleEdge}, Membership: apiv1.MembershipApproved, Delivery: apiv1.DeliveryActive, Version: "1.5.0", EnrolledAt: time.Now().UTC()}
-	b, _ := json.Marshal(n)
-	if err := st.Update(context.Background(), func(tx *store.Tx) error {
-		_, err := tx.Create(apiv1.ResourceNode, n.ID, b, store.Change{Actor: apiv1.Actor{Kind: apiv1.ActorSystem, ID: "test"}})
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	mk := func(name string) apiv1.NodeIdentity {
+		n := apiv1.NodeIdentity{Schema: apiv1.SchemaNode, ID: apiv1.NewID(apiv1.PrefixNode), Name: name, Hostname: name,
+			Fingerprint: "sha256:" + strings.Repeat("ab", 32), Platform: apiv1.Platform{OS: "linux", Arch: "amd64"},
+			Roles: []apiv1.Role{apiv1.RoleEdge}, Membership: apiv1.MembershipApproved, Delivery: apiv1.DeliveryActive, Version: "1.5.0", EnrolledAt: time.Now().UTC()}
+		b, _ := json.Marshal(n)
+		if err := st.Update(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Create(apiv1.ResourceNode, n.ID, b, store.Change{Actor: apiv1.Actor{Kind: apiv1.ActorSystem, ID: "test"}})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n
 	}
+	n, two, three := mk("sfo-ns"), mk("two"), mk("three")
 	st.Close()
 
 	cfg := &config.Config{DataDir: dir, Controller: &config.Controller{Listen: freeTCP(t)}}
@@ -80,11 +84,22 @@ func TestAutoNamesEndToEnd(t *testing.T) {
 		t.Fatalf("switch on: %d %s", r.status, r.body)
 	}
 	var l apiv1.DNSNameserverList
-	until(t, "the automatic name", 15*time.Second, func() bool {
+	nameOf := func(id string) (s apiv1.DNSNameserver) {
 		r := o.do("GET", "/api/v1/dns/nameservers", nil, nil)
-		return r.status == 200 && json.Unmarshal([]byte(r.body), &l) == nil && len(l.Items) == 1 && l.Items[0].PublicName != ""
+		l = apiv1.DNSNameserverList{}
+		if r.status == 200 && json.Unmarshal([]byte(r.body), &l) == nil {
+			for _, s = range l.Items {
+				if s.NodeID == id {
+					return s
+				}
+			}
+		}
+		return apiv1.DNSNameserver{}
+	}
+	until(t, "the automatic name", 15*time.Second, func() bool {
+		return nameOf(n.ID).PublicName != ""
 	})
-	if s := l.Items[0]; s.PublicName != "ns1.example.com" || s.PublicNameSource != apiv1.NameSourceAuto || s.Number != 1 || l.NameserverDomainID != d.ID {
+	if s := nameOf(n.ID); s.PublicName != "ns1.example.com" || s.PublicNameSource != apiv1.NameSourceAuto || s.Number != 1 || l.NameserverDomainID != d.ID {
 		t.Fatalf("list %+v", l)
 	}
 	// The server has no public address, so there is nothing to take over.
@@ -139,8 +154,11 @@ func TestAutoNamesEndToEnd(t *testing.T) {
 	}
 	refused(o.do("PUT", settings, setting(d2.ID), match(1)), "ns1.example.net")
 	refused(o.do("PUT", settings, setting(""), match(1)))
-	if r = o.do("POST", settings+"/validate", setting(d2.ID), nil); r.status != 200 || !strings.Contains(r.body, "get new names") {
+	if r = o.do("POST", settings+"/validate", setting(d2.ID), nil); r.status != 200 || !strings.Contains(r.body, "sfo-ns (ns1.example.com to ns1.example.net)") {
 		t.Fatalf("validate: %d %s", r.status, r.body)
+	}
+	if r = anon.do("POST", settings+"/validate", setting(d2.ID), clusterOnly(1)); r.status != 200 || !strings.Contains(r.body, "the name of 1 nameserver(s)") || strings.Contains(r.body, "sfo-ns") {
+		t.Fatalf("validate without dns.edit: %d %s", r.status, r.body)
 	}
 	denied(anon.do("PUT", settings, setting(d2.ID), clusterOnly(1)))
 	denied(anon.do("PUT", settings+confirmed, setting(d2.ID), clusterOnly(1)))
@@ -153,14 +171,59 @@ func TestAutoNamesEndToEnd(t *testing.T) {
 		t.Fatalf("confirmed: %d %s", r.status, r.body)
 	}
 	until(t, "the new name", 15*time.Second, func() bool {
-		r := o.do("GET", "/api/v1/dns/nameservers", nil, nil)
-		return r.status == 200 && json.Unmarshal([]byte(r.body), &l) == nil && len(l.Items) == 1 && l.Items[0].PublicName == "ns1.example.net"
+		return nameOf(n.ID).PublicName == "ns1.example.net"
 	})
 	back := apiv1.SettingsRollback{Schema: apiv1.SchemaSettingsRollback, Revision: 1}
 	refused(o.do("POST", settings+"/rollback", back, match(3)), "ns1.example.net")
 	denied(anon.do("POST", settings+"/rollback"+confirmed, back, clusterOnly(3)))
 	if r = o.do("POST", settings+"/rollback"+confirmed, back, match(3)); r.status != 200 {
 		t.Fatalf("confirmed rollback: %d %s", r.status, r.body)
+	}
+
+	// Back in example.com. A name typed on another server wins: taking
+	// ns1 from sfo-ns is refused until confirmed; the same name typed on two
+	// servers never is; when every name is typed, another domain renames
+	// nobody, so validate has no warning and the save asks nothing.
+	until(t, "the first domain again", 15*time.Second, func() bool { return nameOf(n.ID).PublicName == "ns1.example.com" })
+	typed := func(id, name string, rev uint64, query string) reply {
+		t.Helper()
+		v, _ := json.Marshal(name)
+		var h map[string]string
+		if rev > 0 {
+			h = match(rev)
+		}
+		return o.do("PUT", "/api/v1/nodes/"+id+"/agent-settings"+query, apiv1.AgentSettings{Schema: apiv1.SchemaAgentSettings,
+			Values: map[string]json.RawMessage{apiv1.NodeKeyNameserverEnabled: json.RawMessage(`true`), apiv1.NodeKeyNameserverPublicName: v}}, h)
+	}
+	refused(typed(two.ID, "ns1.example.com", 0, ""), "ns2.example.com")
+	if r = typed(two.ID, "NS1.Example.com", 0, confirmed); r.status != 200 {
+		t.Fatalf("confirmed typed name: %d %s", r.status, r.body)
+	}
+	if s := nameOf(two.ID); s.PublicName != "ns1.example.com" {
+		t.Fatalf("typed in mixed case: %+v", s)
+	}
+	if s := nameOf(n.ID); s.PublicName == "ns1.example.com" {
+		t.Fatalf("two servers are ns1.example.com: %+v", l)
+	}
+	until(t, "the other server's next name", 15*time.Second, func() bool { return nameOf(n.ID).PublicName == "ns2.example.com" })
+	for _, q := range []string{"", confirmed} {
+		r = typed(three.ID, "ns1.example.com", 0, q)
+		r.expectErr(t, 400, apiv1.CodeInvalidArgument)
+		if !strings.Contains(r.body, "typed on server two") {
+			t.Fatalf("typed twice: %s", r.body)
+		}
+	}
+	if r = typed(n.ID, "dns.example.org", 1, ""); r.status != 200 {
+		t.Fatalf("own name: %d %s", r.status, r.body)
+	}
+	if s := nameOf(n.ID); s.Number != 2 {
+		t.Fatalf("number behind a typed name: %+v", s)
+	}
+	if r = o.do("POST", settings+"/validate", setting(d2.ID), nil); r.status != 200 || !strings.Contains(r.body, `"warnings":[]`) {
+		t.Fatalf("validate with typed names only: %d %s", r.status, r.body)
+	}
+	if r = o.do("PUT", settings, setting(d2.ID), match(4)); r.status != 200 {
+		t.Fatalf("typed names only: %d %s", r.status, r.body)
 	}
 	if r = o.do("GET", "/api/v1/events?type=access.denied", nil, nil); r.status != 200 || strings.Count(r.body, `"dns.edit"`) < 3 {
 		t.Fatalf("refusals not audited: %d %s", r.status, r.body)

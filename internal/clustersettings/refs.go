@@ -3,7 +3,6 @@ package clustersettings
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
@@ -50,10 +49,19 @@ func checkResourceRef(r *store.ReadTx, k apiv1.SettingKey, raw json.RawMessage) 
 	return bad("unknown reference kind %q", k.Ref)
 }
 
-// checkResourceRefs lists the problems of every Ref value and what a new
-// nameserver domain means for the servers named so far (Validate).
-func checkResourceRefs(r *store.ReadTx, keys []apiv1.SettingKey, next map[string]json.RawMessage) (errs, warns []apiv1.SettingsProblem, err error) {
-	for _, k := range keys {
+// SetNameserverCheck sets what says how storing dns.nameserver_domain = id
+// renames nameservers ("": it does not): dnshost.NameserverDomainWarning,
+// the computation of the refusal that asks for the confirmation. Validate
+// shows it as a warning. Call it before serving; without it there is none.
+func (s *Service) SetNameserverCheck(fn func(ctx context.Context, r *store.ReadTx, id string) (string, error)) {
+	s.nameserverCheck = fn
+}
+
+// checkResourceRefs lists the problems of every Ref value and, when there
+// are none, what a new nameserver domain does to the servers named so far
+// (Validate).
+func (s *Service) checkResourceRefs(ctx context.Context, r *store.ReadTx, next map[string]json.RawMessage) (errs, warns []apiv1.SettingsProblem, err error) {
+	for _, k := range s.opts.Keys {
 		raw, ok := next[k.Key]
 		if k.Ref == "" || !ok {
 			continue
@@ -66,22 +74,17 @@ func checkResourceRefs(r *store.ReadTx, keys []apiv1.SettingKey, next map[string
 			errs = append(errs, apiv1.SettingsProblem{Field: e.Field, Message: e.Message})
 		}
 	}
-	names, err := nsauto.Read(r)
+	if len(errs) > 0 || s.nameserverCheck == nil {
+		return errs, nil, nil
+	}
+	msg, err := s.nameserverCheck(ctx, r, nsauto.ValueDomainID(next))
 	if err != nil {
 		return nil, nil, err
 	}
-	id := ""
-	_ = json.Unmarshal(next[apiv1.SettingDNSNameserverDomain], &id)
-	if n := len(names.Numbers); names.On() && n > 0 && id != names.Domain.ID {
-		what := "get new names"
-		if id == "" {
-			what = "lose their automatic names (a hosted domain whose nameservers all have none stops being answered)"
-		}
-		warns = append(warns, apiv1.SettingsProblem{Field: "values." + apiv1.SettingDNSNameserverDomain,
-			Message: fmt.Sprintf("%d nameserver(s) named in %s %s, and the records Eridian created for them there are removed: update the registrars of the domains that use them",
-				n, names.Domain.Name, what)})
+	if msg != "" {
+		warns = append(warns, apiv1.SettingsProblem{Field: "values." + apiv1.SettingDNSNameserverDomain, Message: msg})
 	}
-	return errs, warns, nil
+	return nil, warns, nil
 }
 
 // checkDNSEdit requires dns.edit besides cluster.edit to change the value

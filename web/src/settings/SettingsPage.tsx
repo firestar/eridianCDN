@@ -243,7 +243,7 @@ function ClusterForm({
   const domainList = useDnsDomains(wantDomains ? undefined : NO_DOMAINS);
   const refNames = useMemo(() => domainNames(domainList.domains), [domainList.domains]);
   // The controller refused the save (422) until the user confirms what it does to nameservers (v50): what it listed.
-  // The validate warning does not decide this: it also appears when no name changes.
+  // Validate warns in the same cases, but only the refusal lists the servers.
   const [nsConfirm, setNsConfirm] = useState<{ message: string; renames: NameserverRenames } | null>(null);
   const [nsAck, setNsAck] = useState(false);
   const errText = (e: ApiError) => (needsDnsEdit(e) ? DNS_EDIT_NEEDED : e.message);

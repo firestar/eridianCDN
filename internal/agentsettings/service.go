@@ -22,6 +22,7 @@ import (
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
 	"eridian/internal/control"
+	"eridian/internal/nsauto"
 	"eridian/internal/store"
 )
 
@@ -121,6 +122,8 @@ type world struct {
 	byID   map[string]apiv1.NodeIdentity
 	groups map[string]apiv1.Group
 	recs   map[string]apiv1.AgentSettings
+	// autoNames: a nameserver domain is chosen (contract v50).
+	autoNames bool
 }
 
 func load(r *store.ReadTx) (world, error) {
@@ -129,6 +132,11 @@ func load(r *store.ReadTx) (world, error) {
 	if w.recs, err = Read(r); err != nil {
 		return w, err
 	}
+	domain, err := nsauto.SettingDomainID(r)
+	if err != nil {
+		return w, err
+	}
+	w.autoNames = domain != ""
 	for _, kind := range []apiv1.ResourceKind{apiv1.ResourceNode, apiv1.ResourceGroup} {
 		after := ""
 		for {
@@ -371,6 +379,23 @@ type target struct {
 	group bool
 }
 
+// sameName is the approved server that already has the nameserver name
+// next types on server id ("": none). Only a name that changes is checked,
+// so a pair stored earlier does not block other settings, and only while a
+// nameserver domain is chosen: without one names are as before v50.
+func (w world) sameName(id string, cur, next apiv1.AgentSettings) string {
+	name := nsauto.TypedName(next)
+	if !w.autoNames || name == "" || name == nsauto.TypedName(cur) {
+		return ""
+	}
+	for _, m := range w.nodes {
+		if m.ID != id && m.Membership == apiv1.MembershipApproved && nsauto.TypedName(w.recs[m.ID]) == name {
+			return m.Name
+		}
+	}
+	return ""
+}
+
 // check validates next for t under w: errors, warnings, and the nodes
 // whose resolved values change.
 func (s *Service) check(w world, t target, next apiv1.AgentSettings) (apiv1.AgentSettingsValidation, error) {
@@ -398,6 +423,10 @@ func (s *Service) check(w world, t target, next apiv1.AgentSettings) (apiv1.Agen
 	if _, ok := next.Values[apiv1.NodeKeyNameserverPublicName]; ok && (t.group || cluster) {
 		errs = append(errs, apiv1.TransportProblem{Field: "values." + apiv1.NodeKeyNameserverPublicName,
 			Message: "is set per server only: set it on each server's own settings, not on a group or the cluster default"})
+	}
+	if o := w.sameName(t.id, cur, next); o != "" && !t.group && !cluster {
+		errs = append(errs, apiv1.TransportProblem{Field: "values." + apiv1.NodeKeyNameserverPublicName,
+			Message: "is already the name typed on server " + o + ": every nameserver needs its own name"})
 	}
 	if !t.group && !cluster && next.DefaultsGroupID != "" && !memberOf(n, next.DefaultsGroupID) {
 		errs = append(errs, apiv1.TransportProblem{Field: "defaults_group_id", Message: "the server is not in this group"})

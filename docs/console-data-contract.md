@@ -367,7 +367,11 @@ Binding contract: `docs/dns-contract.md` section 22.
   array in a string: `[{node_id, node_name, from, to}]`, `to` `""` for no
   name), `server_count`, `domains` and `domains_without_nameservers`
   (comma-separated, may be empty). Show them, then repeat the request with
-  `?confirm_nameserver=true`.
+  `?confirm_nameserver=true`. Validate warns in exactly the same cases.
+- The same refusal answers `PUT /api/v1/nodes/{id}/agent-settings` (and its
+  rollback) when it types a name another server has automatically: that server
+  is in `servers` with the name it gets. A name typed on two servers:
+  `invalid_argument`, field `values.nameserver.public_name`.
 - Changing that key needs `dns.edit` besides `cluster.edit`
   (`permission_denied`, details `permission` `dns.edit`): make it read-only
   without it.

@@ -71,6 +71,8 @@ type Service struct {
 	src  auth.StoreSource
 	opts Options
 	idx  map[string]apiv1.SettingKey
+	// nameserverCheck: SetNameserverCheck.
+	nameserverCheck func(ctx context.Context, r *store.ReadTx, id string) (string, error)
 
 	mu       sync.RWMutex
 	live     *stored // last committed document; nil until loaded or absent
@@ -416,7 +418,7 @@ func (s *Service) Validate(ctx context.Context, next apiv1.SettingsDocument) (ap
 		if nodes, err = approved(r); err != nil {
 			return err
 		}
-		refErrs, refWarns, err = checkResourceRefs(r, s.opts.Keys, next.Values)
+		refErrs, refWarns, err = s.checkResourceRefs(ctx, r, next.Values)
 		return err
 	}); err != nil {
 		return apiv1.SettingsValidation{}, err

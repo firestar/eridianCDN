@@ -47,6 +47,10 @@ const maxGuardBody = 1 << 20
 //	PUT  /api/v1/settings/cluster
 //	POST /api/v1/settings/cluster/rollback
 //
+// So is a name typed on a server (PUT and rollback of its agent-settings)
+// that another server has automatically, because that one gets a new name
+// (checkTypedName).
+//
 // The guard authenticates like the route it protects (cluster.edit) before
 // it looks, so it tells nothing to a caller who could not make the change.
 func (s *Service) Guard(a *auth.Service, next http.Handler) http.Handler {
@@ -105,7 +109,7 @@ func (s *Service) Guard(a *auth.Service, next http.Handler) http.Handler {
 			if json.Unmarshal(body, &rec) != nil {
 				return nil // the route refuses it
 			}
-			return s.checkSwitchOff(r.Context(), scope(r), rec)
+			return s.checkSettings(r.Context(), scope(r), rec)
 		}
 	}
 	guard("PUT /api/v1/nodes/{id}/agent-settings", settings(func(r *http.Request) string { return r.PathValue("id") }))
@@ -122,7 +126,7 @@ func (s *Service) Guard(a *auth.Service, next http.Handler) http.Handler {
 			if err != nil || !ok {
 				return err
 			}
-			return s.checkSwitchOff(r.Context(), scope(r), rec)
+			return s.checkSettings(r.Context(), scope(r), rec)
 		}
 	}
 	// Contract v50: the nameserver domain renames the automatic names.
@@ -184,6 +188,15 @@ func (s *Service) restoredVersion(ctx context.Context, id string, revision uint6
 		}
 	}
 	return apiv1.AgentSettings{}, false, nil
+}
+
+// checkSettings is every check of a settings record about to be stored for
+// scope (a server, a group or the cluster default).
+func (s *Service) checkSettings(ctx context.Context, scope string, rec apiv1.AgentSettings) error {
+	if err := s.checkSwitchOff(ctx, scope, rec); err != nil || apiv1.ValidateID(scope, apiv1.PrefixNode) != nil {
+		return err // a name counts on a server's own settings only
+	}
+	return s.checkTypedName(ctx, scope, rec)
 }
 
 // checkSwitchOff refuses a settings record (of a server, a group or the

@@ -32,6 +32,8 @@ type Names struct {
 	// Numbers are the stored numbers by server ID (kept while the feature
 	// is off, so turning it on again gives the same names).
 	Numbers map[string]int
+	// typed are the names typed on servers (Reserve).
+	typed map[string]bool
 }
 
 // SettingDomainID is the stored value of dns.nameserver_domain ("": off).
@@ -156,48 +158,83 @@ func (n Names) Number(nodeID string) int {
 	return n.Numbers[nodeID]
 }
 
+// Reserve records the names typed on approved servers (recs: settings
+// records by server ID, of which only the server's own counts), on or off:
+// a typed name wins, so Effective gives it to nobody else. A server whose
+// automatic name was just typed elsewhere has no name until
+// internal/dnshost gives it another number, never the same one. Callers
+// that resolve names of several servers call it first.
+func (n *Names) Reserve(nodes []apiv1.NodeIdentity, recs map[string]apiv1.AgentSettings) {
+	n.typed = map[string]bool{}
+	if !n.On() {
+		return
+	}
+	for _, node := range nodes {
+		if node.Membership != apiv1.MembershipApproved {
+			continue
+		}
+		if name := TypedName(recs[node.ID]); name != "" {
+			n.typed[name] = true
+		}
+	}
+}
+
+// TypedName is nameserver.public_name in a server's own settings record in
+// canonical form ("": not set, or not valid).
+func TypedName(rec apiv1.AgentSettings) string {
+	raw, ok := rec.Values[apiv1.NodeKeyNameserverPublicName]
+	if !ok {
+		return ""
+	}
+	c, err := apiv1.CheckNameserverValue(apiv1.NodeKeyNameserverPublicName, raw)
+	if err != nil {
+		return ""
+	}
+	name := ""
+	_ = json.Unmarshal(c, &name)
+	return name
+}
+
 // Effective is the nameserver name of server nodeID: its own
 // nameserver.public_name (manual) when set, else its automatic name while
-// its nameserver is enabled.
+// its nameserver is enabled and nobody has typed that name (Reserve).
 func (n Names) Effective(nodeID, manual string, enabled bool) (string, apiv1.NameserverNameSource) {
 	if manual != "" {
 		return manual, apiv1.NameSourceManual
 	}
 	if num := n.Number(nodeID); enabled && num > 0 {
-		return apiv1.AutoNameserverName(num, n.Domain.Name), apiv1.NameSourceAuto
+		if name := apiv1.AutoNameserverName(num, n.Domain.Name); !n.typed[name] {
+			return name, apiv1.NameSourceAuto
+		}
 	}
 	return "", ""
 }
 
-// Candidate is one approved server with nameserver.enabled.
+// Candidate is one approved server with nameserver.enabled, or (Off) one
+// without it that has a typed name.
 type Candidate struct {
 	NodeID, NodeName string
 	Manual           string // its own nameserver.public_name
+	// Off: its nameserver is off. It gets no number, but the number of its
+	// typed name goes to nobody else, so switching it on renames nobody.
+	Off bool
 }
 
 // Assign returns the numbers the candidates have in domain ("": automatic
 // names are off) given the current ones:
+//   - a typed name ns<N>.<domain> always wins: its server gets number N and
+//     nobody else does. Of several servers with the same typed name one
+//     that is on, then the one that has N, then the first gets it;
 //   - a number is freed when its server is not a candidate any more;
-//   - a manual name ns<N>.<domain> gives its server number N when N is
-//     free (existing nameservers keep their numbers);
-//   - a server without a manual name keeps its number, or takes the lowest
-//     free one (servers in name order, then by ID). A number whose name
-//     another candidate has typed counts as taken;
-//   - a server with another manual name keeps a number it has (clearing the
-//     manual name gives the automatic one back) but gets no new one.
+//   - every other server keeps its number, also while another typed name
+//     overrides it. One whose number was typed elsewhere loses it;
+//   - a server without a number and without a typed name takes the lowest
+//     free one (servers in name order, then by ID).
 //
 // While off nothing is assigned; numbers of candidates are kept.
 func Assign(domain string, cands []Candidate, current map[string]int) map[string]int {
 	out := map[string]int{}
-	owner := map[int]string{}
-	for _, c := range cands {
-		if n := current[c.NodeID]; n > 0 && owner[n] == "" {
-			out[c.NodeID], owner[n] = n, c.NodeID
-		}
-	}
-	if domain == "" {
-		return out
-	}
+	taken := map[int]bool{}
 	cands = slices.Clone(cands)
 	slices.SortFunc(cands, func(a, b Candidate) int {
 		if c := strings.Compare(a.NodeName, b.NodeName); c != 0 {
@@ -205,29 +242,48 @@ func Assign(domain string, cands []Candidate, current map[string]int) map[string
 		}
 		return strings.Compare(a.NodeID, b.NodeID)
 	})
-	typed := map[int]bool{}
-	for _, c := range cands {
-		n := apiv1.NameserverNumber(c.Manual, domain)
-		if n == 0 {
-			continue
-		}
-		typed[n] = true
-		if owner[n] == "" {
-			if old := out[c.NodeID]; old > 0 {
-				delete(owner, old)
+	if domain != "" {
+		rank := func(c Candidate, n int) int {
+			switch {
+			case c.Off:
+				return 2
+			case current[c.NodeID] != n:
+				return 1
 			}
-			out[c.NodeID], owner[n] = n, c.NodeID
+			return 0
 		}
+		winner := map[int]Candidate{}
+		for _, c := range cands {
+			if n := apiv1.NameserverNumber(c.Manual, domain); n > 0 {
+				if w, ok := winner[n]; !ok || rank(c, n) < rank(w, n) {
+					winner[n] = c
+				}
+			}
+		}
+		for n, c := range winner {
+			taken[n] = true
+			if !c.Off {
+				out[c.NodeID] = n
+			}
+		}
+	}
+	for _, c := range cands {
+		if n := current[c.NodeID]; !c.Off && n > 0 && out[c.NodeID] == 0 && !taken[n] {
+			out[c.NodeID], taken[n] = n, true
+		}
+	}
+	if domain == "" {
+		return out
 	}
 	next := 1
 	for _, c := range cands {
-		if c.Manual != "" || out[c.NodeID] > 0 {
+		if c.Off || c.Manual != "" || out[c.NodeID] > 0 {
 			continue
 		}
-		for owner[next] != "" || typed[next] {
+		for taken[next] {
 			next++
 		}
-		out[c.NodeID], owner[next] = next, c.NodeID
+		out[c.NodeID], taken[next] = next, true
 	}
 	return out
 }

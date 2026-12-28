@@ -346,8 +346,8 @@ export const NAMESERVER_DOMAIN_KEY = "dns.nameserver_domain";
 /**
  * A save or rollback the controller refused (422) until the user confirms
  * that nameservers are renamed or lose their name (contract v50, 22.1): the
- * request may be repeated with confirm_nameserver=true. The validate
- * warning is no sign of it: it also appears when no name changes.
+ * request may be repeated with confirm_nameserver=true. Validate warns in the
+ * same cases, without the list.
  */
 export function needsNameserverConfirm(e: { code?: string; field?: string; details?: Record<string, string> } | null | undefined): boolean {
   if (!e || e.code !== "failed_precondition") return false;

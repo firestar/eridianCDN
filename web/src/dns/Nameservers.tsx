@@ -13,7 +13,7 @@ import { useApi } from "../hooks";
 import { linkHandler } from "../router";
 import { nodePath, usePoll } from "../servers/common";
 import { StatusBadge } from "../ui";
-import { DNS_EDIT_NEEDED } from "../settings/api";
+import { DNS_EDIT_NEEDED, nameserverRenames, needsNameserverConfirm, type NameserverRenames } from "../settings/api";
 import { dnsApi, setServerNameserver } from "./api";
 import { DNS, domainPath, type DnsContext } from "./DnsPage";
 import {
@@ -22,6 +22,7 @@ import {
   nameserverWarnings,
   nameSourceText,
   portAdvice,
+  publicNameRefusal,
   recordStateDetail,
   recordStateView,
   takeOverBlocker,
@@ -31,6 +32,7 @@ import {
 } from "./model";
 import { NameserverDomainCard } from "./NameserverDomain";
 import { Note } from "./parts";
+import { NameserverRenameList } from "./RenameList";
 import type { DnsDomain, DnsDomainStatus, DnsNameserver, NameserverDomainState } from "./types";
 import "./dns.css";
 
@@ -255,7 +257,8 @@ export function ServerNameserverEditor({
   const [listen, setListen] = useState(server.listen && server.listen !== ":53" ? server.listen : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState("");
+  // What the controller refused until confirmed: switching off a server that is in use, or (renames) a name another server has automatically.
+  const [confirm, setConfirm] = useState<{ message: string; renames?: NameserverRenames } | null>(null);
   const [saved, setSaved] = useState("");
   const [takeOver, setTakeOver] = useState(false);
   const nsdId = nsd?.id ?? "";
@@ -273,6 +276,8 @@ export function ServerNameserverEditor({
     setSaved("");
     setError("");
   }, [nsdId]);
+  // The confirmation is for what was sent: another choice is checked again.
+  useEffect(() => setConfirm(null), [enabled, name, byHand, listen]);
   const H = heading;
   const [allDoms, setAllDoms] = useState(false);
   const doms = (server.domain_ids ?? []).map((id) => ctx.domains.find((d) => d.id === id)).filter((d): d is DnsDomain => !!d);
@@ -284,12 +289,16 @@ export function ServerNameserverEditor({
     setSaved("");
     try {
       await setServerNameserver(server.node_id, { enabled, public_name: sentName, listen }, confirmed);
-      setConfirm("");
+      setConfirm(null);
       setSaved("Saved. The server picks it up within a minute.");
       onSaved();
     } catch (e) {
-      if (isApiError(e) && e.details?.["reason"] === "nameserver_assigned") setConfirm(e.message);
-      else setError(e instanceof Error ? e.message : String(e));
+      if (isApiError(e) && !confirmed && e.details?.["reason"] === "nameserver_assigned") setConfirm({ message: e.message });
+      else if (isApiError(e) && !confirmed && needsNameserverConfirm(e)) setConfirm({ message: e.message, renames: nameserverRenames(e.details) });
+      else {
+        setConfirm(null);
+        setError(isApiError(e) ? publicNameRefusal(e) : String(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -566,13 +575,23 @@ export function ServerNameserverEditor({
       ))}
       {confirm ? (
         <div className="dns-confirm" role="alert">
-          <Note tone="bad">{confirm}</Note>
+          <Note tone="bad">
+            {confirm.renames ? (
+              <>
+                <strong>Give {sentName} to this server? Another server has this name now.</strong>
+                {confirm.renames.servers.length === 0 ? <p>{confirm.message}</p> : null}
+                <NameserverRenameList info={confirm.renames} records={`The address records of ${sentName} then lead to this server.`} />
+              </>
+            ) : (
+              confirm.message
+            )}
+          </Note>
           <div className="actions">
-            <button type="button" onClick={() => setConfirm("")}>
-              Keep it on
+            <button type="button" onClick={() => setConfirm(null)}>
+              {confirm.renames ? "Choose another name" : "Keep it on"}
             </button>
-            <button type="button" className="danger" onClick={() => void save(true)}>
-              Turn off anyway
+            <button type="button" className="danger" aria-disabled={busy || undefined} onClick={busy ? undefined : () => void save(true)}>
+              {confirm.renames ? "Take the name" : "Turn off anyway"}
             </button>
           </div>
         </div>

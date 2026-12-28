@@ -90,6 +90,7 @@ func (s *Service) readFleet(r *store.ReadTx) (*fleet, error) {
 	if f.names, err = nsauto.Read(r); err != nil {
 		return nil, err
 	}
+	f.names.Reserve(nodes, recs)
 	for _, n := range nodes {
 		sv := &server{n: n}
 		sv.set = control.NameserverSettings(resolve(recs, groups, n), n.ID, f.names)

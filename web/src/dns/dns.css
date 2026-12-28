@@ -733,10 +733,6 @@
 .dns-renames-server {
   opacity: 0.85;
 }
-.dns-renames-taken {
-  display: block;
-  margin: 2px 0 4px;
-}
 .dns-renames-orphaned {
   margin: 6px 0;
 }

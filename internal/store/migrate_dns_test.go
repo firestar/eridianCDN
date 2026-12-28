@@ -224,3 +224,36 @@ func TestMigrationDNSTables(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestMigrationNameserverPending: rows of nameserver records written before
+// migration 18 have no write under way, and release 1.4.3 (migration 15)
+// refuses the upgraded database.
+func TestMigrationNameserverPending(t *testing.T) {
+	ctx := context.Background()
+	path := dbPath(t)
+	s := openT(t, path, Options{migrations: migrations[:17]})
+	if err := s.Update(ctx, func(tx *Tx) error {
+		_, err := tx.Exec(`INSERT INTO dns_nameserver_records (provider_id, domain_id, domain, name, type, node_id, record_values, managed, adopted, created_at)
+			VALUES ('dnsp_x', 'dnsd_x', 'example.com', 'ns1.example.com', 'A', 'node_x', '["192.0.2.1"]', 1, 1, 1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	n := openT(t, path, Options{})
+	if err := n.View(ctx, func(r *ReadTx) error {
+		var values, pending string
+		var managed, adopted bool
+		if err := r.QueryRow(`SELECT record_values, managed, adopted, pending_values FROM dns_nameserver_records`).Scan(&values, &managed, &adopted, &pending); err != nil ||
+			values != `["192.0.2.1"]` || !managed || !adopted || pending != "[]" {
+			t.Errorf("after the upgrade: %s %t %t %s %v", values, managed, adopted, pending, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n.Close()
+	if _, err := Open(ctx, path, Options{migrations: migrations[:15]}); apiv1.CodeOf(err) != apiv1.CodeFailedPrecondition {
+		t.Fatalf("1.4.3 opened the upgraded database: %v", err)
+	}
+}

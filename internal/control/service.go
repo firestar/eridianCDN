@@ -1240,7 +1240,9 @@ func (s *Service) reconcileLocked(ctx context.Context) error {
 			}
 		}
 		if err == nil && s.opts.AgentSettings != nil {
-			cs.agent, err = s.opts.AgentSettings(r)
+			if cs.agent, err = s.opts.AgentSettings(r); err == nil {
+				cs.dns.names.Reserve(cs.nodes, cs.agent) // typed names win (contract v50)
+			}
 		}
 		if err == nil && s.opts.LinkPolicies != nil {
 			var ps []apiv1.LinkPolicy

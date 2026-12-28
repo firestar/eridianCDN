@@ -998,11 +998,16 @@ renames at least one nameserver or takes its name away is refused by `PUT
 | `domains` | hosted domains with such a server among their nameservers, comma-separated (may be empty) |
 | `domains_without_nameservers` | those of them that would have no nameserver with a name left and stop being answered, comma-separated (may be empty) |
 
+`to` is the name the server really gets: names typed in the new domain keep
+their numbers (22.2), so an automatic server may also get another number.
+
 No confirmation is needed when nobody's name changes: the first domain, and
 servers whose typed names stay. `POST .../validate` never needs it and
-answers a warning on that field while servers have numbers (it counts them all,
-also those whose typed name stays). A caller without `dns.edit` gets the
-permission error, not this list. MCP: `confirm_nameserver` of
+answers a warning (field `values.dns.nameserver_domain`) in exactly the same
+cases, from the same computation (`dnshost.settingChange`): the message of the
+refusal without "; confirm to go on", then "; the address records Eridian
+created for the old names are removed". A caller without `dns.edit` gets the
+permission error, not this list, and a warning with the count only. MCP: `confirm_nameserver` of
 `eridian_settings_set` and `eridian_settings_rollback`, document `cluster`, only
 with a change of this key; it is bound into the preview's confirmation.
 
@@ -1021,12 +1026,38 @@ The chosen domain cannot be deleted: `failed_precondition` (422), details
 - The server's own `nameserver.public_name` wins; clearing it returns to the
   automatic name. A server that had a number keeps it meanwhile; one that
   never had an automatic name gets none while it has a name of its own.
-- A typed name `ns<N>.<domain>` (no leading zeros) gives the server number N
-  if N is free, at the first activation and later: existing `ns1` to `ns4`
-  keep their numbers. A name another server already has is not shared: the
-  server shows `record_state: "error"`.
-- Another domain in the setting: the same numbers in the new domain. The
-  numbers are kept while the setting is empty.
+- **Typed names come first.** A typed name `ns<N>.<domain>` (no leading zeros)
+  gives the server number N, at the first activation and later: existing
+  `ns1` to `ns4` keep their numbers. If another server has N automatically,
+  that one moves to the lowest free number; the others keep theirs. A typed
+  name on a server whose nameserver is off holds no number, but no other
+  server gets it, so switching that server on renames nobody.
+- **Taking an automatic name asks first.** `PUT` and rollback of a server's
+  `agent-settings` that type a name another server has automatically are
+  refused like a change of the domain (22.1): `failed_precondition` (422),
+  field `confirm_nameserver`, `reason=nameserver_renamed`, the same details;
+  `servers` lists the other server with the name it gets, not the one being
+  edited. Repeat with `?confirm_nameserver=true`. MCP:
+  `eridian_dns_nameserver_change` (`set_public_name`) asks for its
+  confirmation; `eridian_settings_set` and `_rollback`, document `server`,
+  take `confirm_nameserver`.
+- **No two servers get the same name.** Between storing a typed name and the
+  renumbering (at once, else within a minute) the other server has no name
+  (`public_name` absent, `number` still the old one). Typing a name already
+  typed on another approved server is refused, also when confirmed:
+  `invalid_argument` (400), field `values.nameserver.public_name`, message
+  "... is already the name typed on server <name>: every nameserver needs its
+  own name" (a rollback: `failed_precondition`, field `revision`). Only while
+  a domain is chosen, and only for a name that changes. Equal names typed
+  before that stay as they are: one server keeps the records, the other shows
+  `record_state: "error"`.
+- A rename is audited (below) and is a history entry of the domains it
+  concerns; their delegation is checked 10 minutes later, so a registrar that
+  still lists the old name raises `dns_delegation`. There is no alert kind of
+  its own: the change was confirmed.
+- Another domain in the setting: the same numbers in the new domain, except
+  those that names typed there hold. The numbers are kept while the setting is
+  empty.
 - One lookup resolves the name everywhere (`internal/nsauto`,
   `Names.Effective`): the node snapshot (`ClusterSnapshot.nameserver
   .public_name`, exactly as if typed), hosted zones, the nameserver list and
@@ -1049,7 +1080,10 @@ to the server's glue addresses (7.6), TTL the domain's default.
 - **Provider domain**: written through the provider. Record sets show owner
   **`nameserver`** (new `RecordOwner`; `owner_ref` the server) and are not
   editable. Ownership is a row in `dns_nameserver_records`; every write names
-  the version it read. Checked when something changes and every 5 minutes;
+  the version it read. The values are stored there before the provider is
+  asked (`pending_values`) and compared with what is there afterwards, so a
+  record written right before the controller stopped is Eridian's own, not one
+  that was there before. Checked when something changes and every 5 minutes;
   failures are retried after 30 seconds, doubling up to 5 minutes. A managed
   zone record cannot take such a name.
 - **Clash**: a set that Eridian does not own is never changed or deleted.
@@ -1064,7 +1098,8 @@ to the server's glue addresses (7.6), TTL the domain's default.
   already matched stays, with the last addresses; only the ownership goes
   (in a hosted domain it is an ordinary user record again, with its own
   TTL). While Eridian keeps an adopted set it updates its addresses, and
-  removes one address family the server no longer has. A set someone changed
+  removes one address family the server no longer has; if the name passes to
+  another server in the same step, the set follows that one. A set someone changed
   at the provider since stays. If a new server then gets the number of an
   adopted record's name, that record is a clash until it is taken over. A
   server that loses its public addresses keeps its record at a provider
@@ -1090,7 +1125,14 @@ to the server's glue addresses (7.6), TTL the domain's default.
 | `record_found` | with `clash`: the sets found, `[{type, values, owner?, owner_ref?, read_only?, proxied?}]` |
 | `can_take_over` | with `clash`: the take-over below can replace them |
 
-`clash` and `error` texts are also in `problems`. A hosted nameserver domain
+`clash` and `error` texts are also in `problems`. Problems and alerts name a
+setting by its title, with the key only where it is what to change:
+
+- `this server has no nameserver name: set its Nameserver name (nameserver.public_name)`
+- `a Nameserver name (nameserver.public_name) is set on a group or the cluster default; it only counts in a server's own settings`
+- `no public IP address: add a public address with the role Nameserver (DNS) to this server` (also the `record_error` of a server without one)
+
+A hosted nameserver domain
 without nameservers of its own is `pending`: nothing answers for it yet.
 
 ```json
@@ -1128,7 +1170,8 @@ Migration **16** `dns_nameserver_names`: `dns_nameserver_numbers`
 `record_values`, `managed`, state). Migration **17** `dns_nameserver_adopted`:
 column `adopted` of `dns_nameserver_records` and table
 `dns_nameserver_adopted` (key `domain_id`, `name`, `type`; `record`, the
-adopted set of a hosted domain). A controller of 1.4.x refuses the upgraded
+adopted set of a hosted domain). Migration **18** `dns_nameserver_pending`:
+column `pending_values` of `dns_nameserver_records`, the write under way. A controller of 1.4.x refuses the upgraded
 database; restore the pre-upgrade backup to go back. Nodes need no upgrade:
 any build with the nameserver takes the name from its snapshot.
 

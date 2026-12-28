@@ -96,9 +96,10 @@ type SettingsChangeInput struct {
 	ExpectedRevision *uint64        `json:"expected_revision,omitempty" jsonschema:"revision the change is based on (from eridian_settings_get); default: the current one"`
 	// ConfirmNameserver confirms turning nameserver.enabled off on servers
 	// assigned to hosted DNS domains (node documents; else refused with
-	// reason nameserver_assigned) and a cluster change of
-	// dns.nameserver_domain that renames nameservers (nameserver_renamed).
-	ConfirmNameserver bool   `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow turning the nameserver off on servers assigned to hosted DNS domains (they stop answering); cluster: allow a change of dns.nameserver_domain that renames nameservers or takes their name away; only after the user explicitly agrees"`
+	// reason nameserver_assigned) and what renames nameservers
+	// (nameserver_renamed): a cluster change of dns.nameserver_domain, or a
+	// typed name another server has automatically.
+	ConfirmNameserver bool   `json:"confirm_nameserver,omitempty" jsonschema:"node_defaults, group, server: allow turning the nameserver off on servers assigned to hosted DNS domains (they stop answering); server: allow a nameserver.public_name another server has automatically, which gets another name; cluster: allow a change of dns.nameserver_domain that renames nameservers or takes their name away; only after the user explicitly agrees"`
 	Mode              string `json:"mode,omitempty"`
 	Confirmation      string `json:"confirmation,omitempty"`
 }

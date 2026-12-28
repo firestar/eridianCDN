@@ -117,9 +117,8 @@ export interface NameserverDomainCheck {
 /**
  * Checks a nameserver domain choice (cluster setting dns.nameserver_domain)
  * against the latest cluster settings: every other value is carried over,
- * since a save replaces the whole document. The check's warning is not used:
- * it counts every numbered server, also those whose typed name stays, so it
- * says nothing about whether the save needs a confirmation.
+ * since a save replaces the whole document. The check's warning says what the
+ * refusal of the save says; the refusal is used, because it lists the servers.
  */
 export async function checkNameserverDomain(domainId: string): Promise<NameserverDomainCheck> {
   const cur = await settingsApi.cluster();
@@ -164,7 +163,8 @@ export interface NameserverSettings {
 /**
  * Writes a server's own nameserver settings (node settings record of the
  * server; other values are kept). Unset fields inherit. confirm passes the
- * guard that refuses switching off a server assigned to a domain.
+ * guard that refuses switching off a server assigned to a domain, and a name
+ * another server has automatically.
  */
 export async function setServerNameserver(nodeId: string, s: NameserverSettings, confirm = false): Promise<void> {
   const cur = await agentApi.node(nodeId);

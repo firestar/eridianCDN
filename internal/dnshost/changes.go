@@ -77,15 +77,10 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 		next[k] = rs
 	}
 	sys := map[string]bool{}
-	kept := map[string]bool{} // names whose addresses Eridian keeps
+	kept := keptNames(st)
 	if hosted {
 		for _, rs := range systemSets(st.dom, st.ts) {
 			sys[rs.Key()] = true
-		}
-		for _, t := range st.ts {
-			if rel, in := apiv1.RelativeName(t.name, st.dom.Name); in && t.kept && !t.noGlue {
-				kept[rel] = true
-			}
 		}
 	}
 	ownedAt := map[string]apiv1.DNSRecordSet{} // name -> an owned set there
@@ -723,4 +718,20 @@ func appendHistory(tx *store.Tx, dom *apiv1.DNSDomain, actor apiv1.Actor, ci com
 		}
 	}
 	return seq, nil
+}
+
+// keptNames are the relative names of a hosted domain whose addresses
+// Eridian keeps for nameservers (contract v50): nobody else writes an
+// address or CNAME there.
+func keptNames(st *state) map[string]bool {
+	out := map[string]bool{}
+	if !st.hosted() {
+		return out
+	}
+	for _, t := range st.ts {
+		if rel, in := apiv1.RelativeName(t.name, st.dom.Name); in && t.kept && !t.noGlue {
+			out[rel] = true
+		}
+	}
+	return out
 }

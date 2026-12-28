@@ -450,6 +450,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 			}}})
 	// Setting dns.nameserver_domain (contract v50) applies at once.
 	cset.OnChange(dnsh.KickNames)
+	cset.SetNameserverCheck(dnsh.NameserverDomainWarning)
 	// Card D4: DNS providers of kind eridian write zone records and DNS-01
 	// challenges into hosted domains.
 	dnsp.UseHosted(dnsh)

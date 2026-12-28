@@ -220,7 +220,7 @@ func DomainUsers(r *store.ReadTx, name string) (providers, zones, certs, setting
 // settingError is the refusal to delete domain name while cluster settings
 // name it.
 func settingError(name string, settings []string) error {
-	return apiv1.Errorf(apiv1.CodeFailedPrecondition, "domain %s has the names of your nameservers (setting %s); choose another domain or none there first",
+	return apiv1.Errorf(apiv1.CodeFailedPrecondition, "domain %s has the names of your nameservers: choose another Nameserver domain (%s) or none first",
 		name, strings.Join(settings, ", ")).WithDetail("reason", "nameserver_domain").WithDetail("settings", strings.Join(settings, ","))
 }
 

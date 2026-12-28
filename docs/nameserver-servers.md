@@ -18,7 +18,9 @@ by Eridian or kept at a DNS provider. The setting needs `cluster.edit` and
 - **Names.** Every approved server whose nameserver is on gets the lowest
   free name `ns1.<domain>`, `ns2.<domain>`, ... A name typed on the server
   (`nameserver.public_name`) wins; clearing it returns to the automatic one.
-  A typed `ns3.<domain>` keeps number 3.
+  A typed `ns3.<domain>` keeps number 3; if another server has that name
+  automatically, Eridian asks first and then gives that server the lowest free
+  number.
 - **Records.** Eridian keeps an A record for the server's public IPv4 and an
   AAAA record for its public IPv6 address (reach role `dns`, else its other
   roles) at each name, also for typed names inside the domain, and changes
