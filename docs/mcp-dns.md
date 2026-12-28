@@ -27,8 +27,13 @@ allowed). Discovery lists them in group `delivery`.
 | `eridian_dns_zonefile` | dns.read | `GET .../zonefile` (returned in parts: `offset`, `max_bytes`, `next_offset`) | — |
 | `eridian_dns_delegation` | dns.read | `GET .../delegation` (registrar names, glue, instructions, last check) | — |
 | `eridian_dns_delegation_check` | dns.edit | `POST .../delegation/check` (action `check`), `POST .../move-check?name=` (action `move_check`) | — (queries only) |
-| `eridian_dns_nameservers` | dns.read | `GET /dns/nameservers` (paged by the tool, `node_id` filter) | — |
-| `eridian_dns_nameserver_change` | cluster.edit, dns.read | `GET`/`PUT /nodes/{id}/agent-settings` (keys `nameserver.enabled`, `nameserver.public_name`, `nameserver.listen`) | disable, new public name or listen address on a server assigned to a domain |
+| `eridian_dns_nameservers` | dns.read | `GET /dns/nameservers` (paged by the tool, `node_id` filter); with automatic names also `nameserver_domain_id`/`_name` and per server `public_name_source`, `number`, `record_state`, `record_error`, `record_found`, `can_take_over` | — |
+| `eridian_dns_nameserver_change` | cluster.edit, dns.read | `GET`/`PUT /nodes/{id}/agent-settings` (keys `nameserver.enabled`, `nameserver.public_name`, `nameserver.listen`); action `take_over_records`: `POST /dns/nameservers/{node_id}/take-over` (also needs dns.edit) | disable, new public name or listen address on a server assigned to a domain; take_over_records always |
+
+Automatic names (contract section 22): with the cluster setting
+`dns.nameserver_domain`, `enable` needs no name, `set_public_name` overrides
+the automatic one and an empty `public_name` returns to it. Choose the domain
+with `eridian_settings_set` (document `cluster`; needs `dns.edit` too).
 
 ## Preview and confirmation
 
@@ -78,7 +83,10 @@ first.
 server documents) take
 `confirm_nameserver` for servers assigned to hosted domains, only after the
 user agreed; without it the controller's guard refuses (`failed_precondition`,
-reason `nameserver_assigned`). Remote MCP calls pass the same guard
+reason `nameserver_assigned`). The two settings tools also take it for document
+`cluster` when the change touches `dns.nameserver_domain`: a change that renames
+nameservers is refused without it (reason `nameserver_renamed`, details
+`servers`, `domains_without_nameservers`). Remote MCP calls pass the same guard
 (`controller.HandlerMCPGuarded`).
 
 ## Tests

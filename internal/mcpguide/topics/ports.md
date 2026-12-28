@@ -50,7 +50,7 @@ them. The controller carries no content, so size its bandwidth for control
 traffic only.
 
 A nameserver (`dns-hosting`) needs UDP and TCP 53 open to the internet on its
-public address; resolvers never use another port. From 1.4.4 the default `:53`
+public address; resolvers never use another port. From 1.5.0 the default `:53`
 works beside systemd-resolved (127.0.0.53:53); setting `nameserver.listen` to
 one address stays possible, and older servers need it (`troubleshoot-dns`).
 The controller only sends DNS queries out

@@ -149,8 +149,9 @@ type Options struct {
 	// DownGrace, StaleGrace and DelegationGrace are how long a condition
 	// lasts before its alert is raised (defaults 5 minutes, 10 minutes
 	// and one hour); AddressGrace for a changed nameserver address (10
-	// minutes).
-	DownGrace, StaleGrace, DelegationGrace, AddressGrace time.Duration
+	// minutes); RecordGrace for a nameserver name's address records in
+	// clash or error (5 minutes).
+	DownGrace, StaleGrace, DelegationGrace, AddressGrace, RecordGrace time.Duration
 }
 
 // Service manages DNS domains.
@@ -199,6 +200,7 @@ func New(src auth.StoreSource, opts Options) *Service {
 	def(&opts.StaleGrace, 10*time.Minute)
 	def(&opts.DelegationGrace, time.Hour)
 	def(&opts.AddressGrace, 10*time.Minute)
+	def(&opts.RecordGrace, 5*time.Minute)
 	if opts.Resolver == nil {
 		opts.Resolver = DefaultResolver()
 	}

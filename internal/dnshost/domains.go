@@ -379,7 +379,8 @@ func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expe
 			return usersError(cur.Name, providers, zones, certs)
 		}
 		for _, q := range []string{`DELETE FROM dns_records WHERE domain_id = ?`, `DELETE FROM dns_history WHERE domain_id = ?`,
-			`DELETE FROM dns_zone_content WHERE domain_id = ?`, `DELETE FROM dns_delegation_checks WHERE domain_id = ?`} {
+			`DELETE FROM dns_zone_content WHERE domain_id = ?`, `DELETE FROM dns_delegation_checks WHERE domain_id = ?`,
+			`DELETE FROM dns_nameserver_adopted WHERE domain_id = ?`} {
 			if _, err := tx.Exec(q, id); err != nil {
 				return err
 			}
@@ -417,6 +418,11 @@ func (s *Service) Refresh(ctx context.Context) error {
 		moved = true
 	}
 	var stale []string
+	if released, err := s.releaseAdopted(ctx, st); err != nil {
+		return err
+	} else if released {
+		moved = true
+	}
 	if err := st.View(ctx, func(r *store.ReadTx) error {
 		ds, err := liveDomains(r)
 		if err != nil {

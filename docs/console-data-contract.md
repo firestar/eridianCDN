@@ -361,3 +361,16 @@ Binding contract: `docs/dns-contract.md` section 22.
   provider domains: read-only like `zone`.
 - Deleting the chosen domain: `failed_precondition`, details `reason`
   `nameserver_domain`; link to the setting.
+- Saving or rolling back `dns.nameserver_domain` so that nameservers are
+  renamed or lose their name: `failed_precondition`, field
+  `confirm_nameserver`, details `reason` `nameserver_renamed`, `servers` (a JSON
+  array in a string: `[{node_id, node_name, from, to}]`, `to` `""` for no
+  name), `server_count`, `domains` and `domains_without_nameservers`
+  (comma-separated, may be empty). Show them, then repeat the request with
+  `?confirm_nameserver=true`.
+- Changing that key needs `dns.edit` besides `cluster.edit`
+  (`permission_denied`, details `permission` `dns.edit`): make it read-only
+  without it.
+- Alert conditions (source `dns`, subject the server):
+  `dns_nameserver_clash` (other records hold the name; link to the
+  take-over) and `dns_nameserver_record` (its records cannot be kept).

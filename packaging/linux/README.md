@@ -84,7 +84,7 @@ turning it on:
     sudo ss -ulpn 'sport = :53'; sudo ss -tlpn 'sport = :53'
 
 systemd-resolved's stub listener holds `127.0.0.53:53` on most
-distributions. From 1.4.4 the default `:53` works beside it (the nameserver
+distributions. From 1.5.0 the default `:53` works beside it (the nameserver
 binds each of the server's addresses; the unit allows `AF_NETLINK` so it can
 list them). Setting `nameserver.listen` to one address (for example
 `203.0.113.5:53`) stays possible and is needed up to 1.4.3. Stop

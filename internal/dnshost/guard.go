@@ -18,7 +18,8 @@ import (
 )
 
 // ConfirmNameserver is the query parameter that confirms taking an
-// assigned nameserver out of service (?confirm_nameserver=true).
+// assigned nameserver out of service or renaming nameservers
+// (?confirm_nameserver=true).
 const ConfirmNameserver = "confirm_nameserver"
 
 // maxGuardBody bounds the bodies the guard reads (they are passed on).
@@ -38,6 +39,13 @@ const maxGuardBody = 1 << 20
 //	POST /api/v1/nodes/{id}/agent-settings/rollback   the restored version, likewise
 //	POST /api/v1/groups/{id}/agent-settings/rollback
 //	POST /api/v1/settings/node/rollback
+//
+// Changing the cluster setting dns.nameserver_domain so that a server gets
+// another nameserver name or loses its name is refused the same way with
+// reason nameserver_renamed (checkNameChange, contract v50):
+//
+//	PUT  /api/v1/settings/cluster
+//	POST /api/v1/settings/cluster/rollback
 //
 // The guard authenticates like the route it protects (cluster.edit) before
 // it looks, so it tells nothing to a caller who could not make the change.
@@ -117,6 +125,21 @@ func (s *Service) Guard(a *auth.Service, next http.Handler) http.Handler {
 			return s.checkSwitchOff(r.Context(), scope(r), rec)
 		}
 	}
+	// Contract v50: the nameserver domain renames the automatic names.
+	guard("PUT /api/v1/settings/cluster", func(r *http.Request, body []byte) error {
+		var d apiv1.SettingsDocument
+		if json.Unmarshal(body, &d) != nil {
+			return nil // the route refuses it
+		}
+		return s.checkNameChange(r.Context(), func(*store.ReadTx) (string, bool, error) { return nsauto.ValueDomainID(d.Values), true, nil })
+	})
+	guard("POST /api/v1/settings/cluster/rollback", func(r *http.Request, body []byte) error {
+		var rb apiv1.SettingsRollback
+		if json.Unmarshal(body, &rb) != nil {
+			return nil
+		}
+		return s.checkNameChange(r.Context(), func(r *store.ReadTx) (string, bool, error) { return nsauto.SettingDomainIDAt(r, rb.Revision) })
+	})
 	guard("POST /api/v1/nodes/{id}/agent-settings/rollback", rollback(func(r *http.Request) string { return r.PathValue("id") }))
 	guard("POST /api/v1/groups/{id}/agent-settings/rollback", rollback(func(r *http.Request) string { return r.PathValue("id") }))
 	guard("POST /api/v1/settings/node/rollback", rollback(func(*http.Request) string { return apiv1.NodeDefaultsID }))

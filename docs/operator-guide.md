@@ -533,6 +533,12 @@ and undoing it is deleting that NS record set.
    server value only). MCP: `eridian_dns_nameserver_change` actions `enable`
    and `set_public_name`. Groups and the cluster default can switch it too
    (Settings, `eridian_settings_set`), but the name is per server.
+   From 1.5.0 Eridian can name them instead: choose a domain as **Nameserver
+   domain** (Settings › DNS nameservers, `dns.nameserver_domain`; needs
+   `dns.edit`) and every server with the nameserver on becomes `ns1`, `ns2`,
+   ... in it, with its address records kept by Eridian. Changing the domain
+   renames them and asks for a confirmation. Details, clashes and replacing a
+   server: `docs/nameserver-servers.md`.
 3. Open UDP and TCP 53 from anywhere to each server. Cloud servers Eridian
    creates with the nameserver planned get the rule; the Windows installer
    adds Windows Firewall rules; elsewhere:
@@ -542,7 +548,7 @@ and undoing it is deleting that NS record set.
 4. The address used for glue and checks is the server's reachability entry
    with role **Nameserver (DNS)** (`dns`), public part `IP:53`; without it,
    the public host of its other roles.
-5. From 1.4.4 the default listener `:53` works beside systemd-resolved,
+5. From 1.5.0 the default listener `:53` works beside systemd-resolved,
    whose stub holds 127.0.0.53:53. On older servers binding fails
    ("address already in use"): upgrade, or set **Nameserver listener**
    (`nameserver.listen`) to the public address, such as `203.0.113.5:53`
@@ -585,8 +591,10 @@ The controller checks again every 6 hours and 10 minutes after a nameserver
 change. Alerts: `dns_delegation` (mismatch, lame or stale serial for an
 hour), `dns_nameserver_down` (an assigned server has not served the current
 serial for 5 minutes), `dns_copy_stale`, `dns_nameserver_address` (a
-nameserver's address changed; update the glue). Checks run from the
-controller's network, so the internet may differ until caches expire.
+nameserver's address changed; update the glue), `dns_nameserver_clash` (other
+records hold a nameserver's name; take them over or delete them),
+`dns_nameserver_record` (the records of its name cannot be kept). Checks run
+from the controller's network, so the internet may differ until caches expire.
 
 ### Move a domain to Eridian, and back
 

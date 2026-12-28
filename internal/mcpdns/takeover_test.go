@@ -57,4 +57,25 @@ func TestTakeOverRecords(t *testing.T) {
 		t.Fatalf("after %+v", after)
 	}
 	reason(t, ed.fail("eridian_dns_nameserver_change", take), apiv1.CodeFailedPrecondition, "no_clash")
+
+	// Automatic names: enable needs no name, an empty public_name returns
+	// to the automatic one, the list names the domain.
+	if l.NameserverDomainID != dom.ID || l.NameserverDomainName != "example.test" {
+		t.Fatalf("nameserver domain of the list: %q %q", l.NameserverDomainID, l.NameserverDomainName)
+	}
+	summary := func(node string, args map[string]any) string {
+		t.Helper()
+		var c change
+		ed.call("eridian_dns_nameserver_change", with(args, "node_id", node), &c)
+		return strings.Join(append(slices.Clone(c.Impact.Summary), c.Impact.Warnings...), " ")
+	}
+	if s := summary(f.ns1, map[string]any{"action": "set_public_name", "public_name": ""}); !strings.Contains(s, "ns1.example.test (automatic)") {
+		t.Fatalf("back to the automatic name: %s", s)
+	}
+	if s := summary(f.ns2, map[string]any{"action": "enable"}); !strings.Contains(s, "lowest free ns<N>.example.test") || strings.Contains(s, "no public name yet") {
+		t.Fatalf("enable without a name: %s", s)
+	}
+	if s := summary(f.ns1, map[string]any{"action": "disable"}); !strings.Contains(s, "ns1.example.test is freed") {
+		t.Fatalf("disable: %s", s)
+	}
 }

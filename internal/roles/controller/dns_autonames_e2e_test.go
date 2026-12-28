@@ -101,6 +101,70 @@ func TestAutoNamesEndToEnd(t *testing.T) {
 	if !strings.Contains(r.body, "nameserver_domain") {
 		t.Fatalf("delete: %s", r.body)
 	}
+
+	// Another domain renames the nameserver: refused without the
+	// confirmation (PUT and rollback), a warning on validate; dns.edit is
+	// needed besides cluster.edit, only for this key.
+	r = o.do("POST", "/api/v1/dns/domains", apiv1.DNSDomainRequest{Schema: apiv1.SchemaDNSDomainRequest, Name: "example.net", Backend: apiv1.DNSBackendEridian}, nil)
+	var d2 apiv1.DNSDomain
+	if r.status != 201 || json.Unmarshal([]byte(r.body), &d2) != nil {
+		t.Fatalf("second domain: %d %s", r.status, r.body)
+	}
+	cr := o.do("POST", "/api/v1/me/api-credentials", apiv1.APICredentialRequest{Schema: apiv1.SchemaAPICredentialRequest, Name: "cluster only",
+		Permissions: []string{"cluster.read", "cluster.edit"}, Password: "correct horse battery"}, nil)
+	var cred apiv1.APICredentialSecret
+	if err := apiv1.Decode([]byte(cr.body), apiv1.SchemaAPICredentialSecret, &cred); err != nil {
+		t.Fatalf("credential: %d %s", cr.status, cr.body)
+	}
+	match := func(rev uint64) map[string]string { return map[string]string{"If-Match": apiv1.ETag(rev)} }
+	clusterOnly := func(rev uint64) map[string]string {
+		return map[string]string{"If-Match": apiv1.ETag(rev), "Authorization": "Bearer " + cred.Token}
+	}
+	const settings, confirmed = "/api/v1/settings/cluster", "?confirm_nameserver=true"
+	refused := func(r reply, want ...string) {
+		t.Helper()
+		r.expectErr(t, 422, apiv1.CodeFailedPrecondition)
+		for _, w := range append(want, "nameserver_renamed", "ns1.example.com", "sfo-ns") {
+			if !strings.Contains(r.body, w) {
+				t.Fatalf("%s not in %s", w, r.body)
+			}
+		}
+	}
+	denied := func(r reply) {
+		t.Helper()
+		r.expectErr(t, 403, apiv1.CodePermissionDenied)
+		if !strings.Contains(r.body, "dns.edit") || strings.Contains(r.body, "sfo-ns") {
+			t.Fatalf("permission error: %s", r.body)
+		}
+	}
+	refused(o.do("PUT", settings, setting(d2.ID), match(1)), "ns1.example.net")
+	refused(o.do("PUT", settings, setting(""), match(1)))
+	if r = o.do("POST", settings+"/validate", setting(d2.ID), nil); r.status != 200 || !strings.Contains(r.body, "get new names") {
+		t.Fatalf("validate: %d %s", r.status, r.body)
+	}
+	denied(anon.do("PUT", settings, setting(d2.ID), clusterOnly(1)))
+	denied(anon.do("PUT", settings+confirmed, setting(d2.ID), clusterOnly(1)))
+	other := setting(d.ID)
+	other.Values[apiv1.SettingShareUploadMaxBytes] = json.RawMessage(`2000000`)
+	if r = anon.do("PUT", settings, other, clusterOnly(1)); r.status != 200 {
+		t.Fatalf("another key with cluster.edit only: %d %s", r.status, r.body)
+	}
+	if r = o.do("PUT", settings+confirmed, setting(d2.ID), match(2)); r.status != 200 {
+		t.Fatalf("confirmed: %d %s", r.status, r.body)
+	}
+	until(t, "the new name", 15*time.Second, func() bool {
+		r := o.do("GET", "/api/v1/dns/nameservers", nil, nil)
+		return r.status == 200 && json.Unmarshal([]byte(r.body), &l) == nil && len(l.Items) == 1 && l.Items[0].PublicName == "ns1.example.net"
+	})
+	back := apiv1.SettingsRollback{Schema: apiv1.SchemaSettingsRollback, Revision: 1}
+	refused(o.do("POST", settings+"/rollback", back, match(3)), "ns1.example.net")
+	denied(anon.do("POST", settings+"/rollback"+confirmed, back, clusterOnly(3)))
+	if r = o.do("POST", settings+"/rollback"+confirmed, back, match(3)); r.status != 200 {
+		t.Fatalf("confirmed rollback: %d %s", r.status, r.body)
+	}
+	if r = o.do("GET", "/api/v1/events?type=access.denied", nil, nil); r.status != 200 || strings.Count(r.body, `"dns.edit"`) < 3 {
+		t.Fatalf("refusals not audited: %d %s", r.status, r.body)
+	}
 }
 
 func reachable(addr string) bool {

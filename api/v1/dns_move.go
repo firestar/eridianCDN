@@ -68,6 +68,14 @@ const (
 	// registrar must be told); resolved by a delegation check that finds
 	// the glue current, or after 7 days.
 	AlertDNSNameserverAddress = "dns_nameserver_address"
+	// AlertDNSNameserverClash (v50, subject the server): other records hold
+	// the server's nameserver name in the nameserver domain; resolved when
+	// they are taken over or gone.
+	AlertDNSNameserverClash = "dns_nameserver_clash"
+	// AlertDNSNameserverRecord (v50, subject the server): the address
+	// records of the server's nameserver name cannot be kept (record_state
+	// error: no public address, provider failure, name used twice).
+	AlertDNSNameserverRecord = "dns_nameserver_record"
 )
 
 // Change set kinds (DNSChangeSet.Kind): what the history entry of an

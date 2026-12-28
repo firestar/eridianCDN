@@ -36,24 +36,80 @@ type Names struct {
 
 // SettingDomainID is the stored value of dns.nameserver_domain ("": off).
 func SettingDomainID(r *store.ReadTx) (string, error) {
-	res, err := r.Get(apiv1.ResourceSettings, apiv1.SettingsScopeCluster)
-	if apiv1.CodeOf(err) == apiv1.CodeNotFound {
-		return "", nil
+	// Read in every snapshot: the history is not decoded.
+	var doc struct {
+		Current settingsVersion `json:"current"`
 	}
-	if err != nil {
-		return "", err
+	err := readSettings(r, &doc)
+	return ValueDomainID(doc.Current.Values), err
+}
+
+// SettingDomainIDAt is the value of dns.nameserver_domain in revision of
+// the cluster settings' history (0: nothing set), which a rollback stores
+// again. ok is false when the history does not have that revision.
+func SettingDomainIDAt(r *store.ReadTx, revision uint64) (id string, ok bool, err error) {
+	if revision == 0 {
+		return "", true, nil
 	}
 	var doc struct {
-		Current struct {
-			Values map[string]json.RawMessage `json:"values"`
-		} `json:"current"`
+		History []settingsVersion `json:"history"`
 	}
-	if err := json.Unmarshal(res.Data, &doc); err != nil {
-		return "", apiv1.Wrap(apiv1.CodeInternal, err, "decode settings")
+	if err := readSettings(r, &doc); err != nil {
+		return "", false, err
 	}
+	for _, h := range doc.History {
+		if h.Revision == revision {
+			return ValueDomainID(h.Values), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// ValueDomainID is dns.nameserver_domain in a settings document's values
+// ("": not set, or not a string).
+func ValueDomainID(values map[string]json.RawMessage) string {
 	id := ""
-	_ = json.Unmarshal(doc.Current.Values[apiv1.SettingDNSNameserverDomain], &id)
-	return id, nil
+	_ = json.Unmarshal(values[apiv1.SettingDNSNameserverDomain], &id)
+	return id
+}
+
+// settingsVersion is what is read of one version of the cluster settings.
+type settingsVersion struct {
+	Revision uint64                     `json:"revision"`
+	Values   map[string]json.RawMessage `json:"values"`
+}
+
+// readSettings decodes the cluster settings record into doc (left as it is
+// while there is none).
+func readSettings(r *store.ReadTx, doc any) error {
+	res, err := r.Get(apiv1.ResourceSettings, apiv1.SettingsScopeCluster)
+	if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(res.Data, doc); err != nil {
+		return apiv1.Wrap(apiv1.CodeInternal, err, "decode settings")
+	}
+	return nil
+}
+
+// ReadDomain reads DNS domain id (nil: it does not exist).
+func ReadDomain(r *store.ReadTx, id string) (*apiv1.DNSDomain, error) {
+	res, err := r.Get(apiv1.ResourceDNSDomain, id)
+	if apiv1.CodeOf(err) == apiv1.CodeNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var d apiv1.DNSDomain
+	if err := json.Unmarshal(res.Data, &d); err != nil {
+		return nil, apiv1.Wrap(apiv1.CodeInternal, err, "decode dns domain")
+	}
+	d.ID, d.Revision = res.ID, res.Revision
+	return &d, nil
 }
 
 // Read reads the chosen domain and the numbers. A setting naming a domain
@@ -66,18 +122,8 @@ func Read(r *store.ReadTx) (Names, error) {
 		return n, err
 	}
 	if id != "" {
-		res, err := r.Get(apiv1.ResourceDNSDomain, id)
-		switch {
-		case apiv1.CodeOf(err) == apiv1.CodeNotFound:
-		case err != nil:
+		if n.Domain, err = ReadDomain(r, id); err != nil {
 			return n, err
-		default:
-			var d apiv1.DNSDomain
-			if err := json.Unmarshal(res.Data, &d); err != nil {
-				return n, apiv1.Wrap(apiv1.CodeInternal, err, "decode dns domain")
-			}
-			d.ID, d.Revision = res.ID, res.Revision
-			n.Domain = &d
 		}
 	}
 	rows, err := r.Query(`SELECT node_id, number FROM dns_nameserver_numbers`)

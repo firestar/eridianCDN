@@ -2,6 +2,7 @@ package clustersettings
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -74,6 +75,10 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	handle := func(perm auth.Permission, f func(w http.ResponseWriter, r *http.Request) error) http.Handler {
 		return a.Require(perm, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if err := f(w, r); err != nil {
+				var e *apiv1.Error
+				if errors.As(err, &e) && e.Code == apiv1.CodePermissionDenied && e.Details["permission"] == string(auth.PermDNSEdit) {
+					a.AuditDenied(r, auth.PermDNSEdit) // checkDNSEdit
+				}
 				httpapi.WriteError(w, err)
 			}
 		}))

@@ -105,7 +105,7 @@ func TestMigrationDNSFromRelease121(t *testing.T) {
 	n.Close()
 	tables := rawTables(t, path)
 	for _, want := range []string{"dns_records", "dns_history", "dns_zone_content", "dns_node_reports", "dns_delegation_checks",
-		"dns_nameserver_numbers", "dns_nameserver_records"} {
+		"dns_nameserver_numbers", "dns_nameserver_records", "dns_nameserver_adopted"} {
 		if !slices.Contains(tables, want) {
 			t.Errorf("table %s missing: %v", want, tables)
 		}

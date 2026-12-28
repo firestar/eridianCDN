@@ -523,7 +523,7 @@ func TestAutoNamesProvider(t *testing.T) {
 			f.sync()
 			f.want(c.ID, "ns3.example.net", apiv1.NameSourceAuto, 3, apiv1.NSRecordInSync)
 			f.at("ns3.example.net", "A", "192.0.2.3")
-			f.at("ns3.example.com", "A")
+			f.at("ns3.example.com", "A", "192.0.2.3") // adopted because it matched: not Eridian's to delete
 			f.nameserverDomain("")
 			f.sync()
 			f.at("ns3.example.net", "A")
