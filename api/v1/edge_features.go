@@ -37,9 +37,10 @@ const (
 )
 
 // EdgeFeatureList is every edge feature of this contract, protecting ones
-// first.
+// first, site delivery (contract v51) last.
 var EdgeFeatureList = []EdgeFeature{FeatureSignedURLs, FeatureAccessRules, FeatureCountryRules, FeatureGuardedPrefixes,
-	FeatureCompression, FeatureHeaders, FeatureCORS, FeatureNegativeCache, FeaturePathRules, FeatureRateLimit, FeatureAccessLog}
+	FeatureCompression, FeatureHeaders, FeatureCORS, FeatureNegativeCache, FeaturePathRules, FeatureRateLimit, FeatureAccessLog,
+	FeatureSite}
 
 // Protecting reports whether an edge without f must not serve a service
 // that uses it.

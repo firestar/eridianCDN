@@ -90,7 +90,7 @@ func TestSiteFieldsCopied(t *testing.T) {
 		t.Errorf("files service requires %v", got)
 	}
 	// An edge that reports every v47 feature still lacks site delivery.
-	pol.Reports = func(string) (apiv1.EdgeReport, bool) { return apiv1.EdgeReport{Features: apiv1.EdgeFeatureList}, true }
+	pol.Reports = func(string) (apiv1.EdgeReport, bool) { return apiv1.EdgeReport{Features: v50Features()}, true }
 	if pol.Supports(&sv, vid(apiv1.PrefixNode, 1)) || !pol.Supports(&psv, vid(apiv1.PrefixNode, 1)) {
 		t.Error("support of site delivery")
 	}
@@ -100,7 +100,7 @@ func TestSiteFieldsCopied(t *testing.T) {
 // service 503 and does not hand its paths to another service.
 func TestSiteNeverServedAsFiles(t *testing.T) {
 	f := newFixture(t)
-	f.edge.Features = apiv1.EdgeFeatureList
+	f.edge.Features = v50Features()
 	const host = "a.example.test"
 	write(t, filepath.Join(f.dirA, "site", "in", "x.txt"), "parent's")
 	f.snap.update(func(s *apiv1.ClusterSnapshot) {
@@ -122,4 +122,10 @@ func TestSiteNeverServedAsFiles(t *testing.T) {
 	if r := f.do("GET", host, "/in/data.bin"); r.code != 200 {
 		t.Errorf("files mode: %d %s", r.code, r.body)
 	}
+}
+
+// v50Features are the edge features of contract v47 to v50: all but site
+// delivery.
+func v50Features() []apiv1.EdgeFeature {
+	return slices.DeleteFunc(slices.Clone(apiv1.EdgeFeatureList), func(f apiv1.EdgeFeature) bool { return f == apiv1.FeatureSite })
 }

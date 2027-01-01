@@ -61,5 +61,5 @@ type previewInput struct {
 // previewHooks add a feature's own problems to the draft preview.
 var previewHooks = []func(in *previewInput) ([]apiv1.ValidationProblem, error){
 	previewCompression, previewHeaders, previewCORS, previewNegativeCache, previewSignedURLs, previewAccess, previewRateLimit,
-	previewRules, previewAccessLog,
+	previewRules, previewAccessLog, previewSite,
 }

@@ -121,8 +121,9 @@ func (e *Edge) wrapHeaders(w http.ResponseWriter, r *http.Request, st *reqState)
 // The origin's or file's headers are in h already.
 func (e *Edge) finishHeaders(h http.Header, status int, r *http.Request, st *reqState) {
 	plan := st.rt.rules.headers
-	// The origin's own error pages are content; errors the edge writes are not.
-	content := (status < 400 || st.relayed) && r.Method != http.MethodOptions
+	// The origin's own error pages are content; errors the edge writes are
+	// not. A site's OPTIONS answered by the origin is content, too.
+	content := (status < 400 || st.relayed) && (r.Method != http.MethodOptions || st.relayed)
 	if plan != nil && content {
 		// A redirect made here keeps the Cache-Control it was given: it
 		// must stay possible to take the redirect back.
@@ -168,8 +169,12 @@ func signedCacheControl(h http.Header, left time.Duration) {
 }
 
 // originHeaders picks what is sent of an origin's (or a cache entry's)
-// headers. storedHeaders and relayedHeaders say what is kept.
+// headers. storedHeaders and relayedHeaders say what is kept; a site
+// relays every end-to-end header, security headers too (contract v51 3.3).
 func (e *Edge) originHeaders(st *reqState, h http.Header, names []string) http.Header {
+	if isSite(&st.rt.svc) {
+		return siteAnswerHeaders(h)
+	}
 	out := pick(h, names)
 	plan := st.rt.rules.headers
 	if plan == nil || !plan.pass {

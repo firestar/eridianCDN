@@ -23,13 +23,18 @@ type corsPlan struct {
 	origins               []string // nil: any
 	allow                 []string
 	allowed, expose, keep string // header values; "" = none
+	methods               string // Access-Control-Allow-Methods; "": GET, HEAD
 }
 
 func compileCORS(sv *apiv1.NodeService) (*corsPlan, error) {
 	if err := sv.CORS.Validate(); err != nil || sv.CORS == nil {
 		return nil, err
 	}
-	return newCORSPlan(sv.CORS), nil
+	p := newCORSPlan(sv.CORS)
+	if isSite(sv) {
+		p.methods = siteCORSMethods
+	}
+	return p, nil
 }
 
 func newCORSPlan(c *apiv1.CORS) *corsPlan {
@@ -71,7 +76,11 @@ func (p *corsPlan) apply(h http.Header, r *http.Request) {
 		}
 		return
 	}
-	h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+	if p.methods != "" {
+		h.Set("Access-Control-Allow-Methods", p.methods)
+	} else {
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+	}
 	if p.allowed != "" && p.allowsHeaders(r) {
 		h.Set("Access-Control-Allow-Headers", p.allowed)
 	}
@@ -127,9 +136,10 @@ func isPreflight(r *http.Request) bool { return IsPreflight(r) }
 
 // preflight is step 13. An OPTIONS request that gets here is a preflight of
 // a service with cors; it must be answered and never reach the content. Its
-// headers come from corsPlan.apply when the status is written.
+// headers come from corsPlan.apply when the status is written. A site's
+// other OPTIONS requests go to the origin.
 func (e *Edge) preflight(w http.ResponseWriter, r *http.Request, st *reqState) bool {
-	if r.Method != http.MethodOptions {
+	if r.Method != http.MethodOptions || isSite(&st.rt.svc) && (st.rt.rules.cors == nil || !isPreflight(r)) {
 		return false
 	}
 	w.WriteHeader(http.StatusNoContent)

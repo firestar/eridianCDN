@@ -82,6 +82,9 @@ type logRecord struct {
 	duration        time.Duration
 	cache, encoding string
 	rule, refused   string
+	// reqBytes are the request body bytes a site passed to the origin
+	// (contract v51 section 7; 0 otherwise).
+	reqBytes int64
 }
 
 // startLog is step 5. With logging on it sets st.rec and returns a writer
@@ -312,7 +315,8 @@ func (rec *logRecord) appendLine(b *bytes.Buffer) error {
 	l := apiv1.AccessLogLine{Time: rec.at.UTC().Truncate(time.Millisecond), ServiceID: rec.plan.service, Host: rec.host, Method: printable(rec.method),
 		Path: printable(rec.path), Status: rec.status, Bytes: rec.bytes, DurationMS: math.Round(float64(rec.duration)/1e3) / 1e3,
 		Cache: printable(rec.cache), Encoding: printable(rec.encoding), Protocol: printable(rec.proto), ClientIP: logAddr(rec.addr, rec.plan.clientIP),
-		Range: rec.rng, RefererHost: rec.referer, UserAgent: printable(rec.agent), Rule: printable(rec.rule), Refused: rec.refused}
+		Range: rec.rng, RefererHost: rec.referer, UserAgent: printable(rec.agent), Rule: printable(rec.rule), Refused: rec.refused,
+		RequestBytes: rec.reqBytes}
 	switch rec.tls {
 	case 0:
 	case tls.VersionTLS12:

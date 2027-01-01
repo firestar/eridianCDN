@@ -183,6 +183,11 @@ type CacheAnnounce struct {
 	// PurgeMark is the service's purge sequence when the sender fetched
 	// the entry; receivers apply their purges to it.
 	PurgeMark uint64 `json:"purge_mark"`
+	// Scheme and Host are part of a site's key (contract v51 4.3, 4.4):
+	// scheme always (http or https), host with an endpoint that sends the
+	// client's host upstream. Both absent in files mode.
+	Scheme string `json:"scheme,omitempty"`
+	Host   string `json:"host,omitempty"`
 }
 
 var cacheKeyRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -213,6 +218,10 @@ func (a *CacheAnnounce) Validate() error {
 		return NewError(CodeInvalidArgument, "expires_at must follow stored_at").WithField("expires_at")
 	case len(a.KeyHeaders) > MaxCacheKeyHeaders:
 		return Errorf(CodeInvalidArgument, "at most %d key_headers", MaxCacheKeyHeaders).WithField("key_headers")
+	case a.Scheme != "" && a.Scheme != "http" && a.Scheme != "https" || a.Scheme == "" && a.Host != "":
+		return NewError(CodeInvalidArgument, "scheme must be http or https, and host needs it").WithField("scheme")
+	case len(a.Host) > 253:
+		return NewError(CodeInvalidArgument, "host too long").WithField("host")
 	}
 	n := 0
 	for k, vs := range a.Header {

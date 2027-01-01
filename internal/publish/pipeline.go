@@ -85,6 +85,9 @@ func compileEdge(sv *apiv1.NodeService, warn func(error)) (*edgeRules, error) {
 		}
 	}
 	var err error
+	if err = compileSite(sv); err != nil {
+		return nil, err
+	}
 	if er.signing, err = compileSigning(sv); err != nil {
 		return nil, err
 	}
@@ -176,8 +179,12 @@ const (
 	reasonDotSegment    = "dot_segment"
 )
 
-// checkMethod answers methods edges do not serve.
+// checkMethod answers methods edges do not serve (steps 6 and, for a
+// site, 6a).
 func checkMethod(w http.ResponseWriter, r *http.Request, st *reqState) bool {
+	if isSite(&st.rt.svc) {
+		return checkSiteMethod(w, r, st)
+	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || (st.rt.rules.cors != nil && isPreflight(r)) {
 		return false
 	}
