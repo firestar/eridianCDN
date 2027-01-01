@@ -13,6 +13,7 @@ import type { ValidationProblem } from "../api";
 import { GeoAttribution } from "../GeoStatus";
 import { MultiPick } from "../MultiPick";
 import type { ServiceFormState } from "../serviceModel";
+import { SITE_REASONS } from "../site/model";
 import { edgeApi } from "./api";
 import { countryOptions } from "./countries";
 import { KeyDialog } from "./KeyDialog";
@@ -175,7 +176,12 @@ export function EdgeSections({ f, up, error, problems }: EdgeProps) {
   };
   return (
     <div className="eg-sections">
-      {sec("delivery", "Delivery", deliverySummary(e, proxy, https), <Delivery e={e} set={set} error={error} problems={problems} proxy={proxy} https={https} />)}
+      {sec(
+        "delivery",
+        "Delivery",
+        deliverySummary(e, proxy, https),
+        <Delivery e={e} set={set} error={error} problems={problems} proxy={proxy} https={https} site={f.site.mode === "site"} />,
+      )}
       {sec("access", "Access", accessSummary(e), <Access e={e} set={set} error={error} problems={problems} />)}
       {sec("rules", "Path rules", rulesSummary(e), <Rules e={e} set={set} error={error} problems={problems} prefix={f.prefix.trim() || "/"} proxy={proxy} cacheOn={f.cacheOn} />)}
       {sec("logs", "Logs", logsSummary(e), <Logs e={e} set={set} error={error} problems={problems} />)}
@@ -302,7 +308,7 @@ function HeaderRows({ rows, onChange, error, errorPath, label }: { rows: HeaderR
 
 // ---- Delivery ----
 
-function Delivery({ e, set, error, problems, proxy, https }: PartProps & { proxy: boolean; https: boolean }) {
+function Delivery({ e, set, error, problems, proxy, https, site }: PartProps & { proxy: boolean; https: boolean; site: boolean }) {
   const hstsAges = withCurrent(HSTS_AGES, e.hstsMaxAge, secondsText);
   return (
     <>
@@ -312,14 +318,19 @@ function Delivery({ e, set, error, problems, proxy, https }: PartProps & { proxy
         </Field>
         <Field
           label="Security headers from the origin"
+          // Site mode relays them whatever the setting says (contract v51 section 3.3): shown as passed on, the stored setting is kept.
           hint={
-            proxy
-              ? "Content-Security-Policy, X-Frame-Options, Referrer-Policy and similar headers your origin sends. Pages already cached get them when they are fetched again; purge the cache to apply a change now."
-              : "Only for proxy origins: a share folder sends none."
+            site
+              ? SITE_REASONS.originSecurity
+              : proxy
+                ? "Content-Security-Policy, X-Frame-Options, Referrer-Policy and similar headers your origin sends. Pages already cached get them when they are fetched again; purge the cache to apply a change now."
+                : "Only for proxy origins: a share folder sends none."
           }
           error={errAt(error, "headers.origin_security")}
         >
-          {(p) => <Select p={p} value={proxy ? e.originSecurity : "drop"} options={ORIGIN_SECURITY} disabled={!proxy} onChange={(v) => set({ originSecurity: v })} />}
+          {(p) => (
+            <Select p={p} value={site ? "pass" : proxy ? e.originSecurity : "drop"} options={ORIGIN_SECURITY} disabled={!proxy || site} onChange={(v) => set({ originSecurity: v })} />
+          )}
         </Field>
       </div>
       <Notes problems={problems} at={["compression"]} />

@@ -1,0 +1,216 @@
+/* Site delivery mode (contract v51): the mode fields of the service editor,
+   the per-domain DNS status and the switch confirmation. Tokens only. */
+.st-mode {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.st-mode p {
+  margin: 0;
+}
+/* A number with its unit on one line. */
+.st-size {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5.5rem, auto);
+  gap: 6px;
+}
+.st-size input,
+.st-size select {
+  min-width: 0;
+  width: 100%;
+}
+.st-switch,
+.st-hint {
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.st-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.st-hint > p {
+  flex: 1 1 100%;
+}
+fieldset.st-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  min-width: 0;
+  margin: 0;
+  padding: var(--sp-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+fieldset.st-group > legend {
+  padding: 0 8px 0 0;
+  font-weight: 600;
+}
+.st-adopt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.st-adopt > .field-hint {
+  margin: 0;
+}
+/* The mode field spans the row; its select stays the width of a column. */
+.st-mode-grid > .field:first-child {
+  grid-column: 1 / -1;
+}
+.st-mode-grid > .field:first-child > select {
+  max-width: 26rem;
+}
+.st-mode-grid > .field:first-child > .field-hint,
+.st-mode-grid > .field:first-child > .field-error {
+  max-width: 78ch;
+}
+.st-h {
+  margin: 0;
+  font-size: var(--fs-control);
+}
+.st-lede {
+  margin: 0 0 var(--sp-3);
+}
+
+/* Per-domain status: one block per domain, one row per record. */
+.st-status {
+  min-width: 0;
+}
+.st-dns,
+.st-records,
+.st-changes,
+.st-problems {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.st-domain {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  min-width: 0;
+}
+.st-domain p {
+  margin: 0;
+}
+.st-domain-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.st-name {
+  overflow-wrap: anywhere;
+}
+.st-records {
+  gap: 8px;
+}
+.st-record {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.st-type {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.st-kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 12px;
+  margin: 0;
+  min-width: 0;
+}
+.st-kv dt {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+.st-kv dd {
+  margin: 0;
+  min-width: 0;
+}
+.st-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+}
+.st-old {
+  color: var(--muted);
+}
+.st-why {
+  grid-column: 2 / -1;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.st-act {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+
+/* Switch confirmation. */
+.st-impact {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--sp-3);
+  overflow-wrap: anywhere;
+}
+.st-impact h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-control);
+}
+.st-impact p {
+  margin: 0;
+}
+.st-impact section > ul:not(.st-changes):not(.st-problems) {
+  margin: 0;
+  padding-left: 18px;
+}
+.st-impact li + li {
+  margin-top: 4px;
+}
+.st-changes,
+.st-problems {
+  gap: 4px;
+  margin-top: 6px;
+}
+.st-mode-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .st-record {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .st-kv,
+  .st-why {
+    grid-column: 1 / -1;
+  }
+  .st-act {
+    grid-column: 2;
+  }
+  .st-kv {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

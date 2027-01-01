@@ -48,6 +48,10 @@ import {
   type ServiceFormState,
 } from "./serviceModel";
 import { sharePath } from "../shares/model";
+import { plainSiteError } from "./site/errors";
+import { bodyText, isSite, modeLabel, modeOf, modeShort, SITE_REASONS, siteDnsText } from "./site/model";
+import { SiteDnsCard } from "./site/SiteDns";
+import { useDnsProviders } from "./ZoneDns";
 
 /** Where each service is served (one request per service, four at a time). Failures leave the entry absent. */
 export function useResolutions(ids: readonly string[], nonce: unknown = 0): Record<string, ServiceResolution> {
@@ -126,7 +130,7 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
               {serviceUrl(s)}
             </a>
             <small>
-              {s.name} · r{s.revision} · {s.origin.kind === "proxy" ? "Proxy" : "Share"}
+              {s.name} · r{s.revision} · {s.origin.kind === "proxy" ? "Proxy" : "Share"} · {modeShort(modeOf(s))}
               {s.domains.length > 1 ? ` · +${s.domains.length - 1} domain${s.domains.length === 2 ? "" : "s"}` : ""}
             </small>
             <ProtectedBadge s={s} />
@@ -177,7 +181,17 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
       id: "cache",
       header: "Cache TTL",
       optional: true,
-      cell: (s) => (s.cache ? ttlText(s.cache.default_ttl_seconds) : <span className="muted">{s.origin.kind === "proxy" ? "Not cached" : "—"}</span>),
+      cell: (s) =>
+        s.cache ? (
+          // A whole site has no default cache time: the origin's cache headers decide.
+          isSite(s) ? (
+            "By origin headers"
+          ) : (
+            ttlText(s.cache.default_ttl_seconds)
+          )
+        ) : (
+          <span className="muted">{s.origin.kind === "proxy" ? "Not cached" : "—"}</span>
+        ),
     },
     {
       id: "status",
@@ -273,7 +287,15 @@ export function ServicesView({ session, labels, data, focusId = "" }: { session:
         )}
       </Card>
       {edit ? (
-        <PublishDialog open={creating} onClose={() => setCreating(false)} labels={labels} certificates={data.certificates} services={data.services} onDone={data.reload} />
+        <PublishDialog
+          open={creating}
+          onClose={() => setCreating(false)}
+          labels={labels}
+          certificates={data.certificates}
+          services={data.services}
+          zones={readsZones ? data.zones : []}
+          onDone={data.reload}
+        />
       ) : null}
       <PurgeDialog service={purging} edit={edit} onClose={() => setPurging(null)} />
     </div>
@@ -321,7 +343,7 @@ function stepOfField(field: string | undefined): StepId | null {
   if (!field) return null;
   const f = field.replace(/^spec\./, "");
   if (f.startsWith("targets")) return "placement";
-  if (f.startsWith("origin") || f.startsWith("cache") || f === "index_document" || sectionOfField(f)) return "origin";
+  if (f.startsWith("origin") || f.startsWith("cache") || f.startsWith("delivery") || f === "index_document" || sectionOfField(f)) return "origin";
   return "route";
 }
 
@@ -331,6 +353,7 @@ function PublishDialog({
   labels,
   certificates,
   services,
+  zones,
   onDone,
 }: {
   open: boolean;
@@ -339,10 +362,13 @@ function PublishDialog({
   certificates: Certificate[];
   /** The services this user may see: a refusal that names one of them shows its name. */
   services: readonly DeliveryService[];
+  /** The zones this user may see, to name one a refusal points at. */
+  zones: readonly { id: string; hostname: string }[];
   onDone: () => void;
 }) {
   const toast = useToast();
   const edges = useEdges();
+  const dnsProviders = useDnsProviders();
   const [f, setF] = useState(emptyForm);
   const [step, setStep] = useState<StepId>("route");
   const [review, setReview] = useState(false);
@@ -367,7 +393,13 @@ function PublishDialog({
     onClose();
   };
   const fail = (e: unknown) => {
-    const raw = toApiError(e);
+    // Site-mode refusals (contract v51) in plain words, next to their field.
+    const raw = plainSiteError(toApiError(e), {
+      domains: splitList(f.domains),
+      site: f.site.mode === "site",
+      service: (id) => services.find((x) => x.id === id)?.name,
+      zone: (id) => zones.find((z) => z.id === id)?.hostname,
+    });
     // "… already bound by service svc_…": show the service's name when it is one of the user's.
     const message = nameServiceInMessage(raw.message, raw.details?.service_id, services);
     const err =
@@ -387,7 +419,15 @@ function PublishDialog({
     setError(null);
     try {
       const s = await delivery.createService(toRequest(f));
-      toast({ tone: "good", title: `Published ${s.name}`, detail: "Add a zone route to send lookup traffic to it." });
+      toast({
+        tone: "good",
+        title: `Published ${s.name}`,
+        detail: isSite(s)
+          ? s.delivery?.dns
+            ? "Eridian points its domains at the serving edges."
+            : "Point its domains at the edges that serve it."
+          : "Add a zone route to send lookup traffic to it.",
+      });
       reset();
       onClose();
       onDone();
@@ -415,6 +455,8 @@ function PublishDialog({
   };
 
   const req = toRequest(f);
+  const site = f.site.mode === "site";
+  const providerName = (id: string) => dnsProviders.providers?.find((p) => p.id === id)?.name ?? id;
   const targets = [
     ...f.sites.map((id) => `site ${labels.siteName(id)}`),
     ...f.groups.map((id) => `group ${labels.groupName(id)}`),
@@ -427,15 +469,26 @@ function PublishDialog({
     { label: "URL", after: <span className="mono">{splitList(f.domains).map((d) => `${d}${req.path_prefix ?? "/"}`).join(", ")}</span> },
     { label: "Listener", after: `${listenerText(req)}${https && f.tlsH2 ? " · HTTP/2" : ""}${https && f.tlsH3 ? " · HTTP/3" : ""}` },
     ...(https ? [{ label: "TLS certificate", after: f.tlsCert ? (certificates.find((c) => c.id === f.tlsCert)?.name ?? "Managed certificate") : "Edge-local certificate" }] : []),
+    { label: "Delivery mode", after: modeLabel(f.site.mode) },
+    ...(site
+      ? [
+          { label: "Largest request body", after: bodyText(req.delivery?.max_body_bytes) },
+          {
+            label: "Host name sent to the origin",
+            after: (req.origin.endpoints ?? []).map((e) => `${e.name}: ${e.host_from_client ? "the visitor's host name" : e.host_header || "the URL's host"}`).join(" · ") || "—",
+          },
+          { label: "DNS for the domains", after: siteDnsText(req.delivery?.dns, providerName) },
+        ]
+      : []),
     { label: "Origin", after: originSummary(req, labels.shareName) },
     ...(f.originKind === "proxy"
       ? [
           {
             label: "Edge cache",
             after: req.cache ? (
-              `TTL ${ttlText(req.cache.default_ttl_seconds)}${syncOn(req.cache) ? " · synced to other edges on fill" : ""}${
-                req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""
-              }`
+              `${site ? "By the origin's cache headers; never for a request with a cookie" : `TTL ${ttlText(req.cache.default_ttl_seconds)}`}${
+                syncOn(req.cache) ? " · synced to other edges on fill" : ""
+              }${req.cache.share ? ` · saved to share ${labels.shareName(req.cache.share.share_id)}` : ""}`
             ) : (
               // Off is the default for a new proxy service: say so where it is confirmed, not in passing.
               <b className="tone-warn">Off: nothing is cached, every request goes to the origin</b>
@@ -520,10 +573,26 @@ function PublishDialog({
         changes={changes}
         impact={
           <>
-            <p>
-              Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup
-              traffic to it.
-            </p>
+            {site ? (
+              <>
+                <p>
+                  Edges in the placement start serving the whole site on its own domains as soon as they receive it: every request method, cookies and sign-in headers pass to
+                  the origin. {SITE_REASONS.zones}
+                </p>
+                <p>
+                  {req.delivery?.dns
+                    ? "Eridian writes the domains' address records with its next pass; records that already exist are " +
+                      (req.delivery.dns.adopt ? "replaced." : "left alone and reported as conflicts.")
+                    : "DNS is yours: point the domains at the edges that serve the site."}
+                </p>
+                {!req.rate_limit ? <p className="tone-warn">No rate limit is set: a flood of requests reaches your origin. You can add one under Access.</p> : null}
+              </>
+            ) : (
+              <p>
+                Edges in the placement start serving as soon as they receive the service. Shares keep replicating either way. Add a zone route afterwards to send lookup
+                traffic to it.
+              </p>
+            )}
             {proxyCacheOff(req) ? (
               <p className="tone-warn">
                 Edge caching is off, the default for a new proxy service: each edge forwards every request to the origin and keeps no copy. To cache responses, cancel,
@@ -626,6 +695,7 @@ export function ServiceDetail({
   const st = serviceStatus(res ?? undefined);
   const ready = res ? readyEdges(res) : null;
   const https = s.listeners.includes("https");
+  const site = isSite(s);
   const o = s.origin;
   const hc = o.health_check;
   const c = s.cache;
@@ -690,6 +760,8 @@ export function ServiceDetail({
                 https && { label: "TLS certificate", value: certName(s, data.certificates) },
                 https && { label: "HTTP/2", value: s.tls?.http2 ? "On" : "Off" },
                 https && { label: "HTTP/3", value: s.tls?.http3 ? "On" : "Off" },
+                { label: "Delivery mode", value: modeLabel(modeOf(s)) },
+                site && { label: "Largest request body", value: bodyText(s.delivery?.max_body_bytes) },
                 { label: "Policy lifetime", value: ttlText(s.policy_ttl_seconds) },
               ]}
             />
@@ -702,11 +774,22 @@ export function ServiceDetail({
                       { label: "Origin", value: "Proxy" },
                       ...(o.endpoints ?? []).map((e, i) => ({
                         label: i === 0 ? `Primary · ${e.name}` : `Fallback ${i} · ${e.name}`,
-                        value: e.kind === "object" ? `bucket ${e.bucket ?? ""}` : e.url,
+                        value:
+                          e.kind === "object"
+                            ? `bucket ${e.bucket ?? ""}`
+                            : // A whole site: which Host the upstream gets.
+                              `${e.url}${site ? (e.host_from_client ? " · gets the visitor's host name" : e.host_header ? ` · Host ${e.host_header}` : "") : ""}`,
                         mono: true,
                       })),
                       { label: "Health check", value: hc?.path ? `GET ${hc.path} every ${hc.interval_seconds ?? 10} s` : "Passive" },
-                      { label: "Cache TTL", value: c ? `${ttlText(c.default_ttl_seconds)}${c.max_ttl_seconds ? ` (max ${ttlText(c.max_ttl_seconds)})` : ""}` : "Not cached" },
+                      {
+                        label: site ? "Cache" : "Cache TTL",
+                        value: c
+                          ? site
+                            ? `By the origin's cache headers${c.max_ttl_seconds ? ` (max ${ttlText(c.max_ttl_seconds)})` : ""}; never for a request with a cookie`
+                            : `${ttlText(c.default_ttl_seconds)}${c.max_ttl_seconds ? ` (max ${ttlText(c.max_ttl_seconds)})` : ""}`
+                          : "Not cached",
+                      },
                       c && { label: "Cache key", value: `query ${c.query}${c.key_headers?.length ? ` · ${c.key_headers.join(", ")}` : ""}` },
                       c && { label: "Cache sync", value: syncSummary(c) },
                       c && {
@@ -748,6 +831,7 @@ export function ServiceDetail({
           />
         </Card>
 
+        {site ? <SiteDnsCard s={s} edit={edit} /> : null}
         <EdgeCard s={s} session={session} zones={data.zones} />
         <Readiness s={s} res={res} failed={!!error && !res} />
 
@@ -755,7 +839,11 @@ export function ServiceDetail({
           <RolloutCard key={`${s.id}-${s.revision}`} serviceId={s.id} data={data} edit={edit} />
         </Card>
 
-        {readsZones ? (
+        {site ? (
+          <Card title="Zone routes" level={3} meta="Not for a whole site">
+            <p className="muted">{SITE_REASONS.zones}</p>
+          </Card>
+        ) : readsZones ? (
           <Card
             title="Zone routes"
             level={3}

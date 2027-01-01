@@ -9,12 +9,15 @@ import type { FleetNode } from "../api/types";
 import { Combobox } from "../components/Combobox";
 import type { Labels } from "../servers/common";
 import { Field, fieldError, InlineError, toApiError } from "../setup";
-import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type EndpointKind, type ValidationProblem } from "./api";
+import { CACHE_QUERY, certCovers, delivery, ENDPOINT_KINDS, LISTENERS, splitList, type Certificate, type DeliveryService, type EndpointKind, type ValidationProblem } from "./api";
 import { shareProblems, shareSizeOptions, shareTotalOptions } from "./cacheShare";
 import { policyMaxBytes, SYNC_MODES, syncFreshnessOptions, syncProblems, syncSizeOptions } from "./cacheSync";
 import { EdgeSections, NegativeCacheFields, ProblemNotes } from "./edge/EdgeSections";
 import { MultiPick } from "./MultiPick";
 import { missing, newEndpoint, type EndpointRow, type ServiceFormState } from "./serviceModel";
+import { plainSiteError } from "./site/errors";
+import { SITE_REASONS, type ErrorNames } from "./site/model";
+import { DeliveryModeFields, HostChoice } from "./site/SiteFields";
 
 /** Edge-role servers for placement pickers (at most 1000). */
 export function useEdges(): { nodes: FleetNode[]; error: ApiError | null } {
@@ -65,6 +68,8 @@ export interface SectionProps {
   edges: FleetNode[];
   /** The saved draft's preview problems (drafts only); undefined: no preview. */
   problems?: readonly ValidationProblem[] | undefined;
+  /** The published service a draft changes (drafts of an existing service only): the editor says when the delivery mode differs from it. */
+  live?: DeliveryService | undefined;
 }
 
 /** Name, domains, path prefix, policy lifetime and listeners. */
@@ -110,12 +115,18 @@ export function ServiceBasics({ f, up, error, problems }: SectionProps) {
 }
 
 /** Origin type with the share folder or the proxy endpoints, health check and cache. */
-export function ServiceOriginFields({ f, up, error, labels, problems }: SectionProps) {
+export function ServiceOriginFields({ f, up, error, labels, problems, live }: SectionProps) {
   const fe = (k: string) => errFor(error, k);
+  const site = f.site.mode === "site";
   return (
     <>
+      <DeliveryModeFields f={f} up={up} error={error} problems={problems} live={live} />
       <div className="form-grid">
-        <Field label="Origin type" hint="A replicated share folder, or upstream servers and buckets fetched by the edges." error={fe("origin.kind")}>
+        <Field
+          label="Origin type"
+          hint={site ? "A whole site needs a proxy origin: the edges pass each request to your web server." : "A replicated share folder, or upstream servers and buckets fetched by the edges."}
+          error={fe("origin.kind") ?? (site && f.originKind === "share" ? SITE_REASONS.shareOrigin : undefined)}
+        >
           {(p) => (
             <select
               {...p}
@@ -125,7 +136,9 @@ export function ServiceOriginFields({ f, up, error, labels, problems }: SectionP
                 up({ originKind: k, ...(k === "proxy" && f.endpoints.length === 0 ? { endpoints: [newEndpoint()] } : {}) });
               }}
             >
-              <option value="share">Share folder</option>
+              <option value="share" disabled={site && f.originKind !== "share"}>
+                Share folder{site ? " (not in Whole site mode)" : ""}
+              </option>
               <option value="proxy">Proxy (upstream or object storage)</option>
             </select>
           )}
@@ -246,6 +259,8 @@ export function ServiceForm({
   idPrefix,
   extraActions,
   problems,
+  live,
+  names,
 }: {
   labels: Labels;
   certificates: Certificate[];
@@ -259,6 +274,10 @@ export function ServiceForm({
   extraActions?: ReactNode;
   /** The saved draft's preview problems; the cache sync section shows its own. */
   problems?: readonly ValidationProblem[] | undefined;
+  /** The published service this draft changes. */
+  live?: DeliveryService | undefined;
+  /** Names of zones and services the user may see, for refusals that point at one. */
+  names?: Pick<ErrorNames, "zone" | "service"> | undefined;
 }) {
   const [f, setF] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -273,13 +292,14 @@ export function ServiceForm({
     try {
       await onSubmit(f);
     } catch (err) {
-      setError(toApiError(err));
+      // Site-mode refusals (contract v51) are said in plain words next to their field.
+      setError(plainSiteError(toApiError(err), { ...names, domains: splitList(f.domains), site: f.site.mode === "site" }));
     } finally {
       setBusy(false);
     }
   };
   const lacking = missing(f);
-  const sp: SectionProps = { f, up, error, labels, certificates, edges, problems };
+  const sp: SectionProps = { f, up, error, labels, certificates, edges, problems, live };
   const h = `${idPrefix}-form-h`;
 
   return (
@@ -345,6 +365,8 @@ function ProxyOrigin({
     up({ endpoints: a });
   };
   const fe = (k: string) => errFor(error, k);
+  const site = f.site.mode === "site";
+  const domains = splitList(f.domains);
   return (
     <div className="stack">
       <h4>Endpoints</h4>
@@ -375,12 +397,13 @@ function ProxyOrigin({
                 <Field label="Name" hint="Lowercase letters, digits, -." error={fe(`${pre}.name`)}>
                   {(p) => <input {...p} value={r.name} spellCheck={false} onChange={(e) => setRow(r.key, { name: e.target.value })} />}
                 </Field>
-                <Field label="Type" error={fe(`${pre}.kind`)}>
+                <Field label="Type" error={fe(`${pre}.kind`) ?? (site && r.kind === "object" ? SITE_REASONS.objectEndpoint : undefined)}>
                   {(p) => (
                     <select {...p} value={r.kind} onChange={(e) => setRow(r.key, { kind: e.target.value as EndpointKind })}>
                       {ENDPOINT_KINDS.map((k) => (
-                        <option key={k.value} value={k.value}>
+                        <option key={k.value} value={k.value} disabled={site && k.value === "object" && r.kind !== "object"}>
                           {k.label}
+                          {site && k.value === "object" ? " (not in Whole site mode)" : ""}
                         </option>
                       ))}
                     </select>
@@ -394,9 +417,15 @@ function ProxyOrigin({
                   {(p) => <input {...p} value={r.url} spellCheck={false} onChange={(e) => setRow(r.key, { url: e.target.value })} />}
                 </Field>
                 {r.kind === "upstream" ? (
-                  <Field label="Host header" hint="Optional; default: the URL host." error={fe(`${pre}.host_header`)}>
-                    {(p) => <input {...p} value={r.hostHeader} spellCheck={false} onChange={(e) => setRow(r.key, { hostHeader: e.target.value })} />}
-                  </Field>
+                  <>
+                    {site ? <HostChoice r={r} domains={domains} error={fe(`${pre}.host_from_client`)} onChange={(patch) => setRow(r.key, patch)} /> : null}
+                    {/* The visitor's host name replaces the fixed one: the field is hidden, its value kept for switching back. */}
+                    {site && r.hostFromClient ? null : (
+                      <Field label="Host header" hint="Optional; default: the URL host." error={fe(`${pre}.host_header`)}>
+                        {(p) => <input {...p} value={r.hostHeader} spellCheck={false} onChange={(e) => setRow(r.key, { hostHeader: e.target.value })} />}
+                      </Field>
+                    )}
+                  </>
                 ) : (
                   <>
                     <Field label="Bucket" error={fe(`${pre}.bucket`)}>
@@ -455,11 +484,19 @@ function ProxyOrigin({
         <input type="checkbox" checked={f.cacheOn} onChange={(e) => up({ cacheOn: e.target.checked })} />
         Cache responses on edges
       </label>
+      {f.cacheOn && site ? (
+        <p className="eg-fixed" role="note">
+          {SITE_REASONS.defaultTtl}
+        </p>
+      ) : null}
       {f.cacheOn ? (
         <div className="form-grid">
-          <Field label="Default TTL (s)" hint="Without origin freshness headers; 0: not cached." error={fe("cache.default_ttl_seconds")}>
-            {(p) => <input {...p} inputMode="numeric" value={f.cacheDefaultTTL} onChange={(e) => up({ cacheDefaultTTL: e.target.value })} />}
-          </Field>
+          {/* No default TTL in site mode (contract v51 section 4.2); the value is kept for switching back. */}
+          {site ? null : (
+            <Field label="Default TTL (s)" hint="Without origin freshness headers; 0: not cached." error={fe("cache.default_ttl_seconds")}>
+              {(p) => <input {...p} inputMode="numeric" value={f.cacheDefaultTTL} onChange={(e) => up({ cacheDefaultTTL: e.target.value })} />}
+            </Field>
+          )}
           <Field label="Max TTL (s)" hint="Empty: 30 days." error={fe("cache.max_ttl_seconds")}>
             {(p) => <input {...p} inputMode="numeric" value={f.cacheMaxTTL} onChange={(e) => up({ cacheMaxTTL: e.target.value })} />}
           </Field>
@@ -492,17 +529,29 @@ function ProxyOrigin({
             {(p) => <input {...p} inputMode="numeric" value={f.cacheMaxBytes} onChange={(e) => up({ cacheMaxBytes: e.target.value })} />}
           </Field>
           <NegativeCacheFields f={f} up={up} error={error} problems={problems} />
-          <fieldset className="field">
-            <legend>Origin freshness</legend>
-            <label className="check">
-              <input type="checkbox" checked={f.cacheOverride} onChange={(e) => up({ cacheOverride: e.target.checked })} />
-              Ignore origin max-age (no-store and private still honoured)
-            </label>
-          </fieldset>
+          {site ? null : (
+            <fieldset className="field">
+              <legend>Origin freshness</legend>
+              <label className="check">
+                <input type="checkbox" checked={f.cacheOverride} onChange={(e) => up({ cacheOverride: e.target.checked })} />
+                Ignore origin max-age (no-store and private still honoured)
+              </label>
+            </fieldset>
+          )}
         </div>
       ) : null}
       {f.cacheOn ? <CacheSyncFields f={f} up={up} error={error} problems={problems} /> : null}
-      {f.cacheOn ? <CacheShareFields f={f} up={up} error={error} problems={problems} labels={labels} /> : null}
+      {f.cacheOn && !site ? <CacheShareFields f={f} up={up} error={error} problems={problems} labels={labels} /> : null}
+      {f.cacheOn && site ? (
+        <div className="dl-sync" role="group" aria-label="Save cached files to a share">
+          <h4>Save cached files to a share</h4>
+          <p className="muted small">
+            {SITE_REASONS.cacheShare}
+            {f.cacheShareId ? " The share chosen before is left out of the request and comes back if you switch to Files." : ""}
+          </p>
+          {fe("cache.share") ? <p className="field-error">{fe("cache.share")}</p> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
