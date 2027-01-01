@@ -160,6 +160,13 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 	if err != nil {
 		return err
 	}
+	// Sites are served directly on their domains (contract v51 section
+	// 5.1): a lookup redirect to <edge>.<edge domain> would break cookies
+	// and same-origin requests.
+	if sv.Delivery.Site() {
+		return apiv1.Errorf(apiv1.CodeFailedPrecondition, "service %s is in delivery mode site: every edge that has it answers its domains "+
+			"directly, without zones and lookups", sv.ID).WithField("service_id").WithDetail("reason", "site_mode")
+	}
 	sites := []struct{ id, field string }{{z.SiteID, "site_id"}, {z.FallbackSiteID, "fallback_site_id"}}
 	for i, id := range z.SiteIDs { // global zones (contract v44)
 		sites = append(sites, struct{ id, field string }{id, fmt.Sprintf("site_ids[%d]", i)})
@@ -196,6 +203,9 @@ func check(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 		case n.Membership == apiv1.MembershipRevoked || n.Membership == apiv1.MembershipDecommissioned:
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "node %s is %s", id, n.Membership).WithField(field)
 		}
+	}
+	if err := checkSiteDomains(r, z); err != nil {
+		return err
 	}
 	if err := checkDNS(r, z); err != nil {
 		return err
@@ -265,6 +275,38 @@ func checkDNS(r *store.ReadTx, z *apiv1.ZoneRoute) error {
 		}
 	}
 	return nil
+}
+
+// checkSiteDomains (contract v51 section 5.1): a zone hostname cannot be a
+// domain of a site service, and a zone's edge domain cannot have a site
+// domain one label below it (it could be an edge host name there): 409
+// conflict, reason site_domain, details service_id.
+func checkSiteDomains(r *store.ReadTx, z *apiv1.ZoneRoute) error {
+	return listAll(r, apiv1.ResourceService, func(res store.Resource) error {
+		var sv apiv1.Service
+		if json.Unmarshal(res.Data, &sv) != nil || !sv.Delivery.Site() {
+			return nil
+		}
+		for _, d := range sv.Domains {
+			switch {
+			case d == z.Hostname:
+				return apiv1.Errorf(apiv1.CodeConflict, "%s is a domain of site service %s, which its edges answer directly; a zone cannot route it", d, sv.ID).
+					WithField("hostname").WithDetail("reason", "site_domain").WithDetail("service_id", sv.ID)
+			case z.EdgeDomain != "" && OneLabelBelow(d, z.EdgeDomain):
+				return apiv1.Errorf(apiv1.CodeConflict, "%s, a domain of site service %s, is one label below edge domain %s and could be taken for an edge host name",
+					d, sv.ID, z.EdgeDomain).WithField("edge_domain").WithDetail("reason", "site_domain").WithDetail("service_id", sv.ID)
+			}
+		}
+		return nil
+	})
+}
+
+// OneLabelBelow reports whether name is <label>.<domain> (one label, not
+// the domain itself): the shape of an edge host name of edge domain
+// domain.
+func OneLabelBelow(name, domain string) bool {
+	label, rest, ok := strings.Cut(name, ".")
+	return ok && label != "" && rest == domain
 }
 
 // checkHostedAdopt (card D8 F3 residual): a zone with dns.adopt on a DNS

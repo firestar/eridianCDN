@@ -8,12 +8,13 @@ import (
 	"strings"
 
 	apiv1 "eridian/api/v1"
+	"eridian/internal/publish"
 	"eridian/internal/store"
 )
 
-// want is one record a zone wants.
+// want is one record a zone (or a site service, site.go) wants.
 type want struct {
-	zone      string
+	zone      string // zone route ID, or site service ID (site.go)
 	name, typ string
 	role      apiv1.ZoneDNSRole
 	provider  string
@@ -22,11 +23,14 @@ type want struct {
 	nodeIDs   []string
 	nodeNames []string
 	values    []string // sorted; empty: no node has an address of the family
+	// kept (site DNS): no edge may serve the site now; values are the
+	// record's last ones and nothing is written (never an empty set).
+	kept bool
 }
 
 func (w want) key() recKey { return recKey{w.zone, w.name, w.typ} }
 
-// recKey identifies one managed record of a zone.
+// recKey identifies one managed record of a zone or site service.
 type recKey struct{ zone, name, typ string }
 
 // state is what one pass reads in one transaction.
@@ -37,6 +41,26 @@ type state struct {
 	reach map[string]apiv1.NodeReach
 	sites map[string]apiv1.Site // for exposure (internal servers get no public records)
 	rows  map[recKey]row
+	// siteSvcs are the valid services in delivery mode site by ID (contract
+	// v51), with or without delivery.dns; guards are the protected paths of
+	// every stored service, for policy (site.go).
+	siteSvcs map[string]apiv1.Service
+	guards   publish.Guards
+	// policy decides which edges lack site delivery (edges known to lack a
+	// feature the service requires); live reports whether an edge is online
+	// and not failing now. Set by Service.read; nil live: every edge is.
+	policy *publish.EdgePolicy
+	live   func(nodeID string) bool
+}
+
+// managesDNS reports whether owner (a zone route or site service ID) still
+// manages DNS records.
+func (st state) managesDNS(owner string) bool {
+	if z, ok := st.zones[owner]; ok {
+		return z.DNS != nil
+	}
+	sv, ok := st.siteSvcs[owner]
+	return ok && sv.Delivery.DNS != nil
 }
 
 func readState(r *store.ReadTx, readReach func(*store.ReadTx) (map[string]apiv1.NodeReach, error)) (state, error) {
@@ -77,6 +101,9 @@ func readState(r *store.ReadTx, readReach func(*store.ReadTx) (map[string]apiv1.
 		return nil
 	})
 	if err != nil {
+		return st, err
+	}
+	if st.siteSvcs, st.guards, err = readSiteServices(r); err != nil {
 		return st, err
 	}
 	if readReach != nil {
@@ -237,10 +264,14 @@ func desired(st state) []want {
 			}
 		}
 	}
+	taken := map[string]bool{} // names zones want: a site domain never shares them
 	for i := range out {
 		vs := slices.Clone(union[[3]string{out[i].provider, out[i].name, out[i].typ}])
 		slices.Sort(vs)
 		out[i].values = vs
+		taken[out[i].name] = true
 	}
-	return out
+	// Site services (contract v51 section 5.2): one set per domain with the
+	// edges serving the site now.
+	return append(out, siteWants(st, taken)...)
 }

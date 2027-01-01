@@ -28,7 +28,7 @@ func loadZone(r *store.ReadTx, id string) (apiv1.ZoneRoute, error) {
 	return z, nil
 }
 
-var roleOrder = map[apiv1.ZoneDNSRole]int{apiv1.ZoneDNSRoleZone: 0, apiv1.ZoneDNSRoleEdge: 1, apiv1.ZoneDNSRoleFallbackEdge: 2, apiv1.ZoneDNSRoleStale: 3}
+var roleOrder = map[apiv1.ZoneDNSRole]int{apiv1.ZoneDNSRoleZone: 0, apiv1.ZoneDNSRoleSite: 0, apiv1.ZoneDNSRoleEdge: 1, apiv1.ZoneDNSRoleFallbackEdge: 2, apiv1.ZoneDNSRoleStale: 3}
 
 func timePtr(t time.Time) *time.Time {
 	if t.IsZero() {
@@ -53,7 +53,7 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 		if z, err = loadZone(r, id); err != nil {
 			return err
 		}
-		cur, err = readState(r, s.opts.Reach)
+		cur, err = s.read(r)
 		return err
 	}); err != nil {
 		return out, err
@@ -64,6 +64,19 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 			out.ProviderName, out.ProviderKind = p.Name, p.Kind
 		}
 	}
+	var last time.Time
+	out.Records, last = s.records(ctx, cur, id)
+	out.Count()
+	out.LastSync, out.NextSync, out.LastError = s.syncTimes(id, z.DNS != nil || len(out.Records) > 0, last)
+	return out, nil
+}
+
+// records lists owner id's (zone route or site service) records: the
+// wanted ones (pending until the first pass checked them), stale ones
+// still being removed and those kept at a previous DNS provider; last is
+// the latest check.
+func (s *Service) records(ctx context.Context, cur state, id string) ([]apiv1.ZoneDNSRecord, time.Time) {
+	out := []apiv1.ZoneDNSRecord{}
 	seen := map[recKey]bool{}
 	var last time.Time
 	for _, w := range desired(cur) {
@@ -73,14 +86,14 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 		seen[w.key()] = true
 		rec := apiv1.ZoneDNSRecord{Name: w.name, Type: w.typ, Role: w.role, NodeIDs: w.nodeIDs, NodeNames: w.nodeNames,
 			Wanted: nonNil(w.values), Found: []string{}, State: apiv1.ZoneDNSPending}
-		if r, ok := cur.rows[w.key()]; ok && slices.Equal(r.wanted, w.values) && r.state != "" {
+		if r, ok := cur.rows[w.key()]; ok && slices.Equal(r.wanted, w.values) && r.state != "" && (r.state == apiv1.ZoneDNSKept) == w.kept {
 			rec.Found, rec.State, rec.Reason, rec.Managed = nonNil(r.found), r.state, r.reason, r.managed
 			rec.CheckedAt, rec.ChangedAt = timePtr(r.check), timePtr(r.changed)
 			last = maxTime(last, r.check)
 		} else if ok {
 			rec.Found, rec.Managed = nonNil(r.found), r.managed
 		}
-		out.Records = append(out.Records, rec)
+		out = append(out, rec)
 	}
 	for k, r := range cur.rows {
 		if k.zone != id || seen[k] || !r.managed {
@@ -90,13 +103,13 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 		if state != apiv1.ZoneDNSError {
 			state = apiv1.ZoneDNSRemoving
 		}
-		out.Records = append(out.Records, apiv1.ZoneDNSRecord{Name: k.name, Type: k.typ, Role: apiv1.ZoneDNSRoleStale, Wanted: []string{},
+		out = append(out, apiv1.ZoneDNSRecord{Name: k.name, Type: k.typ, Role: apiv1.ZoneDNSRoleStale, Wanted: []string{},
 			Found: nonNil(r.found), State: state, Reason: r.reason, Managed: true, CheckedAt: timePtr(r.check), ChangedAt: timePtr(r.changed)})
 		last = maxTime(last, r.check)
 	}
-	// Card D4: records kept at the zone's previous DNS provider.
-	out.Records = append(out.Records, s.retiredRecords(ctx, cur, id)...)
-	slices.SortFunc(out.Records, func(a, b apiv1.ZoneDNSRecord) int {
+	// Card D4: records kept at the owner's previous DNS provider.
+	out = append(out, s.retiredRecords(ctx, cur, id)...)
+	slices.SortFunc(out, func(a, b apiv1.ZoneDNSRecord) int {
 		if d := roleOrder[a.Role] - roleOrder[b.Role]; d != 0 {
 			return d
 		}
@@ -105,14 +118,19 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 		}
 		return strings.Compare(a.Type, b.Type)
 	})
-	out.Count()
+	return out, last
+}
+
+// syncTimes returns owner id's last and next pass and last provider error;
+// managed says whether a next pass is due at all.
+func (s *Service) syncTimes(id string, managed bool, last time.Time) (*time.Time, *time.Time, string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if t, ok := s.lastSync[id]; ok {
 		last = t
 	}
-	out.LastError = s.lastErr[id]
 	next := time.Time{}
-	if z.DNS != nil || len(out.Records) > 0 {
+	if managed {
 		base := last
 		if base.IsZero() {
 			base = s.now()
@@ -124,9 +142,7 @@ func (s *Service) Status(ctx context.Context, id string) (apiv1.ZoneDNSStatus, e
 			}
 		}
 	}
-	s.mu.Unlock()
-	out.LastSync, out.NextSync = timePtr(last), timePtr(next)
-	return out, nil
+	return timePtr(last), timePtr(next), s.lastErr[id]
 }
 
 func nonNil(vs []string) []string {
@@ -184,29 +200,12 @@ func (s *Service) Adopt(ctx context.Context, actor apiv1.Actor, id string, req a
 		if err := hostedAdopt(ctx, &tx.ReadTx, z.DNS.ProviderID); err != nil {
 			return err
 		}
-		cur, err := readState(&tx.ReadTx, s.opts.Reach)
+		cur, err := s.read(&tx.ReadTx)
 		if err != nil {
 			return err
 		}
-		k := recKey{id, req.Name, req.Type}
-		for _, w := range desired(cur) {
-			if w.key() != k {
-				continue
-			}
-			r, ok := cur.rows[k]
-			if !ok {
-				r = row{key: k, created: now, state: apiv1.ZoneDNSPending, provider: w.provider, role: w.role, wanted: w.values}
-			}
-			r.adopt = true
-			if err := upsertRow(tx, r); err != nil {
-				return err
-			}
-			data, _ := json.Marshal(map[string]any{"name": req.Name, "type": req.Type, "found": nonNil(r.found), "wanted": nonNil(w.values)})
-			_, err := tx.Append(apiv1.Event{Type: "zone.dns_record_adopted", Source: apiv1.Source{Role: apiv1.RoleController}, Actor: actor,
-				Subject: apiv1.Subject{Kind: apiv1.ResourceZone, ID: id}, Data: data})
-			return err
-		}
-		return apiv1.Errorf(apiv1.CodeNotFound, "zone %s wants no %s record %s", id, req.Type, req.Name).WithField("name")
+		return s.markAdopt(tx, actor, cur, recKey{id, req.Name, req.Type}, now, "zone.dns_record_adopted",
+			apiv1.Subject{Kind: apiv1.ResourceZone, ID: id}, "zone "+id)
 	})
 	if err != nil {
 		return apiv1.ZoneDNSStatus{}, err
