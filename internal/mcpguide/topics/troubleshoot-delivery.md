@@ -4,7 +4,7 @@ title: "Troubleshooting: an edge does not serve a file"
 category: troubleshooting
 summary: What 403, 404, 405, 421, 429, 502 and 503 from an edge mean and how to fix each.
 keywords: 403, 404, 405, 421, 429, 503, 502, retry-after, not serving, edge error, held, draining, maintenance, unsupported, policy_ttl_seconds, stale, sni mismatch, index document, path_protected, address_denied, link_expired
-related: publishing, proxy-origins, edge-access, edge-content, access-logs, certificates, edge.listen, edge.tls_listen
+related: publishing, proxy-origins, edge-access, edge-content, access-logs, certificates, site-mode, edge.listen, edge.tls_listen
 sources: docs/architecture.md, docs/operator-guide.md, docs/edge-features-contract.md, internal/publish/edge.go, internal/publish/pipeline.go, internal/mcpdelivery/services.go
 ---
 Start with `eridian_delivery_service`: it lists every target server with its state
@@ -17,7 +17,7 @@ An edge checks in this order:
 
 | Status | Cause | Fix |
 | --- | --- | --- |
-| `405` | method other than GET/HEAD (OPTIONS only as a CORS preflight) | use GET or HEAD |
+| `405` | method other than GET/HEAD (OPTIONS only as a CORS preflight); in site mode a method other than GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS | use GET or HEAD, or site mode (`site-mode`) for an application |
 | `503` | server not approved, held, or in maintenance or draining for more than 10 s (with Retry-After) | `eridian_fleet_action`: approve, `maintenance_off` or release |
 | `503` | no controller contact within the service's `policy_ttl_seconds` (default 3600 s) | restore the control connection: `eridian_reach` shows who dials whom and the last error |
 | `503` | local share folder not accepted (missing, unavailable, rejected) | fix the folder on this server; `eridian_share_get` shows the reason |
@@ -55,3 +55,21 @@ server. Details: `edge-access`, `edge-content`.
   `cors.origins`; a list works only without a zone.
 - What visitors really got: `eridian_delivery_access_log` (`access-logs`), if logging
   is on. `path_protected` refusals are not in it.
+
+## Site services
+
+`delivery.mode: "site"` (`site-mode`):
+
+| Status, reason | Cause | Fix |
+| --- | --- | --- |
+| `413` `body_too_large` | request body above `delivery.max_body_bytes` | raise it (at most 1 GiB) |
+| `408` `body_timeout` | the body sent nothing for 60 s | a client or network problem |
+| `501` `upgrade_unsupported` | WebSocket or another `Upgrade` | not supported; use Server-Sent Events or long polling |
+| `503` "does not support site_delivery" | the edge is too old for site mode (state `unsupported`) | upgrade it |
+
+- **Logged-in pages are never cached**, and neither are pages without cache
+  headers; a cookie on every request (analytics) makes nothing cacheable.
+- **Some visitors reach a removed edge**: DNS answers live for the TTL plus
+  resolver caching. `eridian_delivery_site_dns` shows the records; `conflict`
+  needs `eridian_delivery_site_dns_change` `action: "adopt"`, `kept` means no
+  edge may serve the site.

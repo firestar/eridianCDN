@@ -4,7 +4,7 @@ title: Proxy and object-storage origins
 category: feature
 summary: Services that proxy upstream HTTP or S3-compatible object storage through edges with a disk cache, origin network restrictions and credential references.
 keywords: proxy, origin, upstream, object storage, s3, bucket, sigv4, credential_ref, cache, purge, private network, cidr
-related: cache-sync-and-share, edge-content, edge-access, edge.allow_origin_networks, settings.origins.allow_networks, settings.origins.credentials, edge.origin_credentials, edge.cache_max_bytes, publishing
+related: cache-sync-and-share, edge-content, edge-access, site-mode, edge.allow_origin_networks, settings.origins.allow_networks, settings.origins.credentials, edge.origin_credentials, edge.cache_max_bytes, publishing
 sources: docs/architecture.md, internal/config/config.go, internal/publish/originnet.go, internal/publish/proxy.go, internal/mcpdelivery/proxy_draft.go, internal/mcpfleet/credentials.go
 ---
 A proxy service fetches files from an origin and caches them on the edges. Any
@@ -27,9 +27,14 @@ selected edge can serve it, also one without the agent role.
    - `kind: "object"`: S3-compatible storage; `url`, `bucket`, `region`,
      optional `key_prefix`, and `auth_ref` (name or ID of the stored key; empty
      for a public bucket).
+   - `host_from_client: true` (upstream, site mode only, not with
+     `host_header`): the origin gets the visitor's host name.
 
    Optional: `health_check` and `cache`.
 4. `eridian_delivery_publish`.
+
+A whole web application (logins, forms, an API on the same host) needs
+`delivery.mode: "site"` on top; see `site-mode`.
 
 ## Clear the cache
 

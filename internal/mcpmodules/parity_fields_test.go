@@ -142,6 +142,7 @@ func routeBodies() map[string]body {
 		"POST /api/v1/zones/{id}/route-preview":       {doc: apiv1.RoutePreviewRequest{}},
 		"POST /api/v1/zones/{id}/dns/sync":            none,
 		"POST /api/v1/zones/{id}/dns/adopt":           {doc: apiv1.ZoneDNSAdopt{}},
+		"POST /api/v1/services/{id}/dns/adopt":        {doc: apiv1.ZoneDNSAdopt{}}, // contract v51 (S3 route)
 		"POST /api/v1/geoip/refresh":                  {doc: apiv1.GeoIPRefresh{}},
 		"POST /api/v1/customers":                      {doc: apiv1.CustomerRequest{}},
 		"PUT /api/v1/customers/{id}":                  {doc: apiv1.CustomerRequest{}},
@@ -213,9 +214,6 @@ var omitted = map[string]string{
 const (
 	setByController = "stamped by the controller; ignored in a request (the revision travels in If-Match)"
 	neverOverMCP    = "a person's password or MFA code never passes through MCP; the grant credentials.secret_write stands in for it"
-	// siteUntilS4: site delivery (contract v51) has types only so far; the
-	// controller refuses delivery mode site until its edge step is built.
-	siteUntilS4 = "site delivery mode (contract v51): the MCP input comes with package S4; until the edge step is built the controller refuses site mode"
 )
 
 func init() {
@@ -228,9 +226,6 @@ func init() {
 		} {
 			renamed[route+" "+p+from] = to
 		}
-		// Contract v51: package S4 adds these inputs and removes both entries.
-		omitted[route+" "+p+"delivery.*"] = siteUntilS4
-		omitted[route+" "+p+"origin.endpoints[].host_from_client"] = siteUntilS4
 		if p != "" {
 			renamed[route+" "+p+"*"] = "*"
 			omitted[route+" "+p+"schema"] = "a constant the tool adds"

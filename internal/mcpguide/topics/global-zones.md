@@ -53,6 +53,9 @@ This applies to site zones, too.
 - The rate limit counts on each edge separately.
 - A zone sends clients to the nearest site; it does not block countries. For that
   use `access` (`edge-access`).
+- A service in site mode (`site-mode`) cannot have zone routes: the redirect
+  to an edge host name would break its cookies. Its edges answer its domains
+  directly; `delivery.dns` keeps their addresses in DNS.
 
 ## Settings
 
