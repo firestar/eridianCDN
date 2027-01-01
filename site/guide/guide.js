@@ -137,7 +137,8 @@
       label.appendChild(el("b", "", tool));
       label.appendChild(el("span", "", pre.getAttribute("data-read-only") === "true" ? "read-only" : "can make changes"));
     } else {
-      label.textContent = sample ? sample.split("/").pop() : "Terminal";
+      // data-what names a block that is not a command ("HTML", a file name).
+      label.textContent = sample ? sample.split("/").pop() : (pre.getAttribute("data-what") || "Terminal");
     }
     head.appendChild(label);
     head.appendChild(btn);

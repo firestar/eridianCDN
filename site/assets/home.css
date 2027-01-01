@@ -1,7 +1,7 @@
 /* Eridian homepage. Builds on assets/ui.css (tokens, header, buttons, forms,
    panels, the small-world drawing rules). Each section keeps its prefix:
    #atlas (first screen and delivery), .v22s-* (sync), .e22p-* (publish),
-   .eck-* (console tours). */
+   .huse-* (uses), .hdns-* (DNS), .eck-* (console tours). */
 
 .sec-n{font:12.5px var(--mono);color:var(--muted);margin-bottom:10px}
 
@@ -131,7 +131,7 @@ body.offline #detail{color:var(--ink)}
 .e22p-pop{animation:e22p-pop .25s}
 @keyframes e22p-pop{from{opacity:.3;transform:translateY(4px)}}
 
-/* ---- 03 Console tours ---- */
+/* ---- 05 Console tours ---- */
 .eck-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--ink);border-bottom:1px solid var(--line);margin-bottom:36px}
 .eck-tab{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;text-align:left;background:none;border:0;border-left:1px solid var(--line);padding:16px 16px 18px;font:inherit;color:var(--text);cursor:pointer}
 .eck-tab:first-child{border-left:0;padding-left:0}
@@ -261,7 +261,7 @@ body.still .e22p-boat,body.still .v22s-bump,body.still .v22s-pin,body.still .e22
 }
 .v22s-cols span:first-child{grid-column:span 2}
 
-/* ---- 03 Host your DNS (#dns .hdns-*) ---- */
+/* ---- 04 Host your DNS (#dns .hdns-*) ---- */
 .rail{grid-template-columns:repeat(4,minmax(0,1fr))}
 .hdns-inner{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:72px;align-items:start}
 .hdns-title{font-size:36px;line-height:1.12;letter-spacing:-.028em}
@@ -289,4 +289,58 @@ body.still .e22p-boat,body.still .v22s-bump,body.still .v22s-pin,body.still .e22
 .rail a:nth-child(3){border-left:0;padding-left:0}
 .rail a:nth-child(n+3){border-top:1px solid var(--line)}
 .hdns-world{padding:10px 10px 0}
+}
+
+/* ---- 03 What people put behind it (#uses .huse-*) ----
+   A hairline grid of uses (buttons) and one recipe per use. Without
+   home.js (no .huse-js on the section) the buttons stay disabled and every
+   recipe is listed. data-site-mode="off" on the section leaves out the fifth
+   use, "Whole site": four columns and no recipe. */
+.rail{grid-template-columns:repeat(5,minmax(0,1fr))}
+#uses .head h2 em{font-style:normal;color:var(--acc-d)}
+#uses:not(.huse-js) .huse-needjs{display:none}
+.huse-grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--ink);border-bottom:1px solid var(--line)}
+#uses[data-site-mode="off"] .huse-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+#uses[data-site-mode="off"] [data-huse="site"]{display:none}
+.huse-grid li{border-left:1px solid var(--line);min-width:0}
+.huse-grid li:first-child{border-left:0}
+.huse-pick{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;width:100%;height:100%;text-align:left;background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:18px 16px 17px;font:inherit;color:var(--text);cursor:pointer}
+.huse-pick:disabled{color:var(--text);cursor:default}
+.huse-pick:not(:disabled):hover{background:var(--wash)}
+.huse-pick[aria-pressed="true"],.huse-pick[aria-pressed="true"]:hover{background:var(--acc-w);border-bottom-color:var(--acc)}
+.huse-pick:focus-visible{outline-offset:-3px}
+.huse-pick svg{display:block;width:56px;height:44px;margin-bottom:12px}
+.huse-pick .n{font:12.5px var(--mono);color:var(--muted)}
+.huse-pick b{display:block;font-size:15.5px;color:var(--ink);font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.huse-pick .do{display:block;font-size:13.5px;color:var(--muted);margin-top:3px}
+.huse-panel{display:grid;gap:40px;margin-top:24px}
+.huse-recipe{min-width:0}
+.huse-js .huse-recipe{scroll-margin-top:var(--huse-above,220px)}
+.huse-box{padding:24px}
+.huse-box h3{font-size:20px;letter-spacing:-.018em;margin-bottom:6px}
+.huse-say{color:var(--muted);margin-bottom:18px;max-width:46em}
+.huse-cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:32px;align-items:start}
+.huse-ticks{list-style:none;margin:0;padding:0;display:grid;gap:9px;font-size:15px}
+.huse-ticks li{position:relative;padding-left:24px}
+.huse-ticks li::before{content:"";position:absolute;left:2px;top:8px;width:10px;height:5px;border-left:2px solid var(--acc);border-bottom:2px solid var(--acc);transform:rotate(-45deg)}
+.huse-code{min-width:0}
+.huse-cap{font:12.5px var(--mono);color:var(--muted);margin-bottom:8px}
+.huse-code pre{padding:14px 16px;font-size:13px;line-height:1.7}
+.huse-code pre i{font-style:normal;color:var(--acc-d);font-weight:600}
+.huse-code .fine{margin-top:10px}
+.huse-go{margin-top:20px}
+@media (max-width:860px){
+.huse-grid,#uses[data-site-mode="off"] .huse-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.huse-grid li:nth-child(odd){border-left:0}
+.huse-grid li:nth-child(n+3){border-top:1px solid var(--line)}
+.huse-cols{grid-template-columns:1fr;gap:20px}
+}
+@media (max-width:560px){
+.rail{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rail a:nth-child(5){border-left:0;padding-left:0}
+.huse-pick{padding:14px 12px 13px}
+.huse-box{padding:18px 16px}
+/* On a phone a sample wraps, so the address that changes is never cut off. */
+.huse-code pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 14px}
+.huse-go .btn{width:100%}
 }

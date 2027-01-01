@@ -4,16 +4,16 @@ Static site for eridian.cloud. It is plain HTML, CSS and JS, with no build step,
 
 | Path | Contents |
 | --- | --- |
-| `index.html` | Homepage: delivery world with failover, sync, publish, hosted DNS and console tours (all simulated in the browser), Download call to action |
+| `index.html` | Homepage: delivery world with failover, sync, publish, the uses ("What people put behind it"), hosted DNS and console tours (all simulated in the browser), Download call to action |
 | `playground/` | Eight simulated experiments: routing, failover, conflicts, proxy cache, rollout, storage, reconnection, own nameservers |
 | `download/` | Download page (packages, checksums, install commands) and its own test |
 | `assets/` | `ui.css` (design system) and `world.js` (drawing parts), see below; `home.css` / `home.js` (homepage); `playground.css` / `playground.js`; `site.css` / `site.js` (screenshots page: group navigation, viewer); `logo.svg` |
 | `screens/` | Screenshot gallery, `manifest.json`, the PNGs |
-| `guide/` | Tutorial, usage reference, AI assistant (MCP) page `mcp.html`, rehearsal evidence |
+| `guide/` | Tutorial, "Add Eridian to your site" (`your-site.html`), usage reference, AI assistant (MCP) page `mcp.html`, rehearsal evidence |
 | `site_test.go`, `gallery_test.go`, `screens_test.go` | Check the pages against the source and the manifests (see below) |
 | `_tools/preview/` | Builds a single self-contained HTML preview (not site content) |
 
-Canonical addresses: `https://eridian.cloud/`, `/playground/`, `/download/`, `/screens/`, `/guide/`, `/guide/reference.html` and `/guide/mcp.html`. Every page declares its own with `<link rel="canonical">`. Links between pages are relative and name `index.html`, so the site also works from `file://`.
+Canonical addresses: `https://eridian.cloud/`, `/playground/`, `/download/`, `/screens/`, `/guide/`, `/guide/your-site.html`, `/guide/reference.html` and `/guide/mcp.html`. Every page declares its own with `<link rel="canonical">`. Links between pages are relative and name `index.html`, so the site also works from `file://`.
 
 Every page links Home and Download (`TestSiteNav`).
 
@@ -31,8 +31,17 @@ Rules for the drawings: they appear only where they explain something, and every
 
 ## Homepage and playground
 
-Each homepage section keeps its own CSS prefix (`#atlas`, `#sync .v22s-*`, `#publish .e22p-*`, `#dns .hdns-*`, `#console .eck-*`), each experiment its own (`#pg-routes`, `#pg-outage`, ..., `#pg-dns .pgdns-*`). In `home.js` the demo logic and the drawing code are separate: the delivery world places the nine server islands at their cities' map positions (on narrow screens it shows the part of the world the delivery happens in, with a locator), sync shows one boat per member beside the progress table, publish shows one harbour per folder, the DNS section draws the resting state of a hosted domain (two nameservers with the same copy, the resolver that picks one, the controller that only delivers copies). The console tours use framed screenshots and no drawings.
-The homepage keeps the visitor's demo choices (city, offline edge, file version, share members, publish switches, reduced motion, scroll position) in `sessionStorage` under `eridian.home`. The playground's Home links (`data-home`) set `back`, so returning shows the homepage as it was left and puts focus back on its Playground link (`#open-pg`). Nothing is sent anywhere.
+Each homepage section keeps its own CSS prefix (`#atlas`, `#sync .v22s-*`, `#publish .e22p-*`, `#uses .huse-*`, `#dns .hdns-*`, `#console .eck-*`), each experiment its own (`#pg-routes`, `#pg-outage`, ..., `#pg-dns .pgdns-*`). In `home.js` the demo logic and the drawing code are separate: the delivery world places the nine server islands at their cities' map positions (on narrow screens it shows the part of the world the delivery happens in, with a locator), sync shows one boat per member beside the progress table, publish shows one harbour per folder, the DNS section draws the resting state of a hosted domain (two nameservers with the same copy, the resolver that picks one, the controller that only delivers copies). The console tours use framed screenshots and no drawings.
+The homepage keeps the visitor's demo choices (city, offline edge, file version, share members, publish switches, chosen use, reduced motion, scroll position) in `sessionStorage` under `eridian.home`. The playground's Home links (`data-home`) set `back`, so returning shows the homepage as it was left and puts focus back on its Playground link (`#open-pg`). Nothing is sent anywhere.
+
+### The uses section (`#uses`)
+
+Section 03, "What people put behind it", says how Eridian is added to a site that already exists: a hairline grid of uses (`.huse-grid`, buttons with `aria-pressed`) and one recipe per use (`.huse-recipe`: title, one sentence, four points, a caption, a sample, a line on what to know, and a button to the matching section of `guide/your-site.html`). The small pictures are plain line icons, not small-world drawings: they show no state.
+
+- The recipes are written in `index.html`. Without JavaScript the buttons stay disabled and all recipes are listed one under another. With it, `home.js` shows the chosen one in `#huse-panel` (`aria-live="polite"`).
+- Each recipe has the id `uses/<id>` (`img`, `assets`, `dl`, `priv`, `site`), so `index.html#uses/dl` opens that use, with or without the script. Choosing a use puts its address in the address bar without adding a history entry.
+- **Site mode switch.** The fifth use, "Whole site", describes site delivery (contract v51), which is not released. `data-site-mode="off"` on `<section id="uses">` leaves it out: `home.css` hides its button and recipe and sets four columns, `home.js` never chooses it, and `#uses/site` falls back to the first use. Its claims carry `data-src-pending` (the contract is not on this branch, so nothing can check them) and its guide button has no section to open. The release that ships site delivery sets `data-site-mode="on"`, renames each `data-src-pending` to a `data-src` that `go test ./site/` can check, adds a "Whole site" section to `guide/your-site.html` and links the recipe to it. `TestHomeUses` fails until all of that is done.
+- Copy rules: every claim cites a source, samples use `example.com` names only, and no version number appears (so no `a.b.c` file names and no IPv4 addresses in samples: the version check reads them as versions). Pictures are served as stored; the section says so.
 
 ## Content
 
@@ -55,6 +64,7 @@ Each claim on the homepage that is taken from the code carries `data-src="<path>
 - the status codes and the error message of the publish demo are written by `internal/routing/lookup.go`;
 - the homepage loads `ui.css` and `world.js`, has every demo control, and each drawing has a text alternative (`TestHomeDesignSystem`); the same holds for the playground (`TestPlaygroundDesignSystem`), the screenshots page (`TestScreensPage`) and the download page, which must also stay readable for the release script (`TestDesignAndReleaseScript`);
 - every page links Home and Download, the homepage hero offers the download, the playground has its eight experiments, and the state hand-off is wired;
+- the numbered sections and the page rail agree (`TestHomeSections`); the uses section has its five uses, each with a complete recipe whose claims cite a source and whose button opens its guide section, the signed link sample shows the parameters of `internal/urlsign`, and the site mode switch is honoured by `home.css` and `home.js` (`TestHomeUses`);
 - the DNS section cites a source for each point and each limit and states the limits (`TestHomeDNS`), and the code the nameserver experiment follows still has the rules it copies (`TestDNSScenarioSources`);
 - no page or script calls an API or controller, links to a private address, or shows a local path (`/home/YOU/` is the documented placeholder of the MCP client samples);
 - every visible text uses the product name Eridian;

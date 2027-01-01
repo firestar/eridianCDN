@@ -12,6 +12,11 @@
       "summary": "Compression, headers and CORS, signed links, address and country rules, rate limits, path rules and access logs, each with its limit."
     },
     {
+      "href": "your-site.html",
+      "title": "Add Eridian to your site",
+      "summary": "Image hosting, site files through a cache, downloads and private files with links that expire, each in a few steps."
+    },
+    {
       "href": "reference.html",
       "title": "Usage reference",
       "summary": "Commands, ports, paths, capacity, transfer monitoring, replica changes, access and recovery."

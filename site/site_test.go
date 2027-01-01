@@ -306,6 +306,172 @@ func TestHomePublishPoints(t *testing.T) {
 	}
 }
 
+// homeUses are the uses of the homepage section "What people put behind
+// it", in page order, each with its section of guide/your-site.html ("" for
+// the use that is not released, see TestHomeUses).
+var homeUses = []struct{ id, name, guide string }{
+	{"img", "Image hosting", "images"},
+	{"assets", "Site files", "site-files"},
+	{"dl", "Downloads", "downloads"},
+	{"priv", "Private files", "private-files"},
+	{"site", "Whole site", ""},
+}
+
+// TestHomeSections: the numbered sections come in order, and the page rail
+// links each one under the same number.
+func TestHomeSections(t *testing.T) {
+	page := read(t, "index.html")
+	var got []string
+	for _, m := range regexp.MustCompile(`(?s)<section id="([a-z]+)" class="sec"[^>]*>.*?<p class="sec-n">(\d\d)</p>`).FindAllStringSubmatch(page, -1) {
+		got = append(got, m[2]+" "+m[1])
+	}
+	want := []string{"01 sync", "02 publish", "03 uses", "04 dns", "05 console"}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("numbered sections %v, want %v", got, want)
+	}
+	rail := regexp.MustCompile(`(?s)<nav class="rail"[^>]*>(.*?)</nav>`).FindStringSubmatch(page)
+	if rail == nil {
+		t.Fatal("index.html: no page rail (nav.rail)")
+	}
+	got = nil
+	for _, m := range regexp.MustCompile(`<a href="#([a-z]+)"><b>(\d\d)</b>`).FindAllStringSubmatch(rail[1], -1) {
+		got = append(got, m[2]+" "+m[1])
+	}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("page rail %v, want %v", got, want)
+	}
+}
+
+// TestHomeUses: the section "What people put behind it" offers its uses as
+// buttons, each with a recipe (title, one sentence, four points, a caption
+// and a sample) that is in the page itself, so it reads without JavaScript.
+// Every claim of a released use cites a source (TestCitedFactsExist checks
+// the text) and each recipe links its section of the guide. The samples show
+// what the product really uses: the signed link has the parameters of
+// internal/urlsign, hosts are example names, and no version number appears.
+//
+// The fifth use, "Whole site", is site delivery (contract v51). The section's
+// data-site-mode says whether it is offered. While "off" it is hidden by
+// home.css and skipped by home.js, and its claims carry data-src-pending,
+// which nothing checks. Turning it "on" needs every one of them as a checked
+// data-src and a guide section for the recipe.
+func TestHomeUses(t *testing.T) {
+	page := read(t, "index.html")
+	sec := regexp.MustCompile(`(?s)<section id="uses" class="sec"[^>]*>.*?</section>`).FindString(page)
+	if sec == "" {
+		t.Fatal("index.html: no uses section (section#uses)")
+	}
+	if i, j, k := strings.Index(page, `<section id="publish"`), strings.Index(page, `<section id="uses"`), strings.Index(page, `<section id="dns"`); i < 0 || j < i || k < j {
+		t.Error("the uses section must stand between the publish and the DNS section")
+	}
+	mode := regexp.MustCompile(`<section id="uses"[^>]* data-site-mode="([^"]*)"`).FindStringSubmatch(sec)
+	if mode == nil || (mode[1] != "off" && mode[1] != "on") {
+		t.Fatalf("section#uses needs data-site-mode=\"off\" or \"on\", got %v", mode)
+	}
+	siteOn := mode[1] == "on"
+	for _, want := range []string{`<p class="sec-n">03</p>`, `id="huse-panel" aria-live="polite"`, "Served as stored: no resizing or converting"} {
+		if !strings.Contains(sec, want) {
+			t.Errorf("uses section lacks %s", want)
+		}
+	}
+
+	// The buttons, in order.
+	btns := regexp.MustCompile(`<li data-huse="([a-z]+)"><button type="button" class="huse-pick" data-huse-pick="([a-z]+)" aria-pressed="false" aria-controls="huse-panel" disabled><svg [^>]*aria-hidden="true">.*?</svg><span class="n">(\d\d)</span><b>([^<]+)</b><span class="do">[^<]+</span></button></li>`).FindAllStringSubmatch(sec, -1)
+	if len(btns) != len(homeUses) || strings.Count(sec, "<button") != len(homeUses) {
+		t.Fatalf("uses section: %d buttons in the checked form, want %d", len(btns), len(homeUses))
+	}
+	for i, b := range btns {
+		u := homeUses[i]
+		if b[1] != u.id || b[2] != u.id || b[4] != u.name || b[3] != "0"+string(rune('1'+i)) {
+			t.Errorf("button %d is %s %q numbered %s, want %s %q", i+1, b[2], b[4], b[3], u.id, u.name)
+		}
+	}
+
+	// One recipe per use.
+	guide := read(t, filepath.Join("guide", "your-site.html"))
+	starts := regexp.MustCompile(`<div class="huse-recipe" id="uses/([a-z]+)" data-huse="([a-z]+)">`).FindAllStringSubmatchIndex(sec, -1)
+	if len(starts) != len(homeUses) {
+		t.Fatalf("uses section: %d recipes, want %d", len(starts), len(homeUses))
+	}
+	claimRE := regexp.MustCompile(`<(?:p class="huse-say"|li|p class="fine")( data-src="[^"]+"| data-src-pending="[^"]+")?>`)
+	for i, s := range starts {
+		u, end := homeUses[i], len(sec)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		r := sec[s[0]:end]
+		if id := sec[s[2]:s[3]]; id != u.id || sec[s[4]:s[5]] != u.id {
+			t.Errorf("recipe %d is %q, want %q", i+1, id, u.id)
+			continue
+		}
+		for what, n := range map[string]int{"<h3>": 1, `<p class="huse-say"`: 1, "<li": 4, `<p class="huse-cap">`: 1, "<pre": 1, `<a class="btn" href="guide/your-site.html`: 1} {
+			if got := strings.Count(r, what); got != n {
+				t.Errorf("recipe %s: %d of %s, want %d", u.id, got, what, n)
+			}
+		}
+		live := u.id != "site" || siteOn
+		for _, c := range claimRE.FindAllStringSubmatch(r, -1) {
+			switch {
+			case c[1] == "":
+				t.Errorf("recipe %s: a claim cites no source: %s", u.id, c[0])
+			case live && strings.HasPrefix(c[1], " data-src-pending"):
+				t.Errorf("recipe %s is offered, so its claims need a checked data-src: %s", u.id, c[0])
+			}
+		}
+		link := regexp.MustCompile(`<a class="btn" href="guide/your-site\.html(?:#([a-z-]+))?">Read the five minute guide<span class="sr-only">`).FindStringSubmatch(r)
+		switch {
+		case link == nil:
+			t.Errorf("recipe %s: no guide button in the checked form", u.id)
+		case live && (link[1] == "" || !strings.Contains(guide, `<h2 id="`+link[1]+`">`)):
+			t.Errorf("recipe %s: the guide button must open its section of guide/your-site.html, got %q", u.id, link[1])
+		case u.guide != "" && link[1] != u.guide:
+			t.Errorf("recipe %s links guide section %q, want %q", u.id, link[1], u.guide)
+		}
+		for _, h := range regexp.MustCompile(`https://([a-z0-9.-]+)`).FindAllStringSubmatch(r, -1) {
+			if h[1] != "example.com" && !strings.HasSuffix(h[1], ".example.com") {
+				t.Errorf("recipe %s names the host %s: use example.com names", u.id, h[1])
+			}
+		}
+	}
+
+	// The signed link shown is the shape the edges check.
+	sign := read(t, filepath.Join("..", "internal", "urlsign", "urlsign.go"))
+	for _, p := range []string{"eri_exp", "eri_sig"} {
+		if !strings.Contains(sec, "<i>"+p+"</i>=") || !strings.Contains(guide, p+"=") {
+			t.Errorf("the signed link sample (homepage and guide) must show the parameter %s", p)
+		}
+		if !strings.Contains(sign, `"`+p+`"`) {
+			t.Errorf("internal/urlsign/urlsign.go no longer names the parameter %s: update the samples", p)
+		}
+	}
+
+	// The switch: one attribute, honoured by the stylesheet and the script.
+	css, js := read(t, filepath.Join("assets", "home.css")), read(t, filepath.Join("assets", "home.js"))
+	for _, rule := range []string{`#uses[data-site-mode="off"] [data-huse="site"]{display:none}`, `#uses[data-site-mode="off"] .huse-grid{grid-template-columns:repeat(4,`} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("home.css lacks %s", rule)
+		}
+	}
+	for _, want := range []string{"getAttribute('data-site-mode')==='on'", "'#uses/'+id", "home.save({use:id})"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("home.js lacks %s", want)
+		}
+	}
+	if siteOn && strings.Contains(page, "data-src-pending") {
+		t.Error("site mode is on, but claims still carry data-src-pending")
+	}
+
+	// The guide covers the four released uses, and the tutorial lists it.
+	for _, u := range homeUses {
+		if u.guide != "" && !strings.Contains(guide, `<li><a href="#`+u.guide+`">`) {
+			t.Errorf("guide/your-site.html: contents list lacks #%s", u.guide)
+		}
+	}
+	if !strings.Contains(read(t, filepath.Join("guide", "manifest.json")), `"href": "your-site.html"`) {
+		t.Error("guide/manifest.json does not list your-site.html")
+	}
+}
+
 // TestHomeDNS: the DNS section says what hosted DNS does, cites a source for
 // each point and each limit, states the limits the product has, and links
 // the playground's nameserver experiment.

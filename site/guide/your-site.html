@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add Eridian to your site · images, site files, downloads and private files</title>
+<meta name="description" content="Put Eridian in front of a site you already have: host its images, cache its CSS, scripts and fonts, hand out downloads and keep files behind links that expire.">
+<link rel="canonical" href="https://eridian.cloud/guide/your-site.html">
+<link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../assets/ui.css">
+<link rel="stylesheet" href="guide.css">
+<script src="../assets/world.js" defer></script>
+<script src="guide.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top"><div class="wrap bar"><a class="brand" href="../index.html"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0b1b26"/><circle cx="16" cy="16" r="9.5" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M6.5 16h19" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="6.5" r="2.6" fill="#f5b53f"/><circle cx="7.8" cy="21" r="2.2" fill="#2fa57c"/><circle cx="24.2" cy="21" r="2.2" fill="#2fa57c"/></svg>Eridian</a><nav class="nav" aria-label="Main"><a href="../index.html">Home</a><a href="../playground/index.html">Playground</a><a href="index.html" aria-current="true">Docs</a><a href="../screens/index.html">Screens</a><a class="btn" href="../download/index.html">Download</a></nav></div></header>
+
+<div class="docs-bar"><div class="wrap"><nav class="docs-nav" aria-label="Documentation"><a href="index.html">Tutorial</a><a href="your-site.html" aria-current="page">Your site</a><a href="reference.html">Reference</a><a href="mcp.html">AI assistants</a></nav></div></div>
+
+<div class="wrap docs">
+<nav class="toc" aria-label="On this page">
+  <button type="button" class="toc-toggle" aria-expanded="false" aria-controls="toc-list" hidden><span class="toc-k">On this page</span><span class="toc-now"></span></button>
+  <p class="toc-h">On this page</p>
+  <ol id="toc-list" class="toc-list">
+    <li><a href="#name">A name for the files</a></li>
+    <li><a href="#images">Image hosting</a></li>
+    <li><a href="#site-files">Site files</a></li>
+    <li><a href="#downloads">Downloads</a></li>
+    <li><a href="#private-files">Private files</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+<h1>Add Eridian to your site</h1>
+<p class="lede">Four ways to put Eridian in front of a site you already have: host its images, serve its CSS, scripts and fonts from a cache, hand out downloads, and keep files behind links that expire. Your site stays where it is. In each case one address in it changes.</p>
+<p class="fine">You need Eridian installed, with servers that are approved and released for delivery; steps 1 to 10 of the <a href="index.html">tutorial</a> take you there. What each setting named here does, and where it stops, is in <a href="index.html#edge">step 13</a> and the <a href="reference.html#edge-settings">reference</a>. Back to the <a href="../index.html#uses">overview on the homepage</a>.</p>
+
+<h2 id="name">First: a name for the files</h2>
+<p>Give the files a name of their own, such as <code>img.example.com</code> or <code>cdn.example.com</code>. Your main domain and its mail stay where they are. There are two ways to point the name at Eridian:</p>
+<ul>
+<li><strong>At your servers.</strong> Enter the name under <em>Domains</em> of the service and create address records for it that point at the servers that deliver the service. Each of them answers the name itself.</li>
+<li><strong>Through a zone.</strong> Make the name the <em>Zone hostname</em> and point it at the zone's lookup servers (<a href="index.html#zone">tutorial, step 11</a>). A lookup answers each request with a redirect to a working server that has the file. A global zone picks the nearest site that has one. Lookups route by zone hostname only, so the name visitors use must be the zone hostname.</li>
+</ul>
+<p>For HTTPS, add the HTTPS listener and a certificate for the name. Behind a zone the redirect goes to <code>&lt;server&gt;.&lt;edge domain&gt;</code>, so the certificate must cover those names too, for example with a wildcard issued over DNS-01.</p>
+<p class="fine" data-src="docs/operator-guide.md|Lookups answer GET/HEAD with a `307` to a healthy edge" data-src-2="web/src/delivery/edge/EdgeSections.tsx|or point the domain at the servers.">Source: <code>docs/operator-guide.md</code> §5, <code>web/src/delivery/edge/EdgeSections.tsx</code>. Zones and certificates are in the <a href="reference.html#delivery-options">reference</a>.</p>
+
+<h2 id="images">Image hosting</h2>
+<p>Pictures live in a share: a folder that Eridian copies to every server you add to it. A service publishes the folder under your name.</p>
+<ol>
+<li>Create a share for the pictures, for example <code>images</code>, and add the servers that should keep a copy (<a href="index.html#share">tutorial, steps 7 and 8</a>).</li>
+<li>Put the pictures in. In the console, go to <strong>Shares → images → Files</strong> and choose <strong>Upload files</strong>; one file can have up to 512 MiB by default. Or save the pictures into the share's folder on a server whose role is Read and write. Either way they are copied to the other servers.</li>
+<li>Go to <strong>Delivery → Services → Publish a service</strong>. Enter the name under <em>Domains</em>, keep <em>Origin type</em> at Share folder and pick the share. Add the servers under <em>Target servers</em> and choose <strong>Publish</strong>.</li>
+<li>Point the name at the servers, or route the service through a zone (<a href="#name">above</a>).</li>
+<li>Use the address in your pages:</li>
+</ol>
+<pre data-what="HTML"><code>&lt;img src=&quot;https://img.example.com/photos/harbour.jpg&quot;
+     width=&quot;1200&quot; height=&quot;800&quot; loading=&quot;lazy&quot; alt=&quot;Harbour&quot;&gt;</code></pre>
+<div class="note warn"><strong>Served as stored</strong>Eridian does not resize or convert pictures. Make the sizes and formats you need before you upload them. A published folder is public: any page can show its pictures. To choose who gets a file, see <a href="#private-files">private files</a>.</div>
+<p class="fine" data-src="docs/operator-guide.md|Put a file into a share without logging in to a server" data-src-2="internal/publish/pipeline.go|otherwise the body as it is, with ranges">Source: <code>docs/operator-guide.md</code> §4e, <code>internal/publish/pipeline.go</code>.</p>
+
+<h2 id="site-files">Site files</h2>
+<p>For CSS, scripts and fonts nothing is uploaded. Each server fetches a file from your web server the first time a visitor asks it for that file, and answers from its cache after that.</p>
+<ol>
+<li>Go to <strong>Delivery → Services → Publish a service</strong> and enter the name under <em>Domains</em>. Set <em>Origin type</em> to Proxy (upstream or object storage) and enter your site as the endpoint's <em>Base URL</em>, for example <code>https://www.example.com</code>.</li>
+<li>Keep <strong>Cache responses on edges</strong> ticked. Your web server's <code>Cache-Control</code> header says how long a file is kept. <em>Default TTL (s)</em> applies to files that come without one (0 means not cached), and <em>Max TTL (s)</em> is the longest time for any file (30 days when empty).</li>
+<li>Under <strong>Delivery → Other websites (CORS)</strong>, choose Any website. Browsers read fonts and module scripts from another name only with it.</li>
+<li>Choose <strong>Publish</strong>, point the name at the servers or at a zone, and change the address of the files in your site's build. With Vite, for example:</li>
+</ol>
+<pre data-what="vite.config.js"><code>export default { base: &quot;https://cdn.example.com/&quot; }</code></pre>
+<ul>
+<li>When a file changes under the same name, choose <strong>Purge cache</strong> on the service: exact paths, path prefixes (everything below a folder) or everything. <strong>Preview purge</strong> shows what would be dropped first. File names that change with the content, as most build tools write them, need no purge.</li>
+<li>A new service compresses text such as CSS, JavaScript and SVG with gzip or Brotli, from 1 KiB to 8 MiB. The first request for a file gets it plain.</li>
+<li>CORS is not access control. Anyone can still request the files directly.</li>
+</ul>
+<p class="fine" data-src="docs/architecture.md|Misses download the full object once" data-src-2="api/v1/origin.go|prefixes match path prefixes" data-src-3="web/src/delivery/ServiceForm.tsx|Without origin freshness headers; 0: not cached.">Source: <code>docs/architecture.md</code>, <code>api/v1/origin.go</code>, <code>web/src/delivery/ServiceForm.tsx</code>, <code>docs/operator-guide.md</code> §4g.</p>
+
+<h2 id="downloads">Downloads</h2>
+<p>Installers and other large files are copied to your servers first. A lookup then sends each visitor to a working server that holds the file.</p>
+<ol>
+<li>Create a share, add the servers and put the files in, as for <a href="#images">images</a>. A large file takes time to copy. A server offers it only when its copy is complete and every part has been checked against SHA-256.</li>
+<li>Publish a service for the share and route it through a zone with two or more lookup servers. A server that is down then gets no new visitors, and when a whole site is out another site answers.</li>
+<li>If you want to limit load, set <strong>Rate limit</strong> under <strong>Access</strong>: requests per second, per 10 seconds or per minute for one visitor address.</li>
+<li>Link the file from your page:</li>
+</ol>
+<pre data-what="HTML"><code>&lt;a href=&quot;https://get.example.com/app-installer.zip&quot;&gt;Download&lt;/a&gt;</code></pre>
+<ul>
+<li>Range requests work, so a browser or download tool can resume a file that broke off.</li>
+<li>A download that is running when its server fails stops there. Asking again reaches a working server.</li>
+<li>The rate limit is counted on each server separately. It limits load; it is not DDoS protection.</li>
+</ul>
+<p class="fine" data-src="internal/transfer/doc.go|are checked chunk" data-src-2="internal/routing/doc.go|route's one fallback site" data-src-3="docs/operator-guide.md|Counted on each server separately.">Source: <code>internal/transfer/doc.go</code>, <code>internal/routing/doc.go</code>, <code>docs/operator-guide.md</code> §4h and §10.</p>
+
+<h2 id="private-files">Private files</h2>
+<p>A service with signed links answers only requests that carry a valid signature that has not run out. Everything else gets <code>403</code>. Your application hands each customer a link that works for the time you choose.</p>
+<ol>
+<li>Publish the files as a service of their own, from a share or a proxy origin. Signed links cover a whole service: to protect one folder of a public service, publish the folder as its own service with a longer <em>Path prefix</em>.</li>
+<li>Read the <a href="index.html#edge-upgrade">upgrade order</a>. Then, in <strong>Access → Signed links</strong>, tick <strong>Serve only links signed with a key</strong> and choose <strong>Create a key</strong>. The key is shown once: copy it into your application.</li>
+<li>Choose the <em>Longest life of a link</em> (7 days by default) and publish to all servers at once.</li>
+<li>Make links: <strong>Create link</strong> on the service page, <code>eridian sign-url</code> on any machine that has the key, or your own code. The tested samples for Python, Node.js and Go are in the <a href="index.html#edge-signed">tutorial</a> and in <code>docs/signed-links.md</code>.</li>
+</ol>
+<pre><code>eridian sign-url --service svc_... --key-file key.txt --path "/invoices/1042.pdf" \
+    --expires-in 1h --base-url https://files.example.com</code></pre>
+<pre data-what="A signed link"><code>https://files.example.com/invoices/1042.pdf?eri_exp=1800000000&amp;eri_sig=YCWemj_Mp4am…</code></pre>
+<pre><code>https://files.example.com/invoices/1042.pdf?eri_exp=1800000000&amp;eri_sig=YCWemj_Mp4am…</code></pre>
+<div class="note warn"><strong>Anyone who has a link can use it</strong>A link works for whoever holds it until it runs out, and one link cannot be taken back; removing its key ends all links of that key. Keep lifetimes short and use HTTPS. With a proxy origin, the origin itself is not protected: close it to everyone but your servers.</div>
+<ul>
+<li>A service can also allow or block addresses and countries (<a href="index.html#edge-access">address and country rules</a>).</li>
+<li>To see each request, turn on the <a href="index.html#edge-logs">access log</a>. It is off by default and holds personal data. Signatures are never written to it.</li>
+<li>A share that is not published is reached by nobody from outside: syncing alone never publishes.</li>
+</ul>
+<p class="fine" data-src="docs/signed-links.md|The parameters are `eri_exp` (Unix seconds), `eri_sig`" data-src-2="docs/signed-links.md|Anyone who has a link can use it" data-src-3="api/v1/service.go|Shares and memberships alone">Source: <code>docs/signed-links.md</code>, <code>internal/cli/signurl.go</code>, <code>api/v1/service.go</code>.</p>
+</main>
+</div>
+<footer class="foot"><div class="wrap"><strong>Eridian</strong><span>Self-hosted file sync and CDN</span><nav aria-label="Site"><a href="../playground/index.html">Playground</a><a href="../screens/index.html">Screens</a><a href="index.html">Tutorial</a><a href="reference.html">Reference</a><a href="mcp.html">AI assistants</a><a href="../download/index.html">Download</a></nav></div></footer>
+</body>
+</html>

@@ -7,7 +7,7 @@ used. The owner account, password, invitation tokens and backup passphrase were 
 are not recorded here. Commands are shown as you would type them, with `$R` for the data directory.
 
 Pages backed by this log: [`index.html`](index.html) (tutorial) and parts of [`reference.html`](reference.html)
-(see the last section). [`mcp.html`](mcp.html) has its own section below.
+(see the last section). [`mcp.html`](mcp.html) and [`your-site.html`](your-site.html) have their own sections below.
 
 ## Build
 
@@ -144,3 +144,20 @@ apps, cloud, DNS or customer data.
 
 Not verified: Claude Desktop, Claude Code and VS Code themselves (their configurations were run through the official
 Go SDK client); remote OAuth over a real `https` address (loopback `http` end to end, HTTPS in unit tests only).
+
+## Add Eridian to your site — page `your-site.html`
+
+Date: 2027-01-01. **The steps on this page were not run against servers.** They are written from
+`docs/operator-guide.md` (§4e, §4g to §4i, §5 and §10), `docs/signed-links.md`, the console's forms
+(`web/src/shares/Upload.tsx`, `web/src/delivery/ServiceForm.tsx`, `web/src/delivery/Origins.tsx`,
+`web/src/delivery/edge/EdgeSections.tsx`) and the code the page cites. The features themselves have their own
+tests in the product; this page repeats none of them.
+
+- `go test ./site/...`: every source the page cites still contains the cited text, every link and fragment
+  resolves, `eridian sign-url` is a command the CLI dispatches, and the signed link shown has the parameters
+  `internal/urlsign` uses (`eri_exp`, `eri_sig`).
+- Browser: the page was opened in Chromium, Firefox and WebKit at 1440, 1280, 768 and 375 px with every control
+  used (contents list, copy buttons), without console errors, failed requests, sideways overflow or low contrast.
+
+Not verified: real DNS and certificates for the example names, a real build reading the changed base address,
+and browsers loading fonts or module scripts through the CORS setting.

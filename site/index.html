@@ -26,7 +26,7 @@
 <svg class="world-mini" id="world-mini" viewBox="0 16 1040 500" aria-hidden="true"><use href="#w-land"/><g id="mini-dots"></g><rect id="mini-frame" fill="none" stroke="#0a7a55" stroke-width="14" rx="10"/></svg>
 <figcaption><ul class="w-key" id="world-key"><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="lit"></svg>Lit windows: online</li><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="dark"></svg>Dark windows: offline</li><li><svg viewBox="-13 -30 26 34" aria-hidden="true" data-key="flag"></svg>Flag: serving</li><li><svg viewBox="-9 -17 18 20" aria-hidden="true" data-key="file"></svg>Paper: holds a copy</li><li><svg viewBox="-19 -31 40 42" aria-hidden="true" data-key="boat"></svg>Boat: the file on its way</li><li><svg viewBox="-14 -33 30 44" aria-hidden="true" data-key="visitor"></svg>Raft: the visitor</li></ul></figcaption></figure>
 <aside class="ctl" aria-label="Delivery demo"><p class="sim"><span>Simulation</span><span id="file"></span></p><label class="field">Visitor city<select id="place"></select></label><div class="res" role="status"><div id="state"></div><div id="detail"></div><p id="why"></p></div><div class="btns"><button type="button" class="btn" id="play">Trace delivery</button><button type="button" class="btn quiet" id="toggle"></button><a class="btn quiet" id="republish" href="#publish" hidden>Choose what to publish ↓</a></div><label class="check still"><input id="still-mode" type="checkbox">Reduce motion</label></aside></div>
-<nav class="rail" aria-label="On this page"><a href="#sync"><b>01</b>Sync a file</a><a href="#publish"><b>02</b>Publish it</a><a href="#dns"><b>03</b>Host your DNS</a><a href="#console"><b>04</b>Explore the console</a></nav></div>
+<nav class="rail" aria-label="On this page"><a href="#sync"><b>01</b>Sync a file</a><a href="#publish"><b>02</b>Publish it</a><a href="#uses"><b>03</b>Add it to your site</a><a href="#dns"><b>04</b>Host your DNS</a><a href="#console"><b>05</b>Explore the console</a></nav></div>
 
 <section id="sync" class="sec" aria-labelledby="v22s-title">
 <div class="wrap v22s-inner">
@@ -114,10 +114,142 @@
 </div>
 </section>
 
+<!-- 03 What people put behind it. One recipe per use; assets/home.js shows the chosen one
+     (address #uses/<id>), without it all are listed. data-site-mode="off" leaves out the
+     fifth use, "Whole site" (site delivery, contract v51, is not released). The release that
+     ships it sets "on", turns each data-src-pending into a checked data-src and links the
+     recipe to its guide section; site_test.go TestHomeUses fails until then. -->
+<section id="uses" class="sec" aria-labelledby="huse-title" data-site-mode="off">
+<div class="wrap">
+<div class="head">
+<div><p class="sec-n">03</p><h2 id="huse-title">What people <em>put behind it.</em></h2></div>
+<p>Eridian goes in front of files your site already has. Each use is set up on servers you already run and changes one address in your site. <span class="huse-needjs">Pick a use to see how.</span></p>
+</div>
+<ul class="huse-grid" aria-label="Uses">
+<li data-huse="img"><button type="button" class="huse-pick" data-huse-pick="img" aria-pressed="false" aria-controls="huse-panel" disabled><svg viewBox="0 0 56 44" aria-hidden="true"><rect x="3" y="5" width="50" height="34" rx="4" fill="#fff" stroke="#0b1b26" stroke-width="1.5"/><circle cx="16" cy="16" r="4" fill="#f5b53f"/><path d="M6 36l14-13 9 8 8-10 14 15z" fill="#0a7a55"/></svg><span class="n">01</span><b>Image hosting</b><span class="do">Photos, avatars, product shots</span></button></li>
+<li data-huse="assets"><button type="button" class="huse-pick" data-huse-pick="assets" aria-pressed="false" aria-controls="huse-panel" disabled><svg viewBox="0 0 56 44" aria-hidden="true"><rect x="3" y="5" width="50" height="34" rx="4" fill="#fff" stroke="#0b1b26" stroke-width="1.5"/><path d="M12 15h20M12 22h32M12 29h14" stroke="#0a7a55" stroke-width="2.4" stroke-linecap="round"/></svg><span class="n">02</span><b>Site files</b><span class="do">CSS, scripts, fonts</span></button></li>
+<li data-huse="dl"><button type="button" class="huse-pick" data-huse-pick="dl" aria-pressed="false" aria-controls="huse-panel" disabled><svg viewBox="0 0 56 44" aria-hidden="true"><path d="M28 6v20m-8-8l8 8 8-8" fill="none" stroke="#0a7a55" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 30v7h40v-7" fill="none" stroke="#0b1b26" stroke-width="1.5"/></svg><span class="n">03</span><b>Downloads</b><span class="do">Installers, updates, game files</span></button></li>
+<li data-huse="priv"><button type="button" class="huse-pick" data-huse-pick="priv" aria-pressed="false" aria-controls="huse-panel" disabled><svg viewBox="0 0 56 44" aria-hidden="true"><rect x="14" y="20" width="28" height="19" rx="3" fill="#fff" stroke="#0b1b26" stroke-width="1.5"/><path d="M20 20v-5a8 8 0 0116 0v5" fill="none" stroke="#0a7a55" stroke-width="2.4"/></svg><span class="n">04</span><b>Private files</b><span class="do">Links that expire</span></button></li>
+<li data-huse="site"><button type="button" class="huse-pick" data-huse-pick="site" aria-pressed="false" aria-controls="huse-panel" disabled><svg viewBox="0 0 56 44" aria-hidden="true"><rect x="3" y="5" width="50" height="34" rx="4" fill="#fff" stroke="#0b1b26" stroke-width="1.5"/><path d="M3 14h50" stroke="#0b1b26" stroke-width="1.5"/><rect x="10" y="20" width="16" height="12" fill="#0a7a55"/><path d="M31 21h15M31 27h11" stroke="#51626d" stroke-width="2" stroke-linecap="round"/></svg><span class="n">05</span><b>Whole site</b><span class="do">Pages, logins, forms</span></button></li>
+</ul>
+<div class="huse-panel" id="huse-panel" aria-live="polite">
+
+<div class="huse-recipe" id="uses/img" data-huse="img">
+<div class="huse-box panel">
+<h3>Image hosting on your own servers</h3>
+<p class="huse-say" data-src="internal/cli/placement_e2e_test.go|replication never publishes content">Put pictures in a shared folder and publish that folder under a name of your own. The servers in the share each keep a copy.</p>
+<div class="huse-cols">
+<ul class="huse-ticks">
+<li data-src="web/src/shares/Upload.tsx|Upload files">Upload on the share's Files tab in the console, or save files into the folder on a server</li>
+<li data-src="docs/operator-guide.md|client's IP address and redirects it to an edge of the **nearest site** that">A global zone sends each visitor to the nearest site that has a working server</li>
+<li data-src="internal/publish/pipeline.go|otherwise the body as it is, with ranges">Served as stored: no resizing or converting</li>
+<li data-src="internal/mcpguide/topics/edge-content.md|CORS is not access control.">Public means public: any page can show a published picture. To choose who gets a file, see Private files</li>
+</ul>
+<div class="huse-code">
+<p class="huse-cap">in your page</p>
+<pre>&lt;img src=&quot;<i>https://img.example.com</i>/photos/harbour.jpg&quot;
+     width=&quot;1200&quot; height=&quot;800&quot; loading=&quot;lazy&quot; alt=&quot;Harbour&quot;&gt;</pre>
+<p class="fine" data-src="internal/routing/doc.go|answers zone requests with a 307">Behind a zone, the address answers with a redirect to the server that sends the picture.</p>
+</div>
+</div>
+</div>
+<p class="huse-go"><a class="btn" href="guide/your-site.html#images">Read the five minute guide<span class="sr-only">: image hosting</span></a></p>
+</div>
+
+<div class="huse-recipe" id="uses/assets" data-huse="assets">
+<div class="huse-box panel">
+<h3>Site files through your own CDN</h3>
+<p class="huse-say" data-src="docs/architecture.md|Misses download the full object once">Each of your servers fetches a file from your web server the first time a visitor asks it for that file. After that it answers from its cache until the file's time runs out.</p>
+<div class="huse-cols">
+<ul class="huse-ticks">
+<li data-src="web/src/delivery/ServiceForm.tsx|Proxy (upstream or object storage)">Nothing to upload: your site stays the source</li>
+<li data-src="docs/operator-guide.md|**Compression** (`compression.mode`: `gzip_br`, `gzip`, `off`)">Text such as CSS, JavaScript and SVG goes out with gzip or Brotli; the first request for a file gets it plain</li>
+<li data-src="web/src/delivery/ServiceForm.tsx|Without origin freshness headers; 0: not cached.">Your web server's cache headers say how long a file is kept; you set the time for files without them, and the longest time</li>
+<li data-src="api/v1/origin.go|prefixes match path prefixes">Purge one file, everything below a folder, or the whole cache when you change something</li>
+</ul>
+<div class="huse-code">
+<p class="huse-cap">one setting in your build (here: Vite)</p>
+<pre>export default { base: &quot;<i>https://cdn.example.com/</i>&quot; }</pre>
+<p class="fine" data-src="docs/operator-guide.md|Behind a zone only `*` works">Browsers read fonts and module scripts from another name only with CORS: set it to Any website on the service.</p>
+</div>
+</div>
+</div>
+<p class="huse-go"><a class="btn" href="guide/your-site.html#site-files">Read the five minute guide<span class="sr-only">: site files</span></a></p>
+</div>
+
+<div class="huse-recipe" id="uses/dl" data-huse="dl">
+<div class="huse-box panel">
+<h3>Downloads that survive a busy day</h3>
+<p class="huse-say" data-src="internal/routing/lookup.go|no edge holding this file is available">Files are copied to the servers in the share first. A lookup then sends each visitor to a working server that holds the file.</p>
+<div class="huse-cols">
+<ul class="huse-ticks">
+<li data-src="internal/publish/pipeline.go|otherwise the body as it is, with ranges">Range requests work, so a download that broke off can resume</li>
+<li data-src="internal/routing/doc.go|route's one fallback site">A server that is down gets no new visitors; when a whole site is out, another site answers</li>
+<li data-src="docs/operator-guide.md|Counted on each server separately.">A rate limit per visitor address, counted on each server separately</li>
+<li data-src="internal/transfer/doc.go|are checked chunk">Every copy is checked against SHA-256 before it is put in place</li>
+</ul>
+<div class="huse-code">
+<p class="huse-cap">in your page</p>
+<pre>&lt;a href=&quot;<i>https://get.example.com</i>/app-installer.zip&quot;&gt;Download&lt;/a&gt;</pre>
+<p class="fine" data-src="docs/operator-guide.md|Lookups answer GET/HEAD with a `307` to a healthy edge">A download that is running when its server fails stops there. Asking again reaches a working server.</p>
+</div>
+</div>
+</div>
+<p class="huse-go"><a class="btn" href="guide/your-site.html#downloads">Read the five minute guide<span class="sr-only">: downloads</span></a></p>
+</div>
+
+<div class="huse-recipe" id="uses/priv" data-huse="priv">
+<div class="huse-box panel">
+<h3>Private files with links that expire</h3>
+<p class="huse-say" data-src="docs/signed-links.md|Everything else gets `403`">A service with signed links answers only requests that carry a valid signature. Everything else gets 403. You choose how long each link works.</p>
+<div class="huse-cols">
+<ul class="huse-ticks">
+<li data-src="docs/signed-links.md|Console: service page &gt; Create link.">Make links on the service page, with <code>eridian sign-url</code>, or in your own code</li>
+<li data-src="docs/operator-guide.md|Three settings refuse requests: signed links, IP and country rules, and rate limits.">A link can be tied to one address; a service can allow or block addresses and countries</li>
+<li data-src="docs/signed-links.md|Signatures are not written to access logs, events or server logs.">An access log of each request, off until you turn it on; signatures are never written to it</li>
+<li data-src="api/v1/service.go|Shares and memberships alone">Nothing is public by accident: a share only syncs until you publish it</li>
+</ul>
+<div class="huse-code">
+<p class="huse-cap">a link for one customer</p>
+<pre data-src="docs/signed-links.md|The parameters are `eri_exp` (Unix seconds), `eri_sig`">https://files.example.com/invoices/1042.pdf
+  ?<i>eri_exp</i>=1800000000&amp;<i>eri_sig</i>=YCWemj_Mp4am…</pre>
+<p class="fine" data-src="docs/signed-links.md|Anyone who has a link can use it">Anyone who has a link can use it until it runs out, and one link cannot be taken back. Keep lifetimes short.</p>
+</div>
+</div>
+</div>
+<p class="huse-go"><a class="btn" href="guide/your-site.html#private-files">Read the five minute guide<span class="sr-only">: private files</span></a></p>
+</div>
+
+<div class="huse-recipe" id="uses/site" data-huse="site">
+<div class="huse-box panel">
+<h3>The whole site behind your servers</h3>
+<p class="huse-say" data-src-pending="docs/site-mode-contract.md|relays `Set-Cookie`">Point your domain at your servers. Pages, logins and forms pass through to your web server.</p>
+<div class="huse-cols">
+<ul class="huse-ticks">
+<li data-src-pending="docs/site-mode-contract.md|The edge passes GET, HEAD, POST, PUT, PATCH, DELETE and OPTIONS">Logins, forms and cookies reach your web server unchanged</li>
+<li data-src-pending="docs/site-mode-contract.md|The cache only ever holds what is the same for everybody.">Only what is the same for every visitor is kept in the cache</li>
+<li data-src-pending="docs/site-mode-contract.md|Sites are served directly">Each server answers your domain itself, without a redirect</li>
+<li data-src-pending="docs/site-mode-contract.md|one A/AAAA set per domain with the edges that serve the site now">Managed DNS lists only the servers that serve the site now</li>
+</ul>
+<div class="huse-code">
+<p class="huse-cap">what changes in DNS</p>
+<pre>example.com   A   <i>&lt;address of your server in Frankfurt&gt;</i>
+example.com   A   <i>&lt;address of your server in New York&gt;</i>
+example.com   A   <i>&lt;address of your server in Tokyo&gt;</i></pre>
+<p class="fine" data-src-pending="docs/site-mode-contract.md|WebSocket and any other `Upgrade`: 501">WebSocket connections are not passed on yet.</p>
+</div>
+</div>
+</div>
+<p class="huse-go"><a class="btn" href="guide/your-site.html">Read the five minute guide<span class="sr-only">: whole site</span></a></p>
+</div>
+
+</div>
+</div>
+</section>
 <section id="dns" class="sec" aria-labelledby="hdns-title">
 <div class="wrap hdns-inner">
 <div class="hdns-copy">
-<p class="sec-n">03</p>
+<p class="sec-n">04</p>
 <h2 class="hdns-title" id="hdns-title">Answer DNS from <em>your own servers.</em></h2>
 <p class="hdns-lede">Turn on the nameserver on two or more of your servers and they answer for your domains. Each one keeps its own copy of the records, so the answers keep coming while the controller is away.</p>
 <ul class="hdns-points">
@@ -152,7 +284,7 @@
 <section id="console" class="sec" aria-labelledby="eck-title">
 <div class="wrap eck-in">
 <div class="head eck-head">
-<div><p class="sec-n">04</p><h2 class="eck-title" id="eck-title">Monitor your fleet. Plan for <em>outages.</em></h2></div>
+<div><p class="sec-n">05</p><h2 class="eck-title" id="eck-title">Monitor your fleet. Plan for <em>outages.</em></h2></div>
 <p class="eck-lede">Find an offline server, track a repair or preview a change with an AI assistant. Console screenshots use sample data.</p>
 </div>
 

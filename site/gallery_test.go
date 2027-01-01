@@ -30,6 +30,7 @@ var publicPages = map[string]string{
 	"download/index.html":   "https://eridian.cloud/download/",
 	"screens/index.html":    "https://eridian.cloud/screens/",
 	"guide/index.html":      "https://eridian.cloud/guide/",
+	"guide/your-site.html":  "https://eridian.cloud/guide/your-site.html",
 	"guide/reference.html":  "https://eridian.cloud/guide/reference.html",
 	"guide/mcp.html":        "https://eridian.cloud/guide/mcp.html",
 }

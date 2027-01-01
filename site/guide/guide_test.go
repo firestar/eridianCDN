@@ -23,7 +23,7 @@ import (
 	"eridian/internal/mcpserver"
 )
 
-var pages = []string{"index.html", "reference.html", "mcp.html"}
+var pages = []string{"index.html", "your-site.html", "reference.html", "mcp.html"}
 
 // root is the meridianCDN module root, relative to this directory.
 var root = filepath.Join("..", "..")
@@ -42,7 +42,7 @@ func read(t *testing.T, p string) string {
 func TestCitedFactsExist(t *testing.T) {
 	n := 0
 	for _, p := range pages {
-		for _, m := range regexp.MustCompile(`data-src(?:-2)?="([^"]+)"`).FindAllStringSubmatch(read(t, p), -1) {
+		for _, m := range regexp.MustCompile(`data-src(?:-[23])?="([^"]+)"`).FindAllStringSubmatch(read(t, p), -1) {
 			n++
 			ref := html.UnescapeString(m[1])
 			file, token, ok := strings.Cut(ref, "|")

@@ -1,9 +1,9 @@
-// Eridian homepage: delivery world, sync, publish and console tours.
+// Eridian homepage: delivery world, sync, publish, uses and console tours.
 // Everything is simulated in the browser; nothing is requested from a server.
 // The drawings are built from the shared parts in assets/world.js.
 //
 // The demo choices (visitor city, offline edge, file version, share members,
-// publish switches, reduced motion, scroll position) are kept in
+// publish switches, chosen use, reduced motion, scroll position) are kept in
 // sessionStorage under "eridian.home", so coming back from the playground
 // (site/playground/, which sets "back") shows the page as it was left.
 (function(){
@@ -540,6 +540,57 @@ N.forEach(function(s){g+=W.server(s[2],s[3],{lit:true,copy:true,look:s[4]})+W.la
 g+=W.island(C.x,C.y,30)+W.lighthouse(C.x,C.y+4)+W.label(C.x,C.y+40,'CONTROLLER','delivers copies','','middle','not asked');
 g+='<g transform="translate('+R.x+' '+R.y+')">'+W.visitor()+'</g>'+W.label(R.x,R.y+28,'RESOLVER','visitor\'s DNS','','middle','asks either');
 svg.innerHTML=g;
+})();
+// ---- What people put behind it: one recipe per use ----
+// The recipes are written in index.html, so without this script all of them
+// are listed one under another and the buttons stay disabled. Here the
+// buttons choose the one recipe that is shown. The choice is in the address
+// as #uses/<id> (each recipe has that id, so the address also works without
+// this script) and is kept with the other demo choices. The section's
+// data-site-mode="off" leaves out the use "site" (site delivery is not
+// released): its button and recipe are hidden by home.css and never chosen.
+(function(){
+var sec=document.getElementById('uses');
+if(!sec)return;
+function all(s){return [].slice.call(sec.querySelectorAll(s))}
+var siteOn=sec.getAttribute('data-site-mode')==='on';
+var picks=all('[data-huse-pick]').filter(function(b){return siteOn||idOf(b)!=='site'});
+var recipes=all('.huse-recipe'),grid=sec.querySelector('.huse-grid');
+if(!picks.length||!grid)return;
+function idOf(b){return b.getAttribute('data-huse-pick')}
+function known(id){return picks.some(function(b){return idOf(b)===id})}
+function fromHash(){var m=/^#uses\/([a-z]+)$/.exec(location.hash);return m&&known(m[1])?m[1]:''}
+// A sample that is wider than its box scrolls sideways; it then takes
+// keyboard focus so it can be scrolled without a mouse (as in the guide).
+function samples(){
+all('.huse-code pre').forEach(function(pre){
+if(pre.scrollWidth>pre.clientWidth+1){pre.setAttribute('tabindex','0');pre.setAttribute('role','region');pre.setAttribute('aria-label','Sample, scrolls sideways')}
+else{pre.removeAttribute('tabindex');pre.removeAttribute('role');pre.removeAttribute('aria-label')}
+});
+}
+function show(id){
+picks.forEach(function(b){b.setAttribute('aria-pressed',idOf(b)===id?'true':'false')});
+recipes.forEach(function(r){r.hidden=r.getAttribute('data-huse')!==id});
+samples();
+}
+// An address that names a recipe scrolls to it with the buttons in view.
+function above(){sec.style.setProperty('--huse-above',(grid.offsetHeight+40)+'px');samples()}
+function reveal(id){var r=document.getElementById('uses/'+id);if(r)r.scrollIntoView()}
+sec.classList.add('huse-js');
+picks.forEach(function(b){
+b.disabled=false;
+b.addEventListener('click',function(){
+var id=idOf(b);
+show(id);home.save({use:id});
+try{history.replaceState(null,'','#uses/'+id)}catch(e){}
+});
+});
+var linked=fromHash();
+show(linked||(known(home.state.use)?home.state.use:idOf(picks[0])));
+above();
+window.addEventListener('resize',above);
+if(linked){reveal(linked);window.addEventListener('load',function(){if(fromHash()===linked)reveal(linked)})}
+window.addEventListener('hashchange',function(){var id=fromHash();if(id){show(id);home.save({use:id});reveal(id)}});
 })();
 // ---- Return from the playground ----
 home.booting=false;

@@ -1,15 +1,15 @@
 @charset "utf-8";
-/* Eridian documentation (tutorial, usage reference, AI assistants). Builds on
-   assets/ui.css: header, footer, tables, code, notes and the small-world
-   drawing rules come from there. This file adds the docs layout: the switch
-   between the three documents, the contents list that marks the section being
+/* Eridian documentation (tutorial, your site, usage reference, AI
+   assistants). Builds on assets/ui.css: header, footer, tables, code, notes
+   and the small-world drawing rules come from there. This file adds the docs
+   layout: the switch between the documents, the contents list that marks the section being
    read, the reading column, steps, code blocks with a copy button, and tables
    that stack on a phone. Behaviour is in guide.js; without it the pages still
    read correctly (contents list always open, tables scroll sideways). */
 
 html{scroll-padding-top:88px}
 
-/* Switch between the three documents */
+/* Switch between the documents */
 .docs-bar{border-bottom:1px solid var(--line)}
 .docs-nav{display:flex;gap:4px 28px;align-items:center;flex-wrap:wrap;min-height:48px}
 .docs-nav a{font-size:14.5px;color:var(--text);text-decoration:none;padding:13px 0}

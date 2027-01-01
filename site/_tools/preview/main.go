@@ -37,6 +37,7 @@ var Pages = []Page{
 	{"download/index.html", "Download", true},
 	{"screens/index.html", "Screenshots", true},
 	{"guide/index.html", "Tutorial", true},
+	{"guide/your-site.html", "Your site", true},
 	{"guide/reference.html", "Usage reference", true},
 	{"guide/mcp.html", "AI assistants", true},
 }
