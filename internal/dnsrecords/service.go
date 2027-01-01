@@ -506,7 +506,6 @@ func (s *Service) clearBackoff(k recKey) {
 	s.mu.Unlock()
 }
 
-// alert raises or resolves each touched zone's conflict and error alerts.
 // alert raises or resolves each touched zone's conflict and error alerts,
 // and each touched site service's conflict, error and no-edge alerts
 // (contract v51: source service_dns, key <kind>:<service ID>).

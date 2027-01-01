@@ -41,12 +41,16 @@ type siteFixture struct {
 	*fixture
 	down    map[string]bool // not live
 	without map[string]bool // known to lack site delivery
+	silent  map[string]bool // never reported features (before v47)
 }
 
 func newSiteFixture(t *testing.T) *siteFixture {
-	f := &siteFixture{fixture: newFixture(t), down: map[string]bool{}, without: map[string]bool{}}
+	f := &siteFixture{fixture: newFixture(t), down: map[string]bool{}, without: map[string]bool{}, silent: map[string]bool{}}
 	f.svc.opts.Live = func(id string) bool { return !f.down[id] }
 	f.svc.opts.EdgeReports = func(id string) (apiv1.EdgeReport, bool) {
+		if f.silent[id] {
+			return apiv1.EdgeReport{}, false
+		}
 		if f.without[id] {
 			return apiv1.EdgeReport{}, true // an older edge: reports no features
 		}
@@ -97,6 +101,8 @@ func TestSiteDNSPlan(t *testing.T) {
 	f.put(apiv1.ResourceNode, maint.ID, maint)
 	off := f.node("sfo-edge-06", f.sfo, apiv1.RoleEdge, "203.0.113.16", "")
 	f.down[off.ID] = true
+	silent := f.node("sfo-edge-08", f.sfo, apiv1.RoleEdge, "203.0.113.18", "")
+	f.silent[silent.ID] = true
 	old := f.node("sfo-edge-07", f.sfo, apiv1.RoleEdge, "203.0.113.17", "")
 	f.without[old.ID] = true
 	f.node("lax-edge-01", f.lax, apiv1.RoleEdge, "203.0.113.20", "")

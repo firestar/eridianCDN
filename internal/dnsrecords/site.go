@@ -83,9 +83,20 @@ func (s *Service) read(r *store.ReadTx) (state, error) {
 
 // SiteEdge reports whether edge n serves site service sv now, so that its
 // addresses belong in the site's DNS. policy may be nil (features not
-// checked), live too (every edge online).
+// checked), live too (every edge online). With feature reports, an edge
+// must be known to have site delivery: snapshots leave only edges known to
+// lack it out, but DNS is the only routing of a site, so an edge that never
+// reported features (builds before v47, which ignore guarded services) is
+// not listed either.
 func SiteEdge(policy *publish.EdgePolicy, live func(string) bool, sv *apiv1.Service, n apiv1.NodeIdentity) bool {
-	return publish.Delivers(*sv, n, true) && n.Serving() && policy.Supports(sv, n.ID) && (live == nil || live(n.ID))
+	if !publish.Delivers(*sv, n, true) || !n.Serving() || !policy.Supports(sv, n.ID) || (live != nil && !live(n.ID)) {
+		return false
+	}
+	if policy == nil || policy.Reports == nil {
+		return true
+	}
+	rep, known := policy.Reports(n.ID)
+	return known && rep.Has(apiv1.FeatureSite)
 }
 
 // siteTTL is delivery.dns.ttl with the site default.
