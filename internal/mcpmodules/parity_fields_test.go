@@ -213,6 +213,9 @@ var omitted = map[string]string{
 const (
 	setByController = "stamped by the controller; ignored in a request (the revision travels in If-Match)"
 	neverOverMCP    = "a person's password or MFA code never passes through MCP; the grant credentials.secret_write stands in for it"
+	// siteUntilS4: site delivery (contract v51) has types only so far; the
+	// controller refuses delivery mode site until its edge step is built.
+	siteUntilS4 = "site delivery mode (contract v51): the MCP input comes with package S4; until the edge step is built the controller refuses site mode"
 )
 
 func init() {
@@ -225,6 +228,9 @@ func init() {
 		} {
 			renamed[route+" "+p+from] = to
 		}
+		// Contract v51: package S4 adds these inputs and removes both entries.
+		omitted[route+" "+p+"delivery.*"] = siteUntilS4
+		omitted[route+" "+p+"origin.endpoints[].host_from_client"] = siteUntilS4
 		if p != "" {
 			renamed[route+" "+p+"*"] = "*"
 			omitted[route+" "+p+"schema"] = "a constant the tool adds"

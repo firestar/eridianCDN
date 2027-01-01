@@ -99,6 +99,9 @@ type Service struct {
 	// HTTP/1.1 only, no redirect).
 	TLS      *ServiceTLS `json:"tls,omitempty"`
 	Revision uint64      `json:"revision"`
+	// Delivery is the delivery mode (contract v51, site_delivery.go; nil:
+	// files, the behaviour of v50).
+	Delivery *ServiceDelivery `json:"delivery,omitempty"`
 	// EdgeFeatures are the edge feature settings (contract v47).
 	EdgeFeatures
 }
@@ -120,6 +123,8 @@ type ServiceRequest struct {
 	CustomerID       string         `json:"customer_id,omitempty"`
 	Cache            *CachePolicy   `json:"cache,omitempty"`
 	TLS              *ServiceTLS    `json:"tls,omitempty"`
+	// Delivery: files (nil) or site (contract v51).
+	Delivery *ServiceDelivery `json:"delivery,omitempty"`
 	EdgeFeatures
 }
 
@@ -129,6 +134,7 @@ func (r *ServiceRequest) Service(id string, rev uint64) Service {
 		PathPrefix: r.PathPrefix, Listeners: append([]ListenerKind(nil), r.Listeners...), Origin: r.Origin,
 		Targets: r.Targets, IndexDocument: r.IndexDocument, PolicyTTLSeconds: r.PolicyTTLSeconds, CustomerID: r.CustomerID, Revision: rev}
 	s.Origin, s.Cache, s.EdgeFeatures = normalizeOrigin(r.Origin), normalizeCache(r.Cache), r.EdgeFeatures.normalized()
+	s.Delivery = normalizeDelivery(r.Delivery)
 	if r.TLS != nil && *r.TLS != (ServiceTLS{}) {
 		t := *r.TLS
 		s.TLS = &t
@@ -254,6 +260,10 @@ type NodeService struct {
 	// services on one of the domains: the edge refuses them here, also when
 	// it does not serve the protected service itself.
 	GuardedPrefixes []string `json:"guarded_prefixes,omitempty"`
+	// Delivery is the service's delivery mode (contract v51). Edges do not
+	// check it with the snapshot: one they cannot serve refuses only this
+	// service (Needs).
+	Delivery *ServiceDelivery `json:"delivery,omitempty"`
 	EdgeFeatures
 }
 
@@ -398,6 +408,9 @@ func (s *Service) Validate() error {
 		}
 	}
 	if err := s.TLS.validate(s.Listeners); err != nil {
+		return err
+	}
+	if err := s.validateDelivery(); err != nil {
 		return err
 	}
 	if err := s.ValidateFeatures(s.PathPrefix, s.Listeners, s.Origin.IsProxy(), s.Cache); err != nil {

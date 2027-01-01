@@ -30,6 +30,7 @@ var builtFeatures = func() []apiv1.EdgeFeature {
 		{apiv1.FeaturePathRules, pathRulesBuilt},
 		{apiv1.FeatureRateLimit, rateLimitBuilt},
 		{apiv1.FeatureAccessLog, accessLogBuilt},
+		{apiv1.FeatureSite, siteBuilt}, // site.go (contract v51)
 	} {
 		if f.built {
 			out = append(out, f.name)

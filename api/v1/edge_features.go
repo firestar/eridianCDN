@@ -76,6 +76,8 @@ func (f EdgeFeature) Text() string {
 		return "rate limits"
 	case FeatureAccessLog:
 		return "access logs"
+	case FeatureSite:
+		return "site delivery"
 	}
 	return string(f)
 }
@@ -350,6 +352,8 @@ func (f *EdgeFeatures) EdgeFeatureField(x EdgeFeature) string {
 		return "rules"
 	case FeatureGuardedPrefixes:
 		return "path_prefix"
+	case FeatureSite:
+		return "delivery.mode"
 	case FeatureAccessRules:
 		if f.Access != nil && len(f.Access.DenyIPs) == 0 {
 			return "access.allow_ips"

@@ -45,7 +45,19 @@ var migrations = []migration{
 	{16, "dns_nameserver_names", schemaV16NameserverNames},
 	{17, "dns_nameserver_adopted", schemaV17NameserverAdopted},
 	{18, "dns_nameserver_pending", schemaV18NameserverPending},
+	{19, "site_delivery", schemaV19SiteDelivery},
 }
+
+// schemaV19SiteDelivery (contract v51, docs/site-mode-contract.md section
+// 5.2) lets dns_managed_records hold the address records of site service
+// domains next to those of zones: owner_kind is "zone" (zone_id is a zone,
+// zone_...) or "service" (zone_id is a service, svc_...). It also keeps
+// controllers before v51 away from this database (store.migrate refuses a
+// newer schema): they do not know delivery mode site and would deliver a
+// site service to edges as files.
+const schemaV19SiteDelivery = `
+ALTER TABLE dns_managed_records ADD COLUMN owner_kind TEXT NOT NULL DEFAULT 'zone';
+`
 
 // schemaV18NameserverPending adds the write under way of a nameserver
 // name's set at a DNS provider: pending_values is a JSON array of the

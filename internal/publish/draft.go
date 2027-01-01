@@ -20,7 +20,7 @@ func specOf(sv apiv1.Service) apiv1.ServiceRequest {
 	return apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: sv.Name, Description: sv.Description,
 		Domains: slices.Clone(sv.Domains), PathPrefix: sv.PathPrefix, Listeners: slices.Clone(sv.Listeners), Origin: sv.Origin,
 		Targets: sv.Targets, IndexDocument: sv.IndexDocument, PolicyTTLSeconds: sv.PolicyTTLSeconds, CustomerID: sv.CustomerID,
-		Cache: sv.Cache, TLS: sv.TLS, EdgeFeatures: sv.EdgeFeatures}
+		Cache: sv.Cache, TLS: sv.TLS, Delivery: sv.Delivery.Clone(), EdgeFeatures: sv.EdgeFeatures}
 }
 
 func decodeDraft(res store.Resource) (apiv1.ServiceDraft, error) {
