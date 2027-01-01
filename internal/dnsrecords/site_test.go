@@ -114,7 +114,9 @@ func TestSiteDNSPlan(t *testing.T) {
 	}
 	st := f.serviceStatus(sid)
 	r := srecord(st, "example.com", "A")
-	if r.Role != apiv1.ZoneDNSRoleSite || r.State != apiv1.ZoneDNSInSync || !r.Managed || !slices.Equal(r.NodeIDs, []string{e1.ID, e2.ID}) {
+	wantIDs := []string{e1.ID, e2.ID}
+	slices.Sort(wantIDs) // node IDs are random; the record lists them sorted
+	if r.Role != apiv1.ZoneDNSRoleSite || r.State != apiv1.ZoneDNSInSync || !r.Managed || !slices.Equal(r.NodeIDs, wantIDs) {
 		t.Fatalf("apex record %+v", r)
 	}
 	if st.InSync != 4 || st.Pending != 0 || st.Schema != apiv1.SchemaServiceDNSStatus || st.DNS == nil || st.DNS.TTL != apiv1.DefaultSiteDNSTTL ||
@@ -172,6 +174,23 @@ func TestSiteDNSPlan(t *testing.T) {
 	if f.alerts.has(key) {
 		t.Fatal("no-edge alert stays open")
 	}
+	// e2 is released: both edges listed. e2 then drains, and later goes
+	// into maintenance: each time it leaves the set and comes back after.
+	active := e1.Delivery
+	setE2 := func(delivery apiv1.DeliveryState, maintenance bool, want ...string) {
+		t.Helper()
+		e2.Delivery, e2.Maintenance = delivery, maintenance
+		f.put(apiv1.ResourceNode, e2.ID, e2)
+		f.pass(false)
+		f.wantAddr("example.com", "A", want...)
+		f.wantAddr("www.example.com", "A", want...)
+	}
+	setE2(active, false, "203.0.113.11", "203.0.113.12")
+	setE2(apiv1.DeliveryDraining, false, "203.0.113.11")
+	setE2(active, false, "203.0.113.11", "203.0.113.12")
+	setE2(active, true, "203.0.113.11")
+	setE2(active, false, "203.0.113.11", "203.0.113.12")
+	setE2(apiv1.DeliveryHeld, false, "203.0.113.11")
 	// IPv4 only: the AAAA sets Eridian wrote go.
 	sv.Delivery.DNS.Families = apiv1.DNSFamiliesIPv4
 	sv.Revision = 2
@@ -187,6 +206,11 @@ func TestSiteDNSPlan(t *testing.T) {
 	f.pass(false)
 	f.wantAddr("www.example.com", "A")
 	f.wantAddr("example.com", "A", "203.0.113.11")
+	// Dropping delivery.dns removes the rest; so does deleting the service.
+	sv.Delivery.DNS, sv.Revision = nil, 4
+	f.put(apiv1.ResourceService, sid, sv)
+	f.pass(false)
+	f.wantAddr("example.com", "A")
 	f.del(apiv1.ResourceService, sid)
 	f.pass(false)
 	f.wantAddr("example.com", "A")
