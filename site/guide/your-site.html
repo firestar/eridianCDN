@@ -102,7 +102,6 @@
 <pre><code>eridian sign-url --service svc_... --key-file key.txt --path "/invoices/1042.pdf" \
     --expires-in 1h --base-url https://files.example.com</code></pre>
 <pre data-what="A signed link"><code>https://files.example.com/invoices/1042.pdf?eri_exp=1800000000&amp;eri_sig=YCWemj_Mp4am…</code></pre>
-<pre><code>https://files.example.com/invoices/1042.pdf?eri_exp=1800000000&amp;eri_sig=YCWemj_Mp4am…</code></pre>
 <div class="note warn"><strong>Anyone who has a link can use it</strong>A link works for whoever holds it until it runs out, and one link cannot be taken back; removing its key ends all links of that key. Keep lifetimes short and use HTTPS. With a proxy origin, the origin itself is not protected: close it to everyone but your servers.</div>
 <ul>
 <li>A service can also allow or block addresses and countries (<a href="index.html#edge-access">address and country rules</a>).</li>

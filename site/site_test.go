@@ -444,6 +444,9 @@ func TestHomeUses(t *testing.T) {
 			t.Errorf("internal/urlsign/urlsign.go no longer names the parameter %s: update the samples", p)
 		}
 	}
+	if n := strings.Count(guide, "eri_sig="); n != 1 {
+		t.Errorf("guide/your-site.html shows the signed link %d times, want once", n)
+	}
 
 	// The switch: one attribute, honoured by the stylesheet and the script.
 	css, js := read(t, filepath.Join("assets", "home.css")), read(t, filepath.Join("assets", "home.js"))
