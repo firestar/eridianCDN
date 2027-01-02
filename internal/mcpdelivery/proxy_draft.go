@@ -21,6 +21,7 @@ type EndpointIn struct {
 	Kind           string `json:"kind" jsonschema:"upstream (HTTP(S) server) or object (S3-compatible bucket)"`
 	URL            string `json:"url" jsonschema:"upstream base URL, or the object storage service endpoint without path"`
 	HostHeader     string `json:"host_header,omitempty" jsonschema:"upstream: Host sent (default: the URL host)"`
+	HostFromClient bool   `json:"host_from_client,omitempty" jsonschema:"site mode, upstream only: send the visitor's host name as Host (not with host_header)"`
 	Bucket         string `json:"bucket,omitempty" jsonschema:"object: bucket name"`
 	Region         string `json:"region,omitempty" jsonschema:"object: region (default us-east-1)"`
 	KeyPrefix      string `json:"key_prefix,omitempty" jsonschema:"object: key prefix (relative path)"`
@@ -31,7 +32,7 @@ type EndpointIn struct {
 func endpoints(in []EndpointIn) []apiv1.OriginEndpoint {
 	out := make([]apiv1.OriginEndpoint, len(in))
 	for i, e := range in {
-		out[i] = apiv1.OriginEndpoint{Name: e.Name, Kind: apiv1.EndpointKind(e.Kind), URL: e.URL, HostHeader: e.HostHeader,
+		out[i] = apiv1.OriginEndpoint{Name: e.Name, Kind: apiv1.EndpointKind(e.Kind), URL: e.URL, HostHeader: e.HostHeader, HostFromClient: e.HostFromClient,
 			Bucket: e.Bucket, Region: e.Region, KeyPrefix: e.KeyPrefix, CredentialRef: e.AuthRef, TimeoutSeconds: e.TimeoutSeconds}
 	}
 	return out

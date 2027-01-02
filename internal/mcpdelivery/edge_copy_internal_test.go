@@ -24,6 +24,23 @@ func TestSpecOfCopiesEveryField(t *testing.T) {
 	}
 }
 
+// TestSpecOfDeliveryOwnCopy (contract v51): the draft's delivery setting
+// shares no memory with the service's, so editing a draft never changes the
+// service it was made from.
+func TestSpecOfDeliveryOwnCopy(t *testing.T) {
+	sv := apiv1.Service{Delivery: &apiv1.ServiceDelivery{Mode: apiv1.DeliverySite, MaxBodyBytes: 1 << 20,
+		DNS: &apiv1.ZoneDNS{ProviderID: "dnsp_x", TTL: 60}}}
+	spec := specOf(sv)
+	in := DraftSaveIn{Delivery: &DeliveryEdit{DNS: &SiteDNSIn{TTL: 300}}}
+	if err := in.patchDelivery(&spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.Delivery.MaxBodyBytes = 2048
+	if sv.Delivery.DNS.TTL != 60 || sv.Delivery.MaxBodyBytes != 1<<20 || spec.Delivery.DNS.TTL != 300 || spec.Delivery.DNS.ProviderID != "dnsp_x" {
+		t.Errorf("service %+v %+v, draft %+v %+v", sv.Delivery, sv.Delivery.DNS, spec.Delivery, spec.Delivery.DNS)
+	}
+}
+
 // fill sets every field v has to something other than zero.
 func fill(v reflect.Value) {
 	switch v.Kind() {

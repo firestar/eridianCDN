@@ -39,6 +39,9 @@ picks its challenge (`challenges`; the default is HTTP-01):
   hostname works when the servers that answer it have both the lookup and edge
   roles; servers with only the lookup role cannot answer the CA, so use DNS-01
   there.
+  A site in site mode (`site-mode`) works too, also with https only or
+  `redirect_http`: the edges in its DNS answer the challenge before the
+  application sees it, so port 80 must reach each of them.
 - **DNS-01**: the controller writes the TXT record `_acme-challenge.<domain>`
   through a DNS provider (Cloudflare, Route 53, Azure DNS, Google Cloud DNS or
   RFC 2136 with TSIG), waits until the zone's nameservers answer it, lets the
