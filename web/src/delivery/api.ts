@@ -61,6 +61,8 @@ export interface OriginEndpoint {
   kind: EndpointKind;
   url: string;
   host_header?: string;
+  /** Site mode only (contract v51): send the visitor's Host to this upstream instead of host_header or the URL host. */
+  host_from_client?: boolean;
   bucket?: string;
   region?: string;
   key_prefix?: string;
@@ -155,6 +157,22 @@ export interface ServiceTLS {
   http3?: boolean;
 }
 
+/**
+ * How edges answer a service (contract v51, docs/site-mode-contract.md).
+ * files: the file CDN (GET and HEAD, no cookies). site: a whole web
+ * application behind a proxy origin: every method, cookies and credentials
+ * pass to the origin, and only what is the same for everybody is cached.
+ */
+export type DeliveryMode = "files" | "site";
+
+/** Service.delivery; absent means files. */
+export interface ServiceDelivery {
+  mode: DeliveryMode;
+  /** Site only. Largest request body; 0 or absent on requests: 32 MiB. */
+  max_body_bytes?: number;
+  /** Site only. Eridian keeps an address record per domain that lists the edges serving the site; absent: DNS is the operator's. */
+  dns?: ZoneDns | null;
+}
 export interface DeliveryService extends EdgeFeatures {
   schema: string;
   id: string;
@@ -170,6 +188,7 @@ export interface DeliveryService extends EdgeFeatures {
   customer_id?: string;
   cache?: CachePolicy;
   tls?: ServiceTLS;
+  delivery?: ServiceDelivery;
   revision: number;
 }
 
@@ -186,6 +205,7 @@ export interface ServiceRequest extends EdgeFeatures {
   customer_id?: string;
   cache?: CachePolicy;
   tls?: ServiceTLS;
+  delivery?: ServiceDelivery;
 }
 
 /** The request that recreates s (for drafts of an existing service). */

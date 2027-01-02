@@ -5,6 +5,7 @@
 import { splitList, type CachePolicy, type CacheQuery, type CacheSyncMode, type EndpointKind, type ListenerKind, type OriginKind, type ServiceRequest } from "./api";
 import { fromEdge, missingEdge, toEdge, type EdgeFormState } from "./edge/model";
 import { EDGE_FIELDS } from "./edge/types";
+import { fromDelivery, missingSite, toDelivery, type SiteFormState } from "./site/model";
 
 export const DELIVERY = "/delivery";
 export const ZONES = "/zones";
@@ -17,6 +18,8 @@ export interface EndpointRow {
   kind: EndpointKind;
   url: string;
   hostHeader: string;
+  /** Site mode (contract v51): send the visitor's host name to this upstream instead of a fixed one. */
+  hostFromClient: boolean;
   bucket: string;
   region: string;
   keyPrefix: string;
@@ -76,19 +79,21 @@ export interface ServiceFormState {
   customerId: string;
   /** Edge settings (contract v47): compression, headers, CORS, access, path rules, logs. */
   edge: EdgeFormState;
+  /** Delivery mode (contract v51): files or a whole site, with the site's body limit and DNS. */
+  site: SiteFormState;
   /** Fields of the loaded request and of its cache policy that this form does not show; written back unchanged. */
   extra: Record<string, unknown>;
   extraCache: Record<string, unknown>;
 }
 
-const REQUEST_FIELDS = new Set<string>(["schema", "name", "description", "domains", "path_prefix", "listeners", "origin", "targets", "index_document", "policy_ttl_seconds", "customer_id", "cache", "tls", ...EDGE_FIELDS]);
+const REQUEST_FIELDS = new Set<string>(["schema", "name", "description", "domains", "path_prefix", "listeners", "origin", "targets", "index_document", "policy_ttl_seconds", "customer_id", "cache", "tls", "delivery", ...EDGE_FIELDS]);
 const CACHE_FIELDS = new Set<string>(["default_ttl_seconds", "max_ttl_seconds", "override_origin", "stale_while_revalidate_seconds", "stale_if_error_seconds", "query", "query_params", "key_headers", "max_object_bytes", "sync", "share", "negative"]);
 const unshown = (o: object | undefined, shown: Set<string>) => Object.fromEntries(Object.entries(o ?? {}).filter(([k]) => !shown.has(k)));
 
 let rowKey = 0;
 
 export function newEndpoint(kind: EndpointKind = "upstream", n = 1): EndpointRow {
-  return { key: ++rowKey, name: n === 1 ? "primary" : `fallback-${n - 1}`, kind, url: "", hostHeader: "", bucket: "", region: "", keyPrefix: "", credentialRef: "", timeout: "" };
+  return { key: ++rowKey, name: n === 1 ? "primary" : `fallback-${n - 1}`, kind, url: "", hostHeader: "", hostFromClient: false, bucket: "", region: "", keyPrefix: "", credentialRef: "", timeout: "" };
 }
 
 const str = (n: number | undefined) => (n ? String(n) : "");
@@ -119,6 +124,7 @@ export function fromRequest(req: ServiceRequest | undefined): ServiceFormState {
       kind: e.kind,
       url: e.url,
       hostHeader: e.host_header ?? "",
+      hostFromClient: !!e.host_from_client,
       bucket: e.bucket ?? "",
       region: e.region ?? "",
       keyPrefix: e.key_prefix ?? "",
@@ -157,6 +163,7 @@ export function fromRequest(req: ServiceRequest | undefined): ServiceFormState {
     excludes: [...(req?.targets.exclude_node_ids ?? [])],
     customerId: req?.customer_id ?? "",
     edge: fromEdge(req, c?.negative, !req),
+    site: fromDelivery(req?.delivery),
     extra: unshown(req, REQUEST_FIELDS),
     extraCache: unshown(c, CACHE_FIELDS),
   };
@@ -176,8 +183,22 @@ function set<T extends object, K extends keyof T>(o: T, k: K, v: T[K] | undefine
 
 const trimSlashes = (s: string) => s.trim().replace(/^\/+|\/+$/g, "");
 
+/**
+ * What choosing a delivery mode changes in the rest of the form. A whole
+ * site needs a proxy origin, so a share origin becomes a proxy with one
+ * empty endpoint; nothing else is rewritten, so switching back restores the
+ * form as it was (the settings site mode does not use are only left out of
+ * the request, see toRequest).
+ */
+export function withMode(f: ServiceFormState, mode: string): Partial<ServiceFormState> {
+  const site = { ...f.site, mode };
+  if (mode !== "site" || f.originKind === "proxy") return { site };
+  return { site, originKind: "proxy", ...(f.endpoints.length === 0 ? { endpoints: [newEndpoint()] } : {}) };
+}
+
 /** The ServiceRequest the form describes. Validation is the server's. */
 export function toRequest(f: ServiceFormState): ServiceRequest {
+  const site = f.site.mode === "site";
   const req: ServiceRequest = {
     ...(f.extra as Partial<ServiceRequest>),
     name: f.name.trim(),
@@ -199,8 +220,11 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
       kind: "proxy",
       endpoints: f.endpoints.map((r) => {
         const e: NonNullable<ServiceRequest["origin"]["endpoints"]>[number] = { name: r.name.trim(), kind: r.kind, url: r.url.trim() };
-        if (r.kind === "upstream") set(e, "host_header", r.hostHeader.trim());
-        else {
+        if (r.kind === "upstream") {
+          // Either the visitor's host name (site mode only) or a fixed one, never both.
+          if (site && r.hostFromClient) e.host_from_client = true;
+          else set(e, "host_header", r.hostHeader.trim());
+        } else {
           set(e, "bucket", r.bucket.trim());
           set(e, "region", r.region.trim());
           set(e, "key_prefix", trimSlashes(r.keyPrefix));
@@ -220,12 +244,13 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
     if (f.cacheOn) {
       const c: CachePolicy = {
         ...(f.extraCache as Partial<CachePolicy>),
-        default_ttl_seconds: num(f.cacheDefaultTTL) ?? 0,
+        // A whole site has no default cache time (contract v51 section 4.2).
+        default_ttl_seconds: site ? 0 : (num(f.cacheDefaultTTL) ?? 0),
         max_ttl_seconds: num(f.cacheMaxTTL) ?? 0,
         query: f.cacheQuery,
         max_object_bytes: num(f.cacheMaxBytes) ?? 0,
       };
-      if (f.cacheOverride) c.override_origin = true;
+      if (f.cacheOverride && !site) c.override_origin = true;
       set(c, "stale_while_revalidate_seconds", num(f.cacheSWR));
       set(c, "stale_if_error_seconds", num(f.cacheSIE));
       if (f.cacheQuery === "allowlist") c.query_params = splitList(f.cacheParams);
@@ -234,7 +259,8 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
       // Off without stored sync settings stays absent, so untouched services round-trip unchanged.
       if (f.cacheSyncMode === "push" || f.cacheSyncSet)
         c.sync = { mode: f.cacheSyncMode, max_object_bytes: num(f.cacheSyncMaxBytes) ?? 0, min_ttl_seconds: num(f.cacheSyncMinTTL) ?? 0 };
-      if (f.cacheShareId) c.share = { share_id: f.cacheShareId, max_object_bytes: num(f.cacheShareMaxBytes) ?? 0, max_total_bytes: num(f.cacheShareMaxTotal) ?? 0 };
+      // Not in site mode: a share holds one file per path.
+      if (f.cacheShareId && !site) c.share = { share_id: f.cacheShareId, max_object_bytes: num(f.cacheShareMaxBytes) ?? 0, max_total_bytes: num(f.cacheShareMaxTotal) ?? 0 };
       req.cache = c;
     }
   }
@@ -254,6 +280,9 @@ export function toRequest(f: ServiceFormState): ServiceRequest {
   const edge = toEdge(f.edge, f.originKind === "proxy");
   Object.assign(req, edge.features);
   if (req.cache && edge.negative) req.cache.negative = edge.negative;
+  // Files mode is absent, so a service that never was a site stays byte for byte what it was.
+  const d = toDelivery(f.site);
+  if (d) req.delivery = d;
   return req;
 }
 
@@ -267,6 +296,7 @@ export function missing(f: ServiceFormState): string[] {
   if (f.originKind === "proxy" && (!f.endpoints.length || f.endpoints.some((e) => !e.url.trim() || !e.name.trim()))) out.push("an endpoint name and URL");
   if (!f.sites.length && !f.groups.length && !f.nodes.length) out.push("a target");
   out.push(...missingEdge(f.edge));
+  out.push(...missingSite(f.site, { proxy: f.originKind === "proxy", endpointKinds: f.endpoints.map((e) => e.kind) }));
   return out;
 }
 
