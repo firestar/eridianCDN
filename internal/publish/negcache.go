@@ -221,6 +221,10 @@ func (p *Proxy) negativePut(key negKey, svc *apiv1.NodeService, reqPath string, 
 	if n <= 0 || object && resp.StatusCode != http.StatusNotFound {
 		return false // clients get a 502 for other answers of object storage
 	}
+	site := isSite(svc)
+	if site && !siteVaryOK(svc.Cache, resp.Header) {
+		return false // contract v51 4.4: Vary: Cookie and the like are not kept
+	}
 	// The rules for a 200, with the setting as both default and maximum: a
 	// shorter origin lifetime wins, a longer one does not.
 	now := p.now()
@@ -233,8 +237,12 @@ func (p *Proxy) negativePut(key negKey, svc *apiv1.NodeService, reqPath string, 
 	e := &negEntry{key: key, service: svc.ServiceID, path: reqPath, mark: svc.PurgeSeq, status: resp.StatusCode, object: object,
 		stored: now, ttl: ttl, size: int64(negOverhead + len(reqPath) + len(key.key) + len(key.host))}
 	if !object {
-		e.header = pick(resp.Header, negativeHeaders())
-		mergeSecurity(e.header, resp.Header)
+		if site {
+			e.header = siteStoredHeaders(resp.Header)
+		} else {
+			e.header = pick(resp.Header, negativeHeaders())
+			mergeSecurity(e.header, resp.Header)
+		}
 		for k, vs := range e.header {
 			for _, v := range vs {
 				e.size += int64(len(k) + len(v))

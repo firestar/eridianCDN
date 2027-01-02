@@ -44,8 +44,8 @@ type Plan struct {
 	lks    map[string]map[string]map[string]bool // edge node -> service -> lookup IDs
 }
 
-// Build computes the plan. Routes whose service is missing are skipped;
-// edges without a usable DNS label, or whose host would equal a zone
+// Build computes the plan. Routes whose service is missing, or is in
+// delivery mode site (served directly, contract v51), are skipped;
 // hostname (a redirect loop) or another edge's host, are left out. A
 // global zone (contract v44) lists the edges of every site it covers and
 // those sites with their locations.
@@ -65,10 +65,11 @@ func Build(in Inputs) *Plan {
 	for _, z := range routes {
 		sv, ok := in.Services[z.ServiceID]
 		proxy := ok && sv.Origin.IsProxy()
-		if !ok || (!proxy && sv.Origin.ShareID == "") {
+		if !ok || (!proxy && sv.Origin.ShareID == "") || sv.Delivery.Site() {
 			// Missing service, or one without an origin. Share routes go to
 			// replicas of the share; proxy routes (card PG4) to any serving
-			// edge of the service.
+			// edge of the service. A site (contract v51) gets no lookup and
+			// no edge host names: its edges answer its domains directly.
 			continue
 		}
 		global := z.Global()

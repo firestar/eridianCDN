@@ -45,7 +45,9 @@ func TestEdgeFeatureGolden(t *testing.T) {
 	r := featureRequest(allFeatures())
 	s := r.Service(fixedID(PrefixService, 1), 3)
 	checkGolden(t, "service_edge_features.json", SchemaService, &s, func() any { return &Service{} })
-	if got := UsedEdgeFeatures(&s.EdgeFeatures, s.Cache); len(got) != len(EdgeFeatureList)-1 { // guarded_prefixes is no setting
+	// guarded_prefixes is no setting; site_delivery comes from delivery, not
+	// from the edge features (contract v51).
+	if got := UsedEdgeFeatures(&s.EdgeFeatures, s.Cache); len(got) != len(EdgeFeatureList)-2 {
 		t.Errorf("used features %v", got)
 	}
 	if got := s.Protections(); !slices.Equal(got, []EdgeFeature{FeatureSignedURLs, FeatureAccessRules, FeatureCountryRules}) {

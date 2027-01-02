@@ -27,7 +27,9 @@ import (
 // share entries, and changing a service's origin starts a fresh cache.
 // Edges never forward client credentials (Authorization, Cookie) to origins
 // and never return Set-Cookie, so a cached response can never carry one
-// client's session to another.
+// client's session to another. Delivery mode site (contract v51,
+// site_delivery.go) forwards and relays them, and then never reads from or
+// writes to the cache for such a request or answer.
 //
 // Origin restrictions: edges connect only to public addresses unless the
 // address is inside an allowlisted network of the edge's config
@@ -110,6 +112,11 @@ type OriginEndpoint struct {
 	URL string `json:"url"`
 	// HostHeader overrides the Host sent to an upstream (default: URL host).
 	HostHeader string `json:"host_header,omitempty"`
+	// HostFromClient sends the client's Host to the upstream instead
+	// (contract v51; delivery mode site and upstream endpoints only; not
+	// with HostHeader). A flag, not a value of HostHeader: edges before v51
+	// check host_header as a host name and would refuse the whole snapshot.
+	HostFromClient bool `json:"host_from_client,omitempty"`
 	// Bucket, Region and KeyPrefix address object storage (path-style).
 	// KeyPrefix is a canonical relative path; objects are
 	// <key_prefix>/<request path below the service prefix>.
@@ -379,6 +386,9 @@ func validateEndpoint(e OriginEndpoint, f string) error {
 		if e.Bucket != "" || e.KeyPrefix != "" || e.CredentialRef != "" || e.Region != "" {
 			return NewError(CodeInvalidArgument, "bucket, region, key_prefix and credential_ref apply to object endpoints only").WithField(f)
 		}
+		if e.HostFromClient && e.HostHeader != "" {
+			return NewError(CodeInvalidArgument, "host_from_client and host_header cannot both be set").WithField(f + ".host_from_client")
+		}
 		if e.HostHeader != "" {
 			h := e.HostHeader
 			if hh, port, ok := strings.Cut(h, ":"); ok {
@@ -395,6 +405,9 @@ func validateEndpoint(e OriginEndpoint, f string) error {
 	case EndpointObject:
 		if e.HostHeader != "" {
 			return NewError(CodeInvalidArgument, "host_header applies to upstream endpoints only").WithField(f + ".host_header")
+		}
+		if e.HostFromClient {
+			return NewError(CodeInvalidArgument, "host_from_client applies to upstream endpoints only").WithField(f + ".host_from_client")
 		}
 		if len(e.Bucket) < minBucketLen || len(e.Bucket) > maxBucketLen || !bucketRe.MatchString(e.Bucket) || strings.Contains(e.Bucket, "..") {
 			return Errorf(CodeInvalidArgument, "bucket %q: 3-63 lowercase letters, digits, '.' and '-'", e.Bucket).WithField(f + ".bucket")

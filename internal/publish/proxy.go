@@ -73,6 +73,9 @@ type Proxy struct {
 
 	minBodyIdle time.Duration // set by init unless a test did (defaultBodyIdle)
 	relayIdle   time.Duration // likewise (defaultRelayIdle)
+	// siteBodyIdle bounds the wait for a site's next request body byte
+	// (0: apiv1.SiteBodyIdleTimeout; tests set it).
+	siteBodyIdle time.Duration
 
 	fmu     sync.Mutex
 	flights map[string]*flight
@@ -177,6 +180,12 @@ func keyQuery(c *apiv1.CachePolicy, raw string) string {
 // cacheKey: service ID first, so no two services (or customers) share an
 // entry.
 func cacheKey(svc *apiv1.NodeService, objPath, query string, h http.Header) string {
+	return cacheKeyAt(svc, objPath, query, h, "", "")
+}
+
+// cacheKeyAt is cacheKey with what a site adds (siteKeyParts); scheme ""
+// is files mode, whose keys are as they always were.
+func cacheKeyAt(svc *apiv1.NodeService, objPath, query string, h http.Header, scheme, host string) string {
 	d := sha256.New()
 	for _, s := range []string{"eridian.cache/v1", svc.ServiceID, originGen(svc), objPath, query} {
 		d.Write([]byte(s))
@@ -186,6 +195,9 @@ func cacheKey(svc *apiv1.NodeService, objPath, query string, h http.Header) stri
 		for _, k := range svc.Cache.KeyHeaders {
 			d.Write([]byte(k + "\x00" + strings.Join(h.Values(k), ",") + "\x00"))
 		}
+	}
+	if scheme != "" {
+		d.Write([]byte("site\x00" + scheme + "\x00" + host + "\x00"))
 	}
 	return hex.EncodeToString(d.Sum(nil))
 }
@@ -319,6 +331,13 @@ var errNoObject = errors.New("no object key for this path")
 // and range/conditional headers for uncached passthrough. Credentials
 // (Authorization, Cookie) are never forwarded.
 func outHeaders(r *http.Request, svc *apiv1.NodeService, passthrough bool) http.Header {
+	if isSite(svc) {
+		mode := siteFill
+		if passthrough {
+			mode = siteCachedPass
+		}
+		return siteOutHeaders(r, svc, mode)
+	}
 	h := http.Header{}
 	if svc.Cache != nil {
 		for _, k := range svc.Cache.KeyHeaders {
@@ -377,17 +396,24 @@ func (p *Proxy) originRequest(ctx context.Context, ep apiv1.OriginEndpoint, meth
 		return nil, err
 	}
 	req.URL, req.Host = u, u.Host
+	_, site := hdr[siteMarker]
 	for k, vs := range hdr {
-		if ep.Kind == apiv1.EndpointObject && strings.HasPrefix(k, "X-Forwarded-") {
+		if k == siteMarker || ep.Kind == apiv1.EndpointObject && strings.HasPrefix(k, "X-Forwarded-") {
 			continue
 		}
 		req.Header[k] = slices.Clone(vs)
 	}
-	req.Header.Set("User-Agent", "Eridian-Edge/1")
+	if !site || req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", "Eridian-Edge/1") // a site's visitors keep theirs
+	}
 	switch ep.Kind {
 	case apiv1.EndpointUpstream:
 		if ep.HostHeader != "" {
 			req.Host = ep.HostHeader
+		} else if h := hdr.Get("X-Forwarded-Host"); ep.HostFromClient && h != "" {
+			// Site mode (contract v51 3.2): the client's host as the edge
+			// accepted it. TLS still verifies the URL host.
+			req.Host = h
 		}
 	case apiv1.EndpointObject:
 		if ep.CredentialRef != "" {
@@ -592,6 +618,11 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel 
 	if (rel == "" || strings.HasSuffix(rel, "/")) && svc.IndexDocument != "" {
 		objPath = rel + svc.IndexDocument
 	}
+	if isSite(svc) && (svc.Cache == nil || !siteCacheable(r, st)) {
+		// Site mode (contract v51 4.1): a pass-through request.
+		p.servePass(w, r, st, objPath, st.query)
+		return
+	}
 	if svc.Cache == nil || st.bypassCache() {
 		p.passthrough(w, r, st, objPath, st.query, "")
 		return
@@ -601,7 +632,8 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel 
 		// Object storage never sees the query: it must not split the cache.
 		q = ""
 	}
-	key := cacheKey(svc, objPath, q, r.Header)
+	scheme, khost := siteKeyParts(svc, r)
+	key := cacheKeyAt(svc, objPath, q, r.Header, scheme, khost)
 	// Fills for requests with credentials are never synced to peers (v42).
 	shared := r.Header.Get("Authorization") == ""
 	now := p.now()
@@ -618,7 +650,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel 
 			have = false
 		} else if swr := secs(svc.Cache.StaleWhileRevalidateSeconds); swr > 0 && now.Before(m.FreshTill.Add(swr)) {
 			p.revalidateAsync(svc, fillRequest{key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: outHeaders(r, svc, false), shared: shared,
-				rule: st.rule, neg: p.negKeyFor(svc, key, r)})
+				rule: st.rule, neg: p.negKeyFor(svc, key, r), scheme: scheme, host: khost})
 			if p.serveCached(w, r, st, key, "STALE") {
 				return
 			}
@@ -634,7 +666,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request, st *reqState, rel 
 		return
 	}
 	res := p.fill(originContext(r), svc, fillRequest{key: key, reqPath: reqPath, objPath: objPath, q: q, hdr: outHeaders(r, svc, false), shared: shared,
-		rule: st.rule, neg: neg})
+		rule: st.rule, neg: neg, scheme: scheme, host: khost})
 	switch {
 	case res.stored:
 		if !p.serveCached(w, r, st, key, res.status) {
@@ -767,7 +799,11 @@ func (p *Proxy) relay(w http.ResponseWriter, r *http.Request, st *reqState, resp
 		return
 	}
 	body := &readErrors{Reader: resp.Body}
-	io.Copy(w, body)
+	if isSite(&st.rt.svc) {
+		copyFlushed(w, body) // streamed answers arrive as they are sent
+	} else {
+		io.Copy(w, body)
+	}
 	if body.err != nil {
 		if originContext(r).Err() == nil {
 			p.log().Warn("origin broke off an uncached answer", "endpoint", ep.Name, "err", body.err)
@@ -824,6 +860,8 @@ type fillRequest struct {
 	shared bool
 	rule   *compiledRule // the path rule that matched (contract v47)
 	neg    negKey        // the request's negative cache key; zero: off
+	// scheme and host are a site's part of the key (siteKeyParts).
+	scheme, host string
 }
 
 type fillResult struct {
@@ -900,7 +938,7 @@ func (p *Proxy) fetchAndStore(ctx context.Context, svc *apiv1.NodeService, fr fi
 	keyHdr := pick(hdr, svc.Cache.KeyHeaders)
 	m, have := p.cache.get(key, now)
 	var sc *shareCopy
-	if !have && svc.CacheShare != nil {
+	if !have && svc.CacheShare != nil && !isSite(svc) { // a site never uses a share (v51 4.4)
 		if c, fresh := p.share.lookup(svc, key, fr.objPath, fr.q, keyHdr, now); c != nil {
 			if fresh {
 				err := p.share.load(svc, c, c.meta.Header, c.meta.StoredAt, c.meta.ExpiresAt, c.meta.PurgeMark)
@@ -961,7 +999,10 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		if dt := resp.Header.Get("Date"); dt != "" {
 			merged.Set("Date", dt)
 		}
-		ttl, ok := ruleFreshness(f.rule, svc.Cache, merged, now)
+		ttl, ok := fillFreshness(f.rule, svc, merged, now)
+		if ok && isSite(svc) && !siteStorable(svc.Cache, resp.Header) {
+			ok = false // the 304 itself sets a cookie or is private
+		}
 		if !ok {
 			p.notCacheable(&f, now)
 			return fillResult{follow: true}
@@ -987,7 +1028,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		if dt := resp.Header.Get("Date"); dt != "" {
 			merged.Set("Date", dt)
 		}
-		ttl, ok := ruleFreshness(f.rule, svc.Cache, merged, now)
+		ttl, ok := fillFreshness(f.rule, svc, merged, now)
 		if !ok {
 			p.notCacheable(&f, now)
 			return fillResult{follow: true}
@@ -1013,7 +1054,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{resp: resp, ep: ep}
 	}
 	limit := p.objectLimit(svc)
-	ttl, ok := ruleFreshness(f.rule, svc.Cache, resp.Header, now)
+	ttl, ok := fillFreshness(f.rule, svc, resp.Header, now)
 	tooLarge := func() {
 		p.cache.remove(key) // an older, smaller version
 		p.uncached.add(key, uncachedMark{large: true, limit: limit, mark: mark, path: f.reqPath}, now)
@@ -1078,7 +1119,11 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		return fillResult{resp: resp, ep: ep}
 	}
 	resp.Body.Close()
-	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: keptHeaders(resp.Header),
+	kept := keptHeaders(resp.Header)
+	if isSite(svc) {
+		kept = siteStoredHeaders(resp.Header) // every end-to-end header (v51 3.3)
+	}
+	meta := cacheMeta{Key: key, ServiceID: svc.ServiceID, Path: f.reqPath, Header: kept,
 		StoredAt: now, FreshTill: now.Add(ttl), Mark: mark}
 	if err := cw.commit(meta); err != nil {
 		p.log().Warn("cannot commit cache entry", "err", err)
@@ -1088,7 +1133,7 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		p.negativeDrop(key)
 	}
 	meta.Size = n
-	info := fillInfo{objPath: f.objPath, query: f.q, keyHeaders: f.keyHdr, shared: f.shared, header: resp.Header}
+	info := fillInfo{objPath: f.objPath, query: f.q, keyHeaders: f.keyHdr, shared: f.shared, header: resp.Header, scheme: f.scheme, host: f.host}
 	if sum != nil {
 		// Cache sync (v42): offer the fresh fill to the service's peers.
 		si := info
@@ -1096,7 +1141,9 @@ func (p *Proxy) download(ctx context.Context, f originFill, eps []apiv1.OriginEn
 		p.Sync.filled(svc, meta, si)
 	}
 	// Cache to share (v43): write the fresh fill to the service's share.
-	p.share.filled(svc, meta, info)
+	if !isSite(svc) {
+		p.share.filled(svc, meta, info)
+	}
 	return fillResult{stored: true, status: "MISS"}
 }
 

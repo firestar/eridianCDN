@@ -21,6 +21,17 @@ func (s *Service) OnlineNodes() []string {
 	return out
 }
 
+// Live reports whether node id is online by the controller's offline rule
+// (heartbeats within OfflineAfter: online or stale) and its status is not
+// failing. Site DNS (contract v51, dnsrecords) lists only live edges; a
+// node going offline is an event, so the next rebuild kicks a DNS pass.
+func (s *Service) Live(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ns := s.nodes[id]
+	return ns != nil && (ns.conn == apiv1.ConnOnline || ns.conn == apiv1.ConnStale) && ns.status != apiv1.StatusFailing
+}
+
 // ListenProbePeers lists the online nodes whose agent runs listener
 // probes (apiv1.CapabilityListenProbe; ST5 follow-up).
 func (s *Service) ListenProbePeers() []string {

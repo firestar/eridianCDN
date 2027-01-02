@@ -323,6 +323,13 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// Live service rates (v25 console) come from telemetry.
 	pubOpts.Rate = tel.ServiceRate
 	pubOpts.Countries = geo
+	// Site drafts name what their managed DNS would change (contract v51).
+	pubOpts.SiteDNS = func(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service) ([]apiv1.ValidationProblem, error) {
+		if zdns == nil {
+			return nil, nil
+		}
+		return zdns.PreviewSite(r, cur, next)
+	}
 	pub = publish.New(st, pubOpts)
 	// Zone routes for lookup nodes (card 13).
 	// Route tests (card 17) sign lookup trace tokens with the cluster CA.
@@ -420,7 +427,10 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 	// Managed zone DNS records (v41): zones with dns set get their address
 	// records written through the DNS provider (outbound only); conflicts
 	// and provider errors are ops alerts.
-	zdns = dnsrecords.New(st, dnsrecords.Options{Logger: log.With("component", "zone_dns"), DNS: dnsp, Alerts: opsSvc, Reach: reach.Read})
+	// Site services with delivery.dns (contract v51) list the edges serving
+	// them: live by the control stream's offline rule, with site delivery.
+	zdns = dnsrecords.New(st, dnsrecords.Options{Logger: log.With("component", "zone_dns"), DNS: dnsp, Alerts: opsSvc, Reach: reach.Read,
+		Live: ctl.Live, EdgeReports: ctl.EdgeReport})
 	// DNS domains and nameservers (contract v48, card D2): hosted domains
 	// go to nameservers over the control stream (the controller never
 	// dials them for delivery); delegation and move checks are outbound
@@ -539,6 +549,7 @@ func ServicesExtra(cfg *config.Config, log *slog.Logger, ex Extras) []lifecycle.
 		dnsp.Routes(mux, a)
 		// Managed zone DNS records (v41).
 		zdns.Routes(mux, a)
+		zdns.SiteRoutes(mux, a) // site DNS status, sync, adopt (contract v51)
 		// DNS domains and nameservers (contract v48).
 		dnsh.Routes(mux, a)
 		// IP geolocation database status (contract v44).

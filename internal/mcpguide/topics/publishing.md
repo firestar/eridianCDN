@@ -50,6 +50,9 @@ hidden `.eridian*` names and share exclusions are `404`.
 
 - `edge-access`: signed links, IP and country rules, rate limits.
 - `edge-content`: compression, headers, CORS, not-found answers, path rules.
+- `site-mode`: `delivery.mode: "site"` puts a whole web application (logins,
+  forms, a same-origin API) behind a proxy origin on its own domains; the
+  edges then cache only what is the same for everybody.
 - `access-logs`: one line per request.
 
 `eridian_delivery_edge_check` explains what an edge would do with a request, also

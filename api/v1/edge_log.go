@@ -78,6 +78,9 @@ type AccessLogLine struct {
 	UserAgent   string `json:"user_agent,omitempty"` // at most 256 bytes
 	Rule        string `json:"rule,omitempty"`       // name of the matched path rule
 	Refused     string `json:"refused,omitempty"`    // reason of a refusal
+	// RequestBytes are the request body bytes passed to the origin (site
+	// mode, contract v51; never the body itself).
+	RequestBytes int64 `json:"request_bytes,omitempty"`
 }
 
 // EdgeLogOpKind is what an edge does.

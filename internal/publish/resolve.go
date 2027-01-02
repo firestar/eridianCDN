@@ -36,7 +36,7 @@ func ToNodeService(s apiv1.Service) apiv1.NodeService {
 	ns := apiv1.NodeService{ServiceID: s.ID, Name: s.Name, Revision: s.Revision, Domains: slices.Clone(s.Domains),
 		PathPrefix: s.PathPrefix, Listeners: slices.Clone(s.Listeners), ShareID: s.Origin.ShareID,
 		OriginPath: s.Origin.Path, IndexDocument: s.IndexDocument, PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID,
-		EdgeFeatures: s.CloneFeatures()}
+		EdgeFeatures: s.CloneFeatures(), Delivery: s.Delivery.Clone()}
 	if s.TLS != nil {
 		t := *s.TLS
 		ns.TLS = &t

@@ -575,6 +575,76 @@ func TestMCPEndToEnd(t *testing.T) {
 		"undo preview reverses 61 sets; guide topic dns-hosting and search -> troubleshoot-dns; delete applied only with its code",
 		len(dnsNames), dom.ID, page.Total)
 
+	// Site delivery mode (contract v51, package S4) over stdio against the
+	// real controller: a draft of a site service with every delivery field
+	// and host_from_client, its preview (site mode is refused by field until
+	// the edge step is built), the site DNS tools and the guide topic.
+	siteCred := createCred(owner, "site agent", 1, "service.read", "service.edit")
+	siteStdio := stdio("claude-desktop-stdio.json", writeCredFile("site.credential", siteCred.Token))
+	siteNames := toolNamesOf(t, siteStdio)
+	for _, want := range []string{"eridian_delivery_draft_save", "eridian_delivery_site_dns", "eridian_delivery_site_dns_change"} {
+		if !slices.Contains(siteNames, want) {
+			t.Fatalf("site stdio tools lack %s: %v", want, siteNames)
+		}
+	}
+	if !slices.Contains(names, "eridian_delivery_site_dns") || slices.Contains(names, "eridian_delivery_site_dns_change") {
+		t.Fatal("site DNS tools do not follow the owner credential's grants (service.read only)")
+	}
+	var siteDraft struct {
+		Draft   apiv1.ServiceDraft   `json:"draft"`
+		Preview apiv1.ServicePreview `json:"preview"`
+		Notes   []string             `json:"notes"`
+	}
+	mustTool(t, siteStdio, "eridian_delivery_draft_save", map[string]any{"name": "app", "domains": []string{"app.example.test"},
+		"path_prefix": "/", "listeners": []string{"http"}, "origin_kind": "proxy",
+		"endpoints": []any{map[string]any{"name": "app", "kind": "upstream", "url": "https://origin.example.test", "host_from_client": true}},
+		"cache":     map[string]any{"default_ttl_seconds": 0},
+		"delivery":  map[string]any{"mode": "site", "max_body_bytes": 8 << 20, "dns": map[string]any{"provider_id": apiv1.NewID(apiv1.PrefixDNSProvider), "ttl": 60}}},
+		&siteDraft)
+	sd := siteDraft.Draft.Spec.Delivery
+	if sd == nil || sd.Mode != apiv1.DeliverySite || sd.MaxBodyBytes != 8<<20 || sd.DNS == nil || sd.DNS.TTL != 60 ||
+		len(siteDraft.Draft.Spec.Origin.Endpoints) != 1 || !siteDraft.Draft.Spec.Origin.Endpoints[0].HostFromClient {
+		t.Fatalf("site draft spec: %+v", siteDraft.Draft.Spec)
+	}
+	siteGate := "site mode accepted by the preview (edge step built)"
+	for _, p := range siteDraft.Preview.Problems {
+		if p.Field == "delivery.mode" {
+			if p.Severity != apiv1.SeverityError || p.Details["feature"] != string(apiv1.FeatureSite) {
+				t.Fatalf("site preview problem: %+v", p)
+			}
+			siteGate = "preview refuses site mode by field delivery.mode (feature site_delivery not built yet)"
+		}
+	}
+	if !slices.ContainsFunc(siteDraft.Notes, func(n string) bool { return strings.Contains(n, "site mode") }) {
+		t.Fatalf("site draft notes: %v", siteDraft.Notes)
+	}
+	draftID := siteDraft.Draft.ID
+	siteDraft.Draft, siteDraft.Notes = apiv1.ServiceDraft{}, nil // fresh: a decode keeps fields absent from the answer
+	mustTool(t, siteStdio, "eridian_delivery_draft_save", map[string]any{"draft_id": draftID, "clear": []string{"delivery.dns"}}, &siteDraft)
+	if sd := siteDraft.Draft.Spec.Delivery; sd == nil || sd.DNS != nil || sd.Mode != apiv1.DeliverySite {
+		t.Fatalf("site draft after clear delivery.dns: %+v", sd)
+	}
+	if e := toolErr(t, siteStdio, "eridian_delivery_draft_save", map[string]any{"draft_id": siteDraft.Draft.ID,
+		"delivery": map[string]any{"mode": "stream"}}); e.Error.Code != apiv1.CodeInvalidArgument || !strings.HasPrefix(e.Error.Field, "delivery") {
+		t.Fatalf("unknown delivery mode: %+v", e.Error)
+	}
+	// No such service: not_found from the controller (also before package
+	// S3 registers the route).
+	if e := toolErr(t, siteStdio, "eridian_delivery_site_dns", map[string]any{"service_id": apiv1.NewID(apiv1.PrefixService)}); e.Error.Code != apiv1.CodeNotFound {
+		t.Fatalf("site DNS of a missing service: %+v", e.Error)
+	}
+	var shelp struct {
+		Found bool `json:"found"`
+	}
+	mustTool(t, siteStdio, "eridian_help", map[string]any{"topic": "site-mode"}, &shelp)
+	if !shelp.Found {
+		t.Fatal("guide topic site-mode not found")
+	}
+	rec.step("site-mode", "credential with service.read+service.edit over stdio: site draft %s with delivery mode site, 8 MiB body limit, "+
+		"site DNS and host_from_client stored as sent; %s; clear delivery.dns kept site mode; unknown mode refused by field; "+
+		"eridian_delivery_site_dns of a missing service not_found; site DNS change hidden from the service.read-only owner credential; "+
+		"guide topic site-mode", siteDraft.Draft.ID, siteGate)
+
 	// ---- 4. Restricted users and customer isolation over stdio ------------
 	opACred := createCred(opA, "acme agent", 7, "customer.read", "customer.edit", "service.read")
 	viewerCred := createCred(viewerA, "acme viewer", 1)

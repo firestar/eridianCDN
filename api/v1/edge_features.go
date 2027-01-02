@@ -37,9 +37,10 @@ const (
 )
 
 // EdgeFeatureList is every edge feature of this contract, protecting ones
-// first.
+// first, site delivery (contract v51) last.
 var EdgeFeatureList = []EdgeFeature{FeatureSignedURLs, FeatureAccessRules, FeatureCountryRules, FeatureGuardedPrefixes,
-	FeatureCompression, FeatureHeaders, FeatureCORS, FeatureNegativeCache, FeaturePathRules, FeatureRateLimit, FeatureAccessLog}
+	FeatureCompression, FeatureHeaders, FeatureCORS, FeatureNegativeCache, FeaturePathRules, FeatureRateLimit, FeatureAccessLog,
+	FeatureSite}
 
 // Protecting reports whether an edge without f must not serve a service
 // that uses it.
@@ -76,6 +77,8 @@ func (f EdgeFeature) Text() string {
 		return "rate limits"
 	case FeatureAccessLog:
 		return "access logs"
+	case FeatureSite:
+		return "site delivery"
 	}
 	return string(f)
 }
@@ -350,6 +353,8 @@ func (f *EdgeFeatures) EdgeFeatureField(x EdgeFeature) string {
 		return "rules"
 	case FeatureGuardedPrefixes:
 		return "path_prefix"
+	case FeatureSite:
+		return "delivery.mode"
 	case FeatureAccessRules:
 		if f.Access != nil && len(f.Access.DenyIPs) == 0 {
 			return "access.allow_ips"

@@ -45,7 +45,45 @@ var migrations = []migration{
 	{16, "dns_nameserver_names", schemaV16NameserverNames},
 	{17, "dns_nameserver_adopted", schemaV17NameserverAdopted},
 	{18, "dns_nameserver_pending", schemaV18NameserverPending},
+	{19, "site_delivery", schemaV19SiteDelivery},
+	{20, "site_dns_records", schemaV20SiteDNSRecords},
 }
+
+// schemaV20SiteDNSRecords (contract v51 section 5.2, package S3) lets a
+// hosted domain hold the address sets of site service domains (owner
+// service, owner_ref the service ID; DNS providers of kind eridian):
+// dns_records.owner accepts 'service'. SQLite cannot change a CHECK, so
+// the table is rebuilt with the same columns, key and index.
+const schemaV20SiteDNSRecords = `
+CREATE TABLE dns_records_v20 (
+	domain_id     TEXT    NOT NULL,
+	name          TEXT    NOT NULL,
+	type          TEXT    NOT NULL,
+	ttl           INTEGER NOT NULL DEFAULT 0 CHECK (ttl >= 0),
+	record_values TEXT    NOT NULL DEFAULT '[]',
+	owner         TEXT    NOT NULL DEFAULT 'user' CHECK (owner IN ('user', 'zone', 'acme', 'service')),
+	owner_ref     TEXT    NOT NULL DEFAULT '',
+	version       TEXT    NOT NULL,
+	updated_at    INTEGER NOT NULL,
+	PRIMARY KEY (domain_id, name, type)
+) WITHOUT ROWID;
+INSERT INTO dns_records_v20 (domain_id, name, type, ttl, record_values, owner, owner_ref, version, updated_at)
+	SELECT domain_id, name, type, ttl, record_values, owner, owner_ref, version, updated_at FROM dns_records;
+DROP TABLE dns_records;
+ALTER TABLE dns_records_v20 RENAME TO dns_records;
+CREATE INDEX dns_records_owner ON dns_records (owner, owner_ref);
+`
+
+// schemaV19SiteDelivery (contract v51, docs/site-mode-contract.md section
+// 5.2) lets dns_managed_records hold the address records of site service
+// domains next to those of zones: owner_kind is "zone" (zone_id is a zone,
+// zone_...) or "service" (zone_id is a service, svc_...). It also keeps
+// controllers before v51 away from this database (store.migrate refuses a
+// newer schema): they do not know delivery mode site and would deliver a
+// site service to edges as files.
+const schemaV19SiteDelivery = `
+ALTER TABLE dns_managed_records ADD COLUMN owner_kind TEXT NOT NULL DEFAULT 'zone';
+`
 
 // schemaV18NameserverPending adds the write under way of a nameserver
 // name's set at a DNS provider: pending_values is a JSON array of the

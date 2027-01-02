@@ -142,6 +142,7 @@ func routeBodies() map[string]body {
 		"POST /api/v1/zones/{id}/route-preview":       {doc: apiv1.RoutePreviewRequest{}},
 		"POST /api/v1/zones/{id}/dns/sync":            none,
 		"POST /api/v1/zones/{id}/dns/adopt":           {doc: apiv1.ZoneDNSAdopt{}},
+		"POST /api/v1/services/{id}/dns/adopt":        {doc: apiv1.ZoneDNSAdopt{}}, // contract v51 (S3 route)
 		"POST /api/v1/geoip/refresh":                  {doc: apiv1.GeoIPRefresh{}},
 		"POST /api/v1/customers":                      {doc: apiv1.CustomerRequest{}},
 		"PUT /api/v1/customers/{id}":                  {doc: apiv1.CustomerRequest{}},

@@ -20,7 +20,7 @@ func specOf(sv apiv1.Service) apiv1.ServiceRequest {
 	return apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: sv.Name, Description: sv.Description,
 		Domains: slices.Clone(sv.Domains), PathPrefix: sv.PathPrefix, Listeners: slices.Clone(sv.Listeners), Origin: sv.Origin,
 		Targets: sv.Targets, IndexDocument: sv.IndexDocument, PolicyTTLSeconds: sv.PolicyTTLSeconds, CustomerID: sv.CustomerID,
-		Cache: sv.Cache, TLS: sv.TLS, EdgeFeatures: sv.EdgeFeatures}
+		Cache: sv.Cache, TLS: sv.TLS, Delivery: sv.Delivery.Clone(), EdgeFeatures: sv.EdgeFeatures}
 }
 
 func decodeDraft(res store.Resource) (apiv1.ServiceDraft, error) {
@@ -327,6 +327,13 @@ func (s *Service) plan(ctx context.Context, r *store.ReadTx, d apiv1.ServiceDraf
 		pv.Problems = append(pv.Problems, probs...)
 		// Cache sync (v42): edges without a peer listener do not take part.
 		pv.Problems = append(pv.Problems, CacheSyncWarnings(next, nodes)...)
+		// Site mode (contract v51): shared domains and what the site's
+		// managed DNS would change (sitedomains.go).
+		siteProbs, err := s.siteProblems(r, cur, next, nodes, after)
+		if err != nil {
+			return p, err
+		}
+		pv.Problems = append(pv.Problems, siteProbs...)
 		// Cache to share (v43): edges that cannot write or read the share.
 		shareProbs, err := cacheShareWarnings(r, next, nodes)
 		if err != nil {

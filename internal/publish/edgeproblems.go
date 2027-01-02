@@ -119,7 +119,11 @@ func featureProblem(f apiv1.EdgeFeature, p apiv1.ValidationProblem) apiv1.Valida
 // unbuiltProblems are errors for settings this build has no step for.
 func (s *Service) unbuiltProblems(next *apiv1.Service) []apiv1.ValidationProblem {
 	var out []apiv1.ValidationProblem
-	for _, f := range apiv1.UsedEdgeFeatures(&next.EdgeFeatures, next.Cache) {
+	used := apiv1.UsedEdgeFeatures(&next.EdgeFeatures, next.Cache)
+	if next.Delivery.Site() {
+		used = append(used, apiv1.FeatureSite)
+	}
+	for _, f := range used {
 		if !s.built(f) {
 			field := next.EdgeFeatureField(f)
 			out = append(out, featureProblem(f, problemf(apiv1.SeverityError, field, "feature_not_built", "this version of Eridian does not support %s (%s) yet", f.Text(), field)))

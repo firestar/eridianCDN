@@ -24,6 +24,8 @@ import { MultiPick } from "./MultiPick";
 import { useEdges } from "./ServiceForm";
 import { useResolutions } from "./Services";
 import { lookupState, serviceHref, ZONES, zoneDnsHref, zoneTestHref } from "./serviceModel";
+import { plainSiteError } from "./site/errors";
+import { isSite } from "./site/model";
 import { dnsFormOf, dnsOfForm, useDnsProviders, useZoneDnsStatuses, ZoneDnsCell, ZoneDnsSection, ZoneDnsView, type DnsForm } from "./ZoneDns";
 import { dnsRollup, dnsSettingText } from "./zoneDns";
 import { isGlobal, lookupSiteOf, SCOPES, zoneFormOf, zoneFormReady, zoneOwnsSite, zoneRequestOf, zoneRoutingText, zoneScopeLabel, zoneSitesText, type ZoneForm } from "./zoneModel";
@@ -535,7 +537,8 @@ function ZoneDialog({
       else await delivery.createZone(req);
       done(`${existing ? "Saved" : "Created"} zone ${req.hostname}`);
     } catch (err) {
-      const e = toApiError(err);
+      // Refusals about whole-site services (contract v51 section 5.1) in plain words, next to their field.
+      const e = plainSiteError(toApiError(err), { service: (id) => data.services.find((s) => s.id === id)?.name, zone: (id) => data.zones.find((z) => z.id === id)?.hostname });
       setError(e);
       // Field errors are shown next to the field.
       if (e.field) setReview(false);
@@ -659,7 +662,11 @@ function ZoneDialog({
             setReview(true);
           }}
         >
-          <Field label="Service" error={fe("service_id")}>
+          <Field
+            label="Service"
+            hint={data.services.some(isSite) ? "Whole-site services are not listed: they are served on their own domains, without a lookup redirect." : undefined}
+            error={fe("service_id") ?? (isSite(data.services.find((s) => s.id === form.service)) ? "This service is a whole site. It is served on its own domains and cannot have a zone route." : undefined)}
+          >
             {(p) => (
               <Combobox
                 id={p.id}
@@ -669,7 +676,8 @@ function ZoneDialog({
                   set({ service: v, ...(sv && !form.edgeDomain && sv.domains[0] ? { edgeDomain: sv.domains[0] } : {}) });
                 }}
                 placeholder="Search services…"
-                options={data.services.map((s) => ({ value: s.id, label: s.name, hint: s.domains.join(", ") }))}
+                // A whole site gets no zone route (contract v51 section 5.1); one already chosen stays visible so the refusal has its field.
+                options={data.services.filter((s) => !isSite(s) || s.id === form.service).map((s) => ({ value: s.id, label: s.name, hint: s.domains.join(", ") }))}
               />
             )}
           </Field>

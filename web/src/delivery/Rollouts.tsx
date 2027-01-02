@@ -35,6 +35,10 @@ import { failureStatement, firstStageNote, nextAction, planPresets, planPresetTe
 import { StageLine } from "./StageLine";
 import { fieldAt, protectionName, unprotectFields } from "./edge/model";
 import { UnprotectDialog } from "./edge/UnprotectDialog";
+import { plainSiteError } from "./site/errors";
+import { isSite, modeSwitch, siteProblemText } from "./site/model";
+import { ModeSwitchDialog } from "./site/ModeSwitchDialog";
+import { useDnsProviders } from "./ZoneDns";
 import "./edge/edge.css";
 
 const stateTone: Record<ServiceRollout["state"], string> = { running: "good", paused: "warn", completed: "muted", rolled_back: "warn", superseded: "muted" };
@@ -160,6 +164,9 @@ function DraftPanel({
   const [busy, setBusy] = useState(false);
   // A rollout that removes protection waits for a confirmation that names what becomes public (v47 section 13.3).
   const [unprotect, setUnprotect] = useState<{ fields: string[]; strategy: RolloutStrategy } | null>(null);
+  // A rollout that changes the delivery mode of a live service waits for a confirmation that says what the switch does (v51 section 10).
+  const [modeAsk, setModeAsk] = useState<RolloutStrategy | null>(null);
+  const dnsProviders = useDnsProviders();
   // Reset the form only when the draft is replaced or rebased, not on each save.
   const initial = useMemo(() => fromRequest(d.spec), [d.id, d.base_revision]);
   const loadPreview = useCallback(async (id: string) => {
@@ -176,30 +183,51 @@ function DraftPanel({
     try {
       await fn();
     } catch (e) {
-      setError(toApiError(e));
+      setError(plainSiteError(toApiError(e), { ...names, domains: d.spec.domains, site: isSite(d.spec) }));
     } finally {
       setBusy(false);
     }
   };
   const current = data.services.find((s) => s.id === d.service_id);
-  const start = (strategy: RolloutStrategy, allow: boolean) =>
+  // Zones and services this user may see, by name, for refusals that point at one.
+  const names = useMemo(
+    () => ({ zone: (id: string) => data.zones.find((z) => z.id === id)?.hostname, service: (id: string) => data.services.find((s) => s.id === id)?.name }),
+    [data.zones, data.services],
+  );
+  // The preview with the contract's site-mode errors in plain words (v51), for the fields, the problem list and the switch confirmation.
+  const plainPv = useMemo(
+    () => (pv ? { ...pv, problems: pv.problems.map((p) => ({ ...p, message: siteProblemText(p, { ...names, domains: d.spec.domains, site: isSite(d.spec) }) })) } : null),
+    [pv, names, d.spec],
+  );
+  const sw = modeSwitch(current, d.spec, {
+    provider: (id) => dnsProviders.providers?.find((p) => p.id === id)?.name ?? id,
+    zones: current ? data.zones.filter((z) => z.service_id === current.id).map((z) => z.hostname) : [],
+  });
+  const start = (strategy: RolloutStrategy, allow: boolean, modeOk = false) =>
     act(async () => {
+      if (sw && !modeOk) {
+        setModeAsk(strategy);
+        return;
+      }
       // What the preview says this draft removes. The server has the last word: it refuses such a rollout without the flag.
       const removed = [
         ...(pv?.protection?.removed ?? []),
         ...(pv?.problems.some((p) => p.details?.["reason"] === "unprotect" && fieldAt(p.field, "path_prefix")) ? ["path_prefix"] : []),
       ];
       if (!allow && removed.length) {
+        setModeAsk(null);
         setUnprotect({ fields: removed, strategy });
         return;
       }
       try {
         const ro = await delivery.startRollout(d, strategy, allow);
         setUnprotect(null);
+        setModeAsk(null);
         onGone(ro.service_id);
       } catch (e) {
         const lost = allow ? null : unprotectFields(toApiError(e));
         if (!lost) throw e;
+        setModeAsk(null);
         setUnprotect({ fields: lost, strategy });
       }
     });
@@ -211,13 +239,15 @@ function DraftPanel({
       {edit ? (
         <ServiceForm
           idPrefix="draft"
+          live={current}
+          names={names}
           labels={labels}
           certificates={data.certificates}
           edges={edges.nodes}
           initial={initial}
           submitLabel="Save draft"
           busyLabel="Saving…"
-          problems={pv?.problems ?? []}
+          problems={plainPv?.problems ?? []}
           onSubmit={async (f) => {
             const nd = await delivery.updateDraft(d, toRequest(f), loaded.current);
             setD(nd);
@@ -238,7 +268,7 @@ function DraftPanel({
           }
         />
       ) : null}
-      {pv ? <Preview pv={pv} labels={labels} /> : <Loading label="Validating draft" />}
+      {plainPv ? <Preview pv={plainPv} labels={labels} /> : <Loading label="Validating draft" />}
       {pv?.stale && current && edit ? (
         <div className="notice">
           The service changed since this draft (revision {pv.base_revision} → {pv.current_revision}).{" "}
@@ -278,9 +308,22 @@ function DraftPanel({
         action="Start rollout"
         busy={busy}
         error={unprotect && error ? error.message : undefined}
-        onConfirm={() => unprotect && void start(unprotect.strategy, true)}
+        onConfirm={() => unprotect && void start(unprotect.strategy, true, true)}
         onClose={() => {
           if (!busy) setUnprotect(null);
+        }}
+      />
+      <ModeSwitchDialog
+        open={!!modeAsk}
+        sw={sw}
+        current={current}
+        next={d.spec}
+        pv={plainPv}
+        busy={busy}
+        error={modeAsk && error ? error.message : undefined}
+        onConfirm={() => modeAsk && void start(modeAsk, false, true)}
+        onClose={() => {
+          if (!busy) setModeAsk(null);
         }}
       />
     </section>

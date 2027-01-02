@@ -31,11 +31,15 @@ type EdgePolicy struct {
 }
 
 // Requires lists the protecting features an edge needs to have sv, in
-// EdgeFeatureList order.
+// EdgeFeatureList order, then FeatureSite for a site service (contract v51):
+// not a protection, but an edge without it must not serve sv either.
 func (p *EdgePolicy) Requires(sv *apiv1.Service) []apiv1.EdgeFeature {
 	out := sv.Protections()
 	if len(p.GuardedPrefixes(sv)) > 0 {
 		out = append(out, apiv1.FeatureGuardedPrefixes)
+	}
+	if sv.Delivery.Site() {
+		out = append(out, apiv1.FeatureSite)
 	}
 	return out
 }

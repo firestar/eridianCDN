@@ -70,7 +70,8 @@ type DraftView struct {
 }
 
 // Clearable draft fields.
-var draftClearable = append([]string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "cache.share", "tls"}, edgeClearable...)
+var draftClearable = append(append([]string{"description", "origin_path", "index_document", "customer_id", "health_check", "cache", "cache.share", "tls"},
+	edgeClearable...), deliveryClearable...)
 
 // DraftSaveIn creates or edits a draft. Unset fields keep the base spec:
 // the draft's (draft_id), the service's (service_id) or empty (new
@@ -92,7 +93,9 @@ type DraftSaveIn struct {
 	Endpoints   []EndpointIn     `json:"endpoints,omitempty" jsonschema:"proxy origin: upstream servers or object-storage buckets in preference order (replaces the list); auth_ref names a stored origin credential, never a secret"`
 	HealthCheck *HealthCheckEdit `json:"health_check,omitempty" jsonschema:"proxy origin: active endpoint probes; only the fields given change"`
 	Cache       *CacheEdit       `json:"cache,omitempty" jsonschema:"proxy origin: edge cache policy; only the fields given change (a new policy starts from the defaults)"`
-	TLS         *TLSEdit         `json:"tls,omitempty" jsonschema:"HTTPS options; only the fields given change"`
+	// Delivery mode (contract v51), see site.go.
+	Delivery *DeliveryEdit `json:"delivery,omitempty" jsonschema:"delivery mode: files (download CDN, default) or site (a whole web application: every method, cookies and logins pass to a proxy origin); only the fields given change. Guide topic site-mode"`
+	TLS      *TLSEdit      `json:"tls,omitempty" jsonschema:"HTTPS options; only the fields given change"`
 	// Edge features (contract v47), see edge_features.go.
 	Compression      *CompressionEdit `json:"compression,omitempty" jsonschema:"send text-like files compressed; the first request of a file and ranges stay plain"`
 	Headers          *HeadersEdit     `json:"headers,omitempty" jsonschema:"response headers; only the fields given change"`
@@ -263,9 +266,12 @@ func (m *module) services(r *mcpserver.Registry) {
 			"between share and proxy needs origin_kind explicitly; health_check, cache and tls change only the fields given. " +
 			"Edge settings, each optional and partial in the same way: compression, headers (with hsts), cors, signed_urls, access (IP and country " +
 			"rules), rate_limit, rules (path rules, first match wins; replaces the list), access_log, cache.negative; clear takes each of them. " +
+			"delivery: mode files (default) or site (a web application behind a proxy origin: every method, cookies and logins pass; " +
+			"max_body_bytes; dns keeps the domains' A/AAAA records on the serving edges; endpoints[].host_from_client sends the visitor's host); " +
+			"clear takes delivery and delivery.dns. Site mode needs cache.default_ttl_seconds 0 and no cache.share, and no zone route. " +
 			"Settings not mentioned are kept. becomes_public in the answer says what publishing would open. Guide topics: edge-access, " +
-			"edge-content, access-logs.",
-		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...), draftOriginSchema, draftEdgeSchema)}, m.draftSave)
+			"edge-content, access-logs, site-mode.",
+		Schema: schemas(enumOf("listeners", "http", "https"), enumOf("clear", draftClearable...), draftOriginSchema, draftEdgeSchema, draftSiteSchema)}, m.draftSave)
 	mcpserver.Register(r, mcpserver.ToolSpec{Name: "eridian_delivery_draft_delete", Title: "Delete a draft", Group: g,
 		Permissions: []string{permServiceEdit}, Destructive: true,
 		Description: "Delete a draft. The published service (if any) is not affected."},
@@ -339,6 +345,7 @@ func (m *module) services(r *mcpserver.Registry) {
 			"Returns the drift and a confirmation code first; call again with confirm=<code>. The result lists the nodes redelivered.",
 		Schema: confirmSchema}, m.driftReconcile)
 	m.edgeTools(r)
+	m.siteDNS(r)
 }
 
 func (m *module) driftReconcile(ctx context.Context, c *mcpserver.Call, in DriftReconcileIn) (Change[apiv1.ServiceDrift, apiv1.ServiceDrift], error) {
@@ -451,6 +458,7 @@ func draftView(ctx context.Context, c *mcpserver.Call, d loadedDraft) (DraftView
 	if len(d.unknown) > 0 {
 		v.Notes = append(v.Notes, unknownNote(d.unknown))
 	}
+	v.Notes = append(v.Notes, siteNotes(&d.Spec)...)
 	switch {
 	case v.Preview.Stale:
 		v.Next = "The service changed since this draft was written: call eridian_delivery_draft_save with draft_id and rebase=true, then preview again."
@@ -500,7 +508,7 @@ func rollbackOpens(ctx context.Context, c *mcpserver.Call, ro *apiv1.ServiceRoll
 func specOf(s apiv1.Service) apiv1.ServiceRequest {
 	return apiv1.ServiceRequest{Schema: apiv1.SchemaServiceRequest, Name: s.Name, Description: s.Description, Domains: s.Domains,
 		PathPrefix: s.PathPrefix, Listeners: s.Listeners, Origin: s.Origin, Targets: s.Targets, IndexDocument: s.IndexDocument,
-		PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID, Cache: s.Cache, TLS: s.TLS, EdgeFeatures: s.EdgeFeatures}
+		PolicyTTLSeconds: s.PolicyTTLSeconds, CustomerID: s.CustomerID, Cache: s.Cache, TLS: s.TLS, Delivery: s.Delivery.Clone(), EdgeFeatures: s.EdgeFeatures}
 }
 
 // patch applies the set fields of in to spec.
@@ -525,6 +533,9 @@ func (in *DraftSaveIn) patch(spec *apiv1.ServiceRequest) error {
 		}
 	}
 	if err := in.patchOrigin(spec); err != nil {
+		return err
+	}
+	if err := in.patchDelivery(spec); err != nil {
 		return err
 	}
 	if err := in.patchEdge(spec); err != nil {

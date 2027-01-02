@@ -57,6 +57,9 @@ func (s *Service) hostedSvc() (Hosted, error) {
 // Actors of owned writes (history and audit).
 var (
 	zoneDNSActor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "zone_dns"}
+	// siteDNSActor writes the address sets of site service domains
+	// (contract v51, owner service).
+	siteDNSActor = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "service_dns"}
 	acmeActor    = apiv1.Actor{Kind: apiv1.ActorSystem, ID: "acme"}
 )
 
@@ -219,16 +222,22 @@ func (s *Service) SetZoneAddressRecords(ctx context.Context, id, zoneID, name, t
 		return fmt.Errorf("read %s %s: %w", typ, name, err)
 	}
 	set := apiv1.DNSRecordSet{Name: rel, Type: apiv1.RecordType(typ), TTL: ttl, Values: vs}
+	// The owner is the zone route, or the site service (contract v51)
+	// whose domain this is: dnsrecords passes its ID in zoneID.
+	owner, actor := apiv1.OwnerZone, zoneDNSActor
+	if strings.HasPrefix(zoneID, apiv1.PrefixService+"_") {
+		owner, actor = apiv1.OwnerService, siteDNSActor
+	}
 	if len(vs) == 0 {
-		if cur == nil || cur.Owner != apiv1.OwnerZone || cur.OwnerRef != zoneID {
-			return nil // not this zone's set: nothing of ours to remove
+		if cur == nil || cur.Owner != owner || cur.OwnerRef != zoneID {
+			return nil // not this owner's set: nothing of ours to remove
 		}
-		_, err = h.WriteOwnedSets(ctx, zoneDNSActor, z.ID, apiv1.OwnerZone, zoneID, nil, []apiv1.DNSRecordSet{set}, false)
+		_, err = h.WriteOwnedSets(ctx, actor, z.ID, owner, zoneID, nil, []apiv1.DNSRecordSet{set}, false)
 	} else {
-		if cur != nil && cur.Owner == apiv1.OwnerZone && cur.OwnerRef != zoneID && slices.Equal(normalizeAddrs(cur.Values), vs) && s.zoneUses(ctx, cur.OwnerRef, id) {
+		if cur != nil && cur.Owner == owner && cur.OwnerRef != zoneID && slices.Equal(normalizeAddrs(cur.Values), vs) && s.zoneUses(ctx, cur.OwnerRef, id) {
 			return nil // shared with another zone that wants the same values
 		}
-		_, err = h.WriteOwnedSets(ctx, zoneDNSActor, z.ID, apiv1.OwnerZone, zoneID, []apiv1.DNSRecordSet{set}, nil, true)
+		_, err = h.WriteOwnedSets(ctx, actor, z.ID, owner, zoneID, []apiv1.DNSRecordSet{set}, nil, true)
 	}
 	if err != nil {
 		return fmt.Errorf("write %s %s: %w", typ, name, err)
@@ -237,8 +246,8 @@ func (s *Service) SetZoneAddressRecords(ctx context.Context, id, zoneID, name, t
 	return nil
 }
 
-// zoneUses reports whether zone route zoneID exists and manages its DNS
-// through provider id.
+// zoneUses reports whether zone route zoneID (or site service, contract
+// v51) exists and manages its DNS through provider id.
 func (s *Service) zoneUses(ctx context.Context, zoneID, id string) bool {
 	st, err := s.store()
 	if err != nil {
@@ -246,6 +255,15 @@ func (s *Service) zoneUses(ctx context.Context, zoneID, id string) bool {
 	}
 	ok := false
 	_ = st.View(ctx, func(r *store.ReadTx) error {
+		if strings.HasPrefix(zoneID, apiv1.PrefixService+"_") {
+			res, err := r.Get(apiv1.ResourceService, zoneID)
+			if err != nil {
+				return err
+			}
+			var sv apiv1.Service
+			ok = json.Unmarshal(res.Data, &sv) == nil && sv.Delivery.Site() && sv.Delivery.DNS != nil && sv.Delivery.DNS.ProviderID == id
+			return nil
+		}
 		res, err := r.Get(apiv1.ResourceZone, zoneID)
 		if err != nil {
 			return err

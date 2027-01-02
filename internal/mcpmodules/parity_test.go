@@ -316,6 +316,9 @@ var mcpRoutes = map[string]string{
 	"POST /api/v1/services/{id}/edge-check":        "eridian_delivery_edge_check",
 	"GET /api/v1/services/{id}/access-log":         "eridian_delivery_access_log",
 	"GET /api/v1/services/{id}/access-log/content": "eridian_delivery_access_log", // the newest 200 lines; the route also gives whole files
+	// site delivery (contract v51): managed DNS of a site service's domains
+	"GET /api/v1/services/{id}/dns":        "eridian_delivery_site_dns",
+	"POST /api/v1/services/{id}/dns/adopt": "eridian_delivery_site_dns_change",
 	// ops (internal/ops)
 	"GET /api/v1/alerts":                   "eridian_alert_list",
 	"GET /api/v1/alerts/{id}":              "eridian_alert_get",
@@ -393,7 +396,10 @@ var public = map[string]string{
 
 // knownGaps: routes with no MCP tool yet. Keep it empty: a new route needs
 // a tool (mcpRoutes) or a reason not to have one (consoleOnly, public).
-var knownGaps = map[string]string{}
+var knownGaps = map[string]string{
+	// Site DNS (contract v51): status and adopt have tools; sync has none yet.
+	"POST /api/v1/services/{id}/dns/sync": "site DNS sync: no MCP action yet (eridian_delivery_site_dns_change has adopt only)",
+}
 
 func servedTools() map[string]mcpserver.ToolDoc {
 	out := map[string]mcpserver.ToolDoc{}

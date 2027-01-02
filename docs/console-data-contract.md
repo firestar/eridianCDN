@@ -378,3 +378,47 @@ Binding contract: `docs/dns-contract.md` section 22.
 - Alert conditions (source `dns`, subject the server):
   `dns_nameserver_clash` (other records hold the name; link to the
   take-over) and `dns_nameserver_record` (its records cannot be kept).
+
+## Site delivery mode (contract v51)
+
+Binding contract: `docs/site-mode-contract.md` (sections 8 and 10). Until
+package S1 is built the controller refuses site mode (below); the console
+may build the controls against that answer.
+
+- `service`, `service_request` and draft `spec`: optional `delivery?: { mode:
+  "files" | "site", max_body_bytes?: number, dns?: { provider_id, ttl?,
+  adopt?, families?: "dual" | "ipv4" } }`. Absent means files; a service read
+  back never has `{mode: "files"}` alone (it is stored as absent). Do not add
+  `delivery` to a service that is edited in files mode.
+- Proxy endpoints: `host_from_client?: boolean` (site mode, upstream
+  endpoints, never with `host_header`).
+- Controls: mode as a select (two values); body limit as a select of sizes;
+  DNS provider as a searchable combobox of `GET /api/v1/dns-providers`; TTL
+  and families as selects. In site mode hide `cache.default_ttl_seconds`
+  (must be 0), `override_origin` and cache to share.
+- Errors: `invalid_argument` with the JSON path in `field`
+  (`delivery.mode`, `delivery.max_body_bytes`, `delivery.dns.provider_id`,
+  `delivery.dns.ttl`, `delivery.dns.families`, `origin.kind`,
+  `origin.endpoints[i].kind`, `origin.endpoints[i].host_from_client`,
+  `cache.default_ttl_seconds`, `cache.share`). `failed_precondition` (422)
+  `details.reason`: `feature_not_built` (field `delivery.mode`, this version
+  cannot serve sites yet), `unsupported` (preview; `details.feature`
+  `site_delivery`), `site_mode` (zone route for a site service),
+  `site_has_zones` (`details.zone_ids`). `conflict` (409) `details.reason`:
+  `zone_hostname`, `site_domain`, `edge_domain`, `domain_dns_owner`.
+- Preview reasons: `site_signed`, `site_origin_security`,
+  `site_domain_shared`.
+- `service_resolution.targets[].state` `unsupported` with `missing:
+  ["site_delivery"]`: the server runs a version without site delivery.
+- Zones: leave site services out of the zone editor's service picker.
+
+| Route | Permission | Answer |
+| --- | --- | --- |
+| `GET /api/v1/services/{id}/dns` | `service.read` | `eridian.service_dns_status/v1`: `dns?`, `provider_name?`, `provider_kind?`, `records[]` {`name`, `type`, `role` `site` or `stale`, `node_ids`, `node_names`, `wanted`, `found`, `state` (`in_sync`, `pending`, `creating`, `updating`, `removing`, `conflict`, `error`, `no_address`, `kept`), `reason?`, `managed`, `checked_at?`, `changed_at?`}, `in_sync`, `conflicts`, `errors`, `pending`, `last_sync?`, `next_sync?`, `last_error?` |
+| `POST /api/v1/services/{id}/dns/adopt` | `service.edit` (+ `dns.edit` for provider kind `eridian`) | body `eridian.zone_dns_adopt/v1` {`name`, `type`}; answer the status. Offer it on `conflict` after a confirmation |
+
+Alert conditions (source `service_dns`, subject the service):
+`service_dns_conflict`, `service_dns_error`, `service_dns_no_edge` (no edge may
+serve the site; the records keep their last values, state `kept`). Record
+lists show the sets with owner `service` (`owner_ref` the service): read-only
+like `zone`.

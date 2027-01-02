@@ -30,6 +30,7 @@ var builtFeatures = func() []apiv1.EdgeFeature {
 		{apiv1.FeaturePathRules, pathRulesBuilt},
 		{apiv1.FeatureRateLimit, rateLimitBuilt},
 		{apiv1.FeatureAccessLog, accessLogBuilt},
+		{apiv1.FeatureSite, siteBuilt}, // site.go (contract v51)
 	} {
 		if f.built {
 			out = append(out, f.name)
@@ -60,5 +61,5 @@ type previewInput struct {
 // previewHooks add a feature's own problems to the draft preview.
 var previewHooks = []func(in *previewInput) ([]apiv1.ValidationProblem, error){
 	previewCompression, previewHeaders, previewCORS, previewNegativeCache, previewSignedURLs, previewAccess, previewRateLimit,
-	previewRules, previewAccessLog,
+	previewRules, previewAccessLog, previewSite,
 }

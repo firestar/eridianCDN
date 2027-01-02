@@ -304,7 +304,11 @@ func load(r *store.ReadTx, id string) (apiv1.DNSProvider, error) {
 		return p, err
 	}
 	zones, err := zonesUsing(r, id)
-	p.UsedBy, p.UsedByZones = len(users)+len(zones), len(zones)
+	if err != nil {
+		return p, err
+	}
+	sites, err := sitesUsing(r, id)
+	p.UsedBy, p.UsedByZones = len(users)+len(zones)+len(sites), len(zones)
 	return p, err
 }
 
@@ -321,6 +325,29 @@ func zonesUsing(r *store.ReadTx, id string) ([]string, error) {
 		for _, res := range page {
 			var z apiv1.ZoneRoute
 			if json.Unmarshal(res.Data, &z) == nil && z.DNS != nil && z.DNS.ProviderID == id {
+				out = append(out, res.ID)
+			}
+		}
+		if len(page) < 1000 {
+			return out, nil
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+// sitesUsing lists the site services whose managed DNS (contract v51,
+// delivery.dns) names provider id.
+func sitesUsing(r *store.ReadTx, id string) ([]string, error) {
+	var out []string
+	after := ""
+	for {
+		page, err := r.List(apiv1.ResourceService, after, 1000)
+		if err != nil {
+			return nil, err
+		}
+		for _, res := range page {
+			var sv apiv1.Service
+			if json.Unmarshal(res.Data, &sv) == nil && sv.Delivery.Site() && sv.Delivery.DNS != nil && sv.Delivery.DNS.ProviderID == id {
 				out = append(out, res.ID)
 			}
 		}
@@ -512,6 +539,14 @@ func (s *Service) Delete(ctx context.Context, actor apiv1.Actor, id string, expe
 		if len(zones) > 0 {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "zone route %s manages its DNS records through DNS provider %s; change its dns first", zones[0], id).
 				WithDetail("zone_id", zones[0])
+		}
+		sites, err := sitesUsing(&tx.ReadTx, id)
+		if err != nil {
+			return err
+		}
+		if len(sites) > 0 {
+			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "site service %s manages the DNS records of its domains through DNS provider %s; change its delivery.dns first", sites[0], id).
+				WithDetail("service_id", sites[0])
 		}
 		_, err = tx.Delete(apiv1.ResourceDNSProvider, id, cur.Revision, store.Change{Actor: actor, Summary: "DNS provider deleted", EventData: eventData(cur)})
 		return err

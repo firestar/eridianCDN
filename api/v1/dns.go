@@ -310,11 +310,15 @@ const (
 	// the server (node_...). In hosted domains these sets are derived
 	// (OwnerSystem), never stored.
 	OwnerNameserver RecordOwner = "nameserver"
+	// OwnerService (v51): the address records of a domain of a site service
+	// (Service.Delivery.DNS, site_delivery.go); OwnerRef is the service
+	// (svc_...).
+	OwnerService RecordOwner = "service"
 )
 
 // Valid reports whether o is a known owner ("" is OwnerUser).
 func (o RecordOwner) Valid() bool {
-	return o == "" || o == OwnerUser || o == OwnerZone || o == OwnerACME || o == OwnerSystem || o == OwnerNameserver
+	return o == "" || o == OwnerUser || o == OwnerZone || o == OwnerACME || o == OwnerSystem || o == OwnerNameserver || o == OwnerService
 }
 
 // Editable reports whether users may change a set with this owner.

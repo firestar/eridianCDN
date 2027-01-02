@@ -168,7 +168,8 @@ func TestEveryFieldIsCopied(t *testing.T) {
 		Listeners: []apiv1.ListenerKind{apiv1.ListenerHTTP, apiv1.ListenerHTTPS},
 		Origin:    apiv1.ServiceOrigin{Kind: apiv1.OriginProxy, Endpoints: []apiv1.OriginEndpoint{{Name: "o", Kind: apiv1.EndpointUpstream, URL: "https://o.example.test", TimeoutSeconds: 5}}},
 		Targets:   apiv1.ServiceTargets{NodeIDs: []string{vid(apiv1.PrefixNode, 1)}}, IndexDocument: "index.html", PolicyTTLSeconds: 300, CustomerID: vid(apiv1.PrefixCustomer, 1),
-		Cache: &apiv1.CachePolicy{DefaultTTLSeconds: 60, Negative: &apiv1.NegativeCache{NotFoundTTLSeconds: 5}}, TLS: &apiv1.ServiceTLS{HTTP2: true}, EdgeFeatures: f}
+		Cache: &apiv1.CachePolicy{DefaultTTLSeconds: 60, Negative: &apiv1.NegativeCache{NotFoundTTLSeconds: 5}}, TLS: &apiv1.ServiceTLS{HTTP2: true}, EdgeFeatures: f,
+		Delivery: &apiv1.ServiceDelivery{Mode: apiv1.DeliveryFiles}} // stored as absent; site mode: TestSiteFieldsCopied
 	if err := req.Validate(); err != nil {
 		t.Fatal(err)
 	}

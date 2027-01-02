@@ -126,7 +126,7 @@ func makePlan(st *state, changes []apiv1.DNSChange, w who) plan {
 				fmt.Sprintf("%s %s is kept by %s %s (owner %s); it changes with its owner", n.Name, n.Type, ownerNoun(before.Owner), before.OwnerRef, before.Owner)))
 			continue
 		case has && w.owner != apiv1.OwnerUser && (ownerOf(before) != w.owner || before.OwnerRef != w.ref) &&
-			!(w.adopt && w.owner == apiv1.OwnerZone && (ownerOf(before) == apiv1.OwnerUser || ownerOf(before) == apiv1.OwnerZone)):
+			!(w.adopt && adoptable(w.owner, ownerOf(before))):
 			p.problems = append(p.problems, apiv1.OwnedProblem(f, ownerOf(before), before.OwnerRef,
 				fmt.Sprintf("%s %s is kept by owner %s %s; %s %s cannot shadow it", n.Name, n.Type, ownerOf(before), before.OwnerRef, w.owner, w.ref)))
 			continue
@@ -283,10 +283,26 @@ func sameProviderSet(a, b apiv1.DNSRecordSet) bool {
 	return a.TTL == b.TTL && slices.Equal(a.Values, b.Values) && pa == pb
 }
 
+// adoptable reports whether owned writes of owner with adopt on may take
+// over a set held by before: a zone route takes user and zone sets, a site
+// service (contract v51) user and service sets; ACME, nameserver and
+// system sets are never taken.
+func adoptable(owner, before apiv1.RecordOwner) bool {
+	switch owner {
+	case apiv1.OwnerZone:
+		return before == apiv1.OwnerUser || before == apiv1.OwnerZone
+	case apiv1.OwnerService:
+		return before == apiv1.OwnerUser || before == apiv1.OwnerService
+	}
+	return false
+}
+
 func ownerNoun(o apiv1.RecordOwner) string {
 	switch o {
 	case apiv1.OwnerZone:
 		return "zone route"
+	case apiv1.OwnerService:
+		return "site service"
 	case apiv1.OwnerACME:
 		return "certificate"
 	case apiv1.OwnerNameserver:
@@ -595,7 +611,8 @@ func (s *Service) applyProvider(ctx context.Context, actor apiv1.Actor, id strin
 // OwnedChange is what an owner (a zone route's managed records, a DNS-01
 // challenge) writes into a hosted domain.
 type OwnedChange struct {
-	// Owner is apiv1.OwnerZone or apiv1.OwnerACME; Ref the zone route or
+	// Owner is apiv1.OwnerZone, apiv1.OwnerService (a site service's
+	// managed DNS, contract v51) or apiv1.OwnerACME; Ref the zone route,
 	// certificate ID.
 	Owner apiv1.RecordOwner
 	Ref   string
@@ -624,13 +641,20 @@ func (s *Service) WriteOwned(ctx context.Context, actor apiv1.Actor, id string, 
 		if apiv1.ValidateID(ch.Ref, apiv1.PrefixZone) != nil {
 			return apiv1.DNSChangeResult{}, apiv1.NewError(apiv1.CodeInvalidArgument, "owner zone needs a zone route ID").WithField("owner_ref")
 		}
+	case apiv1.OwnerService:
+		// Managed DNS of a site service (contract v51): recorded in the
+		// history like zone records (kind zone, owner service).
+		kind = apiv1.HistoryZone
+		if apiv1.ValidateID(ch.Ref, apiv1.PrefixService) != nil {
+			return apiv1.DNSChangeResult{}, apiv1.NewError(apiv1.CodeInvalidArgument, "owner service needs a service ID").WithField("owner_ref")
+		}
 	case apiv1.OwnerACME:
 		kind = apiv1.HistoryACME
 		if ch.Ref == "" {
 			return apiv1.DNSChangeResult{}, apiv1.NewError(apiv1.CodeInvalidArgument, "owner acme needs a certificate ID").WithField("owner_ref")
 		}
 	default:
-		return apiv1.DNSChangeResult{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "owner must be zone or acme, got %q", ch.Owner).WithField("owner")
+		return apiv1.DNSChangeResult{}, apiv1.Errorf(apiv1.CodeInvalidArgument, "owner must be zone, service or acme, got %q", ch.Owner).WithField("owner")
 	}
 	var changes []apiv1.DNSChange
 	for _, rs := range ch.Upserts {
@@ -655,7 +679,7 @@ func (s *Service) WriteOwned(ctx context.Context, actor apiv1.Actor, id string, 
 		if !state.hosted() {
 			return apiv1.Errorf(apiv1.CodeFailedPrecondition, "domain %s is not hosted on Eridian nameservers", state.dom.Name)
 		}
-		w := who{owner: ch.Owner, ref: ch.Ref, adopt: ch.Adopt && ch.Owner == apiv1.OwnerZone}
+		w := who{owner: ch.Owner, ref: ch.Ref, adopt: ch.Adopt && (ch.Owner == apiv1.OwnerZone || ch.Owner == apiv1.OwnerService)}
 		// A delete of a set the owner does not hold is a no-op, not a
 		// conflict with whoever holds it.
 		kept := changes[:0:0]

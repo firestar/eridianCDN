@@ -2,13 +2,15 @@
 // managed DNS (v41, api/v1/zone_dns.go) correct through their DNS
 // provider (internal/acmedns): the zone hostname points at the zone's
 // lookup nodes and each edge host (<label>.<edge domain>) of the zone's
-// site and fallback site at its edge. Ownership is tracked in the
-// controller's store (table dns_managed_records): only records Eridian
-// created or adopted are changed or removed; a record that already holds
-// other values is a conflict unless the zone adopts or the operator adopts
-// that record. A pass runs on every committed change (control rebuilds,
-// Kick), at least every ZoneDNSInterval, and on demand; provider failures
-// back off per record. Controller only; every call is outbound.
+// site and fallback site at its edge. Site services with delivery.dns
+// (contract v51, site.go) get each domain pointed at the edges serving
+// the site. Ownership is tracked in the controller's store (table
+// dns_managed_records): only records Eridian created or adopted are
+// changed or removed; a record that already holds other values is a
+// conflict unless the zone adopts or the operator adopts that record. A
+// pass runs on every committed change (control rebuilds, Kick), at least
+// every ZoneDNSInterval, and on demand; provider failures back off per
+// record. Controller only; every call is outbound.
 package dnsrecords
 
 import (
@@ -23,6 +25,7 @@ import (
 
 	apiv1 "eridian/api/v1"
 	"eridian/internal/auth"
+	"eridian/internal/publish"
 	"eridian/internal/store"
 )
 
@@ -53,7 +56,15 @@ type Options struct {
 	// Reach reads the node reachability records (reach.Read); the public
 	// addresses there are published. nil: no node has an address.
 	Reach func(r *store.ReadTx) (map[string]apiv1.NodeReach, error)
-	Now   func() time.Time
+	// Live reports whether a node is online by the controller's offline
+	// rule and not failing (control.Service.Live); site DNS (site.go)
+	// lists only such edges. nil: every node is.
+	Live func(nodeID string) bool
+	// EdgeReports are the edges' feature reports (control.Service.EdgeReport):
+	// an edge known to lack site delivery is not listed in site DNS. nil:
+	// every edge counts as having it.
+	EdgeReports publish.EdgeReports
+	Now         func() time.Time
 	// Interval bounds the time between full passes (default
 	// apiv1.ZoneDNSInterval).
 	Interval time.Duration
@@ -176,7 +187,7 @@ func (s *Service) untilNext() time.Duration {
 func fingerprint(ws []want, rows map[recKey]row) string {
 	var b strings.Builder
 	for _, w := range ws {
-		fmt.Fprintf(&b, "%s|%s|%s|%s|%d|%t|%s\n", w.zone, w.name, w.typ, w.provider, w.ttl, w.adopt, strings.Join(w.values, ","))
+		fmt.Fprintf(&b, "%s|%s|%s|%s|%d|%t|%t|%s\n", w.zone, w.name, w.typ, w.provider, w.ttl, w.adopt, w.kept, strings.Join(w.values, ","))
 	}
 	var owned []string
 	for k, r := range rows {
@@ -219,7 +230,7 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 	}
 	var cur state
 	if err := st.View(ctx, func(r *store.ReadTx) error {
-		cur, err = readState(r, s.opts.Reach)
+		cur, err = s.read(r)
 		return err
 	}); err != nil {
 		return err
@@ -247,7 +258,7 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 		shared[[3]string{w.provider, w.name, w.typ}] = true
 	}
 	touched := map[string]bool{}
-	if only != "" {
+	if only != "" && !cur.unreadable[only] {
 		touched[only] = true
 	}
 	var (
@@ -298,17 +309,26 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 	slices.SortFunc(keys, func(a, b recKey) int {
 		return strings.Compare(a.zone+" "+a.name+" "+a.typ, b.zone+" "+b.name+" "+b.typ)
 	})
+	var leftAlone []string // unreadable services with rows
 	for _, k := range keys {
 		r := cur.rows[k]
 		zone, retired := baseZone(k.zone)
 		if _, ok := byKey[k]; ok || kept[k] || (only != "" && zone != only) {
 			continue
 		}
+		if cur.unreadable[zone] {
+			// The service still exists but cannot be read: its records may
+			// belong to a live site, so they are neither removed nor written.
+			if !slices.Contains(leftAlone, zone) {
+				leftAlone = append(leftAlone, zone)
+			}
+			continue
+		}
 		if retired {
 			// Kept at the previous provider until the operator confirms;
 			// removed like any stale record once the zone itself is gone
 			// or manages no DNS any more.
-			if z, ok := cur.zones[zone]; ok && z.DNS != nil {
+			if cur.managesDNS(zone) {
 				continue
 			}
 		}
@@ -318,12 +338,25 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 			deletes = append(deletes, k)
 			continue
 		}
+		// A site domain that only changes address family (A <-> AAAA) never
+		// ends without records: the old set goes once the other one exists.
+		other := recKey{k.zone, k.name, "A"}
+		if k.typ == "A" {
+			other.typ = "AAAA"
+		}
+		if _, ok := byKey[other]; ok && isService(k.zone) &&
+			!slices.ContainsFunc(writes, func(w row) bool { return w.key == other && len(w.found) > 0 }) {
+			continue
+		}
 		r, gone := s.remove(ctx, ps, r, now, manual)
 		if gone {
 			deletes = append(deletes, k)
 		} else {
 			writes = append(writes, r)
 		}
+	}
+	if len(leftAlone) > 0 {
+		s.log.Warn("stored services cannot be read; their managed DNS records are left as they are", "services", leftAlone)
 	}
 	if err := st.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
 		for _, w := range writes {
@@ -371,6 +404,13 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 func (s *Service) reconcile(ctx context.Context, ps *providers, w want, r row, now time.Time, manual bool) row {
 	k := w.key()
 	r.provider, r.role, r.wanted = w.provider, w.role, w.values
+	if w.kept {
+		// Site DNS with no edge serving in any family: nothing is written,
+		// the provider keeps the last set (site.go).
+		r.state, r.reason, r.check = apiv1.ZoneDNSKept, keptReason, now
+		s.clearBackoff(k)
+		return r
+	}
 	if len(w.values) == 0 {
 		family := "IPv4"
 		if w.typ == "AAAA" {
@@ -488,12 +528,14 @@ func (s *Service) clearBackoff(k recKey) {
 	s.mu.Unlock()
 }
 
-// alert raises or resolves each touched zone's conflict and error alerts.
+// alert raises or resolves each touched zone's conflict and error alerts,
+// and each touched site service's conflict, error and no-edge alerts
+// (contract v51: source service_dns, key <kind>:<service ID>).
 func (s *Service) alert(ctx context.Context, cur state, touched map[string]bool, writes []row) {
 	if s.opts.Alerts == nil {
 		return
 	}
-	type found struct{ conflicts, errors []string }
+	type found struct{ conflicts, errors, kept []string }
 	by := map[string]*found{}
 	for _, w := range writes {
 		zone, _ := baseZone(w.key.zone)
@@ -508,35 +550,47 @@ func (s *Service) alert(ctx context.Context, cur state, touched map[string]bool,
 			f.conflicts = append(f.conflicts, label)
 		case apiv1.ZoneDNSError:
 			f.errors = append(f.errors, label+": "+w.reason)
+		case apiv1.ZoneDNSKept:
+			f.kept = append(f.kept, label)
 		}
 	}
+	type kind struct {
+		kind  string
+		items []string
+		what  string
+	}
 	for zone := range touched {
-		host := zone
-		if z, ok := cur.zones[zone]; ok {
-			host = z.Hostname
-		}
 		f := by[zone]
 		if f == nil {
 			f = &found{}
 		}
-		for _, a := range []struct {
-			kind  string
-			items []string
-			what  string
-		}{{apiv1.AlertZoneDNSConflict, f.conflicts, "conflict with records Eridian did not write"},
-			{apiv1.AlertZoneDNSError, f.errors, "could not be written"}} {
+		source, subject, title, inSync := apiv1.AlertSourceZoneDNS, apiv1.Subject{Kind: apiv1.ResourceZone, ID: zone}, "Zone "+zone, "zone DNS records in sync"
+		kinds := []kind{{apiv1.AlertZoneDNSConflict, f.conflicts, "conflict with records Eridian did not write"},
+			{apiv1.AlertZoneDNSError, f.errors, "could not be written"}}
+		if z, ok := cur.zones[zone]; ok {
+			title = "Zone " + z.Hostname
+		}
+		if isService(zone) {
+			source, subject, title, inSync = apiv1.AlertSourceServiceDNS, apiv1.Subject{Kind: apiv1.ResourceService, ID: zone}, "Site "+zone, "site DNS records in sync"
+			if sv, ok := cur.siteSvcs[zone]; ok {
+				title = "Site " + sv.Name
+			}
+			kinds = []kind{{apiv1.AlertServiceDNSConflict, f.conflicts, "conflict with records Eridian did not write"},
+				{apiv1.AlertServiceDNSError, f.errors, "could not be written"},
+				{apiv1.AlertServiceDNSNoEdge, f.kept, "keep their last values because no server may serve the site now (or none that may has a public address)"}}
+		}
+		for _, a := range kinds {
 			key := a.kind + ":" + zone
 			var err error
 			if len(a.items) == 0 {
-				err = s.opts.Alerts.ResolveAlert(ctx, key, "zone DNS records in sync")
+				err = s.opts.Alerts.ResolveAlert(ctx, key, inSync)
 			} else {
-				err = s.opts.Alerts.RaiseAlert(ctx, apiv1.Alert{Key: key, Source: apiv1.AlertSourceZoneDNS,
-					Condition: apiv1.AutomationCondition(a.kind), Severity: apiv1.AlertWarning,
-					Subject: apiv1.Subject{Kind: apiv1.ResourceZone, ID: zone},
-					Message: fmt.Sprintf("Zone %s: %d DNS record(s) %s: %s", host, len(a.items), a.what, strings.Join(a.items, "; "))})
+				err = s.opts.Alerts.RaiseAlert(ctx, apiv1.Alert{Key: key, Source: source,
+					Condition: apiv1.AutomationCondition(a.kind), Severity: apiv1.AlertWarning, Subject: subject,
+					Message: fmt.Sprintf("%s: %d DNS record(s) %s: %s", title, len(a.items), a.what, strings.Join(a.items, "; "))})
 			}
 			if err != nil {
-				s.log.Warn("zone DNS alert not recorded", "zone", zone, "kind", a.kind, "err", err)
+				s.log.Warn("managed DNS alert not recorded", "owner", zone, "kind", a.kind, "err", err)
 			}
 		}
 	}

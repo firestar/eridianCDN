@@ -397,6 +397,9 @@ func (e *Edge) serve(kind apiv1.ListenerKind, w http.ResponseWriter, r *http.Req
 	// count is called once nothing can refuse this one any more.
 	var cw *countingWriter
 	count := func() {
+		if cw != nil {
+			return // a site's OPTIONS counted before the preflight step
+		}
 		uc := e.counter(rt.svc.ServiceID)
 		uc.requests.Add(1)
 		cw = &countingWriter{ResponseWriter: w, n: &uc.bytes}

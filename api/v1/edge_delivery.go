@@ -109,15 +109,21 @@ func validateNodeURLKeys(keys []NodeURLKey) error {
 }
 
 // Needs lists the protecting features s needs: Requires, and those of its
-// own settings and guarded prefixes should Requires lack them.
+// own settings and guarded prefixes should Requires lack them. A site
+// service also needs FeatureSite (contract v51), and a delivery mode this
+// build does not know FeatureUnreadable.
 func (s *NodeService) Needs() []EdgeFeature {
-	if len(s.Requires) == 0 && s.SignedURLs == nil && s.Access == nil && len(s.GuardedPrefixes) == 0 {
+	site := s.Delivery.need()
+	if len(s.Requires) == 0 && s.SignedURLs == nil && s.Access == nil && len(s.GuardedPrefixes) == 0 && site == "" {
 		return nil
 	}
 	out := slices.Clone(s.Requires)
 	own := s.Protections()
 	if len(s.GuardedPrefixes) > 0 {
 		own = append(own, FeatureGuardedPrefixes)
+	}
+	if site != "" {
+		own = append(own, site)
 	}
 	for _, f := range own {
 		if !slices.Contains(out, f) {
@@ -165,8 +171,8 @@ func (s *NodeService) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// withoutEdgeSettings drops the members of contract v47 from the JSON of a
-// service, and reports whether there were any.
+// withoutEdgeSettings drops the members of contract v47, and delivery of
+// v51, from the JSON of a service, and reports whether there were any.
 func withoutEdgeSettings(b []byte) ([]byte, bool) {
 	settings := jsonFields(reflect.TypeFor[EdgeFeatures]())
 	keep := func(ms []jsonMember, drop func(key string) bool) ([]byte, bool) {
@@ -193,7 +199,7 @@ func withoutEdgeSettings(b []byte) ([]byte, bool) {
 	}
 	out, cut := keep(ms, func(k string) bool {
 		_, setting := settings[k]
-		return setting || k == "requires" || k == "guarded_prefixes"
+		return setting || k == "requires" || k == "guarded_prefixes" || k == "delivery"
 	})
 	return out, cut || cutCache
 }
@@ -205,7 +211,9 @@ type snapshotJSON ClusterSnapshot
 // guarded_services and the others as services. Builds before contract v47 do
 // not know guarded_services: they are not told about a service they could
 // not protect, whether they read it from the controller or, after a
-// downgrade, from their own disk.
+// downgrade, from their own disk. Builds of v47 to v50 read guarded_services
+// but not delivery (v51): a site service always names site_delivery in
+// requires on the wire, so they refuse it, also when a caller forgot it.
 func (s ClusterSnapshot) MarshalJSON() ([]byte, error) {
 	guarded := func(sv NodeService) bool { return len(sv.Needs()) > 0 }
 	if slices.ContainsFunc(s.Services, guarded) {
@@ -213,6 +221,9 @@ func (s ClusterSnapshot) MarshalJSON() ([]byte, error) {
 		s.Services, s.GuardedServices = nil, nil
 		for _, sv := range all {
 			if guarded(sv) {
+				if f := sv.Delivery.need(); f != "" && !slices.Contains(sv.Requires, f) {
+					sv.Requires = append(slices.Clone(sv.Requires), f)
+				}
 				s.GuardedServices = append(s.GuardedServices, sv)
 			} else {
 				s.Services = append(s.Services, sv)

@@ -108,6 +108,9 @@ type fillInfo struct {
 	shared bool
 	// header is the origin's full response header.
 	header http.Header
+	// scheme and host are a site's part of the key (siteKeyParts; "" in
+	// files mode).
+	scheme, host string
 }
 
 func (c *CacheSync) init() {
@@ -258,7 +261,7 @@ func (c *CacheSync) filled(svc *apiv1.NodeService, m cacheMeta, f fillInfo) {
 	ann := apiv1.CacheAnnounce{Schema: apiv1.SchemaCacheAnnounce, ServiceID: svc.ServiceID, Key: m.Key, Path: m.Path,
 		ObjectPath: f.objPath, Query: f.query, KeyHeaders: f.keyHeaders, Size: m.Size, SHA256: f.sha256,
 		Header: m.Header.Clone(), ETag: etag, LastModified: m.Header.Get("Last-Modified"),
-		StoredAt: m.StoredAt.UTC(), ExpiresAt: m.FreshTill.UTC(), PurgeMark: m.Mark}
+		StoredAt: m.StoredAt.UTC(), ExpiresAt: m.FreshTill.UTC(), PurgeMark: m.Mark, Scheme: f.scheme, Host: f.host}
 	if len(ann.KeyHeaders) == 0 {
 		ann.KeyHeaders = nil
 	}
@@ -548,8 +551,12 @@ func (c *CacheSync) storable(svc *apiv1.NodeService, ann *apiv1.CacheAnnounce, n
 		return "less freshness left than sync.min_ttl_seconds"
 	case !syncPathOK(svc, ann.Path, ann.ObjectPath):
 		return "path outside the service or not the object's request path"
-	case cacheKey(svc, ann.ObjectPath, ann.Query, ann.KeyHeaders) != ann.Key:
+	case isSite(svc) != (ann.Scheme != ""):
+		return "delivery mode differs"
+	case cacheKeyAt(svc, ann.ObjectPath, ann.Query, ann.KeyHeaders, ann.Scheme, ann.Host) != ann.Key:
 		return "cache key differs (service changed)"
+	case isSite(svc) && !siteStorable(pol, ann.Header):
+		return "a site does not keep this answer"
 	}
 	cc := parseCacheControl(ann.Header.Values("Cache-Control"))
 	if _, ok := cc["private"]; ok {
@@ -639,7 +646,11 @@ func (c *CacheSync) fetch(ctx context.Context, j syncJob) error {
 		cw.abort()
 		return nil // a local fill won meanwhile
 	}
-	meta := cacheMeta{Key: ann.Key, ServiceID: ann.ServiceID, Path: ann.Path, Header: keptHeaders(ann.Header),
+	kept := keptHeaders(ann.Header)
+	if isSite(&svc) {
+		kept = siteStoredHeaders(ann.Header)
+	}
+	meta := cacheMeta{Key: ann.Key, ServiceID: ann.ServiceID, Path: ann.Path, Header: kept,
 		StoredAt: ann.StoredAt, FreshTill: ann.ExpiresAt, Mark: ann.PurgeMark, Synced: true}
 	if meta.StoredAt.After(now) {
 		meta.StoredAt = now
