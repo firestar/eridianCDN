@@ -43,11 +43,38 @@ could not sit behind it. A service can now be switched to **Whole site**
   `eridian_delivery_draft_save`, and `eridian_delivery_site_dns` and
   `eridian_delivery_site_dns_change`; guide topic `site-mode`.
 
-Limits: no WebSocket or other `Upgrade` (501 `upgrade_unsupported`). CORS
+Limits: no WebSocket or other `Upgrade` (501 `upgrade_unsupported`). Headers a
+visitor could use to fake an address or a method are not passed on:
+`X-Forwarded-*` in any spelling, `X-Real-IP`, `True-Client-IP`,
+`CF-Connecting-IP`, `X-Cluster-Client-IP`, `Forwarded`, `X-Original-Host`,
+`X-Original-URL`, `X-Rewrite-URL` and `X-HTTP-Method-Override`; a site whose
+own clients send `X-HTTP-Method-Override` does not work in this mode. A
+request whose `Connection` header names a cache key header is never cached.
+Over HTTP/3, a GET or HEAD without `Content-Length` is sent on without a
+body. CORS
 with credentials is not supported. The MCP tool has no DNS sync action yet;
 use the console or the API. Behind Eridian your web server sees the servers'
 addresses; it must read the visitor's address from `X-Forwarded-For` and
 trust that header only from your Eridian servers.
+
+Known weaknesses of this first version, found by a code review before the
+release and not fixed yet:
+
+- An upload to a web server that accepts the connection and then stops
+  reading is not timed out.
+- With several domains on one site service, a cached answer is shared
+  between the domains unless `host_from_client` is set. Use one service per
+  domain if your web server answers differently per host name.
+- Only `Cookie` and `Authorization` keep a request out of the cache. A
+  request that carries its own credential header (an API key header, for
+  example) can be answered from the cache when a path rule caches that path.
+  Do not put a caching rule on paths that need such a header.
+- On a cacheable path, any 5xx from your web server counts against that
+  endpoint and the visitor gets the edge's 502 instead of your error page.
+- A DNS record you made by hand that already has exactly the wanted
+  addresses is treated as managed, and is deleted when you turn managed DNS
+  off for the service.
+- `/healthz` on a site domain is answered by the server, not by your site.
 
 ## What was and was not tested
 
@@ -59,8 +86,9 @@ trust that header only from your Eridian servers.
   removed as servers go offline and return, adopt and conflict.
 - **Not tested: a real website behind real servers.** There is no
   end-to-end flow with a controller, packaged edges and a login yet, and the
-  planned separate security review of this mode was not finished before the
-  release. Before you switch a domain, test the page, the login and a
+  security review before the release was a code reading of about fifteen
+  minutes, not a test: it found no way for one visitor to get another's
+  answer, and the weaknesses listed above. Before you switch a domain, test the page, the login and a
   logged-in request through every server with a fixed address (`curl
   --resolve`), with two different accounts.
 - Records at DNS providers were tested against simulated provider APIs only.

@@ -23,8 +23,9 @@ type want struct {
 	nodeIDs   []string
 	nodeNames []string
 	values    []string // sorted; empty: no node has an address of the family
-	// kept (site DNS): no edge may serve the site now; values are the
-	// record's last ones and nothing is written (never an empty set).
+	// kept (site DNS): no edge may serve the site now in any family;
+	// values are the record's last ones and nothing is written (never an
+	// empty set).
 	kept bool
 }
 
@@ -46,6 +47,9 @@ type state struct {
 	// every stored service, for policy (site.go).
 	siteSvcs map[string]apiv1.Service
 	guards   publish.Guards
+	// unreadable are the IDs of stored services that do not decode or
+	// validate: what they want is unknown, so their rows are left alone.
+	unreadable map[string]bool
 	// policy decides which edges lack site delivery (edges known to lack a
 	// feature the service requires); live reports whether an edge is online
 	// and not failing now. Set by Service.read; nil live: every edge is.
@@ -103,7 +107,7 @@ func readState(r *store.ReadTx, readReach func(*store.ReadTx) (map[string]apiv1.
 	if err != nil {
 		return st, err
 	}
-	if st.siteSvcs, st.guards, err = readSiteServices(r); err != nil {
+	if st.siteSvcs, st.unreadable, st.guards, err = readSiteServices(r); err != nil {
 		return st, err
 	}
 	if readReach != nil {

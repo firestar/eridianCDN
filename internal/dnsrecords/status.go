@@ -100,7 +100,7 @@ func (s *Service) records(ctx context.Context, cur state, id string) ([]apiv1.Zo
 			continue
 		}
 		state := r.state
-		if state != apiv1.ZoneDNSError {
+		if state != apiv1.ZoneDNSError && !cur.unreadable[id] { // an unreadable service's records stay
 			state = apiv1.ZoneDNSRemoving
 		}
 		out = append(out, apiv1.ZoneDNSRecord{Name: k.name, Type: k.typ, Role: apiv1.ZoneDNSRoleStale, Wanted: []string{},

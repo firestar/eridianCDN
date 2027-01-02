@@ -514,3 +514,23 @@ site` until then.
 | `api/v1/testdata/v50` | decoder of release 1.5.0 |
 | `publish/edgepolicy_test.go` | `TestEveryFieldIsCopied` sets `delivery` (files; it checks every request field is set) |
 | `mcpmodules/parity_fields_test.go` | `omitted` entries `delivery.*` and `origin.endpoints[].host_from_client` for the service and draft routes (`siteUntilS4`); S4 adds the inputs and removes them (the test then reports them stale) |
+
+## 16. Changes after the pre-release review (1.6.0)
+
+- 3.1: also dropped from client requests: any header that is `X-Forwarded-*`
+  after `_` is read as `-`, and `X-Real-IP`, `True-Client-IP`,
+  `CF-Connecting-IP`, `X-Cluster-Client-IP`, `Forwarded`, `X-Original-Host`,
+  `X-Original-URL`, `X-Rewrite-URL`, `X-HTTP-Method-Override`.
+- 4.1: a request whose `Connection` header lists one of the service's
+  `key_headers` is pass-through (the origin would not get the header the key
+  was built from).
+- 3: an HTTP/3 GET or HEAD without `Content-Length` counts as having no body.
+- 5.2: rows of a service that exists but cannot be decoded or validated are
+  left alone. An edge without a public address of a family does not count for
+  that family; the last set is kept only when the domain would otherwise have
+  no records in any family.
+- Open, not fixed in 1.6.0: origin write stall has no timeout; cache key has
+  no host without `host_from_client`; only `Cookie` and `Authorization` make a
+  request pass-through; any 5xx on a fill counts against the endpoint; a
+  hand-made record equal to the wanted set becomes managed; `/healthz` is the
+  edge's.

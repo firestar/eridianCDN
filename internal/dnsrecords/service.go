@@ -258,7 +258,7 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 		shared[[3]string{w.provider, w.name, w.typ}] = true
 	}
 	touched := map[string]bool{}
-	if only != "" {
+	if only != "" && !cur.unreadable[only] {
 		touched[only] = true
 	}
 	var (
@@ -309,10 +309,19 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 	slices.SortFunc(keys, func(a, b recKey) int {
 		return strings.Compare(a.zone+" "+a.name+" "+a.typ, b.zone+" "+b.name+" "+b.typ)
 	})
+	var leftAlone []string // unreadable services with rows
 	for _, k := range keys {
 		r := cur.rows[k]
 		zone, retired := baseZone(k.zone)
 		if _, ok := byKey[k]; ok || kept[k] || (only != "" && zone != only) {
+			continue
+		}
+		if cur.unreadable[zone] {
+			// The service still exists but cannot be read: its records may
+			// belong to a live site, so they are neither removed nor written.
+			if !slices.Contains(leftAlone, zone) {
+				leftAlone = append(leftAlone, zone)
+			}
 			continue
 		}
 		if retired {
@@ -329,12 +338,25 @@ func (s *Service) pass(ctx context.Context, only string, manual, onChange bool) 
 			deletes = append(deletes, k)
 			continue
 		}
+		// A site domain that only changes address family (A <-> AAAA) never
+		// ends without records: the old set goes once the other one exists.
+		other := recKey{k.zone, k.name, "A"}
+		if k.typ == "A" {
+			other.typ = "AAAA"
+		}
+		if _, ok := byKey[other]; ok && isService(k.zone) &&
+			!slices.ContainsFunc(writes, func(w row) bool { return w.key == other && len(w.found) > 0 }) {
+			continue
+		}
 		r, gone := s.remove(ctx, ps, r, now, manual)
 		if gone {
 			deletes = append(deletes, k)
 		} else {
 			writes = append(writes, r)
 		}
+	}
+	if len(leftAlone) > 0 {
+		s.log.Warn("stored services cannot be read; their managed DNS records are left as they are", "services", leftAlone)
 	}
 	if err := st.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
 		for _, w := range writes {
@@ -383,8 +405,8 @@ func (s *Service) reconcile(ctx context.Context, ps *providers, w want, r row, n
 	k := w.key()
 	r.provider, r.role, r.wanted = w.provider, w.role, w.values
 	if w.kept {
-		// Site DNS with no edge serving: nothing is written, the provider
-		// keeps the last set (site.go).
+		// Site DNS with no edge serving in any family: nothing is written,
+		// the provider keeps the last set (site.go).
 		r.state, r.reason, r.check = apiv1.ZoneDNSKept, keptReason, now
 		s.clearBackoff(k)
 		return r
@@ -555,7 +577,7 @@ func (s *Service) alert(ctx context.Context, cur state, touched map[string]bool,
 			}
 			kinds = []kind{{apiv1.AlertServiceDNSConflict, f.conflicts, "conflict with records Eridian did not write"},
 				{apiv1.AlertServiceDNSError, f.errors, "could not be written"},
-				{apiv1.AlertServiceDNSNoEdge, f.kept, "keep their last values because no server may serve the site now"}}
+				{apiv1.AlertServiceDNSNoEdge, f.kept, "keep their last values because no server may serve the site now (or none that may has a public address)"}}
 		}
 		for _, a := range kinds {
 			key := a.kind + ":" + zone

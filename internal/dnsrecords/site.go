@@ -27,10 +27,15 @@ import (
 // controller's offline rule and not failing (Options.Live). There is no
 // lookup: DNS is the only routing, so unlike zone DNS a held, draining or
 // offline edge leaves the set in the next pass and comes back when it
-// serves again. When no edge may serve the site the records keep their
-// last values (state kept, alert service_dns_no_edge): an empty set would
-// send every client nowhere. Apex domains work like any other name: only
-// A and AAAA are written, never a CNAME.
+// serves again. An edge counts per address family: one without a public
+// IPv6 address does not serve AAAA. While one family has edges, records of
+// the other are removed (service.go waits until the domain has a record
+// left). When no edge that may serve the site has a public address at all,
+// the records keep their last values (state kept, alert
+// service_dns_no_edge): an empty set would send every client nowhere.
+// Records of a stored service that cannot be read are left alone. Apex
+// domains work like any other name: only A and AAAA are written, never a
+// CNAME.
 //
 // Rows live in dns_managed_records like zone rows, with zone_id = the
 // service ID, role site and owner_kind service (migration 19); the pass,
@@ -44,30 +49,35 @@ func isService(owner string) bool { return strings.HasPrefix(owner, apiv1.Prefix
 // readSiteServices reads the valid services in delivery mode site and the
 // guarded paths of every stored service (as control computes them for
 // snapshots, so that policy requires what the edges are sent). A record
-// that does not decode is skipped: it must not stop zone DNS.
-func readSiteServices(r *store.ReadTx) (map[string]apiv1.Service, publish.Guards, error) {
-	out := map[string]apiv1.Service{}
+// that does not decode or validate is skipped (it must not stop zone DNS)
+// and named in unreadable: what it wants is unknown, so its records stay.
+func readSiteServices(r *store.ReadTx) (out map[string]apiv1.Service, unreadable map[string]bool, guards publish.Guards, err error) {
+	out, unreadable = map[string]apiv1.Service{}, map[string]bool{}
 	var stored []apiv1.Service
-	err := listAll(r, apiv1.ResourceService, func(res store.Resource) error {
+	err = listAll(r, apiv1.ResourceService, func(res store.Resource) error {
 		var sv apiv1.Service
 		if json.Unmarshal(res.Data, &sv) != nil {
+			unreadable[res.ID] = true
 			return nil
 		}
 		sv.Revision = res.Revision
 		stored = append(stored, sv)
-		if sv.Delivery.Site() && sv.Validate() == nil {
+		switch {
+		case sv.Validate() != nil:
+			unreadable[res.ID] = true
+		case sv.Delivery.Site():
 			out[sv.ID] = sv
 		}
 		return nil
 	})
 	if err != nil || len(out) == 0 {
-		return out, nil, err
+		return out, unreadable, nil, err
 	}
 	ro, err := publish.ReadRollouts(r)
 	if err != nil {
-		return out, nil, err
+		return out, unreadable, nil, err
 	}
-	return out, publish.ComputeGuards(stored, ro), nil
+	return out, unreadable, publish.ComputeGuards(stored, ro), nil
 }
 
 // read is readState with the live edge view of this controller.
@@ -129,7 +139,9 @@ func siteWants(st state, taken map[string]bool) []want {
 		if !slices.Contains(sv.Listeners, apiv1.ListenerHTTP) {
 			prefer = apiv1.ReachRoleEdgeHTTPS
 		}
-		var v4, v6, nodeIDs, names []string
+		// nodeIDs are all eligible edges, ids4 and ids6 those with a public
+		// address of the family.
+		var v4, v6, nodeIDs, names, ids4, names4, ids6, names6 []string
 		for _, nid := range st.order {
 			n := st.nodes[nid]
 			if !SiteEdge(st.policy, st.live, &sv, n) {
@@ -144,46 +156,61 @@ func siteWants(st state, taken map[string]bool) []want {
 				continue // private networks only: never in public DNS
 			}
 			a4, a6 := publicAddrs(res, prefer)
-			if a4 != "" && !slices.Contains(v4, a4) {
-				v4 = append(v4, a4)
+			if a4 != "" {
+				ids4, names4 = append(ids4, n.ID), append(names4, n.Name)
+				if !slices.Contains(v4, a4) {
+					v4 = append(v4, a4)
+				}
 			}
-			if a6 != "" && !slices.Contains(v6, a6) {
-				v6 = append(v6, a6)
+			if a6 != "" {
+				ids6, names6 = append(ids6, n.ID), append(names6, n.Name)
+				if !slices.Contains(v6, a6) {
+					v6 = append(v6, a6)
+				}
 			}
 			nodeIDs, names = append(nodeIDs, n.ID), append(names, n.Name)
 		}
 		slices.Sort(v4)
 		slices.Sort(v6)
+		// live: at least one wanted family has an address.
+		live := len(v4) > 0 || (len(v6) > 0 && d.Families != apiv1.DNSFamiliesIPv4)
 		for _, dom := range sv.Domains {
 			if taken[dom] || claimed[dom] {
 				continue
 			}
 			claimed[dom] = true
-			base := want{zone: id, name: dom, role: apiv1.ZoneDNSRoleSite, provider: d.ProviderID, ttl: siteTTL(d), adopt: d.Adopt,
-				nodeIDs: nodeIDs, nodeNames: names}
-			if len(nodeIDs) == 0 {
-				// No edge serves the site: keep what the provider has.
-				for _, typ := range []string{"A", "AAAA"} {
-					r, ok := st.rows[recKey{id, dom, typ}]
-					if typ == "AAAA" && (d.Families == apiv1.DNSFamiliesIPv4 || !ok) {
-						continue
-					}
-					w := base
-					w.typ, w.kept = typ, true
+			base := want{zone: id, name: dom, role: apiv1.ZoneDNSRoleSite, provider: d.ProviderID, ttl: siteTTL(d), adopt: d.Adopt}
+			for _, fam := range []struct {
+				typ                string
+				values, ids, names []string
+			}{{"A", v4, ids4, names4}, {"AAAA", v6, ids6, names6}} {
+				if fam.typ == "AAAA" && d.Families == apiv1.DNSFamiliesIPv4 {
+					continue
+				}
+				w := base
+				w.typ = fam.typ
+				r, ok := st.rows[w.key()]
+				switch {
+				case len(fam.values) > 0:
+					w.values, w.nodeIDs, w.nodeNames = fam.values, fam.ids, fam.names
+				case !live && ((ok && r.managed) || (len(nodeIDs) == 0 && (ok || fam.typ == "A"))):
+					// No edge serves the site in any family: keep what the
+					// provider has.
+					w.kept = true
 					if ok && r.provider == d.ProviderID {
 						w.values = slices.Clone(r.wanted)
+						if len(w.values) == 0 && r.managed {
+							w.values = slices.Clone(r.found)
+						}
 					}
-					out = append(out, w)
+				case fam.typ == "A" && !(ok && r.managed):
+					// Nothing to keep or remove: reported as no_address, never
+					// written. A managed A is stale while AAAA is live.
+					w.nodeIDs, w.nodeNames = nodeIDs, names
+				default:
+					continue
 				}
-				continue
-			}
-			a := base
-			a.typ, a.values = "A", v4
-			out = append(out, a)
-			if d.Families != apiv1.DNSFamiliesIPv4 && len(v6) > 0 {
-				aaaa := base
-				aaaa.typ, aaaa.values = "AAAA", v6
-				out = append(out, aaaa)
+				out = append(out, w)
 			}
 		}
 	}
@@ -191,8 +218,8 @@ func siteWants(st state, taken map[string]bool) []want {
 }
 
 // keptReason explains a kept record.
-const keptReason = "no server may serve the site now (all offline, held, draining, in maintenance, excluded or without site delivery); " +
-	"the record keeps its last values rather than sending clients nowhere"
+const keptReason = "no server may serve the site now (all offline, held, draining, in maintenance, excluded, without site delivery " +
+	"or without a public address); the record keeps its last values rather than sending clients nowhere"
 
 // ---- status, sync, adopt (GET/POST /api/v1/services/{id}/dns...) ----
 
@@ -465,7 +492,7 @@ func (s *Service) PreviewSite(r *store.ReadTx, cur *apiv1.Service, next apiv1.Se
 			"servers": strings.Join(w.nodeNames, ",")}
 		switch {
 		case w.kept:
-			note("delivery.dns", "site_dns_kept", fmt.Sprintf("DNS %s %s: no server would serve the site; the record is not written (kept as %s)",
+			note("delivery.dns", "site_dns_kept", fmt.Sprintf("DNS %s %s: no server would serve the site with a public address; the record is not written (kept as %s)",
 				w.name, w.typ, orNone(was)), det)
 		case len(w.values) == 0:
 			note("delivery.dns", "site_dns_no_address", fmt.Sprintf("DNS %s %s: the servers that would serve the site have no public address of this family",
