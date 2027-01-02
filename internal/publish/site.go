@@ -99,14 +99,33 @@ func checkSiteMethod(w http.ResponseWriter, r *http.Request, st *reqState) bool 
 }
 
 // hasBody reports whether r carries a body (also an empty chunked one).
-func hasBody(r *http.Request) bool { return r.ContentLength != 0 || len(r.TransferEncoding) > 0 }
+// HTTP/3 requests without a Content-Length have length -1 whether or not a
+// body follows: a GET or HEAD among them is an ordinary one without body.
+func hasBody(r *http.Request) bool {
+	if r.ProtoMajor == 3 && r.ContentLength == -1 && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return false
+	}
+	return r.ContentLength != 0 || len(r.TransferEncoding) > 0
+}
 
 // siteCacheable is section 4.1: may r use the cache? Only GET and HEAD
 // without a body, without Cookie and Authorization (any value, also empty)
 // and without a bypass rule.
 func siteCacheable(r *http.Request, st *reqState) bool {
 	return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !hasBody(r) &&
-		len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0 && !st.bypassCache()
+		len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Authorization")) == 0 && !st.bypassCache() &&
+		!hidesKeyHeader(r, st.rt.svc.Cache)
+}
+
+// hidesKeyHeader reports whether r's Connection header names a key header:
+// the origin would not see it (siteOutHeaders), so its answer does not
+// belong under the key made with it.
+func hidesKeyHeader(r *http.Request, pol *apiv1.CachePolicy) bool {
+	if pol == nil {
+		return false
+	}
+	listed := connectionListed(r.Header)
+	return slices.ContainsFunc(pol.KeyHeaders, func(k string) bool { return listed[http.CanonicalHeaderKey(k)] })
 }
 
 // siteKeyParts are what a site adds to the cache key (section 4.3): the
@@ -149,7 +168,7 @@ var siteDropped = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Connection": true, "Proxy-Authenticate": true, "Proxy-Authorization": true,
 	"Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true, "Expect": true, "Host": true, "Content-Length": true,
 	"Forwarded": true, "X-Real-Ip": true, "X-Client-Ip": true, "True-Client-Ip": true, "X-Host": true, "X-Original-Url": true,
-	"X-Rewrite-Url": true,
+	"X-Rewrite-Url": true, "X-Original-Host": true, "X-Http-Method-Override": true, "Cf-Connecting-Ip": true, "X-Cluster-Client-Ip": true,
 }
 
 // siteFillDropped are what a fill sets itself (or never sends).
@@ -182,7 +201,10 @@ func siteOutHeaders(r *http.Request, svc *apiv1.NodeService, mode siteHeaderMode
 	listed := connectionListed(r.Header)
 	h := make(http.Header, len(r.Header)+4)
 	for k, vs := range r.Header {
-		if siteDropped[k] || listed[k] || edgeOwned(k) || strings.HasPrefix(k, "X-Forwarded-") {
+		// Applications that turn header names into variables (CGI, WSGI)
+		// read X_Forwarded_For as X-Forwarded-For.
+		name := http.CanonicalHeaderKey(strings.ReplaceAll(k, "_", "-"))
+		if siteDropped[name] || listed[k] || edgeOwned(k) || strings.HasPrefix(name, "X-Forwarded-") {
 			continue
 		}
 		h[k] = slices.Clone(vs)

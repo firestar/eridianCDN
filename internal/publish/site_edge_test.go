@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -442,6 +443,82 @@ func TestSiteRequestHeaders(t *testing.T) {
 	f2.do("GET", siteHost, "/x")
 	if o.last().host != "app.internal" {
 		t.Errorf("host_header: %q", o.last().host)
+	}
+}
+
+// TestSiteConnectionHidesKeyHeader: a request whose Connection header names
+// a key header never touches the cache; the origin does not see that header,
+// so its answer must not be kept under the header's value.
+func TestSiteConnectionHidesKeyHeader(t *testing.T) {
+	o := newSiteOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=600")
+		fmt.Fprintf(w, "lang=%s", r.Header.Get("Accept-Language"))
+	})
+	pol := policy(0)
+	pol.KeyHeaders = []string{"Accept-Language"}
+	f := newProxyFixture(t, "", siteNodeService(1, []string{siteHost}, pol, upstream("app", o.URL)))
+	poison := func() resp {
+		return f.do("GET", siteHost, "/", "Connection", "x-other, accept-language", "Accept-Language", "de")
+	}
+	f.expect(poison(), 200, "lang=", "BYPASS")
+	if n, _ := f.proxy.CacheStats(); n != 0 {
+		t.Fatalf("%d entries stored", n)
+	}
+	f.expect(f.do("GET", siteHost, "/", "Accept-Language", "de"), 200, "lang=de", "MISS")
+	f.expect(poison(), 200, "lang=", "BYPASS") // nor is it answered from the cache
+	f.expect(f.do("GET", siteHost, "/", "Accept-Language", "de"), 200, "lang=de", "HIT")
+	// Connection naming other headers does not matter.
+	f.expect(f.do("GET", siteHost, "/", "Connection", "X-Other", "Accept-Language", "de"), 200, "lang=de", "HIT")
+}
+
+// TestSiteHTTP3GetCached: HTTP/3 requests without Content-Length have length
+// -1; a GET or HEAD among them has no body and uses the cache.
+func TestSiteHTTP3GetCached(t *testing.T) {
+	o := newSiteOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=600")
+		fmt.Fprint(w, "page")
+	})
+	f := newProxyFixture(t, "", siteNodeService(1, []string{siteHost}, policy(0), upstream("app", o.URL)))
+	do := func(method string, major int) resp {
+		r := httptest.NewRequest(method, "http://"+siteHost+"/", strings.NewReader(""))
+		r.ProtoMajor, r.ProtoMinor, r.Proto, r.ContentLength = major, 0, fmt.Sprintf("HTTP/%d.0", major), -1
+		w := httptest.NewRecorder()
+		f.srv.Config.Handler.ServeHTTP(w, r)
+		return resp{code: w.Code, body: w.Body.String(), h: w.Header()}
+	}
+	f.expect(do("GET", 3), 200, "page", "MISS")
+	f.expect(do("GET", 3), 200, "page", "HIT")
+	f.expect(do("HEAD", 3), 200, "", "HIT")
+	if n := len(o.seen()); n != 1 {
+		t.Fatalf("%d origin requests", n)
+	}
+	// Other methods and versions: an unknown length still means a body.
+	f.expect(do("POST", 3), 200, "page", "BYPASS")
+	f.expect(do("GET", 2), 200, "page", "BYPASS")
+}
+
+// TestSiteSpoofedHeadersDropped: headers that claim a client, host, URL or
+// method do not reach the origin, also spelled with underscores.
+func TestSiteSpoofedHeadersDropped(t *testing.T) {
+	o := newSiteOrigin(t, echo)
+	f := newProxyFixture(t, "", siteNodeService(1, []string{siteHost}, nil, upstream("app", o.URL)))
+	names := []string{"X_Forwarded_For", "x-forwarded_proto", "X-Forwarded-Prefix", "X-Original-Host", "X-Original-Url", "X-Rewrite-Url",
+		"X-Http-Method-Override", "X-Real-Ip", "X_Real_Ip", "True-Client-Ip", "Cf-Connecting-Ip", "X-Cluster-Client-Ip", "Forwarded"}
+	var hdr []string
+	for _, k := range names {
+		hdr = append(hdr, k, "spoofed")
+	}
+	if r := f.do("GET", siteHost, "/x", append(hdr, "X_Custom", "c")...); r.code != 200 {
+		t.Fatalf("GET: %d", r.code)
+	}
+	h := o.last().header
+	for k, vs := range h {
+		if strings.Contains(strings.Join(vs, ","), "spoofed") {
+			t.Errorf("%s forwarded: %q", k, vs)
+		}
+	}
+	if h.Get("X_Custom") != "c" || h.Get("X-Forwarded-For") != "127.0.0.1" {
+		t.Errorf("origin got %v", h)
 	}
 }
 
