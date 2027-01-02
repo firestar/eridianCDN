@@ -31,6 +31,10 @@ type Options struct {
 	// EdgeReports gives the edges' last feature reports (contract v47,
 	// control.Service.EdgeReport). nil: not checked.
 	EdgeReports EdgeReports
+	// SiteDNS names what a draft of a site service would change in its
+	// managed DNS (contract v51; dnsrecords.Service.PreviewSite), read in
+	// the draft's transaction. nil: not previewed.
+	SiteDNS func(r *store.ReadTx, cur *apiv1.Service, next apiv1.Service) ([]apiv1.ValidationProblem, error)
 	// LookupReports gives the same for lookups (control.Service.LookupReport;
 	// known false: not heard from). nil: not checked.
 	LookupReports func(nodeID string) (rep apiv1.LookupReport, known bool)
@@ -285,14 +289,21 @@ func mayReadService(ctx context.Context) func(customerID string) bool {
 // caller learns that the name or binding is taken, not by which service
 // of another customer.
 func checkConflicts(ctx context.Context) func(*store.ReadTx, *apiv1.Service) error {
-	return conflictCheck(mayReadService(ctx))
+	check := conflictCheck(mayReadService(ctx))
+	return func(r *store.ReadTx, sv *apiv1.Service) error {
+		if err := check(r, sv); err != nil {
+			return err
+		}
+		// Site DNS provider and hosted adopt (contract v51, sitedomains.go).
+		return checkSiteDNS(ctx, r, sv)
+	}
 }
 
 // conflictCheck is checkConflicts for a caller described by may (customer
 // ID of a service, "" = unowned -> whether the caller may read it).
 func conflictCheck(may func(customerID string) bool) func(*store.ReadTx, *apiv1.Service) error {
 	return func(r *store.ReadTx, sv *apiv1.Service) error {
-		return listAll(r, apiv1.ResourceService, func(res store.Resource) (bool, error) {
+		if err := listAll(r, apiv1.ResourceService, func(res store.Resource) (bool, error) {
 			o, err := decodeService(res)
 			if err != nil || o.ID == sv.ID {
 				return err == nil, err
@@ -325,7 +336,11 @@ func conflictCheck(may func(customerID string) bool) func(*store.ReadTx, *apiv1.
 				}
 			}
 			return true, nil
-		})
+		}); err != nil {
+			return err
+		}
+		// Site domains against zones and other sites (contract v51).
+		return siteDomainConflicts(r, sv, may)
 	}
 }
 

@@ -38,10 +38,24 @@ func baseZone(z string) (string, bool) {
 	return zone, retired
 }
 
-// retiredReason explains a kept record in the zone's status.
+// retiredReason explains a kept record in the owner's status.
 func retiredReason(providerName, provider, zone string) string {
+	path := "zones"
+	if isService(zone) {
+		path = "services"
+	}
 	return fmt.Sprintf("kept at the previous DNS provider %s (%s): resolvers use it until the domain's delegation moves to the new provider; "+
-		"remove it with POST /api/v1/zones/%s/dns/sync?remove_previous=true once the delegation changed", providerName, provider, zone)
+		"remove it with POST /api/v1/%s/%s/dns/sync?remove_previous=true once the delegation changed", providerName, provider, path, zone)
+}
+
+// loadOwner checks that owner id (zone route or site service) exists.
+func loadOwner(r *store.ReadTx, id string) error {
+	if isService(id) {
+		_, err := loadSiteService(r, id)
+		return err
+	}
+	_, err := loadZone(r, id)
+	return err
 }
 
 // retiredRecords lists zone id's kept records for its status.
@@ -75,11 +89,13 @@ func (s *Service) retiredRecords(ctx context.Context, cur state, id string) []ap
 	return out
 }
 
-// RemovePrevious removes the records zone id kept at its previous DNS
-// providers (audited as zone.dns_previous_removed). Refused
-// (failed_precondition, details reason not_in_sync and the records) while
-// a replacement record at the zone's provider is not in sync: removing
-// the old one first could leave resolvers without an answer.
+// RemovePrevious removes the records zone (or site service) id kept at
+// its previous DNS providers (audited as zone.dns_previous_removed or
+// service.dns_previous_removed). Refused (failed_precondition, details
+// reason not_in_sync and the records) while a replacement record at the
+// owner's provider is not in sync: removing the old one first could leave
+// resolvers without an answer. A site service gets an empty status back
+// (ServiceStatus has its own).
 func (s *Service) RemovePrevious(ctx context.Context, actor apiv1.Actor, id string) (apiv1.ZoneDNSStatus, error) {
 	s.passMu.Lock()
 	st, err := s.store()
@@ -89,10 +105,10 @@ func (s *Service) RemovePrevious(ctx context.Context, actor apiv1.Actor, id stri
 	}
 	var cur state
 	if err := st.View(ctx, func(r *store.ReadTx) error {
-		if _, err := loadZone(r, id); err != nil {
+		if err := loadOwner(r, id); err != nil {
 			return err
 		}
-		cur, err = readState(r, s.opts.Reach)
+		cur, err = s.read(r)
 		return err
 	}); err != nil {
 		s.passMu.Unlock()
@@ -151,8 +167,12 @@ func (s *Service) RemovePrevious(ctx context.Context, actor apiv1.Actor, id stri
 			return nil
 		}
 		data, _ := json.Marshal(map[string]any{"removed": nonNil(removed), "failed": nonNil(left)})
-		_, err := tx.Append(apiv1.Event{Type: "zone.dns_previous_removed", Source: apiv1.Source{Role: apiv1.RoleController}, Actor: actor,
-			Subject: apiv1.Subject{Kind: apiv1.ResourceZone, ID: id}, Data: data})
+		ev, subject := "zone.dns_previous_removed", apiv1.Subject{Kind: apiv1.ResourceZone, ID: id}
+		if isService(id) {
+			ev, subject = "service.dns_previous_removed", apiv1.Subject{Kind: apiv1.ResourceService, ID: id}
+		}
+		_, err := tx.Append(apiv1.Event{Type: ev, Source: apiv1.Source{Role: apiv1.RoleController}, Actor: actor,
+			Subject: subject, Data: data})
 		return err
 	})
 	s.passMu.Unlock()
@@ -161,6 +181,9 @@ func (s *Service) RemovePrevious(ctx context.Context, actor apiv1.Actor, id stri
 	}
 	if len(kept) > 0 {
 		s.log.Info("records at the previous DNS provider removed", "zone", id, "removed", len(removed), "failed", len(left))
+	}
+	if isService(id) {
+		return apiv1.ZoneDNSStatus{}, nil
 	}
 	return s.Status(ctx, id)
 }

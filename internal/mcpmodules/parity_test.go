@@ -393,7 +393,12 @@ var public = map[string]string{
 
 // knownGaps: routes with no MCP tool yet. Keep it empty: a new route needs
 // a tool (mcpRoutes) or a reason not to have one (consoleOnly, public).
-var knownGaps = map[string]string{}
+var knownGaps = map[string]string{
+	// Site DNS (contract v51, package S3): the MCP tools come with package S4.
+	"GET /api/v1/services/{id}/dns":        "site DNS status: MCP tool comes with package S4 (contract v51)",
+	"POST /api/v1/services/{id}/dns/sync":  "site DNS sync: MCP tool comes with package S4 (contract v51)",
+	"POST /api/v1/services/{id}/dns/adopt": "site DNS adopt: MCP tool comes with package S4 (contract v51)",
+}
 
 func servedTools() map[string]mcpserver.ToolDoc {
 	out := map[string]mcpserver.ToolDoc{}

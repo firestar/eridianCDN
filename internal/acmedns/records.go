@@ -384,10 +384,15 @@ func (s *Service) ownersOf(ctx context.Context, id string) (ownerMap, error) {
 	return o, nil
 }
 
-// apply marks rs (absolute name abs) with its owner.
+// apply marks rs (absolute name abs) with its owner: a zone route, or a
+// site service (contract v51: dns_managed_records rows of owner_kind
+// service carry the service ID).
 func (o ownerMap) apply(rs *apiv1.DNSRecordSet, abs string) {
 	if z, ok := o.zone[abs+"/"+string(rs.Type)]; ok {
 		rs.Owner, rs.OwnerRef = apiv1.OwnerZone, z
+		if strings.HasPrefix(z, apiv1.PrefixService+"_") {
+			rs.Owner = apiv1.OwnerService
+		}
 		return
 	}
 	if n, ok := o.ns[abs+"/"+string(rs.Type)]; ok {

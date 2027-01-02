@@ -75,14 +75,24 @@ func jsonList(vs []string) string {
 	return string(b)
 }
 
+// ownerKind is the owner_kind column of a row (migration 19): "service"
+// for a site service's records (site.go), "zone" otherwise.
+func ownerKind(zone string) string {
+	if base, _ := baseZone(zone); isService(base) {
+		return "service"
+	}
+	return "zone"
+}
+
 // upsertRow writes w.
 func upsertRow(tx *store.Tx, w row) error {
-	_, err := tx.Exec(`INSERT INTO dns_managed_records (`+rowColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := tx.Exec(`INSERT INTO dns_managed_records (`+rowColumns+`, owner_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (zone_id, name, type) DO UPDATE SET provider_id = excluded.provider_id, role = excluded.role,
 		wanted = excluded.wanted, found = excluded.found, managed = excluded.managed, adopt = excluded.adopt,
-		state = excluded.state, reason = excluded.reason, changed_at = excluded.changed_at, checked_at = excluded.checked_at`,
+		state = excluded.state, reason = excluded.reason, changed_at = excluded.changed_at, checked_at = excluded.checked_at,
+		owner_kind = excluded.owner_kind`,
 		w.key.zone, w.key.name, w.key.typ, w.provider, string(w.role), jsonList(w.wanted), jsonList(w.found), w.managed, w.adopt,
-		string(w.state), w.reason, store.Nanos(w.created), nanosOr0(w.changed), nanosOr0(w.check))
+		string(w.state), w.reason, store.Nanos(w.created), nanosOr0(w.changed), nanosOr0(w.check), ownerKind(w.key.zone))
 	return err
 }
 

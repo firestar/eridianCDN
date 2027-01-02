@@ -327,6 +327,13 @@ func (s *Service) plan(ctx context.Context, r *store.ReadTx, d apiv1.ServiceDraf
 		pv.Problems = append(pv.Problems, probs...)
 		// Cache sync (v42): edges without a peer listener do not take part.
 		pv.Problems = append(pv.Problems, CacheSyncWarnings(next, nodes)...)
+		// Site mode (contract v51): shared domains and what the site's
+		// managed DNS would change (sitedomains.go).
+		siteProbs, err := s.siteProblems(r, cur, next, nodes, after)
+		if err != nil {
+			return p, err
+		}
+		pv.Problems = append(pv.Problems, siteProbs...)
 		// Cache to share (v43): edges that cannot write or read the share.
 		shareProbs, err := cacheShareWarnings(r, next, nodes)
 		if err != nil {

@@ -87,12 +87,15 @@ func (s *Service) checkNotNameserver(ctx context.Context, id, name, typ string) 
 // ownedImportNote is the import warning of a set Eridian keeps at the
 // provider ("": an ordinary record).
 func ownedImportNote(rs apiv1.DNSRecordSet, title string) string {
-	if !slices.Contains([]apiv1.RecordOwner{apiv1.OwnerZone, apiv1.OwnerNameserver}, rs.Owner) {
+	if !slices.Contains([]apiv1.RecordOwner{apiv1.OwnerZone, apiv1.OwnerNameserver, apiv1.OwnerService}, rs.Owner) {
 		return ""
 	}
 	what := "managed DNS of zone "
-	if rs.Owner == apiv1.OwnerNameserver {
+	switch rs.Owner {
+	case apiv1.OwnerNameserver:
 		what = "the nameserver name of server "
+	case apiv1.OwnerService:
+		what = "managed DNS of site service "
 	}
 	return fmt.Sprintf("%s%s keeps this record at %s; it is imported as an ordinary record", what, rs.OwnerRef, title)
 }
